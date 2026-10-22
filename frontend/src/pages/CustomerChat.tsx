@@ -1,11 +1,19 @@
 import { useEffect, useRef, useState } from "react";
-import { Link } from "react-router-dom";
 
 import { api, ApiError } from "../api";
 import ChatInput from "../components/ChatInput";
 import ChatMessage from "../components/ChatMessage";
 
 const SESSION_KEY = "ttzm_chat_session";
+
+// 演示脚本：三条消息依次发出，完整触发「查订单 → 报价 → 确认 → 生成工单」。
+const DEMO_LINES = [
+  "明天去不了了，能退吗",
+  "13500008802，订单 8802",
+  "确认退款",
+];
+
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 interface LocalMessage {
   role: string;
@@ -18,6 +26,7 @@ export default function CustomerChat() {
   const [sessionId, setSessionId] = useState<string | null>(() => sessionStorage.getItem(SESSION_KEY));
   const [messages, setMessages] = useState<LocalMessage[]>([]);
   const [busy, setBusy] = useState(false);
+  const [demoRunning, setDemoRunning] = useState(false);
   const [error, setError] = useState("");
   const bottomRef = useRef<HTMLDivElement>(null);
 
@@ -59,6 +68,34 @@ export default function CustomerChat() {
     }
   };
 
+  const runDemo = async () => {
+    if (busy || demoRunning) return;
+    setDemoRunning(true);
+    setError("");
+    sessionStorage.removeItem(SESSION_KEY);
+    setSessionId(null);
+    setMessages([]);
+    let sid: string | null = null;
+    try {
+      for (const line of DEMO_LINES) {
+        push({ role: "user", content: line });
+        setBusy(true);
+        const result = await api.chat(sid, line);
+        sid = result.session_id;
+        rememberSession(sid);
+        push({ role: "bot", content: result.reply });
+        setBusy(false);
+        await wait(1100);
+      }
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "演示暂时不可用，请稍后再试");
+      push({ role: "bot", content: "抱歉，演示暂时中断了，请稍后再试一次。" });
+    } finally {
+      setBusy(false);
+      setDemoRunning(false);
+    }
+  };
+
   const pickImage = async (file: File) => {
     if (!sessionId) {
       push({
@@ -90,9 +127,14 @@ export default function CustomerChat() {
           <strong>天天周末客服</strong>
           <span className="muted small">在线 · 退款咨询</span>
         </div>
-        <Link className="link-button" to="/login">
-          工作台登录
-        </Link>
+        <button
+          type="button"
+          className="ghost-button demo-button"
+          onClick={() => void runDemo()}
+          disabled={busy || demoRunning}
+        >
+          {demoRunning ? "演示中…" : "演示"}
+        </button>
       </header>
       <div className="customer-stream">
         <div className="chat-day">示例对话 · 记忆重建</div>
@@ -110,7 +152,7 @@ export default function CustomerChat() {
         <div ref={bottomRef} />
       </div>
       <footer className="customer-footer">
-        <ChatInput onSend={send} onPickImage={pickImage} disabled={busy} />
+        <ChatInput onSend={send} onPickImage={pickImage} disabled={busy || demoRunning} />
         <p className="muted small">退款以工作人员核对结果为准，请不要发送与退款无关的个人信息。</p>
       </footer>
     </div>

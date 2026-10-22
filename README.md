@@ -31,8 +31,9 @@ npm run dev
 
 打开 `http://localhost:5173`。前端开发端口通过 Vite 代理把 `/api` 转发到后端 `8000`。
 
-- 顾客聊天：无需登录，直接进入。
-- 客服工作台：`agent@demo.local` / `demo1234`（第二客服 `agent2@demo.local`）
+- 顾客聊天：无需登录，直接进入；右上角「演示」按钮会自动播放一段能生成工单的退款对话。
+- 客服工作台：访问 `http://localhost:5173/login`（登录后进入 `/workbench`）；顾客页不提供后台入口。
+- 客服账号：`agent@demo.local` / `demo1234`（第二客服 `agent2@demo.local`）
 - 主管：`supervisor@demo.local` / `demo1234`
 - 模型设置：主管登录后在「设置」页配置 provider、Base URL、模型名与 API Key，可点「测试连接」。
 - 评测页面：主管登录后访问 `/eval`，添加用例、从工单导入 badcase、运行评测、导入导出用例。

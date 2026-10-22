@@ -494,6 +494,11 @@ label {
   flex-direction: column;
 }
 
+.customer-head .demo-button {
+  padding: 4px 14px;
+  font-size: 13px;
+}
+
 .customer-stream {
   flex: 1;
   overflow-y: auto;
