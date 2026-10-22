@@ -1,0 +1,2 @@
+# 场景 xlsx 生成脚本依赖（scripts/build_scenario_xlsx_rebuild.py）
+openpyxl>=3.1
