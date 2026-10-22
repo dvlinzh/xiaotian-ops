@@ -1,22 +1,84 @@
 # 本地宝客服 Chatbot · 退款链路
 
-一个客服 chatbot 的产品设计项目。项目本身就是作品，聚焦一条退款链路：bot 核验订单、金额与政策版本，生成退款申请工单，客服在工作台逐个确认后手动退款。
+真实全栈 demo：顾客用文字聊天，Agent 核验订单、金额与政策版本，生成退款工单；客服在工作台逐张核对、手动退款、留审计；主管处理 escalated 工单，并可在设置页配置模型、在独立评测页运行评测。
 
-## 先看什么
+## 快速启动
 
-1. `prototype/refund-flow.html`：退款链路决策流程图
-2. `prototype/refund-sketch.html`：三屏对话草图
-3. `docs/refund-chain-design.md`：设计文档（DRAFT）
+### 后端
+
+```bash
+cd backend
+python -m venv .venv
+.venv/Scripts/activate
+pip install -r requirements.txt
+uvicorn app.main:app --reload --port 8000
+```
+
+首次启动会自动建 SQLite 数据库并写入示例数据。重建示例数据（会清空现有数据）：
+
+```bash
+cd backend
+python -m app.seed --force
+```
+
+### 前端
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+打开 `http://localhost:5173`。前端开发端口通过 Vite 代理把 `/api` 转发到后端 `8000`。
+
+- 顾客聊天：无需登录，直接进入。
+- 客服工作台：`agent@demo.local` / `demo1234`（第二客服 `agent2@demo.local`）
+- 主管：`supervisor@demo.local` / `demo1234`
+- 模型设置：主管登录后在「设置」页配置 provider、Base URL、模型名与 API Key，可点「测试连接」。
+- 评测页面：主管登录后访问 `/eval`，添加用例、从工单导入 badcase、运行评测、导入导出用例。
+
+默认模型是 DeepSeek（读取 `DEEPSEEK_API_KEY` 或 `LLM_API_KEY`，也可在设置页覆盖）。未配置 Key 时，确定性退款流程仍可运行，开放对话回落到固定话术。
+
+## 验证
+
+```bash
+# 后端测试
+cd backend
+pytest
+
+# 前端类型检查与构建
+cd frontend
+npm run build
+
+# 发版前评测门禁（critical 用例失败或关键指标低于目标值时退出码 1）
+cd backend
+python scripts/eval_gate.py
+```
+
+评测每次运行使用独立的内存数据库与干净示例数据，结果写回主库；同一套用例重复运行不会互相污染。门禁阈值是目标值，未经真实数据校准，文档中已注明。
 
 ## 目录
 
-- `CLAUDE.md`：项目约定与技术栈
-- `context.md`：核心术语表
-- `design.md`：前端设计指导（待补）
-- `prototype/`：流程图、草图与后续样机
-- `docs/`：需求、场景清单、设计、证据与归档
+- `backend/`：FastAPI、SQLAlchemy/SQLite、LangGraph Agent（六节点）、模型设置、评测、pytest
+- `frontend/`：React + Vite + TypeScript（顾客聊天、工作台、设置、评测页）
+- `docs/refund-chain-design.md`：退款链路设计文档
+- `docs/ticket-schema.md`：工单字段与状态机
+- `docs/eval-refund.md`：自动评测设计与评测页面
+- `docs/prototype-acceptance.md`：v1 验收记录
+- `docs/adr/`：架构决策记录
+- `docs/evidence/`：脱敏真实素材，不提交、不发布
+- `prototype/`：流程图与草图，设计参考
+- `openspec/`：OpenSpec change 与规格
 - `scripts/`：场景 xlsx 构建脚本
+
+## 数据与安全
+
+- 所有订单、客户、工单均为示例数据，标注「示例数据 · 记忆重建」；不接真实企业微信、支付或退款接口。
+- 退款是模拟执行：工单记录 `SIM-*` 执行引用与审计事件，资金操作由客服手动确认。
+- 材料文件落盘到 `backend/data/evidence/`，下载需要客服或主管登录；该目录与数据库不提交。
+- API Key 用 Fernet 加密存储，接口只返回末四位，不写日志。
+- 对话历史接口在 v1 不加凭证，仅用于本地演示，已列入已知风险。
 
 ## 状态
 
-设计阶段，样机尚未实现。所有示例内容标注为「记忆重建」，不是真实客服记录。
+v1 全栈 demo 已实现并通过验收（见 `docs/prototype-acceptance.md`）。数据库、材料目录、`.env` 不提交；交付物按 `openspec/changes/refund-workbench-v1/tasks.md` 勾选。

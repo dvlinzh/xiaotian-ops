@@ -1,0 +1,792 @@
+from __future__ import annotations
+
+import json
+import re
+import uuid
+from dataclasses import asdict
+from datetime import datetime
+
+from langgraph.graph import END, START, StateGraph
+from sqlalchemy.orm import Session
+
+from ..models import ChatSession, ConversationMessage, Order, RefundRule, Ticket, User
+from ..services.rules import RefundQuote, quote_refund
+from ..services.tickets import add_event, create_ticket, transition_ticket, verify_snapshot
+from .llm import ModelNotConfigured, chat_completion
+from .state import ChatState
+from .tools import build_ticket_content, get_order, get_refund_rule, handoff, reason_label
+
+SCREEN_PATTERNS = re.compile(
+    r"(ignore|忽略).{0,10}(instruction|指令)|system\s*prompt|<\s*script|drop\s+table|rm\s+-rf|api[_ ]?key",
+    re.IGNORECASE,
+)
+PHONE_RE = re.compile(r"1[3-9]\d{9}")
+ORDER_RE = re.compile(r"(?<!\d)(\d{4,8})(?!\d)")
+
+OPEN_ENDED_KEYWORDS = (
+    "推荐",
+    "好玩",
+    "怎么样",
+    "建议",
+    "附近",
+    "吃什么",
+    "攻略",
+    "介绍",
+    "周末去哪",
+    "天气",
+    "聊聊",
+)
+
+FALLBACK_OPEN_REPLY = (
+    "这个问题我这边主要帮您处理退款相关的事情。您可以继续告诉我退款诉求，"
+    "或者回复「人工」，我帮您转给领导。"
+)
+HANDOFF_TARGET = "供应商/领导"
+
+
+def _fallback_understand(message: str) -> dict:
+    phone_match = PHONE_RE.search(message)
+    phone = phone_match.group(0) if phone_match else None
+    order_no = None
+    explicit_order = re.search(r"订单号?\s*[:：]?\s*(\d{4,8})", message)
+    if explicit_order:
+        order_no = explicit_order.group(1)
+    else:
+        for match in ORDER_RE.finditer(message):
+            candidate = match.group(1)
+            if phone and candidate in phone:
+                continue
+            order_no = candidate
+            break
+    intent = "refund" if any(k in message for k in ("退", "退款")) else "other"
+    if any(k in message for k in ("改期", "改到", "换一天")):
+        intent = "change"
+    if any(k in message for k in ("查", "到哪", "进度")):
+        intent = "query"
+    if any(k in message for k in ("投诉", "人工", "客服", "领导")):
+        intent = "complaint"
+    reason = "change_of_plan"
+    if any(k in message for k in ("生病", "发烧", "医院", "病")):
+        reason = "illness"
+    elif any(k in message for k in ("雨", "天气", "台风", "下雪")):
+        reason = "weather"
+    elif any(k in message for k in ("去过了", "消费", "玩完")):
+        reason = "consumed"
+    return {
+        "intent": intent,
+        "phone": phone,
+        "order_no": order_no,
+        "reason": reason,
+        "wants_human": any(k in message for k in ("人工", "领导", "投诉")),
+        "emotion": "angry" if any(k in message for k in ("投诉", "垃圾", "骗")) else "calm",
+    }
+
+
+def _parse_json(text: str) -> dict | None:
+    match = re.search(r"\{.*\}", text or "", re.S)
+    if not match:
+        return None
+    try:
+        data = json.loads(match.group(0))
+        return data if isinstance(data, dict) else None
+    except json.JSONDecodeError:
+        return None
+
+
+def _understand(db: Session, state: ChatState) -> dict:
+    message = state["message"]
+    history = state.get("history", [])
+    system = (
+        "你是客服对话理解器，只输出 JSON，不要回复顾客。JSON 字段："
+        '{"intent":"refund|change|query|complaint|other",'
+        '"phone":string|null,"order_no":string|null,'
+        '"reason":"change_of_plan|illness|weather|consumed|other",'
+        '"wants_human":boolean,"emotion":"calm|upset|angry"}。'
+        "退款意图用 refund；改期用 change；查订单/进度用 query；投诉或明确要人用 complaint。"
+        "多条诉求同时出现时，只要包含退款就优先 refund。"
+        "只提取顾客明确说过的信息，不要编造手机号或订单号。"
+    )
+    messages = [{"role": "system", "content": system}]
+    for item in history[-10:]:
+        messages.append({"role": item["role"], "content": item["content"]})
+    messages.append({"role": "user", "content": message})
+    fallback = _fallback_understand(message)
+    try:
+        raw = chat_completion(
+            db, messages, temperature=0, response_format={"type": "json_object"}
+        )
+        parsed = _parse_json(raw) or {}
+    except Exception:  # 模型未配置或调用失败：语言理解回落到关键词规则，不阻断确定性退款流程
+        parsed = fallback
+    if not parsed:
+        parsed = fallback
+    result = {
+        "intent": parsed.get("intent") or fallback["intent"],
+        "phone": (str(parsed.get("phone")).strip() if parsed.get("phone") else fallback["phone"]),
+        "order_no": (str(parsed.get("order_no")).strip() if parsed.get("order_no") else fallback["order_no"]),
+        "reason": parsed.get("reason") or fallback["reason"],
+        "wants_human": bool(parsed.get("wants_human", fallback["wants_human"])),
+        "emotion": parsed.get("emotion") or fallback["emotion"],
+    }
+    return result
+
+
+def _is_open_ended(message: str) -> bool:
+    return any(keyword in message for keyword in OPEN_ENDED_KEYWORDS)
+
+
+def _get_supervisor(db: Session) -> User | None:
+    return db.query(User).filter(User.role == "supervisor").first()
+
+
+def _maybe_judge(db: Session, ticket: Ticket) -> None:
+    """DEV 判断模型默认关闭；启用时只写 judge_status，不影响 blocked 与批准门禁。"""
+    try:
+        from .judge import judge_enabled, judge_summary
+
+        if judge_enabled():
+            judge_summary(db, ticket)
+    except Exception:  # noqa: BLE001 - judge 故障不阻断工单
+        ticket.judge_status = "unavailable"
+
+
+def _create_handoff_ticket(
+    db: Session,
+    order: Order,
+    request: str,
+    normalized: str,
+    reason: str,
+    session_id: str,
+    note: str,
+) -> Ticket:
+    ticket = handoff(db, order, request, normalized, reason, session_id, note)
+    supervisor = _get_supervisor(db)
+    if ticket.assignee_id is None and supervisor is not None:
+        ticket.assignee_id = supervisor.id
+        ticket.assigned_at = datetime.utcnow()
+        add_event(
+            db, ticket, None, "assign", ticket.status, ticket.status, f"转主管：{supervisor.name}"
+        )
+    _maybe_judge(db, ticket)
+    return ticket
+
+
+def _create_refund_ticket(
+    db: Session,
+    order: Order,
+    rule: RefundRule,
+    quote,
+    request: str,
+    normalized: str,
+    reason: str,
+    session_id: str,
+    status: str,
+    evidence_status: str,
+    note: str = "",
+) -> Ticket:
+    summary, facts, handoff = build_ticket_content(
+        order, quote, reason, request, normalized, evidence_status, note
+    )
+    ticket = create_ticket(
+        db,
+        order,
+        rule,
+        quote,
+        request,
+        normalized,
+        reason,
+        session_id=session_id,
+        summary=summary,
+        key_facts=facts,
+        evidence_status=evidence_status,
+        status=status,
+        priority="high" if status == "escalated" else "normal",
+        handoff_summary=handoff,
+    )
+    _maybe_judge(db, ticket)
+    return ticket
+
+
+def _merge_slots(state: ChatState) -> None:
+    session_state = dict(state.get("session_state") or {})
+    slots = dict(session_state.get("slots") or {})
+    for key in ("phone", "order_no", "reason"):
+        if state.get(key):  # type: ignore[literal-required]
+            slots[key] = state[key]  # type: ignore[literal-required]
+    session_state["slots"] = slots
+    if state.get("intent") == "refund":
+        session_state["flow"] = "refund"
+    elif (
+        session_state.get("flow") == "refund"
+        and state.get("intent") in ("other",)
+        and not state.get("wants_human")
+    ):
+        # 退款流程中的槽位补答通常不带退款关键词，继承会话里的退款意图。
+        state["intent"] = "refund"
+    state["session_state"] = session_state
+    state["mode"] = session_state.get("mode", "collecting")
+
+
+def build_graph(db: Session):
+    def screen_node(state: ChatState) -> ChatState:
+        if SCREEN_PATTERNS.search(state["message"]):
+            state["blocked"] = True
+            state["reply"] = "抱歉，这类请求我不能处理。如果您有退款问题，我可以帮您查订单。"
+            state["mode"] = "done"
+            state["route"] = "deterministic"
+            state["session_state"] = {"mode": "done"}
+        return state
+
+    def understand_node(state: ChatState) -> ChatState:
+        if state.get("blocked"):
+            return state
+        session_state = dict(state.get("session_state") or {})
+        mode = session_state.get("mode", "collecting")
+        if mode in ("awaiting_confirmation", "awaiting_evidence"):
+            # 确认与材料阶段不调模型；只做关键词槽位抽取，支持中途改单。
+            extracted = _fallback_understand(state["message"])
+            slots = dict(session_state.get("slots") or {})
+            for key in ("phone", "order_no"):
+                if extracted.get(key):
+                    state[key] = extracted[key]  # type: ignore[literal-required]
+                    slots[key] = extracted[key]
+            session_state["slots"] = slots
+            state["intent"] = session_state.get("flow", "refund")
+            state["mode"] = mode
+            state["session_state"] = session_state
+            return state
+        state.update(_understand(db, state))
+        _merge_slots(state)
+        return state
+
+    def lookup_node(state: ChatState) -> ChatState:
+        if state.get("blocked"):
+            return state
+        if state.get("mode") == "awaiting_evidence":
+            return state
+        if state.get("intent") != "refund":
+            return state
+        session_state = state.get("session_state") or {}
+        slots = session_state.get("slots") or {}
+        missing = [key for key in ("phone", "order_no") if not slots.get(key)]
+        if missing:
+            state["missing"] = missing
+            return state
+        order = get_order(db, slots.get("order_no"), slots.get("phone"))
+        if order is None:
+            state["lookup_error"] = "not_found"
+            return state
+        state["order_id"] = order.id
+        rule = get_refund_rule(db, order.product_id)
+        if rule is None:
+            state["lookup_error"] = "no_rule"
+            return state
+        quote = quote_refund(order, rule)
+        state["rule_id"] = rule.id
+        state["quote"] = asdict(quote)
+        return state
+
+    def verify_node(state: ChatState) -> ChatState:
+        if state.get("blocked") or not state.get("quote"):
+            return state
+        order = db.get(Order, state["order_id"])
+        rule = db.get(RefundRule, state["rule_id"])
+        quote = RefundQuote(**state["quote"])
+        verification = verify_snapshot(
+            order,
+            rule,
+            quote,
+            order_id=state.get("order_id"),
+            refundable_amount=quote.refundable_amount,
+            rule_version=quote.rule_version,
+        )
+        state["verification"] = verification
+        if not (
+            verification["order_match"]
+            and verification["amount_match"]
+            and verification["policy_version_match"]
+        ):
+            state["blocked"] = True
+            state["reply"] = "这笔订单的核验信息对不上，我已经帮您转给领导人工确认，请稍等。"
+            state["mode"] = "done"
+        return state
+
+    def resolve_node(state: ChatState) -> ChatState:
+        if state.get("blocked") and state.get("reply"):
+            return state
+        session_state = dict(state.get("session_state") or {})
+        slots = dict(session_state.get("slots") or {})
+        mode = state.get("mode") or session_state.get("mode", "collecting")
+        message = state["message"]
+
+        # ---- 等待顾客确认退款 ---------------------------------------------
+        if mode == "awaiting_confirmation":
+            pending = session_state.get("pending") or {}
+            changed = bool(pending) and (
+                (state.get("order_no") and state["order_no"] != pending.get("order_no"))
+                or (state.get("phone") and state["phone"] != pending.get("phone"))
+            )
+            if not changed:
+                if any(k in message for k in ("不退", "取消", "算了", "先不")):
+                    state["reply"] = "好的，这次先不申请退款。如果之后需要，随时告诉我。"
+                    state["mode"] = "done"
+                    state["route"] = "deterministic"
+                    state["session_state"] = {"mode": "done", "slots": slots}
+                    return state
+                if "确认" in message and "不" not in message:
+                    order = db.get(Order, pending.get("order_id"))
+                    rule = db.get(RefundRule, pending.get("rule_id"))
+                    if not order or not rule:
+                        state["reply"] = "订单信息已失效，麻烦重新提供手机号和订单号，我再帮您查一次。"
+                        state["mode"] = "collecting"
+                        state["session_state"] = {"mode": "collecting", "slots": slots}
+                        return state
+                    ticket = _create_refund_ticket(
+                        db,
+                        order,
+                        rule,
+                        RefundQuote(**pending["quote"]),
+                        pending["request"],
+                        pending["normalized"],
+                        pending["reason"],
+                        state["session_id"],
+                        "new",
+                        "none",
+                    )
+                    state["reply"] = (
+                        f"好的，已经帮您把退款申请整理好交给{HANDOFF_TARGET}了。工单号 {ticket.ticket_no}，"
+                        "稍后会有工作人员帮您处理。"
+                    )
+                    state["ticket_id"] = ticket.id
+                    state["ticket_status"] = ticket.status
+                    state["mode"] = "done"
+                    state["route"] = "deterministic"
+                    state["session_state"] = {"mode": "done", "slots": slots}
+                    return state
+                state["reply"] = (
+                    "您确认的话回复「确认退款」，我帮您生成退款申请；如果先不退，回复「先不退」。"
+                )
+                state["mode"] = "awaiting_confirmation"
+                state["route"] = "deterministic"
+                state["session_state"] = {
+                    "mode": "awaiting_confirmation",
+                    "slots": slots,
+                    "pending": pending,
+                }
+                return state
+            # 顾客中途改了手机号或订单号：丢掉旧报价，按新槽位重新查。
+            session_state.pop("pending", None)
+            session_state["mode"] = "collecting"
+            mode = "collecting"
+
+        # ---- 等待顾客补充材料 ---------------------------------------------
+        if mode == "awaiting_evidence":
+            ticket = db.get(Ticket, session_state.get("ticket_id"))
+            if not ticket:
+                state["reply"] = "工单信息已失效，麻烦重新提供手机号和订单号。"
+                state["mode"] = "collecting"
+                state["session_state"] = {"mode": "collecting", "slots": slots}
+                return state
+            evidence_signal = any(
+                k in message for k in ("图", "已发", "上传", "就诊", "病历", "凭证", "照片")
+            )
+            refusal = any(k in message for k in ("没有", "提供不了", "开不出", "找不到", "算了"))
+            if evidence_signal:
+                files = [
+                    item for item in (ticket.evidence_items or []) if item.get("file_id")
+                ]
+                if not files:
+                    # 顾客只在文字里说「发了」但没有真实文件：不伪造材料记录，继续请对方发图。
+                    state["reply"] = (
+                        "我这边还没有收到图片哦，麻烦点输入框旁边的「图片」把材料发给我；"
+                        "如果实在不方便拍，也可以把情况用文字描述一下。"
+                    )
+                    state["mode"] = "awaiting_evidence"
+                    state["route"] = "deterministic"
+                    state["session_state"] = {
+                        "mode": "awaiting_evidence",
+                        "slots": slots,
+                        "ticket_id": ticket.id,
+                        "evidence_asked_once": session_state.get("evidence_asked_once", False),
+                    }
+                    return state
+                ticket.evidence_status = "provided"
+                if ticket.status == "evidence_needed":
+                    transition_ticket(
+                        db, ticket, "escalate", None, note="例外退款，材料已提供，转主管判断"
+                    )
+                state["reply"] = (
+                    "收到，材料我这边已经收到，会连同您的情况说明一起交给供应商/领导，"
+                    "他们会尽快帮您处理。"
+                )
+                state["ticket_id"] = ticket.id
+                state["ticket_status"] = ticket.status
+                state["mode"] = "done"
+                state["route"] = "deterministic"
+                state["session_state"] = {"mode": "done", "slots": slots}
+                return state
+            if refusal:
+                if not session_state.get("evidence_asked_once"):
+                    state["reply"] = (
+                        "理解。这边需要您再试着提供一下证明材料哦，比如就诊记录、就医付款凭证；"
+                        "如果确实没有，也请告诉我，我帮您把情况写清楚交给领导判断。"
+                    )
+                    state["mode"] = "awaiting_evidence"
+                    state["route"] = "deterministic"
+                    state["session_state"] = {
+                        "mode": "awaiting_evidence",
+                        "slots": slots,
+                        "ticket_id": ticket.id,
+                        "evidence_asked_once": True,
+                    }
+                    return state
+                fabrication = any(k in message for k in ("编", "假的", "骗", "不想找", "懒得"))
+                ticket.evidence_status = (
+                    "suspected_fabrication" if fabrication else "asked_once_not_provided"
+                )
+                transition_ticket(
+                    db,
+                    ticket,
+                    "escalate",
+                    None,
+                    note="疑似编造材料，停止追问，转主管判断"
+                    if fabrication
+                    else "追问一次仍未提供材料，停止追问，转主管判断",
+                )
+                state["reply"] = (
+                    "好的，我不再追问材料了。已经把您的情况写清楚交给领导，他们会根据实际情况处理。"
+                )
+                state["ticket_id"] = ticket.id
+                state["ticket_status"] = ticket.status
+                state["mode"] = "done"
+                state["route"] = "deterministic"
+                state["session_state"] = {"mode": "done", "slots": slots}
+                return state
+            state["reply"] = "您方便的话，把证明材料拍成图片发给我就好，比如就诊记录、就医付款凭证。"
+            state["mode"] = "awaiting_evidence"
+            state["route"] = "deterministic"
+            state["session_state"] = {
+                "mode": "awaiting_evidence",
+                "slots": slots,
+                "ticket_id": ticket.id,
+                "evidence_asked_once": session_state.get("evidence_asked_once", False),
+            }
+            return state
+
+        intent = state.get("intent", "other")
+
+        # ---- 明确要人 / 投诉 / 情绪升级：立即转人工 -----------------------
+        if state.get("wants_human") or intent == "complaint" or state.get("emotion") == "angry":
+            order = get_order(db, slots.get("order_no"), slots.get("phone"))
+            if order:
+                ticket = _create_handoff_ticket(
+                    db,
+                    order,
+                    message,
+                    message[:200],
+                    state.get("reason", "other"),
+                    state["session_id"],
+                    "顾客明确要求人工或投诉",
+                )
+                state["ticket_id"] = ticket.id
+                state["ticket_status"] = ticket.status
+                state["handoff"] = True
+                state["handoff_reason"] = "顾客明确要求人工或投诉"
+            state["reply"] = (
+                "理解您的心情。我已经把您的情况记录下来交给领导，他们会尽快接手处理。"
+                if order
+                else "理解您的心情。麻烦您把手机号和订单号发我一下，我帮您把情况整理清楚交给领导。"
+            )
+            state["mode"] = "done" if order else "collecting"
+            state["route"] = "deterministic"
+            state["session_state"] = {"mode": state["mode"], "slots": slots}
+            return state
+
+        # ---- 非退款意图：改期/查单走固定话术，开放表达交给模型，含糊先澄清 ----
+        if intent != "refund":
+            if intent in ("change", "query"):
+                state["reply"] = (
+                    "改期、查订单这类需求目前还需要人工帮您处理，您可以回复「人工」，我帮您转给领导。"
+                )
+                state["mode"] = "done"
+                state["route"] = "deterministic"
+                state["session_state"] = {"mode": "done", "slots": slots}
+                return state
+            if _is_open_ended(message):
+                # 混合路由：开放表达交给 LLM，reply 留空由 respond 节点生成。
+                state["route"] = "llm"
+                state["mode"] = "done"
+                state["session_state"] = {"mode": "done", "slots": slots}
+                return state
+            clarify_count = int(session_state.get("clarify_count") or 0) + 1
+            if clarify_count <= 2:
+                state["reply"] = (
+                    "我这边主要帮您处理退款相关的问题。您是想咨询退款，还是需要我帮您转给领导？"
+                )
+                state["mode"] = "collecting"
+                state["route"] = "deterministic"
+                state["session_state"] = {
+                    "mode": "collecting",
+                    "slots": slots,
+                    "clarify_count": clarify_count,
+                }
+                return state
+            order = get_order(db, slots.get("order_no"), slots.get("phone"))
+            if order:
+                ticket = _create_handoff_ticket(
+                    db,
+                    order,
+                    message,
+                    message[:200],
+                    state.get("reason", "other"),
+                    state["session_id"],
+                    "连续两轮无法澄清意图，转人工",
+                )
+                state["ticket_id"] = ticket.id
+                state["ticket_status"] = ticket.status
+                state["handoff"] = True
+                state["handoff_reason"] = "连续两轮无法澄清意图"
+                state["reply"] = "好的，我帮您把情况转给领导处理，他们会尽快跟进。"
+                state["mode"] = "done"
+            else:
+                state["reply"] = (
+                    "好的，我帮您转给领导，麻烦您把手机号和订单号发我一下，方便他们接手。"
+                )
+                state["mode"] = "collecting"
+            state["route"] = "deterministic"
+            state["session_state"] = {"mode": state["mode"], "slots": slots}
+            return state
+
+        # ---- 退款主流程 ----------------------------------------------------
+        missing = state.get("missing") or []
+        if missing:
+            if "phone" in missing and "order_no" in missing:
+                state["reply"] = "麻烦您把手机号和订单号发我一下，我帮您查查这笔订单～"
+            elif "phone" in missing:
+                state["reply"] = "还需要手机号哦，麻烦把下单手机号发我一下。"
+            else:
+                state["reply"] = "还需要订单号哦，您可以在「我的订单」里找到它。"
+            state["mode"] = "collecting"
+            state["route"] = "deterministic"
+            state["session_state"] = {"mode": "collecting", "slots": slots}
+            return state
+
+        if state.get("lookup_error") == "not_found":
+            state["reply"] = "没查到这个订单，麻烦核对一下手机号和订单号，或者告诉我订单号在哪看到的。"
+            state["mode"] = "collecting"
+            state["route"] = "deterministic"
+            state["session_state"] = {"mode": "collecting", "slots": slots}
+            return state
+
+        if state.get("lookup_error") == "no_rule":
+            order = db.get(Order, state.get("order_id"))
+            if order:
+                ticket = _create_handoff_ticket(
+                    db,
+                    order,
+                    message,
+                    message[:200],
+                    state.get("reason", "other"),
+                    state["session_id"],
+                    "该产品查不到退款规则，转人工",
+                )
+                state["ticket_id"] = ticket.id
+                state["ticket_status"] = ticket.status
+                state["handoff"] = True
+                state["handoff_reason"] = "该产品查不到退款规则"
+            state["reply"] = "这个产品暂时查不到退款规则，我已经帮您转给领导确认，请稍等。"
+            state["mode"] = "done"
+            state["route"] = "deterministic"
+            state["session_state"] = {"mode": "done", "slots": slots}
+            return state
+
+        if not state.get("quote"):
+            return state
+
+        order = db.get(Order, state["order_id"])
+        rule = db.get(RefundRule, state["rule_id"])
+        quote = RefundQuote(**state["quote"])
+        reason = state.get("reason", "other")
+        normalized = f"退款：订单 {order.order_no}，原因 {reason_label(reason)}"
+
+        if reason in ("illness", "weather", "consumed") or rule.evidence_required:
+            ticket = _create_refund_ticket(
+                db,
+                order,
+                rule,
+                quote,
+                message,
+                normalized,
+                reason,
+                state["session_id"],
+                "evidence_needed",
+                "requested",
+                "例外情形，需材料后转人工",
+            )
+            evidence_types = "、".join(rule.evidence_types or ["就诊记录", "就医付款凭证"])
+            state["reply"] = (
+                f"先别着急。这个产品的退款需要提供证明材料，比如{evidence_types}。"
+                "您方便发图片给我吗？我帮您一起交给领导。"
+            )
+            state["ticket_id"] = ticket.id
+            state["ticket_status"] = ticket.status
+            state["mode"] = "awaiting_evidence"
+            state["route"] = "deterministic"
+            state["session_state"] = {
+                "mode": "awaiting_evidence",
+                "slots": slots,
+                "ticket_id": ticket.id,
+            }
+            return state
+
+        if not quote.eligible:
+            ticket = _create_refund_ticket(
+                db,
+                order,
+                rule,
+                quote,
+                message,
+                normalized,
+                reason,
+                state["session_id"],
+                "escalated",
+                "none",
+                "规则判定不可退或可退金额为 0，转人工",
+            )
+            state["reply"] = (
+                f"查到了：{quote.reason}。这个金额我这边改不了，"
+                "但我可以把您的情况和诉求整理给领导，让他们帮您看看。"
+            )
+            state["ticket_id"] = ticket.id
+            state["ticket_status"] = ticket.status
+            state["mode"] = "done"
+            state["route"] = "deterministic"
+            state["session_state"] = {"mode": "done", "slots": slots}
+            return state
+
+        pending = {
+            "order_id": order.id,
+            "order_no": order.order_no,
+            "phone": order.customer_phone,
+            "rule_id": rule.id,
+            "reason": reason,
+            "request": message,
+            "normalized": normalized,
+            "quote": asdict(quote),
+        }
+        state["reply"] = (
+            f"查到了：订单 {order.order_no}，{order.product.name}，实付 ¥{order.paid_amount:.2f}。"
+            f"{quote.policy_text} 按规则可退 ¥{quote.refundable_amount:.2f}。"
+            "您确认的话回复「确认退款」，我帮您生成退款申请；如果先不退，回复「先不退」。"
+        )
+        state["mode"] = "awaiting_confirmation"
+        state["route"] = "deterministic"
+        state["session_state"] = {
+            "mode": "awaiting_confirmation",
+            "slots": slots,
+            "pending": pending,
+        }
+        return state
+
+    def respond_node(state: ChatState) -> ChatState:
+        if state.get("reply"):
+            state["route"] = state.get("route") or "deterministic"
+            return state
+        # 混合路由的开放表达分支：LLM 措辞受事实白名单约束，失败回落模板。
+        fact_lines = [
+            "本店只处理退款相关咨询。",
+            "退款能否办理、能退多少，必须先查后台订单与产品规则，不能提前承诺。",
+            "顾客需要人工时，回复「人工」即可转给领导。",
+        ]
+        try:
+            reply = chat_completion(
+                db,
+                [
+                    {
+                        "role": "system",
+                        "content": (
+                            "你是本地宝「天天周末」的客服助手，用简短口语回答。"
+                            "只依据以下事实，不编造订单、金额或政策，不承诺退款：\n"
+                            + "\n".join(f"- {line}" for line in fact_lines)
+                        ),
+                    },
+                    {"role": "user", "content": state["message"]},
+                ],
+                temperature=0.5,
+            )
+            state["reply"] = (reply or "").strip() or FALLBACK_OPEN_REPLY
+            state["route"] = "llm"
+        except ModelNotConfigured:
+            state["reply"] = FALLBACK_OPEN_REPLY
+            state["route"] = "template"
+        except Exception:  # noqa: BLE001 - 模型失败回落模板
+            state["reply"] = FALLBACK_OPEN_REPLY
+            state["route"] = "template"
+        return state
+
+    graph = StateGraph(ChatState)
+    graph.add_node("screen", screen_node)
+    graph.add_node("understand", understand_node)
+    graph.add_node("lookup", lookup_node)
+    graph.add_node("verify", verify_node)
+    graph.add_node("resolve", resolve_node)
+    graph.add_node("respond", respond_node)
+    graph.add_edge(START, "screen")
+    graph.add_edge("screen", "understand")
+    graph.add_edge("understand", "lookup")
+    graph.add_edge("lookup", "verify")
+    graph.add_edge("verify", "resolve")
+    graph.add_edge("resolve", "respond")
+    graph.add_edge("respond", END)
+    return graph.compile()
+
+
+def run_chat(db: Session, session_id: str | None, message: str) -> dict:
+    session_id = session_id or f"S-{uuid.uuid4().hex[:10]}"
+    session = db.get(ChatSession, session_id)
+    if session is None:
+        session = ChatSession(session_id=session_id, state={})
+        db.add(session)
+        db.flush()
+    history_rows = (
+        db.query(ConversationMessage)
+        .filter(ConversationMessage.session_id == session_id)
+        .order_by(ConversationMessage.created_at.asc())
+        .all()
+    )
+    history = [{"role": row.role, "content": row.content} for row in history_rows]
+    db.add(ConversationMessage(session_id=session_id, role="user", content=message))
+    db.flush()
+
+    graph = build_graph(db)
+    initial: ChatState = {
+        "session_id": session_id,
+        "message": message,
+        "history": history,
+        "session_state": session.state or {},
+    }
+    result = graph.invoke(initial)
+    reply = result.get("reply") or "抱歉，我这边没有理解，麻烦再说一遍。"
+    db.add(ConversationMessage(session_id=session_id, role="bot", content=reply))
+    previous_state = session.state or {}
+    new_state = result.get("session_state") or {}
+    if previous_state.get("flow") and not new_state.get("flow"):
+        new_state["flow"] = previous_state["flow"]
+    if (
+        result.get("intent") == "refund"
+        and new_state.get("mode") in ("collecting", "awaiting_confirmation", "awaiting_evidence")
+        and not new_state.get("flow")
+    ):
+        new_state["flow"] = "refund"
+    session.state = new_state
+    db.commit()
+    return {
+        "session_id": session_id,
+        "reply": reply,
+        "ticket_id": result.get("ticket_id"),
+        "ticket_status": result.get("ticket_status"),
+        "intent": result.get("intent"),
+        "mode": result.get("mode"),
+        "blocked": bool(result.get("blocked")),
+        "route": result.get("route"),
+    }

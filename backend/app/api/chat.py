@@ -1,0 +1,107 @@
+from __future__ import annotations
+
+import logging
+
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from sqlalchemy.orm import Session
+
+from ..agent.graph import run_chat
+from ..agent.llm import ModelNotConfigured
+from ..db import get_db
+from ..models import ChatSession, ConversationMessage, Ticket
+from ..schemas import ChatRequest, ChatResponse, EvidenceUploadResponse, MessageOut
+from ..services.evidence import EvidenceError, save_evidence
+from ..services.tickets import OPEN_STATUSES, transition_ticket
+
+logger = logging.getLogger(__name__)
+router = APIRouter(prefix="/api/chat", tags=["chat"])
+
+
+@router.post("", response_model=ChatResponse)
+def chat(payload: ChatRequest, db: Session = Depends(get_db)):
+    try:
+        result = run_chat(db, payload.session_id, payload.message)
+        return ChatResponse(**result)
+    except ModelNotConfigured as exc:
+        db.rollback()
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except Exception:  # noqa: BLE001 - 细节写日志，对顾客只给可读提示
+        db.rollback()
+        logger.exception("chat failed for session %s", payload.session_id)
+        raise HTTPException(
+            status_code=500, detail="抱歉，对话暂时不可用，麻烦稍后再试一次。"
+        )
+
+
+@router.get("/{session_id}", response_model=list[MessageOut])
+def history(session_id: str, db: Session = Depends(get_db)):
+    rows = (
+        db.query(ConversationMessage)
+        .filter(ConversationMessage.session_id == session_id)
+        .order_by(ConversationMessage.created_at.asc())
+        .all()
+    )
+    return [MessageOut.model_validate(row) for row in rows]
+
+
+@router.post("/{session_id}/evidence", response_model=EvidenceUploadResponse)
+async def upload_evidence(
+    session_id: str,
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+):
+    """顾客发证明材料图片：本地落盘、记到工单并在消息流里留痕。"""
+    ticket = (
+        db.query(Ticket)
+        .filter(Ticket.session_id == session_id, Ticket.status.in_(OPEN_STATUSES))
+        .order_by(Ticket.created_at.desc(), Ticket.id.desc())
+        .first()
+    )
+    if ticket is None:
+        raise HTTPException(status_code=404, detail="当前会话还没有待补材料的工单，请先完成退款申请")
+    data = await file.read()
+    try:
+        item = save_evidence(
+            db,
+            ticket,
+            filename=file.filename or "evidence",
+            content_type=file.content_type,
+            data=data,
+        )
+    except EvidenceError as exc:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    db.add(
+        ConversationMessage(
+            session_id=session_id, role="user", content=f"[图片：{item['file_name']}]"
+        )
+    )
+    if ticket.status == "evidence_needed":
+        transition_ticket(db, ticket, "escalate", None, note="材料已提供，转主管判断")
+        reply = (
+            "收到，材料我这边已经收到，会连同您的情况说明一起交给供应商/领导，"
+            "他们会尽快帮您处理。"
+        )
+    else:
+        reply = "收到，材料已经记在工单里了，工作人员核对时会一起看。"
+    db.add(ConversationMessage(session_id=session_id, role="bot", content=reply))
+    # 材料已通过上传接口收到，会话状态同步结束，避免下一条消息再次触发升级。
+    session = db.get(ChatSession, session_id)
+    if session is not None:
+        state = dict(session.state or {})
+        state["mode"] = "done"
+        state.pop("pending", None)
+        session.state = state
+    try:
+        db.commit()
+    except Exception as exc:  # noqa: BLE001
+        db.rollback()
+        raise HTTPException(status_code=500, detail=f"材料保存失败：{exc}") from exc
+    return EvidenceUploadResponse(
+        ok=True,
+        ticket_id=ticket.id,
+        file_id=item["file_id"],
+        evidence_status=ticket.evidence_status,
+        reply=reply,
+    )

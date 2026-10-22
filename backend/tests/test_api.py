@@ -1,0 +1,299 @@
+from __future__ import annotations
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.db import get_db
+from app.main import app
+from app.models import Ticket
+from app.services.rules import quote_refund
+from app.services.tickets import create_ticket
+
+
+@pytest.fixture()
+def client(db):
+    def override_db():
+        yield db
+
+    app.dependency_overrides[get_db] = override_db
+    client = TestClient(app)
+    try:
+        yield client
+    finally:
+        app.dependency_overrides.clear()
+
+
+def _auth(client, email, password="demo1234"):
+    response = client.post(
+        "/api/auth/login", json={"email": email, "password": password}
+    )
+    assert response.status_code == 200, response.text
+    return {"Authorization": f"Bearer {response.json()['access_token']}"}
+
+
+def test_health(client):
+    response = client.get("/api/health")
+    assert response.status_code == 200
+    assert response.json()["ok"] is True
+
+
+def test_login_success_and_failure(client, seeded):
+    response = client.post(
+        "/api/auth/login",
+        json={"email": "agent@test.local", "password": "demo1234"},
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["user"]["role"] == "agent"
+    assert body["token_type"] == "bearer"
+
+    bad = client.post(
+        "/api/auth/login",
+        json={"email": "agent@test.local", "password": "wrong"},
+    )
+    assert bad.status_code == 401
+
+
+def test_anonymous_cannot_list_tickets(client):
+    assert client.get("/api/tickets").status_code == 401
+
+
+def test_agent_can_list_and_read_ticket(client, db, seeded):
+    quote = quote_refund(seeded.order_full, seeded.zoo_rule)
+    ticket = create_ticket(
+        db,
+        seeded.order_full,
+        seeded.zoo_rule,
+        quote,
+        "想退票",
+        "退款：订单 8821",
+        "change_of_plan",
+        summary="顾客想退票",
+    )
+    db.commit()
+    headers = _auth(client, "agent@test.local")
+
+    listing = client.get("/api/tickets", headers=headers)
+    assert listing.status_code == 200
+    assert len(listing.json()) == 1
+
+    detail = client.get(f"/api/tickets/{ticket.id}", headers=headers)
+    assert detail.status_code == 200
+    assert detail.json()["ticket_no"] == ticket.ticket_no
+    assert detail.json()["events"]
+
+
+def test_agent_cannot_access_model_settings(client, seeded):
+    headers = _auth(client, "agent@test.local")
+    assert client.get("/api/settings/model", headers=headers).status_code == 403
+
+
+def test_supervisor_can_read_model_settings(client, seeded):
+    headers = _auth(client, "supervisor@test.local")
+    response = client.get("/api/settings/model", headers=headers)
+    assert response.status_code == 200
+    body = response.json()
+    assert "api_key_last4" in body
+    assert "api_key" not in body
+
+
+def test_ticket_action_permissions(client, db, seeded):
+    quote = quote_refund(seeded.order_full, seeded.zoo_rule)
+    ticket = create_ticket(
+        db,
+        seeded.order_full,
+        seeded.zoo_rule,
+        quote,
+        "想退票",
+        "退款：订单 8821",
+        "change_of_plan",
+        summary="顾客想退票",
+    )
+    db.commit()
+    headers = _auth(client, "agent@test.local")
+
+    # 分配后工单保持 new；客服打开后才进入 in_review
+    opened = client.post(
+        f"/api/tickets/{ticket.id}/actions",
+        headers=headers,
+        json={"action": "open"},
+    )
+    assert opened.status_code == 200
+    assert opened.json()["status"] == "in_review"
+
+    response = client.post(
+        f"/api/tickets/{ticket.id}/actions",
+        headers=headers,
+        json={"action": "approve", "note": "双检通过", "rule_confirmed": True},
+    )
+    assert response.status_code == 200
+    assert response.json()["status"] == "refund_pending"
+
+    executed = client.post(
+        f"/api/tickets/{ticket.id}/actions",
+        headers=headers,
+        json={"action": "execute"},
+    )
+    assert executed.status_code == 200
+    assert executed.json()["status"] == "refunded"
+    assert executed.json()["execution_ref"].startswith("SIM-")
+
+
+def test_blocked_ticket_cannot_be_approved_via_api(client, db, seeded):
+    quote = quote_refund(seeded.order_full, seeded.zoo_rule)
+    ticket = create_ticket(
+        db,
+        seeded.order_full,
+        seeded.zoo_rule,
+        quote,
+        "想退票",
+        "退款：订单 8821",
+        "change_of_plan",
+        summary="顾客想退票",
+    )
+    ticket.blocked = True
+    ticket.blocked_reasons = [{"fact": "订单 9999", "source_ref": "order_no", "reason": "事实与订单字段 order_no 不一致"}]
+    db.commit()
+    headers = _auth(client, "agent@test.local")
+
+    client.post(
+        f"/api/tickets/{ticket.id}/actions", headers=headers, json={"action": "open"}
+    )
+    response = client.post(
+        f"/api/tickets/{ticket.id}/actions",
+        headers=headers,
+        json={"action": "approve", "note": "强行批准", "rule_confirmed": True},
+    )
+    assert response.status_code == 409
+    assert "blocked" in response.json()["detail"] or "证据绑定" in response.json()["detail"]
+
+    detail = client.get(f"/api/tickets/{ticket.id}", headers=headers)
+    body = detail.json()
+    assert body["blocked"] is True
+    assert body["blocked_reasons"]
+    assert body["judge_status"] == "not_run"
+
+
+def test_customer_uploads_evidence_and_agent_downloads(
+    client, db, seeded, tmp_path, monkeypatch
+):
+    from app.config import settings as app_settings
+
+    monkeypatch.setattr(app_settings, "evidence_dir", tmp_path / "evidence")
+    quote = quote_refund(seeded.order_no_refund, seeded.hot_rule)
+    ticket = create_ticket(
+        db,
+        seeded.order_no_refund,
+        seeded.hot_rule,
+        quote,
+        "孩子病了，明天去不了",
+        "退款：订单 8764",
+        "illness",
+        session_id="S-evi",
+        evidence_status="requested",
+        status="evidence_needed",
+    )
+    db.commit()
+
+    png = b"\x89PNG\r\n\x1a\n" + b"0" * 32
+    upload = client.post(
+        "/api/chat/S-evi/evidence",
+        files={"file": ("就诊记录.png", png, "image/png")},
+    )
+    assert upload.status_code == 200, upload.text
+    body = upload.json()
+    assert body["ok"] is True
+    assert body["evidence_status"] == "provided"
+    db.refresh(ticket)
+    assert ticket.status == "escalated"
+    assert ticket.evidence_items[0]["file_name"] == "就诊记录.png"
+
+    headers = _auth(client, "agent@test.local")
+    download = client.get(
+        f"/api/tickets/{ticket.id}/evidence/{body['file_id']}", headers=headers
+    )
+    assert download.status_code == 200
+    assert download.content == png
+
+    # 未登录不能下载
+    assert (
+        client.get(f"/api/tickets/{ticket.id}/evidence/{body['file_id']}").status_code
+        == 401
+    )
+
+
+def test_evidence_upload_rejects_bad_type(client, db, seeded, tmp_path, monkeypatch):
+    from app.config import settings as app_settings
+
+    monkeypatch.setattr(app_settings, "evidence_dir", tmp_path / "evidence")
+    quote = quote_refund(seeded.order_no_refund, seeded.hot_rule)
+    create_ticket(
+        db,
+        seeded.order_no_refund,
+        seeded.hot_rule,
+        quote,
+        "孩子病了",
+        "退款：订单 8764",
+        "illness",
+        session_id="S-evi-bad",
+        evidence_status="requested",
+        status="evidence_needed",
+    )
+    db.commit()
+    response = client.post(
+        "/api/chat/S-evi-bad/evidence",
+        files={"file": ("notes.pdf", b"%PDF-1.4", "application/pdf")},
+    )
+    assert response.status_code == 400
+    assert "图片" in response.json()["detail"]
+
+
+def test_evidence_upload_requires_open_ticket(client):
+    response = client.post(
+        "/api/chat/S-no-ticket/evidence",
+        files={"file": ("a.png", b"\x89PNG", "image/png")},
+    )
+    assert response.status_code == 404
+
+
+def test_agent_can_update_online_status(client, seeded):
+    headers = _auth(client, "agent@test.local")
+    busy = client.patch("/api/auth/status", headers=headers, json={"status": "busy"})
+    assert busy.status_code == 200
+    assert busy.json()["status"] == "busy"
+
+    online = client.patch("/api/auth/status", headers=headers, json={"status": "online"})
+    assert online.status_code == 200
+    assert online.json()["status"] == "online"
+
+    invalid = client.patch("/api/auth/status", headers=headers, json={"status": "sleeping"})
+    assert invalid.status_code == 422
+    assert client.patch("/api/auth/status", json={"status": "online"}).status_code == 401
+
+
+def test_manual_ticket_creation(client, db, seeded):
+    headers = _auth(client, "agent@test.local")
+    response = client.post(
+        "/api/tickets/manual",
+        headers=headers,
+        json={
+            "order_no": "8821",
+            "phone": "13800008821",
+            "request": "顾客电话咨询，要求退款",
+            "reason_category": "change_of_plan",
+        },
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["status"] == "new"
+    assert body["session_id"] is None
+    ticket = db.get(Ticket, body["id"])
+    assert ticket.created_by == "human"
+    assert ticket.ticket_no == f"T-{1042 + ticket.id}"
+
+    missing = client.post(
+        "/api/tickets/manual",
+        headers=headers,
+        json={"order_no": "0000", "phone": "13800000000", "request": "查不到"},
+    )
+    assert missing.status_code == 404

@@ -1,0 +1,49 @@
+import type { TicketEvent } from "../types";
+
+const ACTION_LABELS: Record<string, string> = {
+  create: "创建工单",
+  assign: "自动分配",
+  open: "客服接单",
+  request_evidence: "要求补材料",
+  evidence_provided: "材料已补",
+  escalate: "转主管",
+  approve: "批准退款",
+  reject: "拒绝",
+  execute: "执行退款",
+  close: "关闭工单",
+  supplement: "顾客补充",
+};
+
+function actorLabel(role: string): string {
+  if (role === "agent") return "客服";
+  if (role === "supervisor") return "主管";
+  if (role === "system") return "系统";
+  return role;
+}
+
+export default function AuditTimeline({ events }: { events: TicketEvent[] }) {
+  if (!events.length) return <p className="muted">暂无审计事件</p>;
+  return (
+    <ol className="timeline">
+      {events.map((event) => (
+        <li key={event.id}>
+          <div className="timeline-dot" aria-hidden />
+          <div className="timeline-body">
+            <div className="timeline-head">
+              <strong>{ACTION_LABELS[event.action] ?? event.action}</strong>
+              <span className="muted">
+                {actorLabel(event.actor_role)} · {new Date(event.created_at).toLocaleString()}
+              </span>
+            </div>
+            {event.before || event.after ? (
+              <div className="timeline-state">
+                {event.before || "—"} → {event.after || "—"}
+              </div>
+            ) : null}
+            {event.note ? <div className="timeline-note">{event.note}</div> : null}
+          </div>
+        </li>
+      ))}
+    </ol>
+  );
+}

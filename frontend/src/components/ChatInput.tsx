@@ -1,0 +1,61 @@
+import { useRef, useState } from "react";
+
+interface Props {
+  onSend: (text: string) => void;
+  onPickImage: (file: File) => void;
+  disabled?: boolean;
+}
+
+export default function ChatInput({ onSend, onPickImage, disabled }: Props) {
+  const [text, setText] = useState("");
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  const submit = () => {
+    const value = text.trim();
+    if (!value || disabled) return;
+    setText("");
+    onSend(value);
+  };
+
+  return (
+    <div className="chat-input">
+      <input
+        ref={fileRef}
+        type="file"
+        accept="image/jpeg,image/png,image/webp,image/gif"
+        hidden
+        onChange={(event) => {
+          const file = event.target.files?.[0];
+          if (file) onPickImage(file);
+          event.target.value = "";
+        }}
+      />
+      <button
+        type="button"
+        className="ghost-button"
+        onClick={() => fileRef.current?.click()}
+        disabled={disabled}
+        aria-label="发送图片"
+        title="发送证明材料图片"
+      >
+        图片
+      </button>
+      <textarea
+        value={text}
+        rows={1}
+        placeholder="请描述您的问题…"
+        disabled={disabled}
+        onChange={(event) => setText(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" && !event.shiftKey) {
+            event.preventDefault();
+            submit();
+          }
+        }}
+      />
+      <button type="button" className="primary-button" onClick={submit} disabled={disabled || !text.trim()}>
+        发送
+      </button>
+    </div>
+  );
+}
