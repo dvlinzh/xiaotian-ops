@@ -1,1 +1,3 @@
 .workbuddy/
+docs/evidence/*
+!docs/evidence/README.md

@@ -240,7 +240,7 @@ for idx, w in enumerate([5, 52, 44, 26], start=1):
     ws4.column_dimensions[get_column_letter(idx)].width = w
 ws4.freeze_panes = "A2"
 
-out = r"C:\Users\linzhenghao\DeskBox\我的桌面 (2)\本地宝客服chatbot\docs\场景×诉求清单-v0.xlsx"
+out = r"C:\Users\linzhenghao\DeskBox\我的桌面 (2)\本地宝客服chatbot\docs\scenarios-v0.xlsx"
 wb.save(out)
 print("saved:", out)
 print("sheets:", wb.sheetnames)

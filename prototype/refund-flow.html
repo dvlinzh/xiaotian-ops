@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>退款链路 · 决策流程图 v6</title>
+<style>
+  body { font-family: "Microsoft YaHei", system-ui, sans-serif; background:#fafafa; color:#222; margin:0; padding:24px; }
+  h1 { font-size:18px; font-weight:600; margin:0 0 4px; }
+  .sub { font-size:12px; color:#666; margin-bottom:16px; }
+  svg { background:#fff; border:1.5px solid #bbb; border-radius:8px; }
+  .box { fill:#fff; stroke:#999; stroke-width:1.5; }
+  .diamond { fill:#f7f7f7; stroke:#777; stroke-width:1.5; }
+  text { font-family:"Microsoft YaHei", system-ui, sans-serif; font-size:12px; fill:#222; text-anchor:middle; dominant-baseline:middle; }
+  .small { font-size:10.5px; fill:#666; }
+  .label { font-size:10.5px; fill:#555; }
+  .line { stroke:#777; stroke-width:1.3; fill:none; marker-end:url(#arrow); }
+  .dash { stroke:#999; stroke-width:1.3; fill:none; stroke-dasharray:6 4; marker-end:url(#arrow); }
+  .legend { margin-top:18px; max-width:1120px; font-size:12px; color:#444; line-height:1.9; }
+  .legend b { color:#222; }
+  .tag { display:inline-block; border:1px solid #999; border-radius:3px; padding:0 6px; margin-right:6px; font-size:11px; }
+</style>
+</head>
+<body>
+<!-- 决策流程图 v6：像真人对话；不给承诺；先查后台；材料追问一次；退款工单进客服工作台退款模块，逐个确认手动退款。 -->
+<h1>退款链路 · 决策流程图（v6）</h1>
+<div class="sub">示例对话 · 记忆重建；示例数字 · 非实测。bot 不给承诺；先查后台再回答；每个产品规则不同；材料追问一次；退款由客服在工作台逐个确认后手动执行。</div>
+
+<svg viewBox="0 0 1200 1180" width="1200" height="1180" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <marker id="arrow" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto">
+      <path d="M0,0 L10,4 L0,8 z" fill="#777"/>
+    </marker>
+  </defs>
+
+  <!-- 主链路：输入处理 -->
+  <rect x="340" y="20" width="320" height="44" rx="6" class="box"/>
+  <text x="500" y="42">用户消息</text>
+
+  <polygon points="500,90 650,135 500,180 350,135" class="diamond"/>
+  <text x="500" y="130">输入提示词筛查</text>
+  <text x="500" y="146" class="small">注入 / 敏感 / 越界请求</text>
+
+  <rect x="340" y="210" width="320" height="52" rx="6" class="box"/>
+  <text x="500" y="228">用户语言重写</text>
+  <text x="500" y="246" class="small">口语 / 错别字 / 省略 → 规范查询</text>
+
+  <polygon points="500,290 660,335 500,380 340,335" class="diamond"/>
+  <text x="500" y="330">意图识别</text>
+  <text x="500" y="346" class="small">退款 / 改期 / 查询 / 投诉 / 闲聊</text>
+
+  <!-- 主链路：像真人一样收集信息，先查后台 -->
+  <rect x="340" y="410" width="320" height="72" rx="6" class="box"/>
+  <text x="500" y="430">对话式收集：手机号 + 订单号</text>
+  <text x="500" y="448" class="small">先问，不承诺可退（不说「可以的」）</text>
+  <text x="500" y="464" class="small">缺手机号补问 / 缺订单号补问</text>
+  <text x="500" y="478" class="small">不会找订单：语言引导打开「我的订单」</text>
+
+  <rect x="340" y="512" width="320" height="44" rx="6" class="box"/>
+  <text x="500" y="534">回复：收到，这边查询一下订单情况</text>
+
+  <rect x="340" y="586" width="320" height="68" rx="6" class="box"/>
+  <text x="500" y="606">查后台订单 + 该产品退款规则</text>
+  <text x="500" y="624" class="small">每个产品规则不同，必须查系统</text>
+  <text x="500" y="640" class="small">不凭印象说「24h 可退」</text>
+
+  <polygon points="500,684 660,729 500,774 340,729" class="diamond"/>
+  <text x="500" y="724">规则明确且可核验？</text>
+  <text x="500" y="740" class="small">例外 / 争议 / 规则不符</text>
+
+  <polygon points="500,804 660,849 500,894 340,849" class="diamond"/>
+  <text x="500" y="844">bot 逐字段核验</text>
+  <text x="500" y="860" class="small">订单号 / 金额 / 政策版本</text>
+
+  <rect x="340" y="924" width="320" height="80" rx="6" class="box"/>
+  <text x="500" y="946">生成退款申请工单</text>
+  <text x="500" y="964" class="small">诉求 / 订单 / 该产品规则 / 核验结果</text>
+  <text x="500" y="980" class="small">证明材料（如有）/ 原始上下文</text>
+  <text x="500" y="996" class="small">交客服工作台的退款模块</text>
+
+  <rect x="340" y="1034" width="320" height="56" rx="6" class="box"/>
+  <text x="500" y="1054">客服工作台退款模块</text>
+  <text x="500" y="1072" class="small">逐个确认 → 手动退款（bot 不碰资金）</text>
+
+  <!-- 右侧：拒答、其他业务、例外与材料收集 -->
+  <rect x="860" y="90" width="300" height="56" rx="6" class="box"/>
+  <text x="1010" y="110">拒答 / 转人工</text>
+  <text x="1010" y="128" class="small">提示词筛查不通过</text>
+
+  <rect x="860" y="290" width="300" height="56" rx="6" class="box"/>
+  <text x="1010" y="310">其他业务线路由</text>
+  <text x="1010" y="328" class="small">改期 / 查询 / 投诉 / 闲聊</text>
+
+  <polygon points="1010,684 1160,729 1010,774 860,729" class="diamond"/>
+  <text x="1010" y="724">该产品要证明材料？</text>
+  <text x="1010" y="740" class="small">病假 / 天气 / 特殊情形</text>
+
+  <rect x="860" y="810" width="300" height="96" rx="6" class="box"/>
+  <text x="1010" y="830">向顾客收集证明材料</text>
+  <text x="1010" y="848" class="small">「您好，这边需要您提供一下证明材料哦，</text>
+  <text x="1010" y="864" class="small">比如就诊记录、就医付款凭证」</text>
+  <text x="1010" y="882" class="small">提供不了 → 追问一次</text>
+  <text x="1010" y="898" class="small">疑似编造 / 搪塞 → 停止追问</text>
+
+  <rect x="860" y="936" width="300" height="80" rx="6" class="box"/>
+  <text x="1010" y="958">生成工单（例外 / 争议）</text>
+  <text x="1010" y="976" class="small">材料获取状态 + 情况摘要</text>
+  <text x="1010" y="992" class="small">+ 完整上下文窗口</text>
+  <text x="1010" y="1008" class="small">交人工判断与处理</text>
+
+  <rect x="860" y="1046" width="300" height="56" rx="6" class="box"/>
+  <text x="1010" y="1066">人工判断 / 处理</text>
+  <text x="1010" y="1084" class="small">不用顾客重述，不重问订单号</text>
+
+  <!-- 连线：输入与收集 -->
+  <path d="M500,64 V90" class="line"/>
+  <path d="M500,180 V210" class="line"/>
+  <text x="515" y="196" class="label">通过</text>
+  <path d="M500,262 V290" class="line"/>
+  <path d="M500,380 V410" class="line"/>
+  <text x="515" y="396" class="label">是（退款）</text>
+  <path d="M500,482 V512" class="line"/>
+  <path d="M500,556 V586" class="line"/>
+  <path d="M500,654 V684" class="line"/>
+  <path d="M500,774 V804" class="line"/>
+  <text x="515" y="790" class="label">是</text>
+  <path d="M500,894 V924" class="line"/>
+  <text x="515" y="910" class="label">一致</text>
+  <path d="M500,1004 V1034" class="line"/>
+  <path d="M650,135 H860" class="line"/>
+  <text x="720" y="125" class="label">否</text>
+  <path d="M660,335 H860" class="line"/>
+  <text x="720" y="325" class="label">否</text>
+
+  <!-- 连线：例外与材料 -->
+  <path d="M660,729 H860" class="line"/>
+  <text x="720" y="719" class="label">否</text>
+  <path d="M1010,774 V810" class="line"/>
+  <text x="1025" y="794" class="label">是</text>
+  <path d="M1010,906 V936" class="line"/>
+  <path d="M1010,1016 V1046" class="line"/>
+
+  <!-- 无需材料：从右侧绕到工单 -->
+  <path d="M1160,729 H1180 V976 H1160" class="line"/>
+  <text x="1120" y="794" class="label">否（无需材料）</text>
+
+  <!-- 核验不一致：附差异转人工 -->
+  <path d="M660,849 H800 V976 H860" class="dash"/>
+  <text x="665" y="839" class="label">不一致（附差异）</text>
+</svg>
+
+<div class="legend">
+  <span class="tag">对话</span><b>像真人说话，不给承诺</b>：先问「麻烦您把手机号和订单号发我一下，我帮您查查这笔订单」，不说「可以的」；收到后回「收到，这边查询一下订单情况」；缺手机号说「还需要手机号哦」，缺订单号说「还需要订单号哦」；不会找订单就语言引导打开「我的订单」。
+  <br><span class="tag">规则</span><b>每个产品规则不同</b>：退款规则必须从后台/规则系统查，不能写死「24h 可退、手续费 0」这类通用条款。
+  <br><span class="tag">材料</span><b>先收，追问一次</b>：该产品需要证明时，先说「您好，这边需要您提供一下证明材料哦，比如就诊记录、就医付款凭证」；顾客提供不了可追问一次；识别到编造或搪塞就停止追问，把情况写进工单交人工。
+  <br><span class="tag">交付</span><b>对顾客说交给供应商/领导</b>：不说「客服」这种内部称呼；退款工单进入客服工作台的退款模块，客服逐个确认后手动退款，bot 不碰资金。
+</div>
+</body>
+</html>

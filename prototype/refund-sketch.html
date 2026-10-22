@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>退款链路 · 对话样机草图 v3</title>
+<style>
+  body { font-family: "Microsoft YaHei", system-ui, sans-serif; background:#fafafa; color:#222; margin:0; padding:24px; }
+  h1 { font-size:18px; font-weight:600; margin:0 0 4px; }
+  .sub { font-size:12px; color:#666; margin-bottom:16px; }
+  table.map { border-collapse:collapse; font-size:11px; margin-bottom:18px; width:100%; max-width:1000px; }
+  table.map th, table.map td { border:1px solid #aaa; padding:5px 7px; text-align:left; }
+  table.map th { background:#eee; font-weight:600; }
+  .flow { display:flex; gap:16px; align-items:flex-start; }
+  .screen { width:315px; border:1.5px solid #999; background:#fff; border-radius:6px; overflow:hidden; }
+  .screen h2 { font-size:12px; margin:0; padding:8px 10px; border-bottom:1px dashed #bbb; background:#f0f0f0; font-weight:600; }
+  .chat { padding:10px; min-height:390px; display:flex; flex-direction:column; gap:8px; }
+  .msg { max-width:90%; padding:7px 9px; border-radius:8px; font-size:12px; line-height:1.5; border:1px solid #bbb; }
+  .user { align-self:flex-end; background:#e8e8e8; }
+  .bot { align-self:flex-start; background:#fff; }
+  .card { border:1px dashed #777; background:#f7f7f7; font-size:11px; padding:7px; border-radius:4px; margin-top:5px; }
+  .btns { display:flex; gap:6px; margin-top:6px; }
+  .btn { border:1px solid #777; background:#fff; font-size:11px; padding:4px 8px; border-radius:4px; }
+  .btn.primary { background:#ddd; font-weight:600; }
+  .annotation { border-left:3px solid #999; padding:6px 8px; margin:8px 10px 12px; font-size:11px; color:#444; background:#f4f4f4; }
+  .annotation b { display:block; font-size:10px; letter-spacing:.5px; color:#777; text-transform:uppercase; margin-bottom:2px; }
+  .arrow { align-self:center; font-size:20px; color:#999; padding-top:150px; }
+  .legend { margin-top:18px; font-size:11px; color:#555; line-height:1.8; }
+  .tag { display:inline-block; border:1px solid #999; border-radius:3px; padding:0 5px; margin-right:6px; font-size:10px; }
+  .principles { margin-top:14px; font-size:11px; color:#444; line-height:1.8; max-width:1000px; }
+  .principles b { color:#222; }
+</style>
+</head>
+<body>
+<h1>退款链路 · 对话样机草图 v3</h1>
+<div class="sub">示例对话 · 记忆重建；示例工单 · 记忆重建；示例数字 · 非实测。bot 先查后台再回答；每个产品的退款规则不同；bot 不执行资金操作。</div>
+
+<!-- 分支全景：三个分支都先问手机号 + 订单号，再查后台；例外先收材料。 -->
+<table class="map">
+  <tr><th>分支</th><th>用户说</th><th>bot 动作</th><th>权限</th><th>结果</th></tr>
+  <tr><td>规则明确</td><td>明天去不了，能退吗</td><td>问手机号 + 订单号 → 回「收到，这边查询一下订单情况」→ 查后台 → 核验 → 工单</td><td>L2</td><td>客服工作台逐个确认手动退款</td></tr>
+  <tr><td>规则不符</td><td>凭什么扣这么多</td><td>问信息 → 查后台 → 用人话解释 + 生成工单交人工判断</td><td>L3</td><td>人工判断 / 执行</td></tr>
+  <tr><td>例外争议</td><td>孩子生病了 / 下暴雨</td><td>问信息 → 查后台 → 要证明材料、收图片 → 工单（材料 + 摘要 + 上下文）</td><td>L3</td><td>人工接管</td></tr>
+</table>
+
+<div class="sub" style="margin-bottom:12px;">分支选择：[ 规则明确 ]　[ 规则不符 ]　[ 例外争议 ]　　（原型中可点击切换，含重开按钮）</div>
+
+<div class="flow">
+
+  <!-- Screen 1: rule-clear -->
+  <div class="screen">
+    <h2>屏 1 · 规则明确 → 工单</h2>
+    <div class="chat">
+      <div class="msg user">明天 10 点的动物园票，去不了了，能退吗</div>
+      <div class="msg bot">麻烦您把手机号和订单号发我一下，我帮您查查这笔订单～</div>
+      <div class="msg user">138****8821，订单 8821</div>
+      <div class="msg bot">收到，这边查询一下订单情况，请稍等。</div>
+      <div class="msg bot">查到了：订单 8821，成人票 ×2，实付 ¥128，出行 10-22 10:00。这个产品的退改规则是出行前 24 小时可退、手续费 ¥0，可退 ¥128。确认的话我帮您生成退款申请，客服会接着处理。
+        <div class="btns"><span class="btn primary">确认申请</span><span class="btn">先不退</span></div>
+      </div>
+      <div class="msg bot">好的，已经帮您把退款申请整理好交给领导了，稍后会有工作人员帮您处理～</div>
+    </div>
+    <div class="annotation"><b>D0 · 信息收集</b>L0。不承诺可退（不说「可以的」）；先要手机号和订单号；缺什么补问什么；不会找订单就语言引导打开「我的订单」；拿到后先回「收到，这边查询一下订单情况」。失败模式：信息不全就查 / 绑错单。</div>
+    <div class="annotation"><b>D1 · 查后台 + 该产品规则</b>每个产品退款规则不同，必须查系统；bot 不凭印象说规则。失败模式：写死通用条款 / 报错政策。验收：规则来自后台，含政策版本。</div>
+    <div class="annotation"><b>D2 · 核验 → 工单</b>L2。逐字段核验（订单号/金额/政策版本），一致才写工单；不一致转人工并附差异。工单含诉求、订单、该产品规则、核验结果、原始上下文。工单进入客服工作台的退款模块，客服逐个确认后手动退款；bot 不执行资金操作。</div>
+  </div>
+
+  <div class="arrow">→</div>
+
+  <!-- Screen 2: rule mismatch -->
+  <div class="screen">
+    <h2>屏 2 · 规则不符 → 工单交人工</h2>
+    <div class="chat">
+      <div class="msg user">退我 128，快点</div>
+      <div class="msg bot">麻烦先给我手机号和订单号，我查一下这笔订单的情况～</div>
+      <div class="msg user">138****8821，8821</div>
+      <div class="msg bot">收到，这边查询一下订单情况，请稍等。</div>
+      <div class="msg bot">查到了：这笔订单距出行不足 2 小时，这个产品的规则是 2 小时内退改收 70%，可退 ¥38。这个金额我这边改不了，但我可以把您的情况和诉求整理给客服，让他们帮您看看。</div>
+      <div class="msg user">凭什么扣这么多？我要投诉</div>
+      <div class="msg bot">理解您的心情，我把您的情况写清楚交给领导处理，他们会尽快回复您。
+        <div class="card">退款申请工单（规则不符）<br>诉求：要求全退 ¥128，不认可扣费<br>订单 8821 ｜ 该产品规则：2 小时内退改收 70%<br>核验：订单号/金额/政策版本一致<br>原始上下文入口已附上</div>
+      </div>
+    </div>
+    <div class="annotation"><b>D3 · 规则不符</b>L3。不硬顶、不自行改金额；解释要像真人，不背条款。失败模式：误转 / 漏转 / 说教。验收：工单含条款、金额、争议、原始上下文，30 秒内建单。</div>
+    <div class="annotation"><b>对话要点</b>先问信息、先查后台；用户情绪上来时先接住情绪，再把情况写进工单。</div>
+  </div>
+
+  <div class="arrow">→</div>
+
+  <!-- Screen 3: exception + evidence -->
+  <div class="screen">
+    <h2>屏 3 · 例外争议 → 收材料 → 人工</h2>
+    <div class="chat">
+      <div class="msg user">孩子发烧了，明天真去不了，能全退吗</div>
+      <div class="msg bot">先别着急，麻烦您把手机号和订单号发我一下，我帮您查查这笔订单的情况。</div>
+      <div class="msg user">138****8821，8821</div>
+      <div class="msg bot">收到，这边查询一下订单情况，请稍等。</div>
+      <div class="msg bot">查到了：这个产品的退款需要提供证明材料。您好，这边需要您提供一下证明材料哦，比如就诊记录、就医付款凭证。您方便发图片给我吗？</div>
+      <div class="msg user">[图片：就诊记录]</div>
+      <div class="msg bot">收到，我这边帮您把情况说明交给供应商/领导了，他们会尽快帮您处理。
+        <div class="card">工单（例外争议）<br>情况摘要：孩子发烧，想全退 ¥128<br>材料获取状态：已提供（就诊记录 1 张）<br>完整上下文窗口已一并移交</div>
+      </div>
+    </div>
+    <div class="annotation"><b>D4 · 例外与接管</b>L3。先查后台；该产品需要材料就先收齐；提供不了追问一次，疑似编造/搪塞停止追问；转人工交付「材料获取状态 + 情况摘要 + 完整上下文窗口」。失败模式：裸转（重问订单号）/ 材料没收就转。</div>
+    <div class="annotation"><b>指标（本链路）</b>工单信息完整率、核验一致率、人工重问率、首响时延、越权次数。所有数字标「记忆重建/示例」。</div>
+  </div>
+
+</div>
+
+<div class="principles">
+  <b>对话原则（写进样机与深卡）：</b>像真人说话，不给承诺（不说「可以的」）；任何情况先查后台再回答；信息不全就补问（缺手机号「还需要手机号哦」，缺订单号「还需要订单号哦」）；不会找订单就语言引导；每个产品退款规则不同，必须查系统；例外需要材料时先由 bot 自然询问并收集图片，提供不了追问一次，疑似编造/搪塞就停止追问；对顾客说「交给供应商/领导」，不说「客服」；退款工单进客服工作台退款模块，客服逐个确认后手动退款。
+</div>
+
+<div class="legend">
+  <span class="tag">L0</span>只读　<span class="tag">L1</span>可逆写　<span class="tag">L2</span>核验与备料　<span class="tag">L3</span>人工专属
+  <br>改期与已消费不在本样机内，见场景索引。示例对话 · 记忆重建；示例工单 · 记忆重建；示例数字 · 非实测；退款政策与核验口径待业务确认；bot 不执行资金操作。
+  <br>草图只表达三件事：分支怎么走、每个决策点依据什么、出错时怎么兜。视觉与文案在实现阶段再打磨。
+</div>
+</body>
+</html>

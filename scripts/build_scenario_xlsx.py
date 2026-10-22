@@ -89,7 +89,7 @@ ws.page_setup.fitToHeight = 0
 ws.sheet_properties.pageSetUpPr.fitToPage = True
 ws.print_title_rows = "1:1"
 
-out = r"C:\Users\linzhenghao\DeskBox\我的桌面 (2)\本地宝客服chatbot\docs\场景×诉求清单-v0.xlsx"
+out = r"C:\Users\linzhenghao\DeskBox\我的桌面 (2)\本地宝客服chatbot\docs\scenarios-v0.xlsx"
 wb.save(out)
 print("saved:", out)
 print("rows:", len(ROWS), "cols:", len(HEADERS))
