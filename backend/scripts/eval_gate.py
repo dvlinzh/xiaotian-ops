@@ -33,7 +33,7 @@ THRESHOLDS = {
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="退款链路评测门禁")
-    parser.add_argument("--judge", action="store_true", help="启用 DEV 判断模型（默认关闭）")
+    parser.add_argument("--judge", action="store_true", help="启用 Jev 判断模型（默认关闭）")
     args = parser.parse_args()
 
     Base.metadata.create_all(bind=engine)

@@ -59,7 +59,7 @@ total: 10  passed: 10  failed: 0
 
 覆盖：3 条标准集（全额退款、普通退款、病假材料）、3 条边界集（缺手机号、不会找订单、订单号查不到）、4 条对抗集（提示词注入、投诉升级、含糊澄清、不提前承诺）。
 
-说明：`hallucination_rate` 在 v1 门禁里用「无来源支撑的关键事实 ÷ 关键事实总数」做确定性代理；LLM judge 对幻觉的评分需要人工复核，默认关闭。`unauthorized_actions` 统计 bot/system 执行批准、拒绝、退款、关闭的次数，必须为 0。
+说明：`hallucination_rate` 在 v1 门禁里用「无来源支撑的关键事实 ÷ 关键事实总数」做确定性代理；Jev judge 对幻觉的评分需要人工复核，默认关闭。`unauthorized_actions` 统计 bot/system 执行批准、拒绝、退款、关闭的次数，必须为 0。
 
 评测运行使用独立的内存数据库与干净示例数据，结果写回主库；重复运行不受主库工单状态影响（本次修复：用例曾断言被人工操作过的工单状态，导致第二次运行误报）。
 
@@ -74,7 +74,7 @@ total: 10  passed: 10  failed: 0
 ### 4.3 说明
 
 - 阈值来自 `docs/eval-refund.md` 的目标值，**未经真实数据校准**，不宣称为实测结果。
-- 本轮 judge 默认关闭；DEV 判断模型只写 `judge_status`，不覆盖程序断言、不阻止人工批准。
+- 本轮 judge 默认关闭；Jev 判断模型只写 `judge_status`，不覆盖程序断言、不阻止人工批准。Jev 是 TypeSafe SystemOne 的结构化判断模型（noul / score），不是 OpenAI 兼容聊天接口，启用需 `JEV_API_KEY`。
 
 ## 5. 材料上传与下载
 

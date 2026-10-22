@@ -39,6 +39,20 @@ npm run dev
 
 默认模型是 DeepSeek（读取 `DEEPSEEK_API_KEY` 或 `LLM_API_KEY`，也可在设置页覆盖）。未配置 Key 时，确定性退款流程仍可运行，开放对话回落到固定话术。
 
+### Jev 判断模型（可选，默认关闭）
+
+摘要复核使用 Jev（TypeSafe SystemOne）的结构化判断模型，不是 OpenAI 兼容聊天接口。默认 `JUDGE_ENABLED=0`，不产生调用；启用时设置：
+
+```
+JUDGE_ENABLED=1
+JEV_API_KEY=<typesafe-key>
+JEV_BASE_URL=https://api.typesafe.ai
+JEV_PATH=/v1/systemone
+JEV_MODEL=jev-latest
+```
+
+也可走 OpenRouter：`JEV_BASE_URL=https://openrouter.ai`、`JEV_PATH=/api/alpha/decisions`、`JEV_MODEL=typesafe/jev-1.13`。Jev 只写 `judge_status`，不覆盖程序校验、不阻止人工批准；不可用时标 `judge_unavailable`。Playground 每天有 6 次免费试用；API 输入按量计费（$0.042/百万 token，输出免费），请按需开启。
+
 ## 验证
 
 ```bash

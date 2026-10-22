@@ -69,7 +69,7 @@
 | blocked | boolean | 是 | 证据绑定或规则校验是否阻止批准 |
 | blocked_reasons | array | 否 | 每条失败事实的 case、来源与原因 |
 | judge_status | enum | 是 | not_run / passed / failed / judge_unavailable |
-| judge_model | string | 否 | DEV 判断模型名与版本 |
+| judge_model | string | 否 | Jev 判断模型名与版本（例如 jev-latest） |
 | judge_checked_at | datetime | 否 | 判断模型复核时间 |
 
 **批准门禁**：`approve` 操作在服务端要求 `blocked = false`；`judge_status = judge_unavailable` 不阻止人工批准，但必须在工单上可见。

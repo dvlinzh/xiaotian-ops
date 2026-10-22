@@ -29,9 +29,13 @@ class Settings:
     llm_model: str = os.getenv("LLM_MODEL", "deepseek-chat")
     llm_api_key: str = os.getenv("LLM_API_KEY", os.getenv("DEEPSEEK_API_KEY", ""))
     llm_temperature: float = float(os.getenv("LLM_TEMPERATURE", "0.2"))
-    # DEV 判断模型（ADR-003）：默认关闭，只留接口；启用也不覆盖程序校验。
+    # Jev 判断模型（ADR-003）：默认关闭，只做摘要复核，启用也不覆盖程序校验。
+    # Jev 不是 OpenAI 兼容聊天接口，使用 TypeSafe SystemOne 的结构化判断 API。
     judge_enabled: bool = os.getenv("JUDGE_ENABLED", "0") == "1"
-    judge_model: str = os.getenv("JUDGE_MODEL", "")
+    jev_api_key: str = os.getenv("JEV_API_KEY", os.getenv("TYPESAFE_API_KEY", ""))
+    jev_base_url: str = os.getenv("JEV_BASE_URL", "https://api.typesafe.ai")
+    jev_path: str = os.getenv("JEV_PATH", "/v1/systemone")
+    jev_model: str = os.getenv("JEV_MODEL", "jev-latest")
     evidence_max_bytes: int = int(os.getenv("EVIDENCE_MAX_BYTES", str(5 * 1024 * 1024)))
     evidence_dir: Path = Path(os.getenv("EVIDENCE_DIR", str(DATA_DIR / "evidence")))
 

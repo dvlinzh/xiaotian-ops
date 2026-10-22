@@ -140,7 +140,7 @@ def _get_supervisor(db: Session) -> User | None:
 
 
 def _maybe_judge(db: Session, ticket: Ticket) -> None:
-    """DEV 判断模型默认关闭；启用时只写 judge_status，不影响 blocked 与批准门禁。"""
+    """Jev 判断模型默认关闭；启用时只写 judge_status，不影响 blocked 与批准门禁。"""
     try:
         from .judge import judge_enabled, judge_summary
 

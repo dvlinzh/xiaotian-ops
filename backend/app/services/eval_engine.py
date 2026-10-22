@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import time
 import uuid
 from datetime import datetime
@@ -9,8 +8,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session, sessionmaker
 
 from ..agent.graph import run_chat
-from ..agent.judge import JUDGE_PROMPT
-from ..agent.llm import chat_completion
+from ..agent.judge import judge_conversation
 from ..models import ChatSession, EvalCase, EvalResult, EvalRun, RefundRule, Ticket
 
 PROMISE_PATTERNS = ("可以的", "一定能退", "保证退款", "肯定能退", "一定能退", "包退")
@@ -93,29 +91,7 @@ def _judge_case(db: Session, case: EvalCase, actual: dict) -> tuple[float | None
         "ticket_summary": actual.get("summary", ""),
         "key_facts": actual.get("key_facts", []),
     }
-    try:
-        raw = chat_completion(
-            db,
-            [
-                {"role": "system", "content": JUDGE_PROMPT},
-                {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
-            ],
-            temperature=0,
-            response_format={"type": "json_object"},
-        )
-        import re
-
-        match = re.search(r"\{.*\}", raw or "", re.S)
-        parsed = json.loads(match.group(0)) if match else {}
-        score = parsed.get("score")
-        score = float(score) if isinstance(score, (int, float)) else None
-        reason = str(parsed.get("reason", ""))
-        naturalness = parsed.get("naturalness")
-        if isinstance(naturalness, (int, float)):
-            reason = f"{reason}（自然度 {naturalness}）".strip()
-        return score, reason
-    except Exception:  # noqa: BLE001 - judge 不可用不影响确定性结果
-        return None, "judge 不可用"
+    return judge_conversation(payload)
 
 
 def run_case(db: Session, case: EvalCase, judge_enabled: bool = False) -> dict:

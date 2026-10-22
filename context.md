@@ -30,12 +30,12 @@
 | 摘要核对 | Summary Fidelity Check | 检查 AI 摘要是否忠实于顾客原话。 |
 | 规则核对 | Policy Compliance Check | 检查订单是否满足系统里该产品的退款规则。 |
 | 证据绑定 | Evidence Binding | 摘要的每条关键事实带来源类型、来源引用与原话片段，由程序逐条校验。 |
-| 判断模型 | Judge Model (DEV) | 独立模型，复核摘要是否有原文依据；v1 只留接口，默认关闭。 |
+| 判断模型 | Judge Model (Jev) | 独立模型（TypeSafe SystemOne），复核摘要是否有原文依据；v1 默认关闭，可配置启用，不覆盖程序校验。 |
 | 工单补充 | Ticket Supplement | 同一订单追加的信息，作为独立条目写入原工单，带时间戳，不并入原摘要。 |
 | 审计留痕 | Audit Trail | 记录谁在什么时间看了什么、改了什么、做了什么决定与执行结果，不可改。 |
 | 标准集 / 对抗集 / 边界集 | Golden / Adversarial / Boundary Test Sets | 自动评测的三类测试集，分别覆盖常见、攻击性、边界情况。 |
 | 程序断言 | Deterministic Assertion | 用代码直接比对预期值，不依赖模型判断的评测方式。 |
-| LLM judge | LLM Judge | 用模型给摘要忠实度、对话自然度等主观指标打分，需先人工校准。 |
+| Jev judge | Jev Judge | 用模型给摘要忠实度、对话自然度等主观指标打分，需先人工校准。 |
 | 幻觉率 | Hallucination Rate | 模型编造政策、金额或承诺的比例，目标低于 1%。 |
 | 错误解决率 | False Resolution Rate | 看起来解决了但实际未解决的比例。 |
 | 部署门禁 | Deployment Gate | 上线前必须达到的指标阈值。 |

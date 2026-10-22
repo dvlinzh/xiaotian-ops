@@ -32,7 +32,7 @@
 - 后端：FastAPI + uvicorn + SQLAlchemy + SQLite。
 - Agent：LangGraph + DeepSeek（OpenAI 兼容，模型可在设置页配置）；v1 使用六节点图。
 - 政策文本：`refund_rules` 表，随工单快照保存；v1 不接向量检索。
-- 评测：独立 `/eval` 页面；离线评测分层为程序断言与 LLM judge。
+- 评测：独立 `/eval` 页面；离线评测分层为程序断言与 Jev judge。
 - 鉴权：JWT，角色 customer / agent / supervisor。
 - 测试：pytest；前端 `npm run build` 与 TypeScript 检查。
 

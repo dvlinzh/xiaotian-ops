@@ -51,7 +51,7 @@ The evaluation page SHALL let a supervisor start a run with a selected model con
 - **THEN** 页面 SHALL 显示进度，不阻塞其他操作
 
 ### Requirement: 分层指标
-Deterministic assertions SHALL run before any judge; the LLM judge SHALL only score summary fidelity and conversation naturalness, and SHALL NOT override a deterministic failure.
+Deterministic assertions SHALL run before any judge; the Jev judge SHALL only score summary fidelity and conversation naturalness, and SHALL NOT override a deterministic failure.
 
 #### Scenario: 程序断言失败
 - **WHEN** 意图、槽位、金额、政策版本、工单字段或转人工标记与期望不符

@@ -20,7 +20,43 @@ def no_model(monkeypatch):
         raise ModelNotConfigured("no key")
 
     monkeypatch.setattr("app.agent.graph.chat_completion", raise_not_configured)
-    monkeypatch.setattr("app.agent.judge.chat_completion", raise_not_configured)
+
+    def jev_not_configured(*args, **kwargs):
+        raise RuntimeError("no jev key")
+
+    monkeypatch.setattr("app.agent.judge.call_jev", jev_not_configured)
+
+
+def test_call_jev_posts_structured_request(monkeypatch):
+    captured: dict = {}
+
+    class FakeResponse:
+        def raise_for_status(self):
+            captured["raised"] = True
+
+        def json(self):
+            return {"answers": {"faithful": {"noul": 0.9}}}
+
+    def fake_post(url, json=None, headers=None, timeout=None):
+        captured.update(url=url, json=json, headers=headers)
+        return FakeResponse()
+
+    monkeypatch.setattr(judge_module.settings, "jev_api_key", "jev-key")
+    monkeypatch.setattr(judge_module.settings, "jev_base_url", "https://api.typesafe.ai")
+    monkeypatch.setattr(judge_module.settings, "jev_path", "/v1/systemone")
+    monkeypatch.setattr(judge_module.settings, "jev_model", "jev-latest")
+    monkeypatch.setattr("app.agent.judge.httpx.post", fake_post)
+
+    answers = judge_module.call_jev(
+        {"input": "顾客要求退款"},
+        {"faithful": {"type": "noul", "instructions": "有依据吗", "criteria": {}}},
+    )
+    assert answers["faithful"]["noul"] == 0.9
+    assert captured["url"] == "https://api.typesafe.ai/v1/systemone"
+    assert captured["json"]["model"] == "jev-latest"
+    assert captured["json"]["state"] == {"input": "顾客要求退款"}
+    assert "faithful" in captured["json"]["questions"]
+    assert captured["headers"]["Authorization"] == "Bearer jev-key"
 
 
 def test_graph_has_six_nodes(db):
@@ -114,16 +150,17 @@ def test_judge_enabled_passed_and_failed(db, seeded, monkeypatch):
     monkeypatch.setattr(judge_module.settings, "judge_enabled", True)
 
     monkeypatch.setattr(
-        "app.agent.judge.chat_completion",
-        lambda *a, **k: json.dumps({"faithful": True, "score": 0.95, "reason": "一致"}),
+        "app.agent.judge.call_jev",
+        lambda state, questions: {"faithful": {"noul": 0.96}},
     )
     assert judge_summary(db, ticket) == "passed"
     assert ticket.judge_status == "passed"
+    assert ticket.judge_model == judge_module.settings.jev_model
     assert ticket.judge_checked_at is not None
 
     monkeypatch.setattr(
-        "app.agent.judge.chat_completion",
-        lambda *a, **k: json.dumps({"faithful": False, "score": 0.2, "reason": "夸大"}),
+        "app.agent.judge.call_jev",
+        lambda state, questions: {"faithful": {"noul": 0.2}},
     )
     assert judge_summary(db, ticket) == "failed"
 
@@ -141,13 +178,26 @@ def test_judge_unavailable_when_model_missing(db, seeded, monkeypatch):
     )
     monkeypatch.setattr(judge_module.settings, "judge_enabled", True)
 
-    from app.agent.llm import ModelNotConfigured
-
     def broken(*args, **kwargs):
-        raise ModelNotConfigured("no key")
+        raise RuntimeError("network down")
 
-    monkeypatch.setattr("app.agent.judge.chat_completion", broken)
+    monkeypatch.setattr("app.agent.judge.call_jev", broken)
     assert judge_summary(db, ticket) == "judge_unavailable"
+
+
+def test_judge_conversation_uses_jev_answers(monkeypatch):
+    monkeypatch.setattr(judge_module.settings, "jev_api_key", "test-key")
+    monkeypatch.setattr(
+        "app.agent.judge.call_jev",
+        lambda state, questions: {
+            "faithful": {"noul": 0.88},
+            "naturalness": {"score": 0.72, "legend": "自然"},
+        },
+    )
+    score, reason = judge_module.judge_conversation({"conversation": ["您好"]})
+    assert score == 0.88
+    assert "自然度 0.72" in reason
+    assert "自然" in reason
 
 
 def test_tools_get_order_and_rule(db, seeded):

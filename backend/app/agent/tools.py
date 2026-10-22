@@ -83,7 +83,7 @@ def handoff(
 
 
 def judge_summary(db: Session, ticket: Ticket) -> str:
-    """DEV 判断模型接口（默认关闭）；只复核摘要忠实度，不覆盖程序校验。"""
+    """Jev 判断模型接口（默认关闭）；只复核摘要忠实度，不覆盖程序校验。"""
     from .judge import judge_summary as _judge_summary
 
     return _judge_summary(db, ticket)

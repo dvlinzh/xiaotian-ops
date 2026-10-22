@@ -6,7 +6,7 @@
 |---|---|---|
 | [ADR-001](ADR-001-human-decides-money.md) | 退款决定与资金执行归人工，bot 只核验备料 | 已接受 |
 | [ADR-002](ADR-002-hybrid-routing.md) | 对话采用混合路由，确定性流程优先 | 已接受 |
-| [ADR-003](ADR-003-evidence-binding-gate.md) | 摘要门禁用确定性证据绑定，DEV 判断模型只留接口 | 已接受 |
+| [ADR-003](ADR-003-evidence-binding-gate.md) | 摘要门禁用确定性证据绑定，Jev 判断模型只留接口 | 已接受 |
 | [ADR-004](ADR-004-ticket-dedupe-supplement.md) | 同一订单一张未结工单，追加信息作为独立补充 | 已接受 |
 | [ADR-005](ADR-005-eval-app.md) | 评测系统做成独立页面，指标分层 | 已接受 |
 | [ADR-006](ADR-006-remove-chroma.md) | v1 移除 ChromaDB 与 RAG | 已接受 |

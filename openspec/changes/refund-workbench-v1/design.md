@@ -14,7 +14,7 @@
 - 模型设置页：使用者可配置 provider、Base URL、模型名、API Key，并测试连接。
 - 独立评测页面：主管添加/导入 badcase、运行评测、查看结果。
 - 顾客侧纯语言，无按钮/卡片/弹层；工作台可用 UI 控件。
-- 后端 pytest 覆盖规则引擎、状态机、API 与 Agent 工具；前端通过 TypeScript 构建；评测分层为程序断言与 LLM judge。
+- 后端 pytest 覆盖规则引擎、状态机、API 与 Agent 工具；前端通过 TypeScript 构建；评测分层为程序断言与 Jev judge。
 
 **Non-Goals:**
 
@@ -22,7 +22,7 @@
 - 不做生产级部署、SSO、审计防篡改。
 - 不做多租户、多城市、移动端原生 App。
 - 不使用真实客户数据；所有订单、客户、工单均为示例数据。
-- 不做四眼原则、信任期自动抽样、SLA 提醒与自动改派、线上 DEV 判断模型、对话历史鉴权、ChromaDB/RAG。
+- 不做四眼原则、信任期自动抽样、SLA 提醒与自动改派、线上 Jev 判断模型、对话历史鉴权、ChromaDB/RAG。
 
 ## Decisions
 
@@ -132,13 +132,13 @@ frontend/src/
 
 - 摘要的每条关键事实带 `source_type / source_ref / quote`；`verify` 节点用程序校验来源存在、quote 是原话子串、金额与订单号一致。
 - 任一失败，工单 `blocked`，服务端拒绝批准；前端禁用按钮只是提示。
-- DEV 判断模型只留接口与配置开关，默认关闭；启用时不覆盖程序校验，超时或不可用标 `judge_unavailable` 交人工。
+- Jev 判断模型只留接口与配置开关，默认关闭；启用时不覆盖程序校验，超时或不可用标 `judge_unavailable` 交人工。Jev 是 TypeSafe 的结构化判断模型（SystemOne，noul / score / choice），不是 OpenAI 兼容聊天接口。
 
 ### 12. 独立评测页面
 
 - 独立路由 `/eval`，与工作台分开，仅主管可访问。
 - 用例、运行与结果存 SQLite；支持手动新增、从工单导入 badcase、YAML/JSON 导入导出。
-- 指标分层：确定性断言优先，LLM judge 只判摘要忠实度与对话自然度；judge 先人工校准到一致率 ≥90%。
+- 指标分层：确定性断言优先，Jev judge 只判摘要忠实度与对话自然度；judge 先人工校准到一致率 ≥90%。
 
 ### 13. 安全与隐私
 
@@ -212,7 +212,7 @@ any ─> closed
 ## Open Questions
 
 - 模型设置是否需要支持多套配置切换（如 DeepSeek/Kimi 各存一套）。
-- DEV 判断模型的默认提供方与版本（v1 只留接口，默认关闭）。
+- Jev 判断模型的默认提供方与版本（v1 只留接口，默认关闭）。
 - 工作台轮询 3 秒是否足够，后续是否改 SSE。
 - 评测运行是否需要异步队列与进度推送。
 - 是否需要 Alembic；v1 先用 `create_all`。
