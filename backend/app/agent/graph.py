@@ -147,7 +147,7 @@ def _maybe_judge(db: Session, ticket: Ticket) -> None:
         if judge_enabled():
             judge_summary(db, ticket)
     except Exception:  # noqa: BLE001 - judge 故障不阻断工单
-        ticket.judge_status = "unavailable"
+        ticket.judge_status = "judge_unavailable"
 
 
 def _create_handoff_ticket(
