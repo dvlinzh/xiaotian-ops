@@ -397,6 +397,8 @@ def transition_ticket(
                 ("订单", ticket.order_id),
                 ("顾客诉求", ticket.customer_request),
                 ("情况摘要", ticket.summary),
+                ("规则快照", ticket.rule_version),
+                ("三项核验", ticket.verification or None),
             )
             if not value
         ]
@@ -457,10 +459,19 @@ def transition_ticket(
         ticket.closed_by_id = actor.id if actor else None
         ticket.closed_at = datetime.utcnow()
         ticket.close_reason = close_reason
-        # 关闭时自动附上已有证据（退款单号），不要求客服额外上传。
+        # 关闭时自动附上已有证据（退款单号、原工单号），不要求客服额外上传。
         notes = [note] if note else []
         if close_reason == "refunded" and ticket.execution_ref:
             notes.append(f"退款单号：{ticket.execution_ref}")
+        if close_reason == "duplicate":
+            related = (
+                db.query(Ticket)
+                .filter(Ticket.order_id == ticket.order_id, Ticket.id != ticket.id)
+                .order_by(Ticket.created_at.desc(), Ticket.id.desc())
+                .first()
+            )
+            if related:
+                notes.append(f"关联原工单：{related.ticket_no}")
         ticket.close_note = "\n".join(notes)
 
     add_event(db, ticket, actor, action, before, ticket.status, note)

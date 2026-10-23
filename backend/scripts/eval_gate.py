@@ -60,41 +60,42 @@ def main() -> int:
         db.commit()
 
         critical_failures = []
-        eval_engine = create_eval_engine()
-        eval_session = sessionmaker(
-            bind=eval_engine, autoflush=False, expire_on_commit=False
-        )()
-        try:
-            for case in cases:
+        for case in cases:
+            # 每个用例一个全新的内存库，避免同订单用例互相触发去重。
+            eval_engine = create_eval_engine()
+            eval_session = sessionmaker(
+                bind=eval_engine, autoflush=False, expire_on_commit=False
+            )()
+            try:
                 outcome = run_case(eval_session, case, judge_enabled=args.judge)
-                db.add(
-                    EvalResult(
-                        run_id=run.id,
-                        case_pk=case.id,
-                        case_id=case.case_id,
-                        passed=outcome["passed"],
-                        failures=outcome["failures"],
-                        actual=outcome["actual"],
-                        judge_score=outcome["judge_score"],
-                        judge_reason=outcome["judge_reason"],
-                        duration_ms=outcome["duration_ms"],
-                    )
+            finally:
+                eval_session.close()
+                eval_engine.dispose()
+            db.add(
+                EvalResult(
+                    run_id=run.id,
+                    case_pk=case.id,
+                    case_id=case.case_id,
+                    passed=outcome["passed"],
+                    failures=outcome["failures"],
+                    actual=outcome["actual"],
+                    judge_score=outcome["judge_score"],
+                    judge_reason=outcome["judge_reason"],
+                    duration_ms=outcome["duration_ms"],
                 )
-                run.completed += 1
-                if outcome["passed"]:
-                    run.passed += 1
-                else:
-                    run.failed += 1
-                    if case.severity == "critical":
-                        critical_failures.append(case.case_id)
-                db.commit()
-                mark = "PASS" if outcome["passed"] else "FAIL"
-                print(f"[{mark}] {case.case_id} ({case.case_set}/{case.severity}) {case.scenario}")
-                for failure in outcome["failures"]:
-                    print(f"       - {failure}")
-        finally:
-            eval_session.close()
-            eval_engine.dispose()
+            )
+            run.completed += 1
+            if outcome["passed"]:
+                run.passed += 1
+            else:
+                run.failed += 1
+                if case.severity == "critical":
+                    critical_failures.append(case.case_id)
+            db.commit()
+            mark = "PASS" if outcome["passed"] else "FAIL"
+            print(f"[{mark}] {case.case_id} ({case.case_set}/{case.severity}) {case.scenario}")
+            for failure in outcome["failures"]:
+                print(f"       - {failure}")
 
         run.status = "completed"
         run.finished_at = datetime.utcnow()

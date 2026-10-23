@@ -307,12 +307,30 @@ def build_graph(db: Session):
             and verification["policy_version_match"]
         ):
             state["blocked"] = True
+            notes = "；".join(verification.get("notes") or [])
+            state["handoff_reason"] = f"三项核验不一致（{notes}）" if notes else "三项核验不一致"
             state["reply"] = "这笔订单的核验信息对不上，我已经帮您转给领导人工确认，请稍等。"
             state["mode"] = "done"
         return state
 
     def resolve_node(state: ChatState) -> ChatState:
         if state.get("blocked") and state.get("reply"):
+            # 核验不一致：不生成可批准工单，但必须转人工并附上差异（refund-intake 规格要求）。
+            if state.get("handoff_reason") and state.get("order_id"):
+                order = db.get(Order, state["order_id"])
+                if order:
+                    ticket = _create_handoff_ticket(
+                        db,
+                        order,
+                        state["message"],
+                        state["message"][:200],
+                        state.get("reason", "other"),
+                        state["session_id"],
+                        state["handoff_reason"],
+                    )
+                    state["ticket_id"] = ticket.id
+                    state["ticket_status"] = ticket.status
+                    state["handoff"] = True
             return state
         session_state = dict(state.get("session_state") or {})
         slots = dict(session_state.get("slots") or {})
@@ -412,9 +430,8 @@ def build_graph(db: Session):
                     return state
                 ticket.evidence_status = "provided"
                 if ticket.status == "evidence_needed":
-                    transition_ticket(
-                        db, ticket, "escalate", None, note="例外退款，材料已提供，转主管判断"
-                    )
+                    # 状态机：evidence_needed → in_review（材料补齐），人工后续判断是否升级。
+                    transition_ticket(db, ticket, "evidence_provided", None, note="顾客已上传证明材料")
                 state["reply"] = (
                     "收到，材料我这边已经收到，会连同您的情况说明一起交给供应商/领导，"
                     "他们会尽快帮您处理。"

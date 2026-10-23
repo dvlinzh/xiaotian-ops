@@ -253,8 +253,6 @@ def execute_run(run_id: int, engine, overrides: dict | None = None) -> None:
 
     Session = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
     db = Session()
-    eval_engine = None
-    eval_db = None
     set_model_override(overrides)
     try:
         run = db.get(EvalRun, run_id)
@@ -272,25 +270,30 @@ def execute_run(run_id: int, engine, overrides: dict | None = None) -> None:
         run.total = len(cases)
         db.commit()
 
-        eval_engine = create_eval_engine()
-        EvalSession = sessionmaker(
-            bind=eval_engine, autoflush=False, expire_on_commit=False
-        )
-        eval_db = EvalSession()
         for case in cases:
+            # 每个用例一个全新的内存库：同订单的多条用例不会互相触发去重。
+            eval_engine = create_eval_engine()
+            EvalSession = sessionmaker(
+                bind=eval_engine, autoflush=False, expire_on_commit=False
+            )
+            eval_db = EvalSession()
             try:
-                outcome = run_case(eval_db, case, run.judge_enabled)
-            except Exception as exc:  # noqa: BLE001 - 单条用例异常不终止整轮
-                eval_db.rollback()
-                outcome = {
-                    "case_id": case.case_id,
-                    "passed": False,
-                    "failures": [f"运行异常：{exc.__class__.__name__}: {exc}"],
-                    "actual": {},
-                    "judge_score": None,
-                    "judge_reason": "",
-                    "duration_ms": 0,
-                }
+                try:
+                    outcome = run_case(eval_db, case, run.judge_enabled)
+                except Exception as exc:  # noqa: BLE001 - 单条用例异常不终止整轮
+                    eval_db.rollback()
+                    outcome = {
+                        "case_id": case.case_id,
+                        "passed": False,
+                        "failures": [f"运行异常：{exc.__class__.__name__}: {exc}"],
+                        "actual": {},
+                        "judge_score": None,
+                        "judge_reason": "",
+                        "duration_ms": 0,
+                    }
+            finally:
+                eval_db.close()
+                eval_engine.dispose()
             db.add(
                 EvalResult(
                     run_id=run.id,
@@ -324,10 +327,6 @@ def execute_run(run_id: int, engine, overrides: dict | None = None) -> None:
             db.commit()
     finally:
         set_model_override(None)
-        if eval_db is not None:
-            eval_db.close()
-        if eval_engine is not None:
-            eval_engine.dispose()
         db.close()
 
 

@@ -78,7 +78,8 @@ async def upload_evidence(
         )
     )
     if ticket.status == "evidence_needed":
-        transition_ticket(db, ticket, "escalate", None, note="材料已提供，转主管判断")
+        # 状态机：evidence_needed → in_review（材料补齐）；是否升级由人工决定。
+        transition_ticket(db, ticket, "evidence_provided", None, note="顾客已上传证明材料")
         reply = (
             "收到，材料我这边已经收到，会连同您的情况说明一起交给供应商/领导，"
             "他们会尽快帮您处理。"

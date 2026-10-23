@@ -205,7 +205,8 @@ def test_customer_uploads_evidence_and_agent_downloads(
     assert body["ok"] is True
     assert body["evidence_status"] == "provided"
     db.refresh(ticket)
-    assert ticket.status == "escalated"
+    # 状态机：材料补齐后回到核对中，是否升级由人工判断
+    assert ticket.status == "in_review"
     assert ticket.evidence_items[0]["file_name"] == "就诊记录.png"
 
     headers = _auth(client, "agent@test.local")

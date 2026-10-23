@@ -321,6 +321,23 @@ def test_close_attaches_execution_ref(db, seeded):
     assert "退款单号" in ticket.close_note
 
 
+def test_close_duplicate_links_original_ticket(db, seeded):
+    first = _make_ticket(db, seeded)
+    db.commit()
+    transition_ticket(
+        db, first, "close", seeded.agent, close_reason="customer_withdrew"
+    )
+    db.commit()
+
+    # 同订单再建一张并按「重复」关闭：应自动关联原工单号
+    second = _make_ticket(db, seeded)
+    db.commit()
+    transition_ticket(db, second, "close", seeded.agent, close_reason="duplicate")
+    db.commit()
+    assert second.close_reason == "duplicate"
+    assert f"关联原工单：{first.ticket_no}" in second.close_note
+
+
 def test_assign_sweep_when_agent_comes_online(db, seeded):
     # 无人值班：没有在线客服，工单留在队列
     seeded.agent.status = "busy"
