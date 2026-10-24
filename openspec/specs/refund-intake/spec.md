@@ -1,6 +1,10 @@
-# Spec Delta
+# refund-intake Specification
 
-## ADDED Requirements
+## Purpose
+
+定义顾客在人工接待模式下的消息收发、状态提示、轮询与材料上传行为，确保人工接管后顾客仍能顺畅沟通，且不会被 AI 自动回复打扰。
+
+## Requirements
 
 ### Requirement: 人工接待模式
 The system SHALL stop generating AI replies for a conversation in human state, SHALL store the customer message, and SHALL deliver agent messages to the customer without AI rewriting.

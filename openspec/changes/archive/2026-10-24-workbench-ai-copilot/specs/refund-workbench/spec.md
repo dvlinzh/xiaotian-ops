@@ -1,5 +1,9 @@
 # Spec Delta
 
+## Purpose
+
+定义客服与主管工作台的布局、工单抽屉、会话审计、视图分组、常用回复、历史与可访问性行为，确保 AI 接待与人工接管在同一界面内可观察、可操作。
+
 ## ADDED Requirements
 
 ### Requirement: AI 协作工作台布局

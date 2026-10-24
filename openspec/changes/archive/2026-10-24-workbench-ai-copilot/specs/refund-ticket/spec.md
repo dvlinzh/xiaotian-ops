@@ -1,5 +1,9 @@
 # Spec Delta
 
+## Purpose
+
+定义会话 owner 与工单 assignee 的同步关系，以及接管、交还、改派在会话审计与工单审计中的一致记录，确保接待责任与工单责任始终对得上。
+
 ## ADDED Requirements
 
 ### Requirement: 会话 owner 与工单 assignee 同步
