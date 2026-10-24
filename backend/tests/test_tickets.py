@@ -246,6 +246,17 @@ def test_system_can_request_and_receive_evidence(db, seeded):
 def test_close_records_validated_reason(db, seeded):
     ticket = _make_ticket(db, seeded)
     db.commit()
+    with pytest.raises(HTTPException) as refunded_error:
+        transition_ticket(
+            db,
+            ticket,
+            "close",
+            seeded.agent,
+            close_reason="refunded",
+        )
+    assert refunded_error.value.status_code == 400
+    assert ticket.status == "new"
+
     transition_ticket(
         db, ticket, "close", seeded.agent, note="顾客自行取消", close_reason="customer_withdrew"
     )

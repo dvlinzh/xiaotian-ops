@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from ..agent.graph import run_chat
 from ..agent.llm import ModelNotConfigured
 from ..db import get_db
-from ..models import ChatSession, ConversationMessage, Ticket
+from ..models import ChatSession, ConversationMessage
 from ..schemas import (
     ChatPollOut,
     ChatRequest,
@@ -19,7 +19,7 @@ from ..schemas import (
 )
 from ..services import conversations as conversation_service
 from ..services.evidence import EvidenceError, save_evidence
-from ..services.tickets import OPEN_STATUSES, transition_ticket
+from ..services.tickets import transition_ticket
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/chat", tags=["chat"])
@@ -70,12 +70,7 @@ async def upload_evidence(
     db: Session = Depends(get_db),
 ):
     """顾客发证明材料图片：本地落盘、记到工单并在消息流里留痕。"""
-    ticket = (
-        db.query(Ticket)
-        .filter(Ticket.session_id == session_id, Ticket.status.in_(OPEN_STATUSES))
-        .order_by(Ticket.created_at.desc(), Ticket.id.desc())
-        .first()
-    )
+    ticket = conversation_service.latest_open_ticket(db, session_id)
     if ticket is None:
         raise HTTPException(status_code=404, detail="当前会话还没有待补材料的工单，请先完成退款申请")
     data = await file.read()

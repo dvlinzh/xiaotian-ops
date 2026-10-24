@@ -209,7 +209,6 @@ def _finish_reused_ticket(
         reply = "这个订单已有处理中的工单，本次补充已记录在原工单。"
     state["ticket_id"] = ticket.id
     state["ticket_status"] = ticket.status
-    state["ticket_reused"] = True
     state["pending_human_resolved"] = True
     state["handoff"] = ticket.status in {"escalated", "evidence_needed"}
     state["handoff_reason"] = note if state["handoff"] else ""

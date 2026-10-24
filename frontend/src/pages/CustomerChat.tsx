@@ -278,15 +278,9 @@ export default function CustomerChat() {
     push({ id: tempId, role: "user", content, imageUrl: previewUrl });
     setBusy(true);
     setError("");
+    let result: Awaited<ReturnType<typeof api.uploadEvidence>>;
     try {
-      const result = await api.uploadEvidence(sessionId, file);
-      if (result.reply) {
-        push({ role: "bot", content: result.reply });
-      }
-      const poll = await api.history(sessionId, lastIdRef.current);
-      lastIdRef.current = Math.max(lastIdRef.current, maxId(poll.messages));
-      setMessages((prev) => mergeServer(prev, poll.messages));
-      setHandlingMode(poll.handling_mode);
+      result = await api.uploadEvidence(sessionId, file);
     } catch (err) {
       const message = err instanceof ApiError ? err.message : "图片发送失败，请稍后再试";
       setError(message);
@@ -294,6 +288,19 @@ export default function CustomerChat() {
       URL.revokeObjectURL(previewUrl);
       setMessages((prev) => prev.filter((item) => item.id !== tempId));
       push({ role: "bot", content: `图片没有发成功：${message}。您可以再发一次，或者直接告诉我情况。` });
+      setBusy(false);
+      return;
+    }
+    if (result.reply) {
+      push({ role: "bot", content: result.reply });
+    }
+    try {
+      const poll = await api.history(sessionId, lastIdRef.current);
+      lastIdRef.current = Math.max(lastIdRef.current, maxId(poll.messages));
+      setMessages((prev) => mergeServer(prev, poll.messages));
+      setHandlingMode(poll.handling_mode);
+    } catch {
+      setError("图片已发送，消息刷新稍后自动恢复");
     } finally {
       setBusy(false);
     }

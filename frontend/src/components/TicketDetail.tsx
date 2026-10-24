@@ -23,6 +23,18 @@ const EVIDENCE_LABELS: Record<string, string> = {
   suspected_fabrication: "疑似编造",
 };
 
+function zeroRefundConclusion(status: string): string {
+  if (["new", "in_review", "evidence_needed"].includes(status)) {
+    return "按规则暂不可退，例外待人工核对";
+  }
+  if (status === "escalated") return "按规则暂不可退，已转主管";
+  if (status === "refund_pending") return "按规则暂不可退，已批准待人工处理";
+  if (status === "refunded") return "按规则暂不可退，退款流程已完成";
+  if (status === "rejected") return "按规则暂不可退，申请已拒绝";
+  if (status === "closed") return "按规则暂不可退，工单已关闭";
+  return "按规则暂不可退";
+}
+
 export interface ActionPayload {
   action: string;
   note?: string;
@@ -53,6 +65,10 @@ export default function TicketDetail({
   const [closeReason, setCloseReason] = useState("other");
   const [showConversation, setShowConversation] = useState(false);
   const [ruleConfirmed, setRuleConfirmed] = useState(false);
+  const closeReasons =
+    ticket.status === "refunded"
+      ? CLOSE_REASONS
+      : CLOSE_REASONS.filter((item) => item.value !== "refunded");
 
   const submit = (action: string) => {
     onAction({
@@ -131,7 +147,7 @@ export default function TicketDetail({
           <span className="muted small">可退金额</span>
           <strong>¥{ticket.refundable_amount.toFixed(2)}</strong>
           {ticket.refundable_amount <= 0 && ticket.rule_evidence_required ? (
-            <span className="muted small">例外待人工核对</span>
+            <span className="muted small">{zeroRefundConclusion(ticket.status)}</span>
           ) : null}
         </div>
       </header>
@@ -303,7 +319,7 @@ export default function TicketDetail({
           <label className="inline-field">
             关闭原因
             <select value={closeReason} onChange={(event) => setCloseReason(event.target.value)}>
-              {CLOSE_REASONS.map((item) => (
+              {closeReasons.map((item) => (
                 <option key={item.value} value={item.value}>
                   {item.label}
                 </option>

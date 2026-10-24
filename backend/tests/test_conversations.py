@@ -3,6 +3,10 @@ from __future__ import annotations
 import json
 from datetime import datetime, timedelta
 
+import pytest
+from fastapi import HTTPException
+from sqlalchemy.orm import sessionmaker
+
 from app.agent.graph import run_chat
 from app.models import ChatSession, ConversationMessage, Order, Ticket, User
 from app.security import hash_password
@@ -117,7 +121,7 @@ def test_conversation_permissions(client, db, seeded):
 
 
 def test_takeover_handback_and_message(client, db, seeded):
-    session, _ = _session_with_ticket(db, seeded)
+    session, ticket = _session_with_ticket(db, seeded)
     headers = _auth(client, "agent@test.local")
 
     takeover = client.post(
@@ -137,6 +141,8 @@ def test_takeover_handback_and_message(client, db, seeded):
     )
     assert sent.status_code == 200, sent.text
     assert sent.json()["role"] == "agent"
+    db.expire_all()
+    assert db.get(Ticket, ticket.id).first_responded_at is not None
 
     poll = client.get(f"/api/chat/{session.session_id}")
     assert poll.status_code == 200
@@ -236,6 +242,88 @@ def test_close_and_reopen(client, db, seeded):
     db.commit()
     assert session.handling_mode == "ai"
     assert session.closed_at is None
+
+
+def test_reopen_resets_all_persisted_graph_state(db, seeded):
+    session = svc.create_session(db, "S-reopen-clean-state")
+    session.handling_mode = "closed"
+    session.state = {
+        "mode": "awaiting_evidence",
+        "slots": {"phone": "13800008821", "order_no": "8821"},
+        "flow": "refund",
+        "pending": {"order_id": 1},
+        "pending_screening_handoff": True,
+        "screening_flag": {"category": "porn", "confidence": 0.5},
+        "handoff_reason": "old reason",
+        "evidence_asked_once": True,
+        "clarify_count": 2,
+        "screening_clarify_asked": True,
+        "ticket_id": 1,
+    }
+    db.commit()
+
+    svc.reopen(db, session)
+    db.commit()
+    assert session.state == {"mode": "collecting"}
+
+
+def test_conversation_transitions_reject_stale_snapshots(db, seeded):
+    other = User(
+        email="agent-stale@test.local",
+        password_hash=hash_password("demo1234"),
+        name="小赵",
+        role="agent",
+        status="online",
+    )
+    db.add(other)
+    db.commit()
+    OtherSession = sessionmaker(bind=db.get_bind(), expire_on_commit=False)
+
+    unowned = svc.create_session(db, "S-stale-takeover")
+    unowned.owner_id = None
+    db.commit()
+    with OtherSession() as competitor:
+        winner = competitor.get(ChatSession, unowned.session_id)
+        winner.owner_id = other.id
+        competitor.commit()
+    with pytest.raises(HTTPException) as takeover_error:
+        svc.takeover(db, unowned, seeded.agent)
+    assert takeover_error.value.status_code == 409
+    db.rollback()
+
+    reassigned = svc.create_session(db, "S-stale-reassign")
+    db.commit()
+    with OtherSession() as competitor:
+        winner = competitor.get(ChatSession, reassigned.session_id)
+        winner.owner_id = other.id
+        competitor.commit()
+    with pytest.raises(HTTPException) as reassign_error:
+        svc.reassign(db, reassigned, seeded.supervisor, seeded.agent.id)
+    assert reassign_error.value.status_code == 409
+    db.rollback()
+
+    handed_back = svc.create_session(db, "S-stale-handback")
+    handed_back.handling_mode = "human"
+    db.commit()
+    with OtherSession() as competitor:
+        winner = competitor.get(ChatSession, handed_back.session_id)
+        winner.handling_mode = "ai"
+        competitor.commit()
+    with pytest.raises(HTTPException) as handback_error:
+        svc.handback(db, handed_back, seeded.agent)
+    assert handback_error.value.status_code == 409
+    db.rollback()
+
+    closing = svc.create_session(db, "S-stale-close")
+    db.commit()
+    with OtherSession() as competitor:
+        winner = competitor.get(ChatSession, closing.session_id)
+        winner.handling_mode = "human"
+        competitor.commit()
+    with pytest.raises(HTTPException) as close_error:
+        svc.close(db, closing, seeded.agent, "resolved")
+    assert close_error.value.status_code == 409
+    db.rollback()
 
 
 def test_handback_allows_escalated_ticket(client, db, seeded):
@@ -606,6 +694,55 @@ def test_zero_refund_with_evidence_uses_exception_copy(client, db, seeded):
     assert "缺少材料" not in after_facts
 
 
+def test_zero_refund_conclusion_tracks_terminal_status(db, seeded):
+    session = svc.create_session(db, "S-zero-status-labels")
+    ticket = create_ticket(
+        db,
+        seeded.order_no_refund,
+        seeded.hot_rule,
+        quote_refund(seeded.order_no_refund, seeded.hot_rule),
+        "孩子发烧了",
+        "退款：订单 8764，原因 illness",
+        "illness",
+        session_id=session.session_id,
+        status="escalated",
+        intent="refund",
+        evidence_status="asked_once_not_provided",
+    )
+    expected = {
+        "escalated": "已转主管",
+        "refund_pending": "已批准待人工处理",
+        "refunded": "退款流程已完成",
+        "rejected": "申请已拒绝",
+        "closed": "工单已关闭",
+    }
+    for status, conclusion in expected.items():
+        ticket.status = status
+        facts = {
+            fact["label"]: fact["value"]
+            for fact in svc.key_facts_for(ticket)
+        }
+        assert facts["规则结论"] == f"按规则暂不可退，{conclusion}"
+        assert svc.progress_summary_for(session, ticket) == (
+            f"按规则暂不可退，{conclusion}"
+        )
+
+
+def test_substantive_request_summary_survives_acknowledgements(db, seeded):
+    session, ticket = _session_with_ticket(db, seeded, "S-summary-preserve")
+    session.request_summary = "孩子发烧想退订单 8821"
+    db.commit()
+
+    for message in ("好的，谢谢", "确认退款", "13800008821，订单 8821"):
+        svc.refresh_session(db, session, message)
+        db.commit()
+        assert session.request_summary == "孩子发烧想退订单 8821"
+
+    session.request_summary = "确认退款"
+    svc.refresh_session(db, session, "好的")
+    assert session.request_summary == ticket.customer_request[:80]
+
+
 def test_wait_timeout_is_returned_from_config(client, db, seeded, monkeypatch):
     from app.config import settings
 
@@ -732,6 +869,81 @@ def test_conversation_actions_are_mirrored_to_ticket_audit(client, db, seeded):
     assert close_event.after == ""
     assert "会话状态" in close_event.note
     assert ticket.status == "new"
+
+
+def test_supplemental_session_resolves_linked_ticket_everywhere(
+    client, db, seeded, tmp_path, monkeypatch
+):
+    from app.config import settings
+    from app.models import TicketSupplement
+
+    monkeypatch.setattr(settings, "evidence_dir", tmp_path / "evidence")
+    first_session = svc.create_session(db, "S-linked-first")
+    ticket = create_ticket(
+        db,
+        seeded.order_no_refund,
+        seeded.hot_rule,
+        quote_refund(seeded.order_no_refund, seeded.hot_rule),
+        "第一次病假申请",
+        "退款：订单 8764，原因 illness",
+        "illness",
+        session_id=first_session.session_id,
+        summary="第一次病假申请",
+        status="evidence_needed",
+        intent="refund",
+        evidence_status="requested",
+    )
+    db.commit()
+    second_session = svc.create_session(db, "S-linked-second")
+    reused = create_ticket(
+        db,
+        seeded.order_no_refund,
+        seeded.hot_rule,
+        quote_refund(seeded.order_no_refund, seeded.hot_rule),
+        "第二次补充材料",
+        "补充：订单 8764",
+        "illness",
+        session_id=second_session.session_id,
+        summary="第二次补充",
+        status="new",
+        intent="refund",
+        evidence_status="requested",
+    )
+    db.commit()
+    assert reused.id == ticket.id
+    assert (
+        db.query(TicketSupplement)
+        .filter(
+            TicketSupplement.ticket_id == ticket.id,
+            TicketSupplement.session_id == second_session.session_id,
+        )
+        .count()
+        == 1
+    )
+
+    detail = svc.conversation_detail(db, second_session)
+    assert detail["order"]["no"] == seeded.order_no_refund.order_no
+    assert detail["tickets"][0]["id"] == ticket.id
+    listing = svc.list_conversations(db, seeded.supervisor, "all")
+    linked_list_item = next(
+        item for item in listing if item["session_id"] == second_session.session_id
+    )
+    assert linked_list_item["order_no"] == seeded.order_no_refund.order_no
+
+    svc.takeover(db, second_session, seeded.agent)
+    db.commit()
+    db.expire_all()
+    assert "conversation_takeover" in {
+        event.action for event in db.get(Ticket, ticket.id).events
+    }
+
+    upload = client.post(
+        f"/api/chat/{second_session.session_id}/evidence",
+        files={"file": ("record.png", b"\x89PNG\r\n", "image/png")},
+    )
+    assert upload.status_code == 200, upload.text
+    db.expire_all()
+    assert db.get(Ticket, ticket.id).evidence_status == "provided"
 
 
 def test_pending_human_request_survives_contact_details(db, seeded):

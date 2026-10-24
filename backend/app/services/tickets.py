@@ -515,6 +515,12 @@ def transition_ticket(
             status_code=400,
             detail=f"必须提供关闭原因，取值：{'、'.join(CLOSE_REASONS)}",
         )
+    if (
+        action == "close"
+        and close_reason == "refunded"
+        and ticket.status != "refunded"
+    ):
+        raise HTTPException(status_code=400, detail="只有已退款工单可以使用已退款关闭原因")
 
     before = ticket.status
     if action == "open":

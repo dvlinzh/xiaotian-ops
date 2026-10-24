@@ -48,6 +48,10 @@ export default function SupervisorLive({ user, onLogout, onStatus }: Props) {
   const [reassignOpen, setReassignOpen] = useState(false);
   const segmentRef = useRef(segment);
 
+  useEffect(() => {
+    setTicketId(null);
+  }, [detail?.session_id]);
+
   const visible = useMemo(() => {
     const scoped = items
       .filter((item) => {

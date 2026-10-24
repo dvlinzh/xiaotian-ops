@@ -78,7 +78,7 @@ export default function TicketDrawer({ ticketId, detail, canSupervise, onClose, 
     }
   };
 
-  const conversation: Message[] = detail
+  const conversation: Message[] = detail && ticket && detail.session_id === ticket.session_id
     ? detail.messages.map((message) => ({
         id: message.id,
         role: message.role,
