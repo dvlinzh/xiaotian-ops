@@ -1,5 +1,10 @@
 import type {
+  Agent,
+  ChatPoll,
   ChatResult,
+  ConversationDetail,
+  ConversationListItem,
+  ConversationSummary,
   EvalCase,
   EvalCaseIn,
   EvalRun,
@@ -112,8 +117,60 @@ export const api = {
     });
   },
 
-  history(sessionId: string): Promise<Message[]> {
-    return request(`/chat/${encodeURIComponent(sessionId)}`);
+  history(sessionId: string, afterId?: number): Promise<ChatPoll> {
+    const query = afterId != null ? `?after_id=${afterId}` : "";
+    return request(`/chat/${encodeURIComponent(sessionId)}${query}`);
+  },
+
+  conversations(scope: "mine" | "all" = "mine", status?: string): Promise<ConversationListItem[]> {
+    const params = new URLSearchParams({ scope });
+    if (status) params.set("status", status);
+    return request(`/conversations?${params.toString()}`);
+  },
+
+  conversation(sessionId: string): Promise<ConversationDetail> {
+    return request(`/conversations/${encodeURIComponent(sessionId)}`);
+  },
+
+  takeover(sessionId: string): Promise<ConversationDetail> {
+    return request(`/conversations/${encodeURIComponent(sessionId)}/takeover`, {
+      method: "POST",
+    });
+  },
+
+  handback(sessionId: string): Promise<ConversationDetail> {
+    return request(`/conversations/${encodeURIComponent(sessionId)}/handback`, {
+      method: "POST",
+    });
+  },
+
+  reassign(sessionId: string, ownerId: number): Promise<ConversationDetail> {
+    return request(`/conversations/${encodeURIComponent(sessionId)}/reassign`, {
+      method: "POST",
+      body: JSON.stringify({ owner_id: ownerId }),
+    });
+  },
+
+  sendConversationMessage(sessionId: string, content: string): Promise<Message> {
+    return request(`/conversations/${encodeURIComponent(sessionId)}/messages`, {
+      method: "POST",
+      body: JSON.stringify({ content }),
+    });
+  },
+
+  closeConversation(sessionId: string, reason: string): Promise<ConversationDetail> {
+    return request(`/conversations/${encodeURIComponent(sessionId)}/close`, {
+      method: "POST",
+      body: JSON.stringify({ reason }),
+    });
+  },
+
+  conversationSummary(): Promise<ConversationSummary> {
+    return request("/conversations/summary");
+  },
+
+  agents(): Promise<Agent[]> {
+    return request("/agents");
   },
 
   async uploadEvidence(sessionId: string, file: File): Promise<EvidenceUploadResult> {

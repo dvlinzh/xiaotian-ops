@@ -614,8 +614,43 @@ label {
 
 .inline-error {
   align-self: center;
-  color: var(--danger);
+  max-width: 560px;
+  border-radius: 10px;
+  background: #fff6f5;
+  border: 1px solid #f3c1bc;
+  color: #8c2f28;
+  padding: 8px 12px;
+  font-size: 12.5px;
+}
+
+.chat-mode-note {
+  align-self: center;
   font-size: 12px;
+  color: #8a5524;
+  background: #fbf3ec;
+  border: 1px solid #f0dcc9;
+  border-radius: 999px;
+  padding: 4px 12px;
+}
+
+.chat-mode-note.closed {
+  color: var(--muted);
+  background: #fff;
+  border-color: var(--border);
+}
+
+.chat-reconnect {
+  align-self: center;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.workbench-loading {
+  height: 100vh;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  background: #f7f8fa;
 }
 
 /* ---------- 登录 ---------- */

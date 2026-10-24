@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import type { ReactNode } from "react";
 import { BrowserRouter, Link, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 
@@ -7,8 +7,9 @@ import CustomerChat from "./pages/CustomerChat";
 import EvalPage from "./pages/EvalPage";
 import Login from "./pages/Login";
 import Settings from "./pages/Settings";
-import Workbench from "./pages/Workbench";
 import type { Role } from "./types";
+
+const Workbench = lazy(() => import("./pages/Workbench"));
 
 function RequireAuth({ roles, children }: { roles: Role[]; children: ReactNode }) {
   const user = loadUser();
@@ -19,7 +20,7 @@ function RequireAuth({ roles, children }: { roles: Role[]; children: ReactNode }
   return <>{children}</>;
 }
 
-function Shell({ children }: { children: ReactNode }) {
+function Shell({ children, bare = false }: { children: ReactNode; bare?: boolean }) {
   const [user, setUser] = useState(loadUser());
   const location = useLocation();
   const navigate = useNavigate();
@@ -38,6 +39,7 @@ function Shell({ children }: { children: ReactNode }) {
       // 状态切换失败不打断工作台；保持原状态
     }
   };
+  if (bare) return <div className="app-shell bare">{children}</div>;
   return (
     <div className="app-shell">
       <header className="topbar">
@@ -48,7 +50,7 @@ function Shell({ children }: { children: ReactNode }) {
         </div>
         <nav className="topnav">
           <Link className={location.pathname.startsWith("/workbench") ? "active" : ""} to="/workbench">
-            工单
+            工作台
           </Link>
           {user?.role === "supervisor" && (
             <>
@@ -98,8 +100,10 @@ export default function App() {
           path="/workbench"
           element={
             <RequireAuth roles={["agent", "supervisor"]}>
-              <Shell>
-                <Workbench />
+              <Shell bare>
+                <Suspense fallback={<div className="workbench-loading">加载工作台…</div>}>
+                  <Workbench />
+                </Suspense>
               </Shell>
             </RequireAuth>
           }

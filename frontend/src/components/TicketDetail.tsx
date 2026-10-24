@@ -23,12 +23,6 @@ const EVIDENCE_LABELS: Record<string, string> = {
   suspected_fabrication: "疑似编造",
 };
 
-const VERIFY_LABELS: { key: string; label: string }[] = [
-  { key: "order_match", label: "订单号一致" },
-  { key: "amount_match", label: "可退金额一致" },
-  { key: "policy_version_match", label: "政策版本一致" },
-];
-
 export interface ActionPayload {
   action: string;
   note?: string;
@@ -70,7 +64,6 @@ export default function TicketDetail({
     setNote("");
   };
 
-  const verification = ticket.verification ?? {};
   const actions: { action: string; label: string; tone: string; disabled?: boolean; title?: string }[] = [];
   if (ticket.status === "new") actions.push({ action: "open", label: "接单并开始核对", tone: "primary" });
   if (ticket.status === "in_review") {
@@ -129,7 +122,9 @@ export default function TicketDetail({
           </div>
           <div className="muted small">
             创建 {formatTime(ticket.created_at)} · 负责人 {ticket.assignee_name ?? "未分配"} ·
-            工单来源 {ticket.session_id ? "bot 会话" : "人工建单"}
+            工单来源 {ticket.source === "wecom" ? "企业微信" : ticket.source === "phone" ? "电话" : ticket.session_id ? "bot 会话" : "人工建单"} ·
+            意图 {ticket.intent}
+            {ticket.overdue ? <span className="text-danger"> · 已超时</span> : null}
           </div>
         </div>
         <div className="detail-amount">
@@ -171,33 +166,35 @@ export default function TicketDetail({
             <dd>¥{ticket.paid_amount.toFixed(2)}</dd>
             <dt>顾客原话</dt>
             <dd>{ticket.customer_request}</dd>
+            <dt>规范诉求</dt>
+            <dd>{ticket.normalized_request || "—"}</dd>
+            {ticket.uncertainty_flags.length ? (
+              <>
+                <dt>AI 不确定点</dt>
+                <dd className="text-warn">{ticket.uncertainty_flags.join("；")}</dd>
+              </>
+            ) : null}
           </dl>
         </section>
 
         <section className="panel">
-          <h3>规则与三项核验</h3>
+          <h3>规则与政策</h3>
           <dl className="kv">
+            <dt>规则编号</dt>
+            <dd className="mono">{ticket.rule_id ?? "—"}</dd>
+            <dt>规则来源</dt>
+            <dd>{ticket.rule_source || "—"}</dd>
             <dt>政策版本</dt>
             <dd className="mono">{ticket.rule_version || "—"}</dd>
             <dt>条款原文</dt>
             <dd>{ticket.policy_text || "—"}</dd>
+            <dt>材料要求</dt>
+            <dd>
+              {ticket.rule_evidence_required
+                ? `需要（${(ticket.rule_evidence_types || []).join("、") || "见条款"}）`
+                : "无需"}
+            </dd>
           </dl>
-          <ul className="verify-list">
-            {VERIFY_LABELS.map((item) => {
-              const ok = Boolean(verification[item.key]);
-              return (
-                <li key={item.key} className={ok ? "fact-ok" : "fact-bad"}>
-                  <span className="fact-icon" aria-hidden>
-                    {ok ? "✓" : "✕"}
-                  </span>
-                  {item.label}
-                </li>
-              );
-            })}
-          </ul>
-          {(verification.notes as string[] | undefined)?.length ? (
-            <div className="callout warn">{(verification.notes as string[]).join("；")}</div>
-          ) : null}
         </section>
       </div>
 
@@ -272,7 +269,10 @@ export default function TicketDetail({
             <ul className="conversation-log">
               {conversation.map((message, index) => (
                 <li key={index} className={message.role === "user" ? "user" : "bot"}>
-                  <span className="muted small">{message.role === "user" ? "顾客" : "bot"} · {formatTime(message.created_at)}</span>
+                  <span className="muted small">
+                    {message.role === "user" ? "顾客" : message.role === "agent" ? "人工" : "bot"} ·{" "}
+                    {formatTime(message.created_at)}
+                  </span>
                   <div>{message.content}</div>
                 </li>
               ))}

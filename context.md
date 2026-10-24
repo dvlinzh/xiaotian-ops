@@ -25,8 +25,15 @@
 | 示例对话 · 记忆重建 | Memory-reconstructed Example Dialogue | 按作者记忆重构的示例对话，不是真实客服记录。 |
 | 待业务确认 | Pending Business Confirmation | 来自记忆、需要业务方核实的口径或数字。 |
 | 会话记录 | Conversation Record | 每条咨询都留的记录，用于回溯、分析与评测，不等于退款工单。 |
+| 会话归属 | Conversation Ownership | 会话从第一条顾客消息起分配给在线客服；普通未结工单的 assignee 跟随会话 owner，投诉与升级工单保留主管。 |
+| 接待状态 | Handling Mode | 会话的归属状态：ai（AI 接待中）、waiting_human（待接管）、human（人工接待中）、closed（已关闭）；与图内部的 flow mode 不同。 |
+| 接管 | Takeover | 客服或主管把会话转为自己人工接待；AI 停发，归属人与时间写入审计。 |
+| 交还 | Handback | 客服把人工接待中的会话交还 AI；工单状态不回退，资金阶段不可交还。 |
+| 会话信息 / 案卷 | Case Panel | 工作台右侧的会话信息栏，按诉求、基本信息、关键信息、订单详情与咨询历史组织；由规则与模板生成，不调用模型。 |
+| 会话编号 | Conversation Number | 展示用编号（如 C-1043），不是鉴权标识；接口鉴权仍用 session_id。 |
+| 常用回复 | Quick Reply | 输入框上方的固定话术，点选后填入输入框，不自动发送；v1 为前端常量。 |
 | 退款工单状态机 | Ticket State Machine | 退款工单从待处理、材料待补、已转主管、已退款、已拒绝到已关闭的状态流转。 |
-| 客服工作台退款模块 | Refund Workbench Module | 客服处理退款工单的界面，按时间排队，核对摘要与规则，手动退款并留痕。 |
+| 客服工作台 | Agent / Supervisor Workbench | 客服与主管处理会话与退款工单的界面：左栏会话、中间聊天、右侧案卷，工单在抽屉中查看与操作。 |
 | 摘要核对 | Summary Fidelity Check | 检查 AI 摘要是否忠实于顾客原话。 |
 | 规则核对 | Policy Compliance Check | 检查订单是否满足系统里该产品的退款规则。 |
 | 证据绑定 | Evidence Binding | 摘要的每条关键事实带来源类型、来源引用与原话片段，由程序逐条校验。 |
