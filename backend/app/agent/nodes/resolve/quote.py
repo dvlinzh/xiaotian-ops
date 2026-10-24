@@ -4,6 +4,7 @@ from dataclasses import asdict
 
 from ....models import Order, RefundRule
 from ....services.rules import RefundQuote
+from ....services.tickets import add_supplement, find_open_ticket
 from ...tools import reason_label
 from ...actions import create_refund_ticket
 from .context import ResolveContext
@@ -19,6 +20,27 @@ def handle_quote(ctx: ResolveContext):
     quote = RefundQuote(**state["quote"])
     reason = state.get("reason", "other")
     normalized = f"退款：订单 {order.order_no}，原因 {reason_label(reason)}"
+
+    existing = find_open_ticket(ctx.db, order.id)
+    if existing is not None:
+        if ctx.message:
+            add_supplement(
+                ctx.db,
+                existing,
+                ctx.message,
+                source="customer",
+                session_id=state["session_id"],
+            )
+        state["ticket_id"] = existing.id
+        state["ticket_status"] = existing.status
+        state["reply"] = (
+            f"这个订单已经有一张处理中的工单 {existing.ticket_no}，"
+            "我把您这次补充的情况记上去了，供应商/领导会一起看。"
+        )
+        state["mode"] = "done"
+        state["route"] = "deterministic"
+        ctx.set_session("done")
+        return state
 
     if reason in ("illness", "weather", "consumed") or rule.evidence_required:
         return _request_evidence(ctx, order, rule, quote, reason, normalized)

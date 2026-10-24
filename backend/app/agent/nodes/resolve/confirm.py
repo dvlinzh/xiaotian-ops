@@ -3,6 +3,7 @@ from __future__ import annotations
 from ....models import Order, RefundRule
 from ....services.rules import RefundQuote
 from ...actions import create_refund_ticket
+from ...text import confirmation_choice
 from .context import ResolveContext
 
 HANDOFF_TARGET = "供应商/领导"
@@ -16,13 +17,14 @@ def handle_confirmation(ctx: ResolveContext):
         or (state.get("phone") and state["phone"] != pending.get("phone"))
     )
     if not changed:
-        if any(k in ctx.message for k in ("不退", "取消", "算了", "先不")):
+        choice = confirmation_choice(ctx.message)
+        if choice == "cancel":
             state["reply"] = "好的，这次先不申请退款。如果之后需要，随时告诉我。"
             state["mode"] = "done"
             state["route"] = "deterministic"
             ctx.set_session("done")
             return state
-        if "确认" in ctx.message and "不" not in ctx.message:
+        if choice == "confirm":
             order = ctx.db.get(Order, pending.get("order_id"))
             rule = ctx.db.get(RefundRule, pending.get("rule_id"))
             if not order or not rule:

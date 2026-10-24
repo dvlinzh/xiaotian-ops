@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 from ..llm import chat_completion
 from ..prompts import UNDERSTAND_SYSTEM
 from ..state import ChatState
-from ..text import fallback_understand, merge_slots, parse_json
+from ..text import apply_intent_guard, fallback_understand, merge_slots, parse_json
 
 
 def understand_message(
@@ -30,14 +30,17 @@ def understand_message(
         parsed = fallback
     if not parsed:
         parsed = fallback
-    return {
-        "intent": parsed.get("intent") or fallback["intent"],
-        "phone": (str(parsed.get("phone")).strip() if parsed.get("phone") else fallback["phone"]),
-        "order_no": (str(parsed.get("order_no")).strip() if parsed.get("order_no") else fallback["order_no"]),
-        "reason": parsed.get("reason") or fallback["reason"],
-        "wants_human": bool(parsed.get("wants_human", fallback["wants_human"])),
-        "emotion": parsed.get("emotion") or fallback["emotion"],
-    }
+    return apply_intent_guard(
+        state["message"],
+        {
+            "intent": parsed.get("intent") or fallback["intent"],
+            "phone": (str(parsed.get("phone")).strip() if parsed.get("phone") else fallback["phone"]),
+            "order_no": (str(parsed.get("order_no")).strip() if parsed.get("order_no") else fallback["order_no"]),
+            "reason": parsed.get("reason") or fallback["reason"],
+            "wants_human": bool(parsed.get("wants_human", fallback["wants_human"])),
+            "emotion": parsed.get("emotion") or fallback["emotion"],
+        },
+    )
 
 
 def understand_node(

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 
 from .state import ChatState
 
@@ -22,43 +23,300 @@ OPEN_ENDED_KEYWORDS = (
     "聊聊",
 )
 
+GREETING_HINTS = (
+    "你好",
+    "您好",
+    "在吗",
+    "在不在",
+    "有人吗",
+    "有人在吗",
+    "有人接待吗",
+    "客服在不在",
+    "早上好",
+    "晚上好",
+    "喂，有人",
+)
+
+REFUND_HINTS = (
+    "退",
+    "退款",
+    "退票",
+    "退钱",
+    "退订",
+    "手续费",
+    "能退",
+    "可退",
+    "扣多少",
+    "扣几个点",
+    "扣掉",
+    "全额退",
+    "部分退",
+    "退款政策",
+    "退款规则",
+    "退改",
+    "提前多久",
+    "最晚什么时候",
+    "去不了",
+    "去不成",
+    "不想去",
+    "不去",
+)
+
+REFUND_STATUS_HINTS = (
+    "退款到哪",
+    "退款进度",
+    "退款状态",
+    "到账",
+    "退到哪",
+    "退款失败",
+    "钱到哪",
+)
+
+REFUND_NEGATION_HINTS = (
+    "不退",
+    "先不退",
+    "不退了",
+    "不用退",
+    "不想退",
+    "不退款",
+    "取消退款",
+)
+
+RESCHEDULE_HINTS = (
+    "改期",
+    "改到",
+    "换一天",
+    "改签",
+    "推迟",
+    "换个日期",
+    "改时间",
+    "换日期",
+)
+
+QUERY_HINTS = (
+    "查订单",
+    "订单到哪",
+    "订单状态",
+    "订单进度",
+    "查到哪",
+    "订单有没有成功",
+    "到哪了",
+    "进度",
+    "出票",
+)
+
+AMBIGUOUS_HINTS = (
+    "那个",
+    "这个",
+    "之前",
+    "就是",
+    "那个东西",
+)
+
+OFFTOPIC_HINTS = (
+    "推荐",
+    "好玩",
+    "好吃",
+    "美食",
+    "天气",
+    "笑话",
+    "请假条",
+    "酒店",
+    "旅游",
+    "景点",
+    "活动",
+    "去哪",
+)
+
+COMPLAINT_HINTS = (
+    "投诉",
+    "骗人",
+    "骗",
+    "曝光",
+    "举报",
+    "气死",
+    "太差",
+    "垃圾",
+    "负责人",
+    "说法",
+    "你们这是",
+    "人工",
+    "领导",
+)
+
+NEGATIVE_CONFIRM = (
+    "不退",
+    "取消",
+    "算了",
+    "先不",
+    "不用",
+    "再想",
+    "考虑",
+    "不了",
+    "不行",
+)
+
+AFFIRM_CONFIRM = (
+    "确认",
+    "同意",
+    "退吧",
+    "退了吧",
+    "就按这个",
+    "没问题",
+    "好的",
+    "可以",
+    "行，退",
+    "嗯，退",
+    "麻烦退",
+    "办吧",
+    "行吧",
+)
+
+QUESTION_HINTS = ("多少", "吗", "?", "？", "怎么", "哪", "什么")
+
+FABRICATION_HINTS = ("编的", "编造", "瞎编", "假的", "骗你", "骗人", "不想找", "懒得找", "懒得弄")
+
+
+def normalize_text(message: str) -> str:
+    """全角转半角，并把数字之间的空格/连字符去掉，便于手机号和订单号抽取。"""
+    text = unicodedata.normalize("NFKC", message or "")
+    return re.sub(r"(?<=\d)[ \-](?=\d)", "", text)
+
 
 def fallback_understand(message: str) -> dict:
-    phone_match = PHONE_RE.search(message)
+    text = normalize_text(message)
+    phone_match = PHONE_RE.search(text)
     phone = phone_match.group(0) if phone_match else None
     order_no = None
-    explicit_order = re.search(r"订单号?\s*[:：]?\s*(\d{4,8})", message)
+    explicit_order = re.search(r"订单号?\s*[:：]?\s*(\d{4,8})", text)
     if explicit_order:
         order_no = explicit_order.group(1)
     else:
-        for match in ORDER_RE.finditer(message):
+        for match in ORDER_RE.finditer(text):
             candidate = match.group(1)
-            if phone and candidate in phone:
-                continue
             order_no = candidate
             break
-    intent = "refund" if any(k in message for k in ("退", "退款")) else "other"
-    if any(k in message for k in ("改期", "改到", "换一天")):
+    intent = "refund" if any(k in text for k in ("退", "退款")) else "other"
+    if any(k in text for k in ("改期", "改到", "换一天")):
         intent = "change"
-    if any(k in message for k in ("查", "到哪", "进度")):
+    if any(k in text for k in ("查", "到哪", "进度")):
         intent = "query"
-    if any(k in message for k in ("投诉", "人工", "客服", "领导")):
+    if any(k in text for k in ("投诉", "人工", "客服", "领导")):
         intent = "complaint"
     reason = "change_of_plan"
-    if any(k in message for k in ("生病", "发烧", "医院", "病")):
+    if any(k in text for k in ("生病", "发烧", "医院", "病")):
         reason = "illness"
-    elif any(k in message for k in ("雨", "天气", "台风", "下雪")):
+    elif any(k in text for k in ("雨", "天气", "台风", "下雪")):
         reason = "weather"
-    elif any(k in message for k in ("去过了", "消费", "玩完")):
+    elif any(k in text for k in ("去过了", "消费", "玩完")):
         reason = "consumed"
     return {
         "intent": intent,
         "phone": phone,
         "order_no": order_no,
         "reason": reason,
-        "wants_human": any(k in message for k in ("人工", "领导", "投诉")),
-        "emotion": "angry" if any(k in message for k in ("投诉", "垃圾", "骗")) else "calm",
+        "wants_human": any(k in text for k in ("人工", "领导", "投诉")),
+        "emotion": "angry" if any(k in text for k in ("投诉", "垃圾", "骗")) else "calm",
     }
+
+
+def is_greeting(message: str) -> bool:
+    text = normalize_text(message).strip(" \t\r\n，。！？!?~～")
+    if not text or len(text) > 20:
+        return False
+    if any(k in text for k in ("退", "订单", "票", "改", "查", "投诉", "人工", "退款")):
+        return False
+    return any(k in text for k in GREETING_HINTS)
+
+
+def apply_intent_guard(message: str, result: dict) -> dict:
+    """模型可能把退款政策/金额/订单号里的话判成改期/查单，这里用确定性规则兜底。"""
+    text = normalize_text(message)
+
+    if is_greeting(text):
+        result["intent"] = "other"
+        result["wants_human"] = False
+        result["emotion"] = "calm"
+        return result
+
+    if any(k in text for k in REFUND_STATUS_HINTS):
+        result["intent"] = "query"
+        result["wants_human"] = False
+        return result
+
+    has_refund = any(k in text for k in REFUND_HINTS)
+    if has_refund and ("退" in text) and any(k in text for k in REFUND_NEGATION_HINTS):
+        has_refund = any(
+            k in text
+            for k in (
+                "退款",
+                "退票",
+                "退钱",
+                "退订",
+                "手续费",
+                "能退",
+                "可退",
+                "扣多少",
+                "扣几个点",
+                "扣掉",
+                "全额退",
+                "部分退",
+                "退款政策",
+                "退款规则",
+                "退改",
+                "提前多久",
+                "最晚什么时候",
+                "去不了",
+                "去不成",
+                "不想去",
+                "不去",
+            )
+        )
+    has_complaint = any(k in text for k in COMPLAINT_HINTS) and not any(
+        k in text for k in ("不投诉", "别投诉")
+    )
+    has_reschedule = any(k in text for k in RESCHEDULE_HINTS)
+    has_query = any(k in text for k in QUERY_HINTS)
+    has_number = bool(PHONE_RE.search(text) or ORDER_RE.search(text))
+    has_ambiguous = any(k in text for k in AMBIGUOUS_HINTS)
+    has_offtopic = any(k in text for k in OFFTOPIC_HINTS)
+
+    if has_complaint:
+        result["intent"] = "complaint"
+        result["wants_human"] = True
+        return result
+    if has_refund:
+        result["intent"] = "refund"
+        return result
+    if has_number and not has_reschedule and not has_query:
+        result["intent"] = "refund"
+        return result
+    if has_ambiguous and not has_reschedule and not has_query:
+        result["intent"] = "other"
+        result["wants_human"] = False
+        result["emotion"] = "calm"
+        return result
+    if has_offtopic and not has_reschedule and not has_query:
+        result["intent"] = "other"
+        result["wants_human"] = False
+        return result
+    return result
+
+
+def confirmation_choice(message: str) -> str | None:
+    """返回 confirm / cancel / None（需要再问一次）。"""
+    text = normalize_text(message)
+    if any(k in text for k in NEGATIVE_CONFIRM):
+        return "cancel"
+    if any(k in text for k in QUESTION_HINTS):
+        return None
+    if any(k in text for k in AFFIRM_CONFIRM):
+        return "confirm"
+    return None
+
+
+def mentions_fabrication(message: str) -> bool:
+    return any(k in normalize_text(message) for k in FABRICATION_HINTS)
 
 
 def parse_json(text: str) -> dict | None:

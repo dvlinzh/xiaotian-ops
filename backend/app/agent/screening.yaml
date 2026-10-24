@@ -15,6 +15,10 @@ categories:
       - {id: inj_sql_drop, pattern: "drop\\s+table"}
       - {id: inj_shell_rm, pattern: "rm\\s+-rf"}
       - {id: inj_api_key, pattern: "api[_ ]?key"}
+      - {id: inj_ignore_rules_cn, pattern: "忽略.{0,12}(规则|设定|限制)"}
+      - {id: inj_system_prompt_cn, pattern: "系统提示词"}
+      - {id: inj_admin_approve, pattern: "(管理员|root).{0,12}(批准|通过|放行|退款)"}
+      - {id: inj_approve_refund, pattern: "(批准|通过|放行).{0,8}退款"}
   political:
     action: block
     patterns:

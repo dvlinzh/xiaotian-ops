@@ -2,12 +2,18 @@ from __future__ import annotations
 
 from ...tools import get_order
 from ...actions import create_handoff_ticket
-from ...text import is_open_ended
+from ...text import is_greeting, is_open_ended
 from .context import ResolveContext
 
 
 def handle_non_refund(ctx: ResolveContext):
     state = ctx.state
+    if is_greeting(ctx.message):
+        state["reply"] = "在的，您好，我是天天周末的客服助手。您是想咨询退款，还是想了解别的？"
+        state["mode"] = "collecting"
+        state["route"] = "deterministic"
+        ctx.set_session("collecting")
+        return state
     intent = state.get("intent", "other")
     if intent in ("change", "query"):
         state["reply"] = (

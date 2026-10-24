@@ -5,7 +5,12 @@ from datetime import datetime
 from sqlalchemy.orm import Session
 
 from ..models import Order, RefundRule, Ticket, User
-from ..services.tickets import add_event, create_ticket, transition_ticket
+from ..services.tickets import (
+    add_event,
+    create_ticket,
+    find_open_ticket,
+    transition_ticket,
+)
 from .tools import build_ticket_content, handoff
 
 
@@ -63,6 +68,7 @@ def create_refund_ticket(
     summary, facts, handoff_summary = build_ticket_content(
         order, quote, reason, request, normalized, evidence_status, note
     )
+    existing = find_open_ticket(db, order.id)
     # bot 建单统一 new 起步，再经状态机到目标状态（缺口 #9）。
     ticket = create_ticket(
         db,
@@ -80,6 +86,9 @@ def create_refund_ticket(
         intent="refund",
         handoff_summary=handoff_summary,
     )
+    if existing is not None:
+        # 同一订单已有未结工单：create_ticket 已写入补充条目，不再执行只允许从 new 出发的 bot 转换。
+        return ticket
     if status == "evidence_needed":
         transition_ticket(db, ticket, "bot_request_evidence", None)
     elif status == "escalated":

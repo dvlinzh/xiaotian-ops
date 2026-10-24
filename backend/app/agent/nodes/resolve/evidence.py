@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from ....models import Ticket
 from ....services.tickets import transition_ticket
+from ...text import mentions_fabrication
 from .context import ResolveContext
 
 
@@ -10,6 +11,8 @@ def handle_evidence(ctx: ResolveContext):
     ticket = ctx.db.get(Ticket, ctx.session_state.get("ticket_id"))
     if not ticket:
         return _missing_ticket(ctx)
+    if ticket.evidence_status != "provided" and mentions_fabrication(ctx.message):
+        return _escalate_fabrication(ctx, ticket)
     if _has_evidence_signal(ctx.message):
         return _handle_evidence_signal(ctx, ticket)
     if _has_refusal(ctx.message):
@@ -77,7 +80,16 @@ def _handle_refusal(ctx: ResolveContext, ticket: Ticket):
         state["route"] = "deterministic"
         ctx.set_session("awaiting_evidence", ticket_id=ticket.id, evidence_asked_once=True)
         return state
-    fabrication = any(k in ctx.message for k in ("编", "假的", "骗", "不想找", "懒得"))
+    fabrication = mentions_fabrication(ctx.message)
+    return _escalate_after_refusal(ctx, ticket, fabrication)
+
+
+def _escalate_fabrication(ctx: ResolveContext, ticket: Ticket):
+    return _escalate_after_refusal(ctx, ticket, True)
+
+
+def _escalate_after_refusal(ctx: ResolveContext, ticket: Ticket, fabrication: bool):
+    state = ctx.state
     ticket.evidence_status = (
         "suspected_fabrication" if fabrication else "asked_once_not_provided"
     )
