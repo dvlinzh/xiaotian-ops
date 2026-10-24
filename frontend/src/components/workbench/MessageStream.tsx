@@ -36,13 +36,16 @@ export default function MessageStream({
   const [stepsOpen, setStepsOpen] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
   const mode = detail.handling_mode;
-  const sessionFailed = failed.filter(
-    (item) =>
-      item.sessionId === detail.session_id &&
-      !detail.messages.some(
-        (message) => message.role === "agent" && message.content === item.content,
-      ),
-  );
+  const sessionFailed =
+    mode === "human" && !readOnly
+      ? failed.filter(
+          (item) =>
+            item.sessionId === detail.session_id &&
+            !detail.messages.some(
+              (message) => message.role === "agent" && message.content === item.content,
+            ),
+        )
+      : [];
 
   useEffect(() => {
     setStepsOpen(false);
