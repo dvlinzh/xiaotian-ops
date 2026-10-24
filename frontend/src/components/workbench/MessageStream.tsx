@@ -88,7 +88,14 @@ export default function MessageStream({ detail, readOnly, busy, onTakeover, onHa
               placeholder={`回复${detail.customer_name ?? "顾客"}…`}
               disabled={busy}
             />
-            <button type="button" className="wb-send" disabled={!draft.trim() || busy} onClick={() => void send()}>
+            <button
+              type="button"
+              className="wb-send"
+              aria-label="发送"
+              title="发送"
+              disabled={!draft.trim() || busy}
+              onClick={() => void send()}
+            >
               ↑
             </button>
           </div>
