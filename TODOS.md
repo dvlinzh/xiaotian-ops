@@ -38,3 +38,10 @@
 - **Cons**: 涉及前后端契约与主管交互，工作量大于纯 CSS 修复。
 - **Context**: 报告在 `~/.gstack/projects/dvlinzh-ttzmchatbot/designs/design-audit-20261024/design-audit-workbench.md`；计划任务 T12/T13；种子数据在 `backend/app/seed.py`。
 - **Depends on**: 当前工作台 v1.1；无阻塞。
+
+## TODO-6: 工作台低优先级可访问性（QA 2026-10-24）
+- **What**: AI 步骤条折叠时 `aria-controls` 指向不存在的 `#wb-steps-body`；发送失败重试图标 22px，低于 44px 触控目标建议。
+- **Why**: 读屏关联在默认折叠态无效；桌面触控目标偏小。
+- **Pros**: 两处小改即可补齐语义与触控；**Cons**: 加大会改变失败气泡/输入条的紧凑布局。
+- **Context**: QA 报告在 `~/.gstack/projects/dvlinzh-ttzmchatbot/qa-reports/run-20261024T055511Z/qa-report-localhost-2026-10-24.md`；ISSUE-002/003。
+- **Depends on**: 无。
