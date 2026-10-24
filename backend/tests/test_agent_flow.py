@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import json
 
-from app.agent.graph import _fallback_understand, _parse_json, run_chat
+from app.agent.graph import run_chat
+from app.agent.text import fallback_understand as _fallback_understand
+from app.agent.text import parse_json as _parse_json
 from app.models import ChatSession, ConversationMessage, Ticket
 
 

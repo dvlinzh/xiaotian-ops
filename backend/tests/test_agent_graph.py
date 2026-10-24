@@ -4,7 +4,8 @@ import json
 
 import pytest
 
-from app.agent.graph import FALLBACK_OPEN_REPLY, build_graph, run_chat
+from app.agent.graph import build_graph, run_chat
+from app.agent.prompts import FALLBACK_OPEN_REPLY
 from app.agent import judge as judge_module
 from app.agent.tools import get_order, get_refund_rule, handoff, judge_summary, verify_snapshot
 from app.models import Ticket

@@ -7,8 +7,10 @@ rewrite 节点在 graph.py 中调用 run_rewrite，complete 参数注入 chat_co
 
 from __future__ import annotations
 
-import json
 import re
+
+from .prompts import L1_SYSTEM, L1B_SYSTEM
+from .text import parse_json
 
 LEVEL_L1 = "L1"
 LEVEL_L1B = "L1b"
@@ -19,7 +21,6 @@ LEVEL_SKIPPED = "skipped"
 # 校验参照窗口 = 当前消息 + 历史 + 会话已有槽位（设计 §6）。
 NEGATION_WORDS = ("不退", "取消", "算了", "先不")
 DIGITS_RE = re.compile(r"\d+")
-JSON_RE = re.compile(r"\{.*\}", re.S)
 
 # L2 词典：只做替换与规范化，不新增数字、不改变否定（设计 §6）。
 L2_REPLACEMENTS = (
@@ -32,32 +33,6 @@ L2_REPLACEMENTS = (
     ("俺", "我"),
 )
 L2_FILLERS = ("那个", "就是", "呃", "嗯", "哈", "呗", "啦", "呀", "哦")
-
-L1_SYSTEM = (
-    "你是客服对话的语句规范化器，只输出 JSON。"
-    "输入是顾客的一句口语消息，把它改写成一句规范、完整的中文陈述（normalized_query），"
-    "供后续意图识别使用：保留顾客的全部信息（诉求、原因、数字），不新增任何顾客没说的内容，"
-    "不改变肯定/否定，语气中性。"
-    "同时判断这条原话是否包含敏感内容（涉政 political / 涉黄 porn），没有则 semantic 为 null，"
-    "有则输出 {\"category\": \"political|porn\", \"confidence\": 0到1}。"
-    "输出格式：{\"normalized_query\": \"...\", \"semantic\": {\"category\": \"...\", \"confidence\": 0.0} 或 null}"
-)
-
-L1B_SYSTEM = (
-    "把这句话改写成规范、完整的中文陈述，只输出 JSON：{\"normalized_query\": \"...\"}。"
-    "保留全部信息与数字，不新增内容，不改变肯定/否定。"
-)
-
-
-def _parse_json(text: str) -> dict | None:
-    match = JSON_RE.search(text or "")
-    if not match:
-        return None
-    try:
-        data = json.loads(match.group(0))
-        return data if isinstance(data, dict) else None
-    except json.JSONDecodeError:
-        return None
 
 
 def _source_text(message: str, history: list[dict], slots: dict) -> str:
@@ -106,7 +81,7 @@ def _call_llm(complete, db, system: str, message: str, history: list[dict]) -> d
         messages.append({"role": item["role"], "content": item["content"]})
     messages.append({"role": "user", "content": message})
     raw = complete(db, messages, temperature=0, response_format={"type": "json_object"})
-    return _parse_json(raw)
+    return parse_json(raw)
 
 
 def _rewrite_l2(message: str) -> str:
