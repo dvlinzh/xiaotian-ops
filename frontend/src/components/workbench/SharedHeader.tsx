@@ -19,11 +19,17 @@ export default function SharedHeader({ detail, supervisor, items, agents, summar
     0,
   );
   const owner = detail?.owner;
+  const title = detail
+    ? detail.customer_name ?? detail.conversation_no ?? "顾客"
+    : "工作台";
+  const subtitle = detail
+    ? detail.product_name ?? (detail.order_no ? `订单 ${detail.order_no}` : "未关联订单")
+    : "选择一条会话开始";
   return (
     <header className="wb-head">
       <div className="wb-head-main">
-        <h1>{detail?.customer_name ?? "工作台"}</h1>
-        <div className="wb-head-sub">{detail?.product_name ?? "选择一条会话开始"}</div>
+        <h1>{title}</h1>
+        <div className="wb-head-sub">{subtitle}</div>
       </div>
       <div className="wb-head-right">
         {supervisor ? (
