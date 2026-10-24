@@ -1,4 +1,5 @@
-.wb-app {
+.wb-app,
+.wb-drawer-root {
   --wb-canvas: #f7f8fa;
   --wb-surface: #ffffff;
   --wb-rail: #f5f6f8;
@@ -18,6 +19,8 @@
   --wb-red-soft: #fbf0ee;
   --wb-focus: rgba(74, 127, 168, 0.35);
   --wb-mono: "Cascadia Code", ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+.wb-app {
   height: 100vh;
   min-width: 1280px;
   display: grid;
@@ -31,6 +34,16 @@
 .wb-app button, .wb-app input, .wb-app select, .wb-app textarea { font: inherit; }
 .wb-app button { cursor: pointer; }
 .wb-app :focus-visible { outline: 2px solid var(--wb-focus); outline-offset: 1px; }
+.wb-app,
+.wb-drawer-root { scrollbar-width: thin; scrollbar-color: #d9e6f1 transparent; }
+.wb-app ::-webkit-scrollbar,
+.wb-drawer-root ::-webkit-scrollbar { width: 8px; height: 8px; }
+.wb-app ::-webkit-scrollbar-thumb,
+.wb-drawer-root ::-webkit-scrollbar-thumb { background: #d9e6f1; border-radius: 999px; }
+.wb-app ::-webkit-scrollbar-track,
+.wb-drawer-root ::-webkit-scrollbar-track { background: transparent; }
+.wb-app ::selection,
+.wb-drawer-root ::selection { background: rgba(74, 127, 168, 0.18); color: var(--wb-ink); }
 .app-shell.bare { height: 100vh; min-height: 0; overflow-x: auto; background: var(--wb-canvas, #f7f8fa); }
 
 /* ---------- 左栏 ---------- */
@@ -250,8 +263,33 @@
 .wb-error { margin: 6px 0 0; font-size: 11.5px; color: var(--wb-red); }
 .wb-loading { padding: 24px; font-size: 12px; color: var(--wb-muted); }
 .wb-drawer-root .ant-drawer-body { padding: 0; }
+.wb-drawer-root {
+  color: var(--wb-ink);
+  font: 14px/1.55 "PingFang SC", "Microsoft YaHei", "Segoe UI", system-ui, sans-serif;
+  --bg: var(--wb-canvas);
+  --surface: var(--wb-surface);
+  --surface-2: var(--wb-line-soft);
+  --border: var(--wb-line);
+  --border-strong: #d6dbe2;
+  --text: var(--wb-ink);
+  --muted: var(--wb-muted);
+  --accent: var(--wb-blue);
+  --accent-soft: var(--wb-blue-soft);
+  --success: var(--wb-blue-strong);
+  --success-soft: var(--wb-blue-soft);
+  --warn: var(--wb-orange);
+  --warn-soft: var(--wb-orange-soft);
+  --danger: var(--wb-red);
+  --danger-soft: var(--wb-red-soft);
+  --radius: 12px;
+  --shadow: 0 1px 2px rgba(16, 24, 40, 0.05);
+}
 .wb-drawer-root .detail { padding: 16px; background: var(--wb-canvas); }
 .wb-drawer-root .detail-head { border-color: var(--wb-line); }
+.wb-drawer-root blockquote { border-left-color: var(--wb-line); }
+.wb-drawer-root .supplement-list li { border-left-color: var(--wb-blue-line); }
+.wb-drawer-root .fact-ok { background: var(--wb-blue-soft); border-color: var(--wb-blue-line); }
+.wb-drawer-root .fact-bad { background: var(--wb-red-soft); border-color: #eccfcb; }
 
 @media (max-width: 1440px) {
   .wb-app { grid-template-columns: 260px minmax(0, 1fr); }
