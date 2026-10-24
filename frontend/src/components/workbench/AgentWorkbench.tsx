@@ -75,6 +75,7 @@ export default function AgentWorkbench({ user, onLogout, onStatus }: Props) {
   };
 
   const statusMessage = connectionLost ? "连接中断，正在重试" : error;
+  const aiCount = items.filter((item) => item.handling_mode === "ai").length;
 
   return (
     <div className="wb-app">
@@ -117,7 +118,23 @@ export default function AgentWorkbench({ user, onLogout, onStatus }: Props) {
           />
         ) : (
           <main className="wb-chat">
-            <div className="wb-chat-empty">选择一条会话开始</div>
+            <div className="wb-chat-empty">
+              {segment === "waiting_human" && aiCount > 0 ? (
+                <>
+                  <p>暂无待接管</p>
+                  <p className="wb-empty-sub">AI 正在接待 {aiCount} 条会话</p>
+                  <button
+                    type="button"
+                    className="wb-btn primary"
+                    onClick={() => setSegment("ai")}
+                  >
+                    查看 AI 会话
+                  </button>
+                </>
+              ) : (
+                "选择一条会话开始"
+              )}
+            </div>
           </main>
         )}
         {detail ? (
