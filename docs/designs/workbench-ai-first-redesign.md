@@ -73,12 +73,12 @@ Supersedes: 本分支第二份工作台设计；承接 `docs/designs/eval-separa
 ### 1. 视觉与布局（B 方案）
 
 - 三栏：左会话栏 284px + 工作区（聊天 flex + 右侧会话信息栏 372px）；工单详情用 Drawer 打开，不常驻。中栏与右栏共用一个顶栏，顶栏纯白、向下渐隐。
-- 共享顶栏：左侧顾客名 + 产品名；右侧跟单客服（头像 + 名字）；不显示会话状态。主管顶栏另带团队脉搏（在线 / 未分配 / 最长等待），≤1440 时收起脉搏。
-- 聊天区：顾客在左、服务方在右；AI 浅蓝气泡、人工墨色气泡；AI 接待时底部显示「AI 接管中」，待接管显示「待接管」，human 显示输入框与常用回复；AI 处理步骤用模板化 ThoughtChain。
+- 共享顶栏：左侧顾客名 + 产品名；右侧跟单客服（头像 + 名字）；不显示会话状态。主管顶栏另带团队脉搏（在线 / 未分配 / 最长等待），≤1440 时收起脉搏。选中会话但没有订单/顾客时，左侧显示 `conversation_no · 未关联订单`；只有完全未选中才显示「工作台 / 选择一条会话开始」。
+- 聊天区：顾客在左、服务方在右；AI 浅蓝气泡、人工墨色气泡；AI 接待时底部显示「AI 接管中」，待接管显示「待接管」，human 显示输入框与常用回复；AI 处理步骤用模板化 ThoughtChain，位于消息流上方，默认折叠，展开显示「查订单 → 核规则 → 建单」及每步状态；无步骤时整条隐藏，加载失败时显示一行「步骤加载失败」。
 - 会话信息栏（右侧）：通用案卷结构。先「诉求」（客户原话 + 模板生成的进展 + 状态），再「基本信息」（顾客、接待、订单、出行），再「关键信息」（随诉求类型变化：退款是可退金额/规则/缺少材料；改期是原日期/可改日期/差价；开票是抬头/金额/邮箱；咨询是主题/已答复；投诉是对象/诉求/升级状态），最后是默认收起的订单详情与咨询历史；底部打开工单。三项核验不在界面展示。案卷与工作台都不调用模型。
 - 客服台：AI 接待时输入框位置显示「AI 接管中」卡片与「人工接管」按钮；待接管时同一位置显示「待接管」卡片；接管后恢复输入框与常用回复。左栏增加「历史」视图，只读查看已关闭会话。
 - 左栏：品牌、筛选、分段（待接管 / AI / 人工 / 历史）、分组列表、用户。每条显示会话号、顾客、订单/产品、最后消息、状态。全局搜索本期不做，只保留左栏本地筛选。
-- 主管视图：同一外壳；左栏模块（本期只做实时会话；异常队列 / 客服负载 / 工单下期）+ 视图分段（待接管 / 超时 / 未分配 / 历史）+「分组：状态 / 客服」。按客服分组时只显示有会话的客服与未分配组，组内按等待与风险排序，每行写明「客服 X」。动作只保留接管/改派/关闭三个，批量只做改派与关闭。顶部「排版」入口可调密度、字号、三栏/两栏/专注与右侧显示隐藏，偏好只存本地界面设置。
+- 主管视图：同一外壳；左栏模块（本期只做实时会话；异常队列 / 客服负载 / 工单下期）+ 视图分段（待接管 / 超时 / 未分配 / 历史）+「分组：状态 / 客服」。主管默认进入「待接管」，先看到需要处理的会话；「全部（进行中）」作为额外视图用于查看完整实时墙，不作为默认首屏。按客服分组时只显示有会话的客服与未分配组，组内按等待与风险排序，每行写明「客服 X」。动作只保留接管/改派/关闭三个，批量只做改派与关闭。顶部「排版」入口可调密度、字号、三栏/两栏/专注与右侧显示隐藏，偏好只存本地界面设置。
 - 视觉资产：`r-agent-ai.html`（客服 AI 态）、`r-agent-human.html`（客服人工态）、`r-supervisor.html`（主管按客服分组）为定稿基准；`j/k/l/p/q` 系列为历史迭代，不再作为实现依据。
 - 简化规则：主管台只保留接管/改派/关闭三个动作；批量只做改派与关闭；去掉下一条、内部备注、表格/列表切换、优先级标签、三项核验等非必要控件与文案。
 
@@ -127,10 +127,11 @@ Supersedes: 本分支第二份工作台设计；承接 `docs/designs/eval-separa
 - 几何：面板不做悬浮卡片，直接铺满列；列表行与标签 10px 圆角，卡片 12px，按钮与分段 999px 胶囊，输入条 24px；面板之间用 1px `#e9ecf1` 或底色差分隔。
 - 顶栏：中栏与右栏共享一条 64px 顶栏，纯白，向下 20px 白色渐隐；无阴影、无描边。左栏品牌区与顶栏同高。
 - 字体：正文 13–14px；仅会话号、订单号、金额、时间用等宽并启用 `tabular-nums`；不使用全大写或强字距标签。
+- 浏览器表面：滚动条细，thumb 用 `#d9e6f1`、track 透明；文字选中底色 `rgba(74,127,168,.18)`；焦点环沿用 `--focus`。
 - 控件：胶囊按钮，主操作为墨色填充；分段为胶囊容器 + 白色活动块；无渐变。
 - 状态：文字 + 小圆点 + 浅底；不靠大面积颜色填充。
 - 动效：唯一循环动画是 AI/待接管卡的呼吸点；其余 120–160ms ease-out；`prefers-reduced-motion` 时关闭。
-- 组件库：antd 5 只用于 Drawer、Tooltip、message；聊天、列表、会话信息、顶栏全部自定义；不引入 `@ant-design/x`。
+- 组件库：antd 5 只用于 Drawer、Tooltip、message；聊天、列表、会话信息、顶栏全部自定义；不引入 `@ant-design/x`。工单抽屉在 `.wb-drawer-root` 作用域内把 `TicketDetail` 的主色、边框、圆角与状态色映射到 `--wb-*` token，不改变组件结构。
 - 命名：右侧栏统一叫「会话信息」，不使用「Copilot / 副驾驶」；常用回复入口位于输入框上方，仅 human 状态出现。
 
 | Token | 值 | 用途 |
@@ -163,7 +164,7 @@ Supersedes: 本分支第二份工作台设计；承接 `docs/designs/eval-separa
 | 会话列表 | 4 行骨架 | 「暂无会话」 | 顶部细条「刷新失败」 | 保留上次列表，连续 3 次失败显示「重试」 |
 | 待接管 / 历史分段 | 同上 | 「暂无待接管」/「暂无历史」 | 同上 | 同上 |
 | 聊天窗 | 3 个骨架气泡 | 「暂无消息」 | 中栏「加载失败 · 重试」 | 点击重试，保留会话头 |
-| 发送 | 气泡旁小转圈 | — | 气泡下「发送失败 · 重试」 | 输入内容保留 |
+| 发送 | 气泡旁小转圈 | — | 气泡下「发送失败」+ 重试图标按钮，只重发该条 | 输入内容保留 |
 | 接管冲突（409） | — | — | 顶部 toast「已被 {姓名} 接管」 | 自动刷新详情，按钮状态跟随 |
 | 2 秒轮询 | 静默 | — | 连续 3 次失败显示「连接中断，正在重试」 | 恢复后自动消失，不弹窗 |
 | AI 输入区（ai） | — | — | — | 「AI 接管中」+ 人工接管，无副文案 |
@@ -185,6 +186,7 @@ Supersedes: 本分支第二份工作台设计；承接 `docs/designs/eval-separa
 
 | 步骤 | 用户做什么 | 用户感受 | 计划怎么支撑 |
 |---|---|---|---|
+| 0 | 顾客发出第一条消息 | 已经有人负责，AI 先接待 | 立即分配 owner 并写审计；AI 以该客服的接待身份回复；客服在「AI」分段实时看到，转人工后才进入「待接管」 |
 | 1 | 客服登录，打开工作台 | 知道先处理谁 | 默认「待接管」分段，按等待时长排序 |
 | 2 | 打开一条会话 | 5 秒内看懂 | 摘要首行 + 最后一条 AI 消息 + 材料状态同屏 |
 | 3 | 点「人工接管」 | 确定、可控 | AI 卡消失，输入框出现，徽标变「人工」 |
@@ -202,7 +204,7 @@ Supersedes: 本分支第二份工作台设计；承接 `docs/designs/eval-separa
 - 对比度：正文与元数据 ≥4.5:1；`#9aa1a9` 不再用于文字，只用于图标与分隔线；元数据文字用 `#6a737d`。
 - 焦点：`:focus-visible` 2px 主蓝环 + 1px 偏移；Drawer 焦点困住、Esc 关闭、关闭后焦点回到触发按钮。
 - 键盘：列表 ↑/↓ 切会话、Enter 打开；Sender Enter 发送、Shift+Enter 换行；接管/交还可 Tab 到达。
-- 读屏：消息列表 `role="log" aria-live="polite"`；连接状态条 `role="status"`；状态徽标带文本，不只靠颜色。
+- 读屏：消息列表 `role="log" aria-live="polite"`；连接状态条 `role="status"`；状态徽标带文本，不只靠颜色；仅图标按钮（发送、重试）必须有 `aria-label` 与 `title`。
 - 动效：`prefers-reduced-motion: reduce` 时关闭呼吸点，保留静态描边。
 
 ### 2. 状态机
@@ -579,13 +581,19 @@ Verification is deterministic: a fix counts when its `applied_text` is in the cu
 - 表格/列表切换、优先级标签、用户自定义保存视图、三项核验：按简化原则移除。
 - 主管绩效报表、WebSocket/SSE：沿用原 Non-Goals。
 - 顾客侧 antd 化：不做。
+- 主管批量选择/批量改派/关闭：交接文档本波未列入，记入下期（spec 9.14）。
+- 主管排版（密度/字号/布局/右侧显示）：本波未实现，记入下期（spec 9.19）。
+- 历史日期筛选：本波只保留关键词筛选；后端 from/to 参数下期（spec 9.18）。
+- 客户 360 `GET /api/customers/{phone}`：本波未实现，下期（design D5）。
+- 主管异常队列/客服负载/工单模块：按 D1 下期。
 
 ## Design Review — What already exists
 
-- `TicketDetail`（摘要/来源/核验/材料/操作）直接进 Drawer；`StatusBadge`、`TicketQueue` 的轮询模式、`AuditTimeline`、`EvidenceBindingPanel` 复用。
-- 现有 CSS 变量与等宽字体栈；工作台新 token 收敛到 `.workbench` 作用域。
+- `frontend/src/components/workbench/*`：`Rail`、`SharedHeader`、`MessageStream`、`CasePanel`、`QuickReplyPicker`、`TicketDrawer`、`useConversations`；`workbench.css` 已收敛纸面 token。
+- `TicketDetail`（摘要/来源/材料/操作）直接进 Drawer；`StatusBadge`、`AuditTimeline`、`EvidenceBindingPanel` 复用；旧 `TicketQueue` 不再被工作台使用。
+- 2 秒轮询、列表/详情/顾客端增量、页面隐藏暂停、连续失败状态条已实现。
 - `r-agent-ai` / `r-agent-human` / `r-supervisor` 作为视觉基准；i/l/p/q 系列为历史参考，不再作为实现依据。
-- `design.md` 的有效原则（证据优先、顾客侧极简、密度优先、可追溯）继续沿用；过期的旧工作台与 `/eval` 描述随本 change 更新。
+- `design.md` 的有效原则（证据优先、顾客侧极简、密度优先、可追溯）继续沿用；过期的旧工作台与 `/eval` 描述已随本 change 更新。
 
 ## Implementation Tasks
 
@@ -811,19 +819,81 @@ Lane A: E1→E2→E3→E4/E5/E6. Lane B: Agent workbench (after E1–E3). Lane C
 - Parallelization: 4 lanes，2 parallel (B/C)，2 sequential (A/D)
 - Lake Score: 2/2 = 100%（D1/D3 都选了推荐项；D2 为结构选择不计）
 
+## Post-Implementation Design Review Tasks
+
+- [ ] **T10 (P1, human: ~30min / CC: ~5min)** — SharedHeader — 已选中但无订单时显示 `conversation_no · 未关联订单`
+  - Surfaced by: Pass 1 — 顶栏与案卷状态矛盾
+  - Files: `frontend/src/components/workbench/SharedHeader.tsx`
+  - Verify: 打开 C-1046，顶栏显示会话号；未选中才显示空态
+- [ ] **T11 (P1, human: ~15min / CC: ~3min)** — SupervisorLive — 默认进入「待接管」，「全部」保留为额外视图
+  - Surfaced by: Pass 1 — 主管默认先看需要处理的
+  - Files: `frontend/src/components/workbench/SupervisorLive.tsx`
+  - Verify: 主管登录默认待接管；切全部能看到 AI/人工
+- [ ] **T12 (P1, human: ~2h / CC: ~20min)** — MessageStream + conversations service — 折叠 AI 处理步骤条与模板 steps
+  - Surfaced by: Pass 1 — 计划要求 AI 处理步骤，当前为空
+  - Files: `frontend/src/components/workbench/MessageStream.tsx`, `frontend/src/types.ts`, `backend/app/services/conversations.py`
+  - Verify: ai 会话显示步骤条；无步骤隐藏；展开看到查订单/核规则/建单
+- [ ] **T13 (P1, human: ~3h / CC: ~30min)** — MessageStream + useConversations — 发送失败气泡内联「发送失败」+ 重试图标，仅重发该条
+  - Surfaced by: Pass 2 — 失败恢复点
+  - Files: `frontend/src/components/workbench/MessageStream.tsx`, `frontend/src/components/workbench/useConversations.ts`
+  - Verify: 断网发送失败，气泡旁出现重试；输入保留；重试只发该条
+- [ ] **T14 (P2, human: ~30min / CC: ~5min)** — workbench.css — 滚动条/选中色接入纸面 token
+  - Surfaced by: Pass 4 — 浏览器默认表面
+  - Files: `frontend/src/workbench.css`
+  - Verify: 滚动条细、thumb #d9e6f1、选中色浅蓝
+- [ ] **T15 (P1, human: ~1h / CC: ~10min)** — workbench.css / TicketDetail — 抽屉作用域映射纸面 token
+  - Surfaced by: Pass 5 — 抽屉与纸面割裂
+  - Files: `frontend/src/workbench.css`, `frontend/src/components/TicketDetail.tsx`
+  - Verify: 抽屉内按钮/边框/标签与 `--wb-*` 一致
+- [ ] **T16 (P2, human: ~15min / CC: ~3min)** — MessageStream — 发送/重试图标加 aria-label/title
+  - Surfaced by: Pass 6 — 图标按钮可访问性
+  - Files: `frontend/src/components/workbench/MessageStream.tsx`
+  - Verify: 读屏可听到「发送」「重发这条消息」
+
+## Design Review Completion Summary
+
+```
+  +====================================================================+
+  |         DESIGN PLAN REVIEW — COMPLETION SUMMARY                    |
+  +====================================================================+
+  | System Audit         | DESIGN.md exists; UI: 客服台/主管台/工单抽屉    |
+  | Step 0               | 7/10, 全量 7 个维度                          |
+  | Pass 1  (Info Arch)  | 7/10 → 9/10 after fixes                      |
+  | Pass 2  (States)     | 7/10 → 8/10 after fixes                      |
+  | Pass 3  (Journey)    | 9/10 → 9/10                                  |
+  | Pass 4  (AI Slop)    | 8/10 → 9/10 after fixes                      |
+  | Pass 5  (Design Sys) | 7/10 → 9/10 after fixes                      |
+  | Pass 6  (Responsive) | 8/10 → 9/10 after fixes                      |
+  | Pass 7  (Decisions)  | 0 resolved, 2 unresolved, 4 deferred         |
+  +--------------------------------------------------------------------+
+  | NOT in scope         | written (5 scope items + 3 supervisor modules)|
+  | What already exists  | written                                      |
+  | TODOS.md updates     | 4 proposed, not added                        |
+  | Approved Mockups     | 0 generated; existing r mockups used         |
+  | Decisions made       | 7 added to plan                              |
+  | Decisions deferred   | 4                                            |
+  | Overall design score | 7/10 → 8/10                                  |
+  +====================================================================+
+```
+
+整体 8/10。D7 与主管顶栏密度仍未决，4 项范围外延后；实现任务见上。
+
 ## GSTACK REVIEW REPORT
 
 | Review | Trigger | Why | Runs | Status | Findings |
 |--------|---------|-----|------|--------|----------|
 | CEO Review | `/plan-ceo-review` | Scope & strategy | 0 | — | — |
-| Outside Review | codex-plan-review (prior) | Independent 2nd opinion | 1 | unavailable | Codex custom endpoint had no frontier plan-review model; native fallback stopped |
-| Eng Review | `/plan-eng-review` | Architecture & tests (required) | 2 | issues_open | 16 issues, 2 critical gaps (2026-10-24, f74dd72); mapped to E1–E8 |
-| Design Review | `/plan-design-review` | UI/UX gaps | 2 | clean | score: 5/10 → 8/10, 26 decisions |
+| Outside Review | prior codex-plan-review | Independent 2nd opinion | 1 | unavailable | prior run unavailable; this pass native-only |
+| Eng Review | `/plan-eng-review` | Architecture & tests (required) | 2 | issues_open | 16 issues, 2 critical gaps (2026-10-24, f74dd72) |
+| Design Review | `/plan-design-review` | UI/UX gaps | 3 | issues_open | score: 7/10 → 8/10, 7 decisions, 2 unresolved |
 | DX Review | `/plan-devex-review` | Developer experience gaps | 0 | — | — |
 
-**OUTSIDE COVERAGE:** codex-plan-review unavailable (prior run, 2026-10-23); this engineering review did not launch an outside voice — single-model coverage.
+**OUTSIDE COVERAGE:** no outside voice launched in this pass; prior codex-plan-review remains unavailable — single-model coverage.
 
-**VERDICT:** DESIGN CLEARED; ENG REVIEW ISSUES OPEN (16 findings, 2 critical gaps mapped to E1–E8) — implement after E1–E3; three supervisor modules deferred.
+**VERDICT:** DESIGN ISSUES OPEN (2 unresolved: 409 feedback, header pulse density); 4 scope items deferred; ENG REVIEW ISSUES OPEN (prior 16 findings) — eng review required.
 
-NO UNRESOLVED DECISIONS
+**UNRESOLVED DECISIONS:**
+- D7 — 接管冲突 409 的反馈方式（toast vs 状态条）未定；当前实现使用状态条。
+- 主管顶栏在 1441–1600 宽度同时显示两组指标、示例标签与跟单客服，信息密度偏高；未决定是否收敛为单行脉搏。
+- Deferred (4): 主管批量改派/关闭、主管排版、历史日期筛选、客户 360。
 

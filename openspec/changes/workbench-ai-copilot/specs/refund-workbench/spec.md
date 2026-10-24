@@ -86,7 +86,7 @@ The conversation detail SHALL include the conversation events (assign, takeover,
 - **THEN** 详情 SHALL 返回并按时间展示会话事件；有工单时工单审计仍独立可查
 
 ### Requirement: 主管固定视图与分组列表
-The supervisor workbench SHALL provide fixed view segments (waiting takeover, overdue, unassigned, history), SLA countdown on each conversation row, a status/agent grouping switch, and SHALL support selecting multiple conversations for bulk actions. It SHALL NOT include a table/list toggle or priority labels.
+The supervisor workbench SHALL provide fixed view segments (waiting takeover, overdue, unassigned, history), plus an additional all-active view for the full live wall; the default view SHALL be waiting takeover so the supervisor sees work needing action first. It SHALL show SLA countdown on each conversation row, a status/agent grouping switch, and SHALL support selecting multiple conversations for bulk actions. It SHALL NOT include a table/list toggle or priority labels.
 
 #### Scenario: 固定视图
 - **WHEN** 主管切换待接管/超时/未分配/历史视图
