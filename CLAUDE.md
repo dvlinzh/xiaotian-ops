@@ -23,7 +23,7 @@
 - `docs/adr/`：架构决策记录（耐久决策，不记录日常小改动）
 - `docs/evidence/`：脱敏真实素材，不提交、不发布
 - `docs/archive/`：旧 PRD、旧稿与历史评审
-- `prototype/`：流程图与草图，作为设计参考
+- `docs/designs/`：设计说明与最终视觉稿（`workbench-mockups/r-*.html`）
 - `openspec/`：OpenSpec change 与规格
 - `scripts/`：生成场景 xlsx 的脚本
 

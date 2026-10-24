@@ -105,7 +105,7 @@ Kimi Code 的独立判断（用户指定；非技能原生 Codex 路径）：
 4. `docs/ticket-schema.md`：工单字段、状态机、补充条目与后台/agent 映射。
 5. `docs/eval-refund.md`：评测设计、分层指标、评测页面与 badcase 流程。
 6. `docs/scenarios-v0.md`：场景×诉求×权限索引。
-7. `prototype/`：流程图与草图，作为设计参考，不是交付主件。
+7. `docs/designs/`：设计说明与最终视觉稿，作为设计参考，不是交付主件。
 
 完整链路：用户消息 → 输入筛查 → 意图路由 → 退款流程收集手机号 + 订单号（缺什么补问什么；不会找订单给引导）→ 回复「收到，这边查询一下订单情况」→ 查后台订单 + 该产品退款规则 → 规则引擎报价 → bot 逐字段核验（订单号/可退金额/政策版本）→ 顾客确认 → 生成退款申请工单，交客服工作台；例外或争议则先查后台，再引导顾客把情况说完整，按产品要求收集证明材料（提供不了追问一次；识别到编造或搪塞就停止追问），整理摘要后转人工。
 
@@ -227,7 +227,7 @@ v1 只实现退款链路的 L2 与 L3；L0 查询与 L1 可逆写不在 v1 范�
 
 **异常状态**：材料未提供、摘要与原文不一致、规则不满足、接口失败，都要有明确状态与下一步。
 
-字段与状态机见 `docs/ticket-schema.md`；工作台草图见 `prototype/workbench-sketch.html`。
+字段与状态机见 `docs/ticket-schema.md`；工作台最终视觉稿见 `docs/designs/workbench-mockups/r-agent-ai.html`。
 
 ## SLA and Overdue Handling
 
