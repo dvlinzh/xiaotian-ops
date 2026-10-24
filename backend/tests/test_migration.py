@@ -8,7 +8,12 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
-from migrate_ticket_columns import CONVERSATION_COLUMNS, TICKET_COLUMNS, migrate  # noqa: E402
+from migrate_ticket_columns import (  # noqa: E402
+    CONVERSATION_COLUMNS,
+    MESSAGE_COLUMNS,
+    TICKET_COLUMNS,
+    migrate,
+)
 
 
 def _make_old_db(path: Path) -> None:
@@ -130,6 +135,15 @@ def test_migration_backfills_conversations(tmp_path):
         ).fetchall()
     }
     assert tables == {"conversation_events"}
+    message_columns = {
+        row[1] for row in conn.execute("PRAGMA table_info(conversation_messages)").fetchall()
+    }
+    assert set(MESSAGE_COLUMNS) <= message_columns
+    indexes = {
+        row[1]
+        for row in conn.execute("PRAGMA index_list(conversation_messages)").fetchall()
+    }
+    assert "ix_conversation_messages_client_message_id" in indexes
     conn.close()
 
 

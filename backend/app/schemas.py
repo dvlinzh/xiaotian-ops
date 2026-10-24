@@ -122,6 +122,7 @@ class ConversationMessageOut(BaseModel):
     content: str
     actor_id: int | None = None
     actor_name: str | None = None
+    client_message_id: str | None = None
     created_at: datetime
 
 
@@ -175,6 +176,7 @@ class ConversationSummaryOut(BaseModel):
 
 class ConversationMessageIn(BaseModel):
     content: str = Field(min_length=1, max_length=4000)
+    client_message_id: str = Field(min_length=1, max_length=100)
 
 
 class ConversationCloseIn(BaseModel):

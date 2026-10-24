@@ -15,12 +15,9 @@ from ..services.rules import RefundQuote, quote_refund
 from ..services.tickets import add_event, create_ticket, transition_ticket, verify_snapshot
 from . import screening
 from .llm import ModelNotConfigured, chat_completion
-from .rewrite import LEVEL_SKIPPED, run_rewrite
+from .rewrite import LEVEL_SKIPPED, extract_intent_slots, run_rewrite
 from .state import ChatState
 from .tools import build_ticket_content, get_order, get_refund_rule, handoff, reason_label
-
-PHONE_RE = re.compile(r"1[3-9]\d{9}")
-ORDER_RE = re.compile(r"(?<!\d)(\d{4,8})(?!\d)")
 
 OPEN_ENDED_KEYWORDS = (
     "推荐",
@@ -44,41 +41,7 @@ HANDOFF_TARGET = "供应商/领导"
 
 
 def _fallback_understand(message: str) -> dict:
-    phone_match = PHONE_RE.search(message)
-    phone = phone_match.group(0) if phone_match else None
-    order_no = None
-    explicit_order = re.search(r"订单号?\s*[:：]?\s*(\d{4,8})", message)
-    if explicit_order:
-        order_no = explicit_order.group(1)
-    else:
-        for match in ORDER_RE.finditer(message):
-            candidate = match.group(1)
-            if phone and candidate in phone:
-                continue
-            order_no = candidate
-            break
-    intent = "refund" if any(k in message for k in ("退", "退款")) else "other"
-    if any(k in message for k in ("改期", "改到", "换一天")):
-        intent = "change"
-    if any(k in message for k in ("查", "到哪", "进度")):
-        intent = "query"
-    if any(k in message for k in ("投诉", "人工", "客服", "领导")):
-        intent = "complaint"
-    reason = "change_of_plan"
-    if any(k in message for k in ("生病", "发烧", "医院", "病")):
-        reason = "illness"
-    elif any(k in message for k in ("雨", "天气", "台风", "下雪")):
-        reason = "weather"
-    elif any(k in message for k in ("去过了", "消费", "玩完")):
-        reason = "consumed"
-    return {
-        "intent": intent,
-        "phone": phone,
-        "order_no": order_no,
-        "reason": reason,
-        "wants_human": any(k in message for k in ("人工", "领导", "投诉")),
-        "emotion": "angry" if any(k in message for k in ("投诉", "垃圾", "骗")) else "calm",
-    }
+    return extract_intent_slots(message)
 
 
 def _parse_json(text: str) -> dict | None:
@@ -162,6 +125,8 @@ def _create_handoff_ticket(
     intent: str = "complaint",
 ) -> Ticket:
     ticket = handoff(db, order, request, normalized, reason, session_id, note, intent=intent)
+    if not getattr(ticket, "_created_this_call", True):
+        return ticket
     supervisor = _get_supervisor(db)
     if ticket.assignee_id is None and supervisor is not None:
         ticket.assignee_id = supervisor.id
@@ -206,6 +171,8 @@ def _create_refund_ticket(
         intent="refund",
         handoff_summary=handoff,
     )
+    if not getattr(ticket, "_created_this_call", True):
+        return ticket
     if status == "evidence_needed":
         transition_ticket(db, ticket, "bot_request_evidence", None)
     elif status == "escalated":
@@ -290,6 +257,15 @@ def build_graph(db: Session):
         state["rewrite_level"] = result["level"]
         state["rewrite_reason"] = result["reason"]
         state["rewrite_text"] = result["text"]
+        if result.get("semantic_unavailable"):
+            screening.record_event(
+                db,
+                state["session_id"],
+                category="semantic",
+                source="model",
+                action="semantic_unavailable",
+                message=state["message"],
+            )
         semantic = result.get("semantic")
         state["semantic_screen"] = semantic or {}
         if semantic:
@@ -440,10 +416,21 @@ def build_graph(db: Session):
         session_state = dict(state.get("session_state") or {})
         slots = dict(session_state.get("slots") or {})
 
+        def contact_prompt() -> str:
+            missing = [key for key in ("phone", "order_no") if not slots.get(key)]
+            if "phone" in missing and "order_no" in missing:
+                return "麻烦您把手机号和订单号发我一下，我帮您核实订单。"
+            if "phone" in missing:
+                return "还需要手机号哦，麻烦把下单手机号发我一下。"
+            if "order_no" in missing:
+                return "还需要订单号哦，您可以在「我的订单」里找到它。"
+            return "没查到这个手机号和订单号对应的订单，麻烦核对后再发我一次。"
+
         # ---- 筛查低置信二次命中：转人工（有单即建，无单先收集） ------------
         if state.get("screening_handoff"):
             message = state["message"]
             note = state.get("handoff_reason") or "疑似敏感内容"
+            flag = state.get("screening_flag") or {}
             order = get_order(db, slots.get("order_no"), slots.get("phone"))
             if order:
                 ticket = _create_handoff_ticket(
@@ -462,15 +449,15 @@ def build_graph(db: Session):
                 state["mode"] = "done"
                 new_session = {"mode": "done", "slots": slots}
             else:
-                state["reply"] = (
-                    "理解。麻烦您把手机号和订单号发我一下，我帮您把情况整理清楚交给领导。"
-                )
+                state["reply"] = contact_prompt()
                 state["mode"] = "collecting"
                 new_session = {
                     "mode": "collecting",
                     "slots": slots,
                     "screening_clarify_asked": True,
                     "pending_screening_handoff": True,
+                    "screening_flag": flag,
+                    "handoff_reason": note,
                 }
             state["route"] = "deterministic"
             state["session_state"] = new_session
@@ -504,7 +491,13 @@ def build_graph(db: Session):
                 state["route"] = "deterministic"
                 state["session_state"] = {"mode": "done", "slots": slots}
                 return state
-            # 还没拿到订单信息：继续按普通流程收集，但保留标记。
+            state["reply"] = contact_prompt()
+            state["mode"] = "collecting"
+            state["route"] = "deterministic"
+            session_state["mode"] = "collecting"
+            session_state["slots"] = slots
+            state["session_state"] = session_state
+            return state
 
         if state.get("screening_stop") and not state.get("screening_handoff"):
             # 低置信澄清轮：reply 已在 rewrite 节点定好，直达 respond。
@@ -553,6 +546,14 @@ def build_graph(db: Session):
                 state["route"] = "deterministic"
                 state["session_state"] = {"mode": "done", "slots": slots}
                 return state
+            state["reply"] = contact_prompt()
+            state["mode"] = "collecting"
+            state["route"] = "deterministic"
+            session_state["mode"] = "collecting"
+            session_state["slots"] = slots
+            session_state["pending_human_request"] = pending_human
+            state["session_state"] = session_state
+            return state
 
         mode = state.get("mode") or session_state.get("mode", "collecting")
         message = state["message"]
@@ -732,7 +733,7 @@ def build_graph(db: Session):
             state["reply"] = (
                 "理解您的心情。我已经把您的情况记录下来交给领导，他们会尽快接手处理。"
                 if order
-                else "理解您的心情。麻烦您把手机号和订单号发我一下，我帮您把情况整理清楚交给领导。"
+                else contact_prompt()
             )
             state["mode"] = "done" if order else "collecting"
             state["route"] = "deterministic"
@@ -793,9 +794,7 @@ def build_graph(db: Session):
                 state["reply"] = "好的，我帮您把情况转给领导处理，他们会尽快跟进。"
                 state["mode"] = "done"
             else:
-                state["reply"] = (
-                    "好的，我帮您转给领导，麻烦您把手机号和订单号发我一下，方便他们接手。"
-                )
+                state["reply"] = contact_prompt()
                 state["mode"] = "collecting"
             state["route"] = "deterministic"
             state["session_state"] = {"mode": state["mode"], "slots": slots}

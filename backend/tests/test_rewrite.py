@@ -101,6 +101,28 @@ def test_rewrite_rejects_new_negation(db, seeded, monkeypatch):
     assert "先不退" not in result["rewrite_text"]
 
 
+def test_rewrite_rejects_changed_refund_polarity(db, seeded, monkeypatch):
+    monkeypatch.setattr(
+        "app.agent.graph.chat_completion",
+        lambda *args, **kwargs: _understand_payload(
+            normalized_query="顾客订单 8821 不要退款"
+        ),
+    )
+    result = run_chat(db, "S-rw-polarity", "订单 8821，我想退款")
+    assert result["rewrite_level"] == "L3"
+    assert result["rewrite_text"] == "订单 8821，我想退款"
+
+
+def test_rewrite_model_unavailable_uses_original_at_l3(db, seeded, monkeypatch):
+    def raise_no_model(*args, **kwargs):
+        raise ModelNotConfigured("no key")
+
+    monkeypatch.setattr("app.agent.graph.chat_completion", raise_no_model)
+    result = run_chat(db, "S-rw-down-l3", "你好")
+    assert result["rewrite_level"] == "L3"
+    assert result["rewrite_text"] == "你好"
+
+
 def test_awaiting_mode_skips_rewrite(db, seeded, monkeypatch):
     calls = {"n": 0}
 

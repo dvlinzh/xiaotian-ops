@@ -62,7 +62,10 @@ CONVERSATION_COLUMNS = {
     "close_reason": "VARCHAR(40)",
 }
 
-MESSAGE_COLUMNS = {"actor_id": "INTEGER"}
+MESSAGE_COLUMNS = {
+    "actor_id": "INTEGER",
+    "client_message_id": "VARCHAR(100)",
+}
 
 CONVERSATION_EVENTS_DDL = """
 CREATE TABLE IF NOT EXISTS conversation_events (
@@ -86,6 +89,8 @@ INDEX_SQL = {
     ],
     "conversation_messages": [
         "CREATE INDEX IF NOT EXISTS ix_conversation_messages_session_id_id ON conversation_messages(session_id, id)",
+        "CREATE UNIQUE INDEX IF NOT EXISTS ix_conversation_messages_client_message_id "
+        "ON conversation_messages(client_message_id) WHERE client_message_id IS NOT NULL",
     ],
     "conversation_events": [
         "CREATE INDEX IF NOT EXISTS ix_conversation_events_session_id ON conversation_events(session_id)",

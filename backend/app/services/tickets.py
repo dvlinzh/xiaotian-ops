@@ -342,6 +342,7 @@ def create_ticket(
         content = customer_request or normalized_request
         if content:
             add_supplement(db, existing, content, source="customer", session_id=session_id)
+        existing._created_this_call = False
         return existing
 
     refundable = quote.refundable_amount if quote else 0.0
@@ -420,6 +421,7 @@ def create_ticket(
             )
         else:
             assign_ticket(db, ticket)
+    ticket._created_this_call = True
     return ticket
 
 

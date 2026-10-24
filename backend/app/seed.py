@@ -19,7 +19,7 @@ from .models import (
     User,
 )
 from .security import hash_password
-from .services.conversations import progress_summary_for
+from .services.conversations import progress_summary_for, sync_ticket_assignee
 from .services.rules import quote_refund
 from .services.tickets import create_ticket, transition_ticket
 
@@ -330,6 +330,7 @@ def populate(
                 )
                 session.progress_summary = progress_summary_for(session, ticket)
                 db.add(session)
+                sync_ticket_assignee(db, session)
 
     return {
         "users": 3,

@@ -166,7 +166,13 @@ def send_message(
         raise HTTPException(status_code=403, detail="只有当前会话 owner 可以发送消息，请先接管")
     if session.handling_mode != "human":
         raise HTTPException(status_code=409, detail="请先接管会话再发送消息")
-    message: ConversationMessage = svc.send_agent_message(db, session, user, payload.content)
+    message: ConversationMessage = svc.send_agent_message(
+        db,
+        session,
+        user,
+        payload.content,
+        payload.client_message_id,
+    )
     _commit(db)
     return ConversationMessageOut.model_validate(
         {
@@ -175,6 +181,7 @@ def send_message(
             "content": message.content,
             "actor_id": message.actor_id,
             "actor_name": user.name,
+            "client_message_id": message.client_message_id,
             "created_at": message.created_at,
         }
     )

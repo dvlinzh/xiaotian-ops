@@ -4,7 +4,7 @@ import json
 from datetime import datetime, timedelta
 
 from app.agent.graph import run_chat
-from app.models import ChatSession, ConversationMessage, Ticket, User
+from app.models import ChatSession, ConversationMessage, Order, Ticket, User
 from app.security import hash_password
 from app.services import conversations as svc
 from app.services.rules import quote_refund
@@ -130,7 +130,10 @@ def test_takeover_handback_and_message(client, db, seeded):
     sent = client.post(
         f"/api/conversations/{session.session_id}/messages",
         headers=headers,
-        json={"content": "我在，您把就诊记录发我。"},
+        json={
+            "content": "我在，您把就诊记录发我。",
+            "client_message_id": "msg-takeover-1",
+        },
     )
     assert sent.status_code == 200, sent.text
     assert sent.json()["role"] == "agent"
@@ -153,7 +156,7 @@ def test_message_requires_human_and_owner(client, db, seeded):
     response = client.post(
         f"/api/conversations/{session.session_id}/messages",
         headers=headers,
-        json={"content": "你好"},
+        json={"content": "你好", "client_message_id": "msg-before-takeover"},
     )
     assert response.status_code == 409
 
@@ -360,7 +363,10 @@ def test_agent_message_and_events_include_actor_name(client, db, seeded):
         client.post(
             f"/api/conversations/{session.session_id}/messages",
             headers=headers,
-            json={"content": "我在，您把材料发我。"},
+            json={
+                "content": "我在，您把材料发我。",
+                "client_message_id": "msg-events-1",
+            },
         ).status_code
         == 200
     )
@@ -610,7 +616,7 @@ def test_conversation_actions_are_mirrored_to_ticket_audit(client, db, seeded):
     assert client.post(
         f"/api/conversations/{session.session_id}/messages",
         headers=agent_headers,
-        json={"content": "正在核对"},
+        json={"content": "正在核对", "client_message_id": "msg-audit-1"},
     ).status_code == 200
     assert client.post(
         f"/api/conversations/{session.session_id}/handback",
@@ -634,7 +640,23 @@ def test_conversation_actions_are_mirrored_to_ticket_audit(client, db, seeded):
         event.action
         for event in db.query(Ticket).filter(Ticket.id == ticket.id).one().events
     }
-    assert {"takeover", "message", "handback", "reassign", "close", "reopen"} <= actions
+    assert {
+        "conversation_takeover",
+        "conversation_message",
+        "conversation_handback",
+        "conversation_reassign",
+        "conversation_close",
+        "conversation_reopen",
+    } <= actions
+    close_event = next(
+        event
+        for event in ticket.events
+        if event.action == "conversation_close"
+    )
+    assert close_event.before == ""
+    assert close_event.after == ""
+    assert "会话状态" in close_event.note
+    assert ticket.status == "new"
 
 
 def test_pending_human_request_survives_contact_details(db, seeded):
@@ -644,6 +666,12 @@ def test_pending_human_request_survives_contact_details(db, seeded):
     db.expire_all()
     session = db.get(ChatSession, session_id)
     assert session.state["pending_human_request"]
+
+    partial = run_chat(db, session_id, "13800008821")
+    assert partial["handling_mode"] == "ai"
+    assert partial["ticket_id"] is None
+    db.expire_all()
+    assert db.get(ChatSession, session_id).state["pending_human_request"]
 
     second = run_chat(db, session_id, "13800008821，订单 8821")
     assert second["handling_mode"] == "waiting_human"
@@ -656,7 +684,7 @@ def test_pending_human_request_survives_contact_details(db, seeded):
         .first()
     )
     assert ticket.status == "escalated"
-    assert "handoff" in {event.action for event in ticket.events}
+    assert "conversation_handoff" in {event.action for event in ticket.events}
 
 
 def test_repeated_ambiguity_keeps_pending_human_request(db, seeded):
@@ -749,3 +777,131 @@ def test_seed_populates_workbench_sessions(db):
     }
     assert all(session.owner_id is not None for session in sessions)
     assert all(session.last_message_at is not None for session in sessions)
+    for session in sessions:
+        ticket = (
+            db.query(Ticket)
+            .filter(Ticket.session_id == session.session_id)
+            .order_by(Ticket.id.desc())
+            .first()
+        )
+        if ticket.status != "escalated" and ticket.intent != "complaint":
+            assert ticket.assignee_id == session.owner_id
+
+
+def test_history_excludes_current_session_before_limit(db, seeded):
+    current, _ = _session_with_ticket(db, seeded, "S-history-current")
+    historical_session = svc.create_session(db, "S-history-old")
+    historical_order = Order(
+        order_no="9900",
+        product_id=seeded.zoo.id,
+        customer_name=seeded.order_full.customer_name,
+        customer_phone=seeded.order_full.customer_phone,
+        travel_time=datetime.utcnow() + timedelta(days=5),
+        paid_amount=50,
+    )
+    db.add(historical_order)
+    db.flush()
+    create_ticket(
+        db,
+        historical_order,
+        seeded.zoo_rule,
+        quote_refund(historical_order, seeded.zoo_rule),
+        "历史咨询",
+        "退款：历史订单",
+        "change_of_plan",
+        session_id=historical_session.session_id,
+        summary="历史咨询",
+        intent="refund",
+    )
+    db.commit()
+
+    for index in range(8):
+        order = Order(
+            order_no=f"99{index + 1:02d}",
+            product_id=seeded.zoo.id,
+            customer_name=seeded.order_full.customer_name,
+            customer_phone=seeded.order_full.customer_phone,
+            travel_time=datetime.utcnow() + timedelta(days=6),
+            paid_amount=60 + index,
+        )
+        db.add(order)
+        db.flush()
+        extra = create_ticket(
+            db,
+            order,
+            seeded.zoo_rule,
+            quote_refund(order, seeded.zoo_rule),
+            f"当前咨询 {index + 1}",
+            f"退款：当前订单 {index + 1}",
+            "change_of_plan",
+            session_id=current.session_id,
+            summary=f"当前咨询 {index + 1}",
+            intent="refund",
+        )
+        transition_ticket(
+            db,
+            extra,
+            "close",
+            seeded.agent,
+            close_reason="other",
+            note="结束",
+        )
+        db.commit()
+
+    detail = svc.conversation_detail(db, current)
+    assert detail["customer"]["history_count"] == 1
+    assert len(detail["history"]) == 1
+
+
+def test_agent_message_retry_is_idempotent(client, db, seeded):
+    session, ticket = _session_with_ticket(db, seeded, "S-idempotent-message")
+    headers = _auth(client, "agent@test.local")
+    assert client.post(
+        f"/api/conversations/{session.session_id}/takeover",
+        headers=headers,
+    ).status_code == 200
+    payload = {
+        "content": "这是同一条客服消息",
+        "client_message_id": "client-message-1",
+    }
+
+    first = client.post(
+        f"/api/conversations/{session.session_id}/messages",
+        headers=headers,
+        json=payload,
+    )
+    second = client.post(
+        f"/api/conversations/{session.session_id}/messages",
+        headers=headers,
+        json=payload,
+    )
+    assert first.status_code == 200
+    assert second.status_code == 200
+    assert second.json()["id"] == first.json()["id"]
+    assert second.json()["client_message_id"] == "client-message-1"
+    assert (
+        db.query(ConversationMessage)
+        .filter(
+            ConversationMessage.session_id == session.session_id,
+            ConversationMessage.role == "agent",
+        )
+        .count()
+        == 1
+    )
+    db.expire_all()
+    mirrored = [
+        event
+        for event in db.get(Ticket, ticket.id).events
+        if event.action == "conversation_message"
+    ]
+    assert len(mirrored) == 1
+
+    conflict = client.post(
+        f"/api/conversations/{session.session_id}/messages",
+        headers=headers,
+        json={
+            "content": "不同的内容",
+            "client_message_id": "client-message-1",
+        },
+    )
+    assert conflict.status_code == 409

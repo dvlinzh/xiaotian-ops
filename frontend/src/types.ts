@@ -14,6 +14,7 @@ export interface Message {
   content: string;
   actor_id?: number | null;
   actor_name?: string | null;
+  client_message_id?: string | null;
   created_at: string;
 }
 

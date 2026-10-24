@@ -148,10 +148,14 @@ export const api = {
     });
   },
 
-  sendConversationMessage(sessionId: string, content: string): Promise<Message> {
+  sendConversationMessage(
+    sessionId: string,
+    content: string,
+    clientMessageId: string,
+  ): Promise<Message> {
     return request(`/conversations/${encodeURIComponent(sessionId)}/messages`, {
       method: "POST",
-      body: JSON.stringify({ content }),
+      body: JSON.stringify({ content, client_message_id: clientMessageId }),
     });
   },
 

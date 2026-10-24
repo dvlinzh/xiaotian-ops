@@ -20,6 +20,8 @@ LEVEL_SKIPPED = "skipped"
 NEGATION_WORDS = ("不退", "取消", "算了", "先不")
 DIGITS_RE = re.compile(r"\d+")
 JSON_RE = re.compile(r"\{.*\}", re.S)
+PHONE_RE = re.compile(r"1[3-9]\d{9}")
+ORDER_RE = re.compile(r"(?<!\d)(\d{4,8})(?!\d)")
 
 # L2 词典：只做替换与规范化，不新增数字、不改变否定（设计 §6）。
 L2_REPLACEMENTS = (
@@ -67,6 +69,61 @@ def _source_text(message: str, history: list[dict], slots: dict) -> str:
     return "\n".join(parts)
 
 
+def extract_intent_slots(message: str) -> dict:
+    phone_match = PHONE_RE.search(message)
+    phone = phone_match.group(0) if phone_match else None
+    order_no = None
+    explicit_order = re.search(r"订单号?\s*[:：]?\s*(\d{4,8})", message)
+    if explicit_order:
+        order_no = explicit_order.group(1)
+    else:
+        for match in ORDER_RE.finditer(message):
+            candidate = match.group(1)
+            if phone and candidate in phone:
+                continue
+            order_no = candidate
+            break
+
+    cancellation = any(
+        key in message
+        for key in (
+            "不退",
+            "不想退",
+            "不要退",
+            "不退款",
+            "无需退",
+            "不用退",
+            "取消退",
+            "先不退",
+        )
+    )
+    intent = "other"
+    if any(key in message for key in ("改期", "改到", "换一天")):
+        intent = "change"
+    elif any(key in message for key in ("查", "到哪", "进度")):
+        intent = "query"
+    elif any(key in message for key in ("投诉", "人工", "客服", "领导")):
+        intent = "complaint"
+    elif not cancellation and any(key in message for key in ("退", "退款")):
+        intent = "refund"
+
+    reason = "change_of_plan"
+    if any(key in message for key in ("生病", "发烧", "医院", "病")):
+        reason = "illness"
+    elif any(key in message for key in ("雨", "天气", "台风", "下雪")):
+        reason = "weather"
+    elif any(key in message for key in ("去过了", "消费", "玩完")):
+        reason = "consumed"
+    return {
+        "intent": intent,
+        "phone": phone,
+        "order_no": order_no,
+        "reason": reason,
+        "wants_human": any(key in message for key in ("人工", "领导", "投诉")),
+        "emotion": "angry" if any(key in message for key in ("投诉", "垃圾", "骗")) else "calm",
+    }
+
+
 def _validate(normalized: str, message: str, history: list[dict], slots: dict) -> str | None:
     """返回失败原因；None 表示通过。"""
     if not normalized or not normalized.strip():
@@ -81,6 +138,18 @@ def _validate(normalized: str, message: str, history: list[dict], slots: dict) -
     for word in NEGATION_WORDS:
         if word in normalized and word not in source:
             return f"new_negation:{word}"
+    original_fields = extract_intent_slots(message)
+    normalized_fields = extract_intent_slots(normalized)
+    for field in (
+        "intent",
+        "phone",
+        "order_no",
+        "reason",
+        "wants_human",
+        "emotion",
+    ):
+        if original_fields[field] != normalized_fields[field]:
+            return f"{field}_changed"
     return None
 
 
@@ -133,14 +202,18 @@ def run_rewrite(
     try:
         data = _call_llm(complete, db, L1_SYSTEM, message, history)
     except Exception as exc:  # noqa: BLE001 - 模型未配置/超时/异常都走降级
+        fallback = _rewrite_l2(message)
+        level = LEVEL_L2 if fallback != message.strip() else LEVEL_L3
         return {
-            "normalized_query": _rewrite_l2(message),
-            "level": LEVEL_L2,
+            "normalized_query": fallback,
+            "level": level,
             "reason": f"model_unavailable:{exc.__class__.__name__}",
-            "text": _rewrite_l2(message),
+            "text": fallback,
             "semantic": None,
+            "semantic_unavailable": True,
         }
     semantic = _semantic_of(data)
+    initial_semantic_unavailable = data is None
     normalized = str((data or {}).get("normalized_query") or "").strip()
     failure = _validate(normalized, message, history, slots)
     if data is not None and failure is None:
@@ -150,10 +223,12 @@ def run_rewrite(
             "reason": "ok",
             "text": normalized,
             "semantic": semantic,
+            "semantic_unavailable": False,
         }
 
     # L1b 严格重试（L1 调用成功但校验失败）
     reason = failure or "parse_failed"
+    retry_unavailable = False
     try:
         retry_data = _call_llm(complete, db, L1B_SYSTEM, message, history)
         retry_text = str((retry_data or {}).get("normalized_query") or "").strip()
@@ -165,15 +240,19 @@ def run_rewrite(
                 "reason": f"l1_failed:{reason}",
                 "text": retry_text,
                 "semantic": semantic,
+                "semantic_unavailable": initial_semantic_unavailable,
             }
     except Exception:  # noqa: BLE001 - 重试失败继续降级
-        pass
+        retry_unavailable = True
 
     # L2 规则改写
+    fallback = _rewrite_l2(message)
+    level = LEVEL_L2 if fallback != message.strip() else LEVEL_L3
     return {
-        "normalized_query": _rewrite_l2(message),
-        "level": LEVEL_L2,
+        "normalized_query": fallback,
+        "level": level,
         "reason": f"l1_failed:{reason}",
-        "text": _rewrite_l2(message),
+        "text": fallback,
         "semantic": semantic,
+        "semantic_unavailable": initial_semantic_unavailable or retry_unavailable,
     }

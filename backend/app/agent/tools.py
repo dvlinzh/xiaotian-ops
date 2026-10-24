@@ -20,14 +20,15 @@ def reason_label(reason: str) -> str:
 
 
 def find_order(db: Session, order_no: str | None, phone: str | None) -> Order | None:
-    if not order_no and not phone:
+    order_no = (order_no or "").strip()
+    phone = (phone or "").strip()
+    if not order_no or not phone:
         return None
-    query = db.query(Order)
-    if order_no:
-        query = query.filter(Order.order_no == order_no)
-    if phone:
-        query = query.filter(Order.customer_phone == phone)
-    return query.first()
+    return (
+        db.query(Order)
+        .filter(Order.order_no == order_no, Order.customer_phone == phone)
+        .first()
+    )
 
 
 def get_rule(db: Session, product_id: int) -> RefundRule | None:
@@ -83,6 +84,8 @@ def handoff(
         intent=intent,
         handoff_summary=f"{note}\n{handoff_summary}" if note else handoff_summary,
     )
+    if not getattr(ticket, "_created_this_call", True):
+        return ticket
     return transition_ticket(db, ticket, "bot_escalate", None)
 
 

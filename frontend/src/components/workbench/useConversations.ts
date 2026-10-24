@@ -15,6 +15,7 @@ export interface FailedMessage {
   id: number;
   sessionId: string;
   content: string;
+  clientMessageId: string;
   error: string;
 }
 
@@ -194,31 +195,32 @@ export function useConversations(scope: "mine" | "all", supervisor: boolean) {
       const id = selectedRef.current;
       const text = content.trim();
       if (!id || !text) return false;
+      const clientMessageId = crypto.randomUUID();
       setBusy(true);
       setError("");
       try {
-        await api.sendConversationMessage(id, text);
+        await api.sendConversationMessage(id, text, clientMessageId);
         const data = await api.conversation(id);
         if (selectedRef.current === id) setDetail(data);
         setFailed((prev) =>
-          prev.filter((item) => !(item.sessionId === id && item.content === text)),
+          prev.filter((item) => item.clientMessageId !== clientMessageId),
         );
         await loadList();
         return true;
       } catch (err) {
         const message = messageOf(err, "发送失败");
-        const existing = failedRef.current.find(
-          (item) => item.sessionId === id && item.content === text,
-        );
-        if (existing) {
-          setFailed((prev) =>
-            prev.map((item) => (item.id === existing.id ? { ...item, error: message } : item)),
-          );
-        } else {
-          const failedId = failedIdRef.current;
-          failedIdRef.current -= 1;
-          setFailed((prev) => [...prev, { id: failedId, sessionId: id, content: text, error: message }]);
-        }
+        const failedId = failedIdRef.current;
+        failedIdRef.current -= 1;
+        setFailed((prev) => [
+          ...prev,
+          {
+            id: failedId,
+            sessionId: id,
+            content: text,
+            clientMessageId,
+            error: message,
+          },
+        ]);
         return false;
       } finally {
         setBusy(false);
@@ -234,7 +236,11 @@ export function useConversations(scope: "mine" | "all", supervisor: boolean) {
       setBusy(true);
       setError("");
       try {
-        await api.sendConversationMessage(entry.sessionId, entry.content);
+        await api.sendConversationMessage(
+          entry.sessionId,
+          entry.content,
+          entry.clientMessageId,
+        );
         const data = await api.conversation(entry.sessionId);
         if (selectedRef.current === entry.sessionId) setDetail(data);
         setFailed((prev) => prev.filter((item) => item.id !== failedId));

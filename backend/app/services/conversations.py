@@ -67,6 +67,17 @@ PROGRESS_LABELS = {
     "closed": "工单已关闭",
 }
 
+CONVERSATION_AUDIT_ACTIONS = {
+    "assign": "conversation_assign",
+    "takeover": "conversation_takeover",
+    "handback": "conversation_handback",
+    "reassign": "conversation_reassign",
+    "close": "conversation_close",
+    "reopen": "conversation_reopen",
+    "message": "conversation_message",
+    "handoff": "conversation_handoff",
+}
+
 
 def _now() -> datetime:
     return datetime.utcnow()
@@ -107,7 +118,20 @@ def add_event(
         .all()
     )
     for ticket in tickets:
-        add_ticket_event(db, ticket, actor, action, before, after, note)
+        detail = []
+        if before or after:
+            detail.append(f"会话状态 {before or '—'} → {after or '—'}")
+        if note:
+            detail.append(note)
+        add_ticket_event(
+            db,
+            ticket,
+            actor,
+            CONVERSATION_AUDIT_ACTIONS.get(action, f"conversation_{action}"),
+            "",
+            "",
+            "；".join(detail),
+        )
     return event
 
 
@@ -414,20 +438,26 @@ def history_payload(db: Session, ticket: Ticket | None, session_id: str) -> list
     if ticket is None:
         return []
     phone = ticket.order.customer_phone
+    latest_ids = (
+        db.query(func.max(Ticket.id).label("ticket_id"))
+        .join(Order, Ticket.order_id == Order.id)
+        .filter(
+            Order.customer_phone == phone,
+            Ticket.session_id.isnot(None),
+            Ticket.session_id != session_id,
+        )
+        .group_by(Ticket.session_id)
+        .subquery()
+    )
     rows = (
         db.query(Ticket)
-        .join(Order, Ticket.order_id == Order.id)
-        .filter(Order.customer_phone == phone)
+        .join(latest_ids, Ticket.id == latest_ids.c.ticket_id)
         .order_by(Ticket.created_at.desc(), Ticket.id.desc())
-        .limit(8)
+        .limit(3)
         .all()
     )
-    seen: set[str] = set()
     items: list[dict] = []
     for row in rows:
-        if not row.session_id or row.session_id == session_id or row.session_id in seen:
-            continue
-        seen.add(row.session_id)
         items.append(
             {
                 "date": row.created_at.strftime("%m-%d"),
@@ -435,8 +465,6 @@ def history_payload(db: Session, ticket: Ticket | None, session_id: str) -> list
                 "outcome": STATUS_LABELS.get(row.status, row.status),
             }
         )
-        if len(items) >= 3:
-            break
     return items
 
 
@@ -556,16 +584,55 @@ def reopen(db: Session, session: ChatSession, reason: str = "new_customer_messag
 
 
 def send_agent_message(
-    db: Session, session: ChatSession, actor: User, content: str
+    db: Session,
+    session: ChatSession,
+    actor: User,
+    content: str,
+    client_message_id: str,
 ) -> ConversationMessage:
+    def existing_message() -> ConversationMessage | None:
+        return (
+            db.query(ConversationMessage)
+            .filter(ConversationMessage.client_message_id == client_message_id)
+            .first()
+        )
+
+    def validate_replay(message: ConversationMessage) -> ConversationMessage:
+        if (
+            message.session_id != session.session_id
+            or message.role != "agent"
+            or message.actor_id != actor.id
+            or message.content != content
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail="该消息 ID 已用于另一条消息，请重新发送",
+            )
+        return message
+
+    replay = existing_message()
+    if replay is not None:
+        return validate_replay(replay)
+
     message = ConversationMessage(
         session_id=session.session_id,
         role="agent",
         content=content,
         actor_id=actor.id,
+        client_message_id=client_message_id,
     )
-    db.add(message)
-    db.flush()
+    savepoint = db.begin_nested()
+    try:
+        db.add(message)
+        db.flush()
+        savepoint.commit()
+    except IntegrityError:
+        savepoint.rollback()
+        replay = existing_message()
+        if replay is None:
+            raise
+        return validate_replay(replay)
+
     session.last_message_at = _now()
     session.unread_for_agent = 0
     add_event(db, session, actor, "message", "", "", content[:80])

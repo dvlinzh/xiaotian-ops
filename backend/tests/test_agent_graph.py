@@ -7,9 +7,10 @@ import pytest
 from app.agent.graph import FALLBACK_OPEN_REPLY, build_graph, run_chat
 from app.agent import judge as judge_module
 from app.agent.tools import get_order, get_refund_rule, handoff, judge_summary, verify_snapshot
-from app.models import Ticket
+from app.models import Ticket, TicketSupplement
+from app.services import conversations as conversation_service
 from app.services.rules import quote_refund
-from app.services.tickets import create_ticket
+from app.services.tickets import create_ticket, transition_ticket
 
 
 @pytest.fixture()
@@ -189,6 +190,8 @@ def test_tools_get_order_and_rule(db, seeded):
     order = get_order(db, "8821", "13800008821")
     assert order is not None and order.id == seeded.order_full.id
     assert get_order(db, "8821", "13900000000") is None
+    assert get_order(db, "8821", None) is None
+    assert get_order(db, None, "13800008821") is None
     rule = get_refund_rule(db, order.product_id)
     assert rule is not None and rule.id == seeded.zoo_rule.id
 
@@ -224,3 +227,74 @@ def test_tools_handoff_creates_escalated_ticket(db, seeded):
     assert ticket.status == "escalated"
     assert ticket.handoff_summary.startswith("顾客明确要求人工")
     assert ticket.ticket_no == f"T-{1042 + ticket.id}"
+
+
+def test_handoff_reuses_open_ticket_as_supplement(db, seeded):
+    ticket = create_ticket(
+        db,
+        seeded.order_full,
+        seeded.zoo_rule,
+        quote_refund(seeded.order_full, seeded.zoo_rule),
+        "第一次退款",
+        "退款：订单 8821",
+        "change_of_plan",
+        summary="首次申请",
+        intent="refund",
+    )
+    db.commit()
+    transition_ticket(db, ticket, "open", seeded.agent)
+    db.commit()
+
+    reused = handoff(
+        db,
+        seeded.order_full,
+        "我要找领导补充情况",
+        "转人工：订单 8821",
+        "change_of_plan",
+        "S-handoff-reused",
+        "顾客补充要求人工",
+    )
+    db.commit()
+    assert reused.id == ticket.id
+    assert reused.status == "in_review"
+    assert (
+        db.query(TicketSupplement)
+        .filter(TicketSupplement.ticket_id == ticket.id)
+        .count()
+        == 1
+    )
+    assert "bot_escalate" not in {event.action for event in reused.events}
+
+
+def test_refund_flow_reuses_existing_evidence_ticket(db, seeded, no_model):
+    session = conversation_service.create_session(db, "S-existing-evidence")
+    ticket = create_ticket(
+        db,
+        seeded.order_no_refund,
+        seeded.hot_rule,
+        quote_refund(seeded.order_no_refund, seeded.hot_rule),
+        "第一次病假申请",
+        "退款：订单 8764",
+        "illness",
+        session_id=session.session_id,
+        summary="首次病假申请",
+        intent="refund",
+        evidence_status="requested",
+    )
+    transition_ticket(db, ticket, "bot_request_evidence", None)
+    db.commit()
+
+    result = run_chat(
+        db,
+        session.session_id,
+        "孩子还在发烧想退款，手机 13700008764，订单 8764",
+    )
+    assert result["ticket_id"] == ticket.id
+    assert result["ticket_status"] == "evidence_needed"
+    assert result["handling_mode"] == "waiting_human"
+    assert (
+        db.query(Ticket)
+        .filter(Ticket.session_id == session.session_id)
+        .count()
+        == 1
+    )
