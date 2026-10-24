@@ -8,10 +8,12 @@
 | [ADR-002](ADR-002-hybrid-routing.md) | 对话采用混合路由，确定性流程优先 | 已接受 |
 | [ADR-003](ADR-003-evidence-binding-gate.md) | 摘要门禁用确定性证据绑定，Jev 判断模型只留接口 | 已接受 |
 | [ADR-004](ADR-004-ticket-dedupe-supplement.md) | 同一订单一张未结工单，追加信息作为独立补充 | 已接受 |
-| [ADR-005](ADR-005-eval-app.md) | 评测系统做成独立页面，指标分层 | 已接受 |
+| [ADR-005](ADR-005-eval-app.md) | 评测系统做成独立页面，指标分层 | 被 ADR-009 取代（入口与归属部分） |
 | [ADR-006](ADR-006-remove-chroma.md) | v1 移除 ChromaDB 与 RAG | 已接受 |
 | [ADR-007](ADR-007-evidence-storage.md) | 证明材料本地落盘，MVP 使用降级方案 | 已接受 |
-| [ADR-008](ADR-008-six-node-graph.md) | 恢复六节点 LangGraph 编排 | 已接受 |
+| [ADR-008](ADR-008-six-node-graph.md) | 恢复六节点 LangGraph 编排 | 被 ADR-010 取代 |
+| [ADR-009](ADR-009-eval-system-as-dev-tool.md) | 评测机独立为开发工具，不再作为产品页面 | 已接受 |
+| [ADR-010](ADR-010-seven-node-graph.md) | 七节点图，语言重写独立成节点 | 已接受 |
 
 ## 写法
 

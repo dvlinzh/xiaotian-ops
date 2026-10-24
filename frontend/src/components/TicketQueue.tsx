@@ -73,6 +73,7 @@ export default function TicketQueue({ tickets, filter, selectedId, loading, onFi
               {ticket.assigned_at ? <span>分配 {formatTime(ticket.assigned_at)}</span> : null}
               {ticket.blocked ? <span className="text-danger">证据未通过</span> : null}
               {ticket.priority !== "normal" ? <span className="text-warn">优先</span> : null}
+              {ticket.overdue ? <span className="text-danger">已超时</span> : null}
             </div>
           </button>
         ))}

@@ -4,7 +4,6 @@ import { BrowserRouter, Link, Navigate, Route, Routes, useLocation, useNavigate 
 
 import { api, clearAuth, getToken, loadUser, saveAuth } from "./api";
 import CustomerChat from "./pages/CustomerChat";
-import EvalPage from "./pages/EvalPage";
 import Login from "./pages/Login";
 import Settings from "./pages/Settings";
 import type { Role } from "./types";
@@ -53,14 +52,9 @@ function Shell({ children, bare = false }: { children: ReactNode; bare?: boolean
             工作台
           </Link>
           {user?.role === "supervisor" && (
-            <>
-              <Link className={location.pathname === "/eval" ? "active" : ""} to="/eval">
-                评测
-              </Link>
-              <Link className={location.pathname === "/settings" ? "active" : ""} to="/settings">
-                设置
-              </Link>
-            </>
+            <Link className={location.pathname === "/settings" ? "active" : ""} to="/settings">
+              设置
+            </Link>
           )}
         </nav>
         <div className="topbar-user">
@@ -114,16 +108,6 @@ export default function App() {
             <RequireAuth roles={["supervisor"]}>
               <Shell>
                 <Settings />
-              </Shell>
-            </RequireAuth>
-          }
-        />
-        <Route
-          path="/eval"
-          element={
-            <RequireAuth roles={["supervisor"]}>
-              <Shell>
-                <EvalPage />
               </Shell>
             </RequireAuth>
           }

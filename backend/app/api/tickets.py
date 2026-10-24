@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from datetime import datetime
+
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
@@ -17,19 +19,28 @@ from ..schemas import (
 from ..security import require_roles
 from ..services.evidence import EvidenceError, find_evidence, resolve_evidence_path
 from ..services.rules import quote_refund
-from ..services.tickets import create_ticket, list_tickets, transition_ticket
+from ..services.tickets import OPEN_STATUSES, create_ticket, list_tickets, transition_ticket
 
 router = APIRouter(prefix="/api/tickets", tags=["tickets"])
 
 
 def ticket_to_out(ticket: Ticket) -> TicketOut:
     order = ticket.order
+    now = datetime.utcnow()
+    overdue = False
+    if ticket.status in OPEN_STATUSES:
+        if ticket.first_response_due_at and ticket.first_responded_at is None:
+            overdue = overdue or now > ticket.first_response_due_at
+        if ticket.resolve_due_at:
+            overdue = overdue or now > ticket.resolve_due_at
     return TicketOut(
         id=ticket.id,
         ticket_no=ticket.ticket_no,
         status=ticket.status,
         priority=ticket.priority,
         session_id=ticket.session_id,
+        intent=ticket.intent,
+        source=ticket.source,
         order_no=order.order_no,
         product_name=order.product.name,
         customer_name=order.customer_name,
@@ -37,12 +48,23 @@ def ticket_to_out(ticket: Ticket) -> TicketOut:
         travel_time=order.travel_time,
         paid_amount=order.paid_amount,
         refundable_amount=ticket.refundable_amount,
+        rule_id=ticket.rule_id,
         rule_version=ticket.rule_version,
+        rule_source=ticket.rule_source,
+        rule_evidence_required=ticket.rule_evidence_required,
+        rule_evidence_types=ticket.rule_evidence_types or [],
+        rule_refund_window_hours=ticket.rule_refund_window_hours,
+        rule_fee_rate=ticket.rule_fee_rate,
         policy_text=ticket.policy_text,
         verification=ticket.verification or {},
+        verified_at=ticket.verified_at,
+        snapshot_ref=ticket.snapshot_ref,
         blocked=ticket.blocked,
         blocked_reasons=ticket.blocked_reasons or [],
         judge_status=ticket.judge_status,
+        uncertainty_flags=ticket.uncertainty_flags or [],
+        confidence=ticket.confidence,
+        model_version=ticket.model_version,
         customer_request=ticket.customer_request,
         normalized_request=ticket.normalized_request,
         reason_category=ticket.reason_category,
@@ -50,15 +72,21 @@ def ticket_to_out(ticket: Ticket) -> TicketOut:
         key_facts=ticket.key_facts or [],
         evidence_status=ticket.evidence_status,
         evidence_items=ticket.evidence_items or [],
+        evidence_notes=ticket.evidence_notes,
         handoff_summary=ticket.handoff_summary,
         decision=ticket.decision,
         decision_reason=ticket.decision_reason,
         refund_amount=ticket.refund_amount,
+        execution_status=ticket.execution_status,
         execution_ref=ticket.execution_ref,
         assignee_name=ticket.assignee.name if ticket.assignee else None,
         assigned_at=ticket.assigned_at,
         first_response_due_at=ticket.first_response_due_at,
         resolve_due_at=ticket.resolve_due_at,
+        first_responded_at=ticket.first_responded_at,
+        overdue=overdue,
+        conversation_id=ticket.session_id,
+        full_context_link=f"/workbench?session_id={ticket.session_id}" if ticket.session_id else None,
         closed_at=ticket.closed_at,
         created_at=ticket.created_at,
         updated_at=ticket.updated_at,

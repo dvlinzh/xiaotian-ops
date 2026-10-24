@@ -4,9 +4,9 @@ from typing import TypedDict
 
 
 class ChatState(TypedDict, total=False):
-    """六节点图（screen → understand → lookup → verify → resolve → respond）之间传递的状态。
+    """七节点图（screen → rewrite → understand → lookup → verify → resolve → respond）之间传递的状态。
 
-    会话级持久化字段（slots / mode / pending / flow）存放在 ``session_state``，
+    会话级持久化字段（slots / mode / pending / flow / screening 标记）存放在 ``session_state``，
     由 ``run_chat`` 写入 ``chat_sessions.state``；节点只读写本轮的 ``ChatState``。
     """
 
@@ -14,6 +14,17 @@ class ChatState(TypedDict, total=False):
     message: str
     history: list[dict]
     session_state: dict
+
+    # rewrite：语言重写与语义筛查（ADR-010）
+    normalized_query: str
+    rewrite_level: str
+    rewrite_reason: str
+    rewrite_text: str
+    semantic_screen: dict
+    screening: dict
+    screening_stop: bool
+    screening_handoff: bool
+    screening_flag: dict
 
     # understand：意图与槽位
     intent: str

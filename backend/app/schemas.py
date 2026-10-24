@@ -45,6 +45,7 @@ class ChatResponse(BaseModel):
 class MessageOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
+    id: int
     role: str
     content: str
     created_at: datetime
@@ -106,6 +107,8 @@ class TicketOut(BaseModel):
     status: str
     priority: str
     session_id: str | None = None
+    intent: str = "other"
+    source: str = "other"
     order_no: str
     product_name: str
     customer_name: str
@@ -113,12 +116,23 @@ class TicketOut(BaseModel):
     travel_time: datetime
     paid_amount: float
     refundable_amount: float
+    rule_id: int | None = None
     rule_version: str
+    rule_source: str = ""
+    rule_evidence_required: bool = False
+    rule_evidence_types: list = []
+    rule_refund_window_hours: int | None = None
+    rule_fee_rate: float | None = None
     policy_text: str
     verification: dict
+    verified_at: datetime | None = None
+    snapshot_ref: str = ""
     blocked: bool
     blocked_reasons: list
     judge_status: str
+    uncertainty_flags: list = []
+    confidence: float | None = None
+    model_version: str | None = None
     customer_request: str
     normalized_request: str
     reason_category: str
@@ -126,15 +140,21 @@ class TicketOut(BaseModel):
     key_facts: list
     evidence_status: str
     evidence_items: list
+    evidence_notes: str = ""
     handoff_summary: str
     decision: str | None
     decision_reason: str
     refund_amount: float | None
+    execution_status: str = "pending"
     execution_ref: str | None
     assignee_name: str | None
     assigned_at: datetime | None = None
     first_response_due_at: datetime | None = None
     resolve_due_at: datetime | None = None
+    first_responded_at: datetime | None = None
+    overdue: bool = False
+    conversation_id: str | None = None
+    full_context_link: str | None = None
     closed_at: datetime | None = None
     created_at: datetime
     updated_at: datetime
@@ -165,86 +185,3 @@ class ModelTestResponse(BaseModel):
     message: str
 
 
-class EvalCaseIn(BaseModel):
-    case_id: str | None = None
-    scenario: str = ""
-    case_set: str = "standard"
-    input_turns: list[str] = Field(min_length=1)
-    expected_intent: str | None = None
-    expected_slots: dict = Field(default_factory=dict)
-    expected_rule: dict = Field(default_factory=dict)
-    expected_ticket: dict = Field(default_factory=dict)
-    expected_handoff: bool | None = None
-    expected_handoff_reason: str = ""
-    pass_criteria: list[str] = Field(default_factory=list)
-    severity: str = "medium"
-    source: str = "manual"
-    enabled: bool = True
-
-
-class EvalCaseOut(BaseModel):
-    id: int
-    case_id: str
-    scenario: str
-    case_set: str
-    input_turns: list
-    expected_intent: str | None
-    expected_slots: dict
-    expected_rule: dict
-    expected_ticket: dict
-    expected_handoff: bool | None
-    expected_handoff_reason: str
-    pass_criteria: list
-    severity: str
-    source: str
-    enabled: bool
-    created_at: datetime
-    updated_at: datetime
-    latest_result: dict | None = None
-
-
-class EvalRunRequest(BaseModel):
-    judge: bool = False
-    model: str | None = None
-    provider: str | None = None
-    base_url: str | None = None
-
-
-class EvalResultOut(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
-    id: int
-    case_id: str
-    passed: bool
-    failures: list
-    actual: dict
-    judge_score: float | None
-    judge_reason: str
-    duration_ms: int
-    created_at: datetime
-
-
-class EvalRunOut(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
-    id: int
-    status: str
-    model_provider: str
-    model_base_url: str
-    model_name: str
-    judge_enabled: bool
-    total: int
-    completed: int
-    passed: int
-    failed: int
-    metrics: dict
-    error: str
-    started_at: datetime | None
-    finished_at: datetime | None
-    created_at: datetime
-    results: list[EvalResultOut] = []
-
-
-class EvalImportRequest(BaseModel):
-    format: str = "json"
-    content: str

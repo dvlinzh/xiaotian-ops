@@ -6,7 +6,16 @@ from fastapi import HTTPException
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from ..models import Order, RefundRule, Ticket, TicketEvent, TicketSupplement, User
+from ..config import settings
+from ..models import (
+    ConversationMessage,
+    Order,
+    RefundRule,
+    Ticket,
+    TicketEvent,
+    TicketSupplement,
+    User,
+)
 from .rules import RefundQuote
 
 OPEN_STATUSES = ("new", "in_review", "evidence_needed", "escalated", "refund_pending")
@@ -34,8 +43,12 @@ ALLOWED_TRANSITIONS = {
     "request_evidence": {"in_review"},
     "evidence_provided": {"evidence_needed"},
     "escalate": {"in_review", "evidence_needed"},
+    # bot 建单走状态机（缺口 #9）：system 角色从 new 出发，不直写终态。
+    "bot_escalate": {"new"},
+    "bot_request_evidence": {"new"},
     "approve": {"in_review", "escalated"},
-    "reject": {"in_review", "escalated"},
+    # refund_pending → rejected（缺口 #8）：执行失败或顾客撤回。
+    "reject": {"in_review", "escalated", "refund_pending"},
     "execute": {"refund_pending"},
     "close": {"new", "in_review", "evidence_needed", "escalated", "refund_pending", "refunded", "rejected"},
 }
@@ -280,6 +293,25 @@ def verify_snapshot(
     }
 
 
+def derive_priority(
+    *,
+    blocked: bool = False,
+    reason_category: str = "other",
+    refundable_amount: float = 0.0,
+    intent: str = "other",
+) -> str:
+    """工单优先级风险规则（缺口 #7）：金额阈值、投诉、核验失败 → high/urgent。"""
+    from ..config import settings
+
+    if blocked:
+        return "urgent"
+    if intent == "complaint" or reason_category == "complaint":
+        return "high"
+    if refundable_amount and refundable_amount >= settings.priority_high_amount:
+        return "high"
+    return "normal"
+
+
 def create_ticket(
     db: Session,
     order: Order,
@@ -295,7 +327,9 @@ def create_ticket(
     key_facts: list | None = None,
     evidence_status: str = "none",
     status: str = "new",
-    priority: str = "normal",
+    priority: str | None = None,
+    intent: str = "other",
+    source: str = "other",
     handoff_summary: str = "",
 ) -> Ticket:
     if evidence_status not in EVIDENCE_STATUSES:
@@ -309,12 +343,21 @@ def create_ticket(
         return existing
 
     refundable = quote.refundable_amount if quote else 0.0
+    now = datetime.utcnow()
     ticket = Ticket(
         order_id=order.id,
         session_id=session_id,
         created_by=created_by,
         status=status,
-        priority=priority,
+        # 优先级风险规则（缺口 #7）；显式传入的 priority 仍被尊重（种子/特殊场景）。
+        priority=priority or derive_priority(
+            blocked=False,
+            reason_category=reason_category,
+            refundable_amount=refundable,
+            intent=intent,
+        ),
+        intent=intent,
+        source=source,
         customer_request=customer_request,
         normalized_request=normalized_request,
         reason_category=reason_category,
@@ -324,12 +367,19 @@ def create_ticket(
         rule_id=rule.id if rule else None,
         rule_version=rule.version if rule else "",
         policy_text=rule.policy_text if rule else "",
+        # 规则快照补全（缺口 #6）。
+        rule_source=rule.source if rule else "",
+        rule_refund_window_hours=rule.refund_window_hours if rule else None,
+        rule_fee_rate=rule.fee_rate if rule else None,
+        rule_evidence_required=bool(rule.evidence_required) if rule else False,
+        rule_evidence_types=list(rule.evidence_types or []) if rule else [],
         summary=summary,
         key_facts=key_facts or [],
         evidence_status=evidence_status,
         handoff_summary=handoff_summary,
-        first_response_due_at=datetime.utcnow() + timedelta(minutes=10),
-        resolve_due_at=datetime.utcnow() + timedelta(minutes=30),
+        # SLA 可配置（缺口 #12）。
+        first_response_due_at=now + timedelta(minutes=settings.sla_first_response_minutes),
+        resolve_due_at=now + timedelta(minutes=settings.sla_resolution_minutes),
     )
     db.add(ticket)
     db.flush()
@@ -343,6 +393,8 @@ def create_ticket(
         refundable_amount=ticket.refundable_amount,
         rule_version=ticket.rule_version,
     )
+    ticket.verified_at = now
+    ticket.snapshot_ref = f"order:{ticket.order_id},rule:{ticket.rule_id or ''},version:{ticket.rule_version}"
     bind_key_facts(
         ticket,
         customer_request=customer_request,
@@ -382,9 +434,15 @@ def transition_ticket(
     if action in ("request_evidence", "evidence_provided", "escalate"):
         if role not in ("agent", "supervisor", "system"):
             raise HTTPException(status_code=403, detail="没有权限处理工单")
+    if action in ("bot_escalate", "bot_request_evidence") and role != "system":
+        raise HTTPException(status_code=403, detail="bot 建单转换只允许系统执行")
     if action in ("open", "approve", "reject", "execute", "close"):
         if role not in ("agent", "supervisor"):
             raise HTTPException(status_code=403, detail="没有权限处理工单")
+    # 关闭规则（缺口 #10）：非当前处理人不能关闭，主管可越过。
+    if action == "close" and actor and actor.role != "supervisor":
+        if ticket.assignee_id is not None and ticket.assignee_id != actor.id:
+            raise HTTPException(status_code=403, detail="只能由工单处理人关闭；如需他人处理请先转主管")
     # 批准门禁（任务 2.6）：blocked 为真时服务端拒绝批准；judge_status 不参与门禁，仅展示。
     if action == "approve" and ticket.blocked:
         raise HTTPException(status_code=409, detail="证据绑定未通过（blocked），不能批准；请先补齐来源或转主管")
@@ -419,6 +477,26 @@ def transition_ticket(
         if ticket.assignee_id is None:
             ticket.assignee_id = actor.id
             ticket.assigned_at = datetime.utcnow()
+        # 首响落库（缺口 #12）：首次打开即视为首响。
+        if ticket.first_responded_at is None:
+            ticket.first_responded_at = datetime.utcnow()
+    elif action == "bot_escalate":
+        # bot 建单转主管（缺口 #9）：system 角色专用，效果同 escalate；
+        # handoff_summary 采用追加式，保留 build_ticket_content 组装好的内容。
+        ticket.status = "escalated"
+        ticket.priority = "high"
+        supervisor = pick_agent(db, "supervisor")
+        if supervisor:
+            ticket.assignee_id = supervisor.id
+            add_event(db, ticket, actor, "assign", before, ticket.status, f"转主管：{supervisor.name}")
+        if note:
+            ticket.handoff_summary = (
+                f"{note}\n{ticket.handoff_summary}" if ticket.handoff_summary else note
+            )
+    elif action == "bot_request_evidence":
+        # bot 建单转待补材料（缺口 #9）：system 角色专用。
+        ticket.status = "evidence_needed"
+        ticket.evidence_status = "requested"
     elif action == "assign":
         if ticket.assignee_id is None:
             ticket.assignee_id = actor.id
@@ -459,7 +537,7 @@ def transition_ticket(
         ticket.closed_by_id = actor.id if actor else None
         ticket.closed_at = datetime.utcnow()
         ticket.close_reason = close_reason
-        # 关闭时自动附上已有证据（退款单号、原工单号），不要求客服额外上传。
+        # 关闭时自动附上已有证据（缺口 #10）：退款单号、顾客消息、规则快照。
         notes = [note] if note else []
         if close_reason == "refunded" and ticket.execution_ref:
             notes.append(f"退款单号：{ticket.execution_ref}")
@@ -472,6 +550,21 @@ def transition_ticket(
             )
             if related:
                 notes.append(f"关联原工单：{related.ticket_no}")
+        if ticket.session_id:
+            messages = (
+                db.query(ConversationMessage)
+                .filter(
+                    ConversationMessage.session_id == ticket.session_id,
+                    ConversationMessage.role == "user",
+                )
+                .order_by(ConversationMessage.created_at.asc())
+                .limit(2)
+                .all()
+            )
+            for message in messages:
+                notes.append(f"顾客消息：{message.content[:120]}")
+        if ticket.rule_version:
+            notes.append(f"规则快照：{ticket.rule_version} {ticket.policy_text[:80]}")
         ticket.close_note = "\n".join(notes)
 
     add_event(db, ticket, actor, action, before, ticket.status, note)

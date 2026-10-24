@@ -7,8 +7,10 @@
 | 退款申请工单 | Refund Application Ticket | bot 核验后生成的备料单据，写清诉求、订单、产品规则、核验结果、材料与原始上下文，交客服执行。 |
 | 规则引擎 | Rules Engine | 按产品政策判定可退性与金额的确定性系统，bot 只读取结果，不自行计算。 |
 | 快照一致性校验 | Snapshot Consistency Check | 把 bot 生成的申请与规则引擎返回的订单号、金额、政策版本逐字段比对，不一致就转人工。 |
-| 提示词筛查 | Prompt Screening | 在模型处理前拦截注入、敏感与越界请求的输入护栏。 |
-| 用户语言重写 | Query Rewriting | 把口语、错别字与省略补成规范查询，再做意图识别。 |
+| 提示词筛查 | Prompt Screening | 在模型处理前拦截注入、敏感与越界请求的输入护栏；词表命中直接拦，LLM 语义高置信拦，低置信澄清一次后转人工。 |
+| 语义筛查 | Semantic Screening | 用 LLM 判断输入是否含敏感内容；高置信拦截，低置信澄清一次后转人工。 |
+| 用户语言重写 | Query Rewriting | 把口语、错别字与省略补成规范查询，再做意图识别；v1 由独立的 rewrite 节点执行，四级降级。 |
+| 改写节点 | Rewrite Node | 七节点图中的语言重写步骤，输出规范查询，只服务意图识别。 |
 | 意图识别 | Intent Recognition | 判断用户这句话属于退款、改期、查询、投诉还是闲聊。 |
 | 混合路由 | Hybrid Routing | 确定性流程处理退款主链路，LLM 处理闲聊与开放表达，投诉与低置信度转人工。 |
 | 权限分级 | Permission Ladder | L0 只读、L1 可逆写、L2 核验与备料、L3 人工专属的四级权限；v1 只实现 L2/L3。 |
@@ -43,7 +45,8 @@
 | 标准集 / 对抗集 / 边界集 | Golden / Adversarial / Boundary Test Sets | 自动评测的三类测试集，分别覆盖常见、攻击性、边界情况。 |
 | 程序断言 | Deterministic Assertion | 用代码直接比对预期值，不依赖模型判断的评测方式。 |
 | Jev judge | Jev Judge | 用模型给摘要忠实度、对话自然度等主观指标打分，需先人工校准。 |
-| 幻觉率 | Hallucination Rate | 模型编造政策、金额或承诺的比例，目标低于 1%。 |
+| 幻觉率 | Hallucination Rate | 模型编造政策、金额或承诺的比例，目标低于 1%；按事实或断言口径计算。 |
+| 事实口径 | Fact-level Metric | 以关键事实或断言为单位计算摘要忠实度与幻觉率，而不是按整条用例。 |
 | 错误解决率 | False Resolution Rate | 看起来解决了但实际未解决的比例。 |
 | 部署门禁 | Deployment Gate | 上线前必须达到的指标阈值。 |
 | 提示词注入 | Prompt Injection | 用户通过输入诱导模型偏离规则的攻击方式。 |
@@ -61,10 +64,10 @@
 | 自动分配 | Auto-assignment | 系统按在线客服当前未结工单最少 + 轮转分配新工单，不按处理速度派单；分配不改变工单状态。 |
 | 关闭原因 | Close Reason | 关闭工单时选择的简短原因，如已退款、已拒绝、顾客撤回、重复、无法联系。 |
 | 纯语言交互 | Text-only Conversation | 顾客侧只用文字消息，不使用按钮、卡片或弹层，兼容企业微信；证明材料由顾客主动发送图片。 |
-| 评测页面 | Evaluation Page | 独立页面，主管手动添加用例、导入 badcase、运行评测并查看结果。 |
+| 评测机 | Evaluation System | 独立仓库 ttzmchatbot-eval，有自己的后端与前端，用于管理用例、跑批、评审与校准；不属于产品角色功能。 |
 | badcase | Bad Case | 评测或生产中发现的失败用例，可加入测试集防止回归。 |
 | FastAPI | FastAPI | Python Web 框架，提供后端 JSON API 与 OpenAPI 文档。 |
-| LangGraph | LangGraph | 用图编排对话状态与工具调用的 Agent 框架；v1 使用六节点图。 |
+| LangGraph | LangGraph | 用图编排对话状态与工具调用的 Agent 框架；v1 使用七节点图（screen → rewrite → understand → lookup → verify → resolve → respond）。 |
 | JWT | JSON Web Token | 客服/主管登录令牌，带角色与过期时间。 |
 | 模型设置 | Model Settings | 主管配置 provider、Base URL、模型名与 API Key 的页面；Key 加密、脱敏。 |
 | 工单持久化 | Ticket Persistence | 工单、状态与审计事件写入 SQLite，刷新和重启不丢。 |

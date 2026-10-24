@@ -99,23 +99,3 @@ def judge_summary(db: Session, ticket: Ticket) -> str:
 
     ticket.judge_status = "passed" if value >= 0.5 else "failed"
     return ticket.judge_status
-
-
-def judge_conversation(payload: dict) -> tuple[float | None, str]:
-    """评测用：对一轮会话的摘要忠实度与自然度做 Jev 判断；失败不抛出。"""
-    if not jev_configured():
-        return None, "judge 不可用（未配置 JEV_API_KEY）"
-    try:
-        answers = call_jev(
-            payload,
-            {"faithful": FAITHFUL_QUESTION, "naturalness": NATURAL_QUESTION},
-        )
-        faithful = float(answers["faithful"]["noul"])
-        natural = float(answers["naturalness"]["score"])
-        legend = str(answers["naturalness"].get("legend") or "")
-        reason = f"忠实度 {faithful:.2f}，自然度 {natural:.2f}"
-        if legend:
-            reason += f"（{legend}）"
-        return round(faithful, 4), reason
-    except Exception as exc:  # noqa: BLE001 - judge 不可用不影响确定性结果
-        return None, f"judge 不可用：{exc.__class__.__name__}"

@@ -1,8 +1,10 @@
 # ADR-008: 恢复六节点 LangGraph 编排
 
-- 状态：已接受
+- 状态：被 ADR-010 取代
 - 日期：2026-10-22
-- 相关：`openspec/changes/refund-workbench-v1/design.md` Decision 3；`backend/app/agent/graph.py`
+- 相关：`openspec/changes/refund-workbench-v1/design.md` Decision 3；`backend/app/agent/graph.py`；ADR-010
+
+> 2026-10-23 更新：新增 `rewrite` 节点，图改为七节点；本 ADR 的六节点编排被 ADR-010 取代。
 
 ## 背景
 

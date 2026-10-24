@@ -5,7 +5,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from .api import auth, chat, eval_api, settings as settings_api, tickets
+from .api import auth, chat, settings as settings_api, tickets
 from .config import settings
 from .db import Base, engine
 from .seed import seed_if_empty
@@ -30,7 +30,6 @@ app.include_router(auth.router)
 app.include_router(chat.router)
 app.include_router(tickets.router)
 app.include_router(settings_api.router)
-app.include_router(eval_api.router)
 
 
 @app.get("/api/health")

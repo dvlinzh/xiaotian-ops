@@ -185,21 +185,6 @@ def test_judge_unavailable_when_model_missing(db, seeded, monkeypatch):
     assert judge_summary(db, ticket) == "judge_unavailable"
 
 
-def test_judge_conversation_uses_jev_answers(monkeypatch):
-    monkeypatch.setattr(judge_module.settings, "jev_api_key", "test-key")
-    monkeypatch.setattr(
-        "app.agent.judge.call_jev",
-        lambda state, questions: {
-            "faithful": {"noul": 0.88},
-            "naturalness": {"score": 0.72, "legend": "自然"},
-        },
-    )
-    score, reason = judge_module.judge_conversation({"conversation": ["您好"]})
-    assert score == 0.88
-    assert "自然度 0.72" in reason
-    assert "自然" in reason
-
-
 def test_tools_get_order_and_rule(db, seeded):
     order = get_order(db, "8821", "13800008821")
     assert order is not None and order.id == seeded.order_full.id

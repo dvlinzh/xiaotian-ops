@@ -1,8 +1,10 @@
 # ADR-005: 评测系统做成独立页面，指标分层
 
-- 状态：已接受
+- 状态：已接受（入口与归属部分被 ADR-009 取代；指标分层与 judge 校准继续有效）
 - 日期：2026-10-22
-- 相关：`docs/eval-refund.md`；`docs/refund-chain-design.md` Evaluation System
+- 相关：`docs/eval-refund.md`；`docs/refund-chain-design.md` Evaluation System；ADR-009
+
+> 2026-10-23 更新：评测入口与归属改由 ADR-009 决定，评测机独立为开发工具。本 ADR 的指标分层、judge 校准与「生产指标不进 v1 门禁」的决策继续有效。
 
 ## 背景
 

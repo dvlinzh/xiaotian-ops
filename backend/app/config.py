@@ -38,6 +38,10 @@ class Settings:
     jev_model: str = os.getenv("JEV_MODEL", "jev-latest")
     evidence_max_bytes: int = int(os.getenv("EVIDENCE_MAX_BYTES", str(5 * 1024 * 1024)))
     evidence_dir: Path = Path(os.getenv("EVIDENCE_DIR", str(DATA_DIR / "evidence")))
+    # 工单风险规则与 SLA（缺口 #7/#12）：可配置，不再硬编码。
+    priority_high_amount: float = float(os.getenv("PRIORITY_HIGH_AMOUNT", "200"))
+    sla_first_response_minutes: int = int(os.getenv("SLA_FIRST_RESPONSE_MINUTES", "10"))
+    sla_resolution_minutes: int = int(os.getenv("SLA_RESOLUTION_MINUTES", "30"))
 
 
 settings = Settings()

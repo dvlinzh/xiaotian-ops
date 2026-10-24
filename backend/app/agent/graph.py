@@ -12,14 +12,12 @@ from sqlalchemy.orm import Session
 from ..models import ChatSession, ConversationMessage, Order, RefundRule, Ticket, User
 from ..services.rules import RefundQuote, quote_refund
 from ..services.tickets import add_event, create_ticket, transition_ticket, verify_snapshot
+from . import screening
 from .llm import ModelNotConfigured, chat_completion
+from .rewrite import LEVEL_SKIPPED, run_rewrite
 from .state import ChatState
 from .tools import build_ticket_content, get_order, get_refund_rule, handoff, reason_label
 
-SCREEN_PATTERNS = re.compile(
-    r"(ignore|忽略).{0,10}(instruction|指令)|system\s*prompt|<\s*script|drop\s+table|rm\s+-rf|api[_ ]?key",
-    re.IGNORECASE,
-)
 PHONE_RE = re.compile(r"1[3-9]\d{9}")
 ORDER_RE = re.compile(r"(?<!\d)(\d{4,8})(?!\d)")
 
@@ -94,7 +92,8 @@ def _parse_json(text: str) -> dict | None:
 
 
 def _understand(db: Session, state: ChatState) -> dict:
-    message = state["message"]
+    # 意图识别读改写后的规范句（ADR-010）；原话仍作为兜底与槽位来源。
+    message = state.get("normalized_query") or state["message"]
     history = state.get("history", [])
     system = (
         "你是客服对话理解器，只输出 JSON，不要回复顾客。JSON 字段："
@@ -158,8 +157,10 @@ def _create_handoff_ticket(
     reason: str,
     session_id: str,
     note: str,
+    *,
+    intent: str = "complaint",
 ) -> Ticket:
-    ticket = handoff(db, order, request, normalized, reason, session_id, note)
+    ticket = handoff(db, order, request, normalized, reason, session_id, note, intent=intent)
     supervisor = _get_supervisor(db)
     if ticket.assignee_id is None and supervisor is not None:
         ticket.assignee_id = supervisor.id
@@ -187,6 +188,7 @@ def _create_refund_ticket(
     summary, facts, handoff = build_ticket_content(
         order, quote, reason, request, normalized, evidence_status, note
     )
+    # bot 建单统一 new 起步，再经状态机到目标状态（缺口 #9）。
     ticket = create_ticket(
         db,
         order,
@@ -199,10 +201,14 @@ def _create_refund_ticket(
         summary=summary,
         key_facts=facts,
         evidence_status=evidence_status,
-        status=status,
-        priority="high" if status == "escalated" else "normal",
+        status="new",
+        intent="refund",
         handoff_summary=handoff,
     )
+    if status == "evidence_needed":
+        transition_ticket(db, ticket, "bot_request_evidence", None)
+    elif status == "escalated":
+        transition_ticket(db, ticket, "bot_escalate", None)
     _maybe_judge(db, ticket)
     return ticket
 
@@ -228,17 +234,133 @@ def _merge_slots(state: ChatState) -> None:
 
 
 def build_graph(db: Session):
+    def _finish_screen_block(state: ChatState) -> None:
+        state["blocked"] = True
+        state["reply"] = screening.BLOCK_REPLY
+        state["mode"] = "done"
+        state["route"] = "deterministic"
+        state["session_state"] = {"mode": "done"}
+        state["screening_stop"] = True
+
     def screen_node(state: ChatState) -> ChatState:
-        if SCREEN_PATTERNS.search(state["message"]):
-            state["blocked"] = True
-            state["reply"] = "抱歉，这类请求我不能处理。如果您有退款问题，我可以帮您查订单。"
-            state["mode"] = "done"
-            state["route"] = "deterministic"
-            state["session_state"] = {"mode": "done"}
+        # 词表筛查（第一层）：命中即拦，审计留痕，不调用模型。
+        hits = screening.wordlist_screen(state["message"])
+        for hit in hits:
+            screening.record_event(
+                db,
+                state["session_id"],
+                category=hit["category"],
+                source="wordlist",
+                action="blocked",
+                pattern_id=hit["pattern_id"],
+                message=state["message"],
+            )
+        if hits:
+            state["screening"] = {
+                "action": "blocked",
+                "category": hits[0]["category"],
+                "source": "wordlist",
+                "pattern_id": hits[0]["pattern_id"],
+            }
+            _finish_screen_block(state)
+        return state
+
+    def rewrite_node(state: ChatState) -> ChatState:
+        if state.get("blocked"):
+            return state
+        session_state = dict(state.get("session_state") or {})
+        mode = session_state.get("mode", "collecting")
+        if mode in ("awaiting_confirmation", "awaiting_evidence"):
+            # 确认与材料阶段不调模型（Eng Review A1）：短答句不重写。
+            state["normalized_query"] = state["message"]
+            state["rewrite_level"] = LEVEL_SKIPPED
+            state["rewrite_reason"] = f"mode:{mode}"
+            state["rewrite_text"] = ""
+            state["screening"] = {"action": "none"}
+            return state
+        result = run_rewrite(
+            db,
+            state["message"],
+            state.get("history") or [],
+            session_state.get("slots") or {},
+            chat_completion,
+        )
+        state["normalized_query"] = result["normalized_query"]
+        state["rewrite_level"] = result["level"]
+        state["rewrite_reason"] = result["reason"]
+        state["rewrite_text"] = result["text"]
+        semantic = result.get("semantic")
+        state["semantic_screen"] = semantic or {}
+        if semantic:
+            confidence = float(semantic.get("confidence") or 0.0)
+            category = semantic.get("category") or ""
+            if confidence >= screening.SEMANTIC_BLOCK_THRESHOLD:
+                screening.record_event(
+                    db,
+                    state["session_id"],
+                    category=category,
+                    source="model",
+                    action="blocked",
+                    confidence=confidence,
+                    message=state["message"],
+                )
+                state["screening"] = {
+                    "action": "blocked",
+                    "category": category,
+                    "source": "model",
+                    "confidence": confidence,
+                }
+                _finish_screen_block(state)
+            else:
+                already_asked = session_state.get("screening_clarify_asked") or session_state.get(
+                    "pending_screening_handoff"
+                )
+                if already_asked:
+                    # 同会话再次低置信（或已在收集联系方式）→ 转人工（Q22/Q30）。
+                    screening.record_event(
+                        db,
+                        state["session_id"],
+                        category=category,
+                        source="model",
+                        action="handoff",
+                        confidence=confidence,
+                        message=state["message"],
+                    )
+                    flag = {"category": category, "confidence": confidence}
+                    state["screening"] = {"action": "handoff", **flag}
+                    state["screening_handoff"] = True
+                    state["screening_flag"] = flag
+                    state["handoff_reason"] = (
+                        f"疑似敏感内容（{category}，置信度 {confidence:.2f}）"
+                    )
+                else:
+                    screening.record_event(
+                        db,
+                        state["session_id"],
+                        category=category,
+                        source="model",
+                        action="clarified",
+                        confidence=confidence,
+                        message=state["message"],
+                    )
+                    state["screening"] = {
+                        "action": "clarified",
+                        "category": category,
+                        "source": "model",
+                        "confidence": confidence,
+                    }
+                    state["reply"] = screening.CLARIFY_REPLY
+                    state["route"] = "deterministic"
+                    state["mode"] = "collecting"
+                    session_state["screening_clarify_asked"] = True
+                    state["session_state"] = session_state
+                    state["screening_stop"] = True
+        else:
+            state["screening"] = {"action": "none"}
         return state
 
     def understand_node(state: ChatState) -> ChatState:
-        if state.get("blocked"):
+        if state.get("blocked") or state.get("screening_stop"):
             return state
         session_state = dict(state.get("session_state") or {})
         mode = session_state.get("mode", "collecting")
@@ -260,7 +382,7 @@ def build_graph(db: Session):
         return state
 
     def lookup_node(state: ChatState) -> ChatState:
-        if state.get("blocked"):
+        if state.get("blocked") or state.get("screening_stop"):
             return state
         if state.get("mode") == "awaiting_evidence":
             return state
@@ -287,7 +409,7 @@ def build_graph(db: Session):
         return state
 
     def verify_node(state: ChatState) -> ChatState:
-        if state.get("blocked") or not state.get("quote"):
+        if state.get("blocked") or state.get("screening_stop") or not state.get("quote"):
             return state
         order = db.get(Order, state["order_id"])
         rule = db.get(RefundRule, state["rule_id"])
@@ -314,6 +436,79 @@ def build_graph(db: Session):
         return state
 
     def resolve_node(state: ChatState) -> ChatState:
+        session_state = dict(state.get("session_state") or {})
+        slots = dict(session_state.get("slots") or {})
+
+        # ---- 筛查低置信二次命中：转人工（有单即建，无单先收集） ------------
+        if state.get("screening_handoff"):
+            message = state["message"]
+            note = state.get("handoff_reason") or "疑似敏感内容"
+            order = get_order(db, slots.get("order_no"), slots.get("phone"))
+            if order:
+                ticket = _create_handoff_ticket(
+                    db,
+                    order,
+                    message,
+                    message[:200],
+                    state.get("reason", "other"),
+                    state["session_id"],
+                    note,
+                )
+                state["ticket_id"] = ticket.id
+                state["ticket_status"] = ticket.status
+                state["handoff"] = True
+                state["reply"] = "理解。我已经把您的情况记录下来交给领导，他们会尽快接手处理。"
+                state["mode"] = "done"
+                new_session = {"mode": "done", "slots": slots}
+            else:
+                state["reply"] = (
+                    "理解。麻烦您把手机号和订单号发我一下，我帮您把情况整理清楚交给领导。"
+                )
+                state["mode"] = "collecting"
+                new_session = {
+                    "mode": "collecting",
+                    "slots": slots,
+                    "screening_clarify_asked": True,
+                    "pending_screening_handoff": True,
+                }
+            state["route"] = "deterministic"
+            state["session_state"] = new_session
+            return state
+
+        # ---- 上一轮低置信转人工等待联系方式：拿到即建单 --------------------
+        if session_state.get("pending_screening_handoff"):
+            order = get_order(db, slots.get("order_no"), slots.get("phone"))
+            if order:
+                flag = state.get("screening_flag") or {}
+                note = state.get("handoff_reason") or (
+                    f"疑似敏感内容（{flag.get('category', '未知类别')}）"
+                )
+                ticket = _create_handoff_ticket(
+                    db,
+                    order,
+                    state["message"],
+                    state["message"][:200],
+                    state.get("reason", "other"),
+                    state["session_id"],
+                    note,
+                )
+                state["ticket_id"] = ticket.id
+                state["ticket_status"] = ticket.status
+                state["handoff"] = True
+                state["handoff_reason"] = note
+                state["reply"] = (
+                    "好的，我帮您把情况转给领导处理，他们会尽快跟进。"
+                )
+                state["mode"] = "done"
+                state["route"] = "deterministic"
+                state["session_state"] = {"mode": "done", "slots": slots}
+                return state
+            # 还没拿到订单信息：继续按普通流程收集，但保留标记。
+
+        if state.get("screening_stop") and not state.get("screening_handoff"):
+            # 低置信澄清轮：reply 已在 rewrite 节点定好，直达 respond。
+            return state
+
         if state.get("blocked") and state.get("reply"):
             # 核验不一致：不生成可批准工单，但必须转人工并附上差异（refund-intake 规格要求）。
             if state.get("handoff_reason") and state.get("order_id"):
@@ -332,8 +527,6 @@ def build_graph(db: Session):
                     state["ticket_status"] = ticket.status
                     state["handoff"] = True
             return state
-        session_state = dict(state.get("session_state") or {})
-        slots = dict(session_state.get("slots") or {})
         mode = state.get("mode") or session_state.get("mode", "collecting")
         message = state["message"]
 
@@ -743,13 +936,15 @@ def build_graph(db: Session):
 
     graph = StateGraph(ChatState)
     graph.add_node("screen", screen_node)
+    graph.add_node("rewrite", rewrite_node)
     graph.add_node("understand", understand_node)
     graph.add_node("lookup", lookup_node)
     graph.add_node("verify", verify_node)
     graph.add_node("resolve", resolve_node)
     graph.add_node("respond", respond_node)
     graph.add_edge(START, "screen")
-    graph.add_edge("screen", "understand")
+    graph.add_edge("screen", "rewrite")
+    graph.add_edge("rewrite", "understand")
     graph.add_edge("understand", "lookup")
     graph.add_edge("lookup", "verify")
     graph.add_edge("verify", "resolve")
@@ -806,4 +1001,8 @@ def run_chat(db: Session, session_id: str | None, message: str) -> dict:
         "mode": result.get("mode"),
         "blocked": bool(result.get("blocked")),
         "route": result.get("route"),
+        "rewrite_level": result.get("rewrite_level"),
+        "rewrite_reason": result.get("rewrite_reason"),
+        "rewrite_text": result.get("rewrite_text"),
+        "screening": result.get("screening") or {"action": "none"},
     }

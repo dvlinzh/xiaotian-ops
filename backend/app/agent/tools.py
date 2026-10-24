@@ -4,7 +4,7 @@ from sqlalchemy.orm import Session
 
 from ..models import Order, RefundRule, Ticket
 from ..services.rules import RefundQuote
-from ..services.tickets import create_ticket, verify_snapshot  # noqa: F401  (工具层统一出口)
+from ..services.tickets import create_ticket, transition_ticket, verify_snapshot  # noqa: F401  (工具层统一出口)
 
 REASON_LABELS = {
     "change_of_plan": "临时去不了",
@@ -59,12 +59,15 @@ def handoff(
     reason: str,
     session_id: str,
     note: str,
+    *,
+    intent: str = "complaint",
+    evidence_status: str = "none",
 ) -> Ticket:
-    """把情况整理成转人工工单（escalated），交给主管。"""
+    """把情况整理成转人工工单，走状态机 bot_escalate（缺口 #9/#18）。"""
     summary, facts, handoff_summary = build_ticket_content(
-        order, None, reason, request, normalized, "none"
+        order, None, reason, request, normalized, evidence_status
     )
-    return create_ticket(
+    ticket = create_ticket(
         db,
         order,
         None,
@@ -75,11 +78,12 @@ def handoff(
         session_id=session_id,
         summary=summary,
         key_facts=facts,
-        evidence_status="none",
-        status="escalated",
-        priority="high",
+        evidence_status=evidence_status,
+        status="new",
+        intent=intent,
         handoff_summary=f"{note}\n{handoff_summary}" if note else handoff_summary,
     )
+    return transition_ticket(db, ticket, "bot_escalate", None)
 
 
 def judge_summary(db: Session, ticket: Ticket) -> str:
@@ -107,7 +111,9 @@ def build_ticket_content(
         "none": "无需材料",
     }.get(evidence_status, evidence_status)
     if quote is None:
-        summary = f"顾客因{reason_text}提出诉求；订单 {order.order_no}；需人工判断。"
+        summary = (
+            f"顾客因{reason_text}提出诉求；订单 {order.order_no}；{evidence_text}；需人工判断。"
+        )
         facts = [
             {
                 "text": f"顾客诉求：{normalized_request}",
@@ -153,7 +159,7 @@ def build_ticket_content(
                 "quote": f"{quote.refundable_amount:.2f}",
             },
         ]
-    handoff = f"顾客原话：{customer_request}\n摘要：{summary}"
+    handoff = f"顾客原话：{customer_request}\n摘要：{summary}\n材料状态：{evidence_text}"
     if evidence_note:
         handoff += f"\n备注：{evidence_note}"
     return summary, facts, handoff

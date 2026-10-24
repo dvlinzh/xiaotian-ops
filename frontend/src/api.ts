@@ -5,9 +5,6 @@ import type {
   ConversationDetail,
   ConversationListItem,
   ConversationSummary,
-  EvalCase,
-  EvalCaseIn,
-  EvalRun,
   EvidenceUploadResult,
   Message,
   ModelSettings,
@@ -243,50 +240,5 @@ export const api = {
 
   testModel(): Promise<{ ok: boolean; message: string }> {
     return request("/settings/model/test", { method: "POST" });
-  },
-
-  listCases(): Promise<EvalCase[]> {
-    return request("/eval/cases");
-  },
-
-  createCase(payload: EvalCaseIn): Promise<EvalCase> {
-    return request("/eval/cases", { method: "POST", body: JSON.stringify(payload) });
-  },
-
-  updateCase(id: number, payload: EvalCaseIn): Promise<EvalCase> {
-    return request(`/eval/cases/${id}`, {
-      method: "PUT",
-      body: JSON.stringify(payload),
-    });
-  },
-
-  importCaseFromTicket(ticketId: number): Promise<EvalCase> {
-    return request(`/eval/cases/import/${ticketId}`, { method: "POST" });
-  },
-
-  exportCases(format: "json" | "yaml"): Promise<void> {
-    return downloadPath(`/eval/cases/export?format=${format}`, `eval-cases.${format}`);
-  },
-
-  importCases(format: "json" | "yaml", content: string): Promise<{ imported: string[]; conflicts: string[] }> {
-    return request("/eval/cases/import", {
-      method: "POST",
-      body: JSON.stringify({ format, content }),
-    });
-  },
-
-  listRuns(): Promise<EvalRun[]> {
-    return request("/eval/runs");
-  },
-
-  getRun(id: number): Promise<EvalRun> {
-    return request(`/eval/runs/${id}`);
-  },
-
-  startRun(judge: boolean, model?: string): Promise<EvalRun> {
-    return request("/eval/runs", {
-      method: "POST",
-      body: JSON.stringify({ judge, model: model || null }),
-    });
   },
 };

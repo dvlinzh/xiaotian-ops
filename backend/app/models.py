@@ -41,6 +41,8 @@ class RefundRule(Base):
     product_id: Mapped[int] = mapped_column(ForeignKey("products.id"), index=True)
     version: Mapped[str] = mapped_column(String(50), default="v2026-09")
     policy_text: Mapped[str] = mapped_column(Text)
+    # 规则来源（工单快照 rule_source 的上游），如「后台配置」。
+    source: Mapped[str] = mapped_column(String(100), default="后台配置")
     refund_window_hours: Mapped[int] = mapped_column(Integer, default=24)
     fee_rate: Mapped[float] = mapped_column(Float, default=0.0)
     evidence_required: Mapped[bool] = mapped_column(default=False)
@@ -75,6 +77,9 @@ class Ticket(Base):
     order_id: Mapped[int] = mapped_column(ForeignKey("orders.id"), index=True)
     session_id: Mapped[str | None] = mapped_column(String(100), nullable=True, index=True)
     created_by: Mapped[str] = mapped_column(String(20), default="bot")
+    # intent/source 为 docs/ticket-schema.md 必填字段（source 是入口渠道，创建者用 created_by）。
+    intent: Mapped[str] = mapped_column(String(30), default="other")
+    source: Mapped[str] = mapped_column(String(20), default="other")
     assignee_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     status: Mapped[str] = mapped_column(String(30), default="new", index=True)
     priority: Mapped[str] = mapped_column(String(20), default="normal")
@@ -86,6 +91,12 @@ class Ticket(Base):
     rule_id: Mapped[int | None] = mapped_column(ForeignKey("refund_rules.id"), nullable=True)
     rule_version: Mapped[str] = mapped_column(String(50), default="")
     policy_text: Mapped[str] = mapped_column(Text, default="")
+    # 规则快照补全（docs/ticket-schema.md「规则」节）。
+    rule_source: Mapped[str] = mapped_column(String(100), default="")
+    rule_refund_window_hours: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    rule_fee_rate: Mapped[float | None] = mapped_column(Float, nullable=True)
+    rule_evidence_required: Mapped[bool] = mapped_column(default=False)
+    rule_evidence_types: Mapped[list] = mapped_column(JSON, default=list)
     verification: Mapped[dict] = mapped_column(JSON, default=dict)
     blocked: Mapped[bool] = mapped_column(default=False)
     blocked_reasons: Mapped[list] = mapped_column(JSON, default=list)
@@ -94,19 +105,32 @@ class Ticket(Base):
     judge_checked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     summary: Mapped[str] = mapped_column(Text, default="")
     key_facts: Mapped[list] = mapped_column(JSON, default=list)
+    # AI 摘要的可选元数据（docs/ticket-schema.md「AI 摘要」）。
+    uncertainty_flags: Mapped[list] = mapped_column(JSON, default=list)
+    confidence: Mapped[float | None] = mapped_column(Float, nullable=True)
+    model_version: Mapped[str | None] = mapped_column(String(100), nullable=True)
     evidence_status: Mapped[str] = mapped_column(String(40), default="none")
     evidence_items: Mapped[list] = mapped_column(JSON, default=list)
+    evidence_notes: Mapped[str] = mapped_column(Text, default="")
     handoff_summary: Mapped[str] = mapped_column(Text, default="")
     decision: Mapped[str | None] = mapped_column(String(30), nullable=True)
     decision_reason: Mapped[str] = mapped_column(Text, default="")
     approved_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     approved_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     refund_amount: Mapped[float | None] = mapped_column(Float, nullable=True)
+    execution_status: Mapped[str] = mapped_column(String(20), default="pending")
     execution_ref: Mapped[str | None] = mapped_column(String(100), nullable=True)
     executed_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     executed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    verified_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    snapshot_ref: Mapped[str] = mapped_column(String(200), default="")
     first_response_due_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     resolve_due_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    first_responded_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    assigned_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    customer_id: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    payment_method: Mapped[str] = mapped_column(String(50), default="")
+    order_channel: Mapped[str] = mapped_column(String(50), default="")
     overdue_level: Mapped[str] = mapped_column(String(30), default="none")
     closed_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     closed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
@@ -187,68 +211,18 @@ class ChatSession(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
 
 
-class EvalCase(Base):
-    """一条评测用例：多轮输入 + 期望结果 + 通过条件（docs/eval-refund.md）。"""
 
-    __tablename__ = "eval_cases"
+class ScreeningEvent(Base):
+    """筛查审计：词表/语义命中的动作留痕，不存原文（设计 §7）。"""
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    case_id: Mapped[str] = mapped_column(String(50), unique=True, index=True)
-    scenario: Mapped[str] = mapped_column(Text, default="")
-    case_set: Mapped[str] = mapped_column("set", String(20), default="standard", index=True)
-    input_turns: Mapped[list] = mapped_column(JSON, default=list)
-    expected_intent: Mapped[str | None] = mapped_column(String(30), nullable=True)
-    expected_slots: Mapped[dict] = mapped_column(JSON, default=dict)
-    expected_rule: Mapped[dict] = mapped_column(JSON, default=dict)
-    expected_ticket: Mapped[dict] = mapped_column(JSON, default=dict)
-    expected_handoff: Mapped[bool | None] = mapped_column(nullable=True)
-    expected_handoff_reason: Mapped[str] = mapped_column(Text, default="")
-    pass_criteria: Mapped[list] = mapped_column(JSON, default=list)
-    severity: Mapped[str] = mapped_column(String(20), default="medium")
-    source: Mapped[str] = mapped_column(String(20), default="manual")
-    enabled: Mapped[bool] = mapped_column(default=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
-    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
-
-
-class EvalRun(Base):
-    __tablename__ = "eval_runs"
+    __tablename__ = "screening_events"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    status: Mapped[str] = mapped_column(String(20), default="pending", index=True)
-    model_provider: Mapped[str] = mapped_column(String(50), default="")
-    model_base_url: Mapped[str] = mapped_column(String(300), default="")
-    model_name: Mapped[str] = mapped_column(String(100), default="")
-    judge_enabled: Mapped[bool] = mapped_column(default=False)
-    total: Mapped[int] = mapped_column(Integer, default=0)
-    completed: Mapped[int] = mapped_column(Integer, default=0)
-    passed: Mapped[int] = mapped_column(Integer, default=0)
-    failed: Mapped[int] = mapped_column(Integer, default=0)
-    metrics: Mapped[dict] = mapped_column(JSON, default=dict)
-    error: Mapped[str] = mapped_column(Text, default="")
-    created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
-    started_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
-    finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    session_id: Mapped[str] = mapped_column(String(100), index=True)
+    category: Mapped[str] = mapped_column(String(30))
+    source: Mapped[str] = mapped_column(String(20))  # wordlist / model
+    action: Mapped[str] = mapped_column(String(20))  # blocked / flagged / clarified / handoff / semantic_unavailable
+    confidence: Mapped[float | None] = mapped_column(Float, nullable=True)
+    pattern_id: Mapped[str] = mapped_column(String(100), default="")
+    message_hash: Mapped[str] = mapped_column(String(64), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
-
-    results: Mapped[list["EvalResult"]] = relationship(
-        back_populates="run", cascade="all, delete-orphan", order_by="EvalResult.id"
-    )
-
-
-class EvalResult(Base):
-    __tablename__ = "eval_results"
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    run_id: Mapped[int] = mapped_column(ForeignKey("eval_runs.id"), index=True)
-    case_pk: Mapped[int | None] = mapped_column(ForeignKey("eval_cases.id"), nullable=True)
-    case_id: Mapped[str] = mapped_column(String(50), index=True)
-    passed: Mapped[bool] = mapped_column(default=False)
-    failures: Mapped[list] = mapped_column(JSON, default=list)
-    actual: Mapped[dict] = mapped_column(JSON, default=dict)
-    judge_score: Mapped[float | None] = mapped_column(Float, nullable=True)
-    judge_reason: Mapped[str] = mapped_column(Text, default="")
-    duration_ms: Mapped[int] = mapped_column(Integer, default=0)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
-
-    run: Mapped[EvalRun] = relationship(back_populates="results")

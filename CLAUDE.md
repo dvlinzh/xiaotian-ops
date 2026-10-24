@@ -11,7 +11,8 @@
 ## 目录
 
 - `backend/`：FastAPI、SQLAlchemy/SQLite、LangGraph Agent、模型设置、pytest
-- `frontend/`：React + Vite + TypeScript 应用（顾客聊天、工作台、设置、评测页）
+- `frontend/`：React + Vite + TypeScript 应用（顾客聊天、工作台、设置）
+- `../ttzmchatbot-eval/`：评测机独立仓库（YAML 测试集、白盒跑批、规则 + Jev + 人工评审、校准、CLI 门禁）
 - `README.md`：项目入口与启动方式
 - `context.md`：核心术语表（中文 / English / 一句话定义）
 - `design.md`：前端设计指导
@@ -30,9 +31,9 @@
 
 - 前端：React + Vite + TypeScript。
 - 后端：FastAPI + uvicorn + SQLAlchemy + SQLite。
-- Agent：LangGraph + DeepSeek（OpenAI 兼容，模型可在设置页配置）；v1 使用六节点图。
+- Agent：LangGraph + DeepSeek（OpenAI 兼容，模型可在设置页配置）；v1.1 使用七节点图（screen → rewrite → understand → lookup → verify → resolve → respond）。
 - 政策文本：`refund_rules` 表，随工单快照保存；v1 不接向量检索。
-- 评测：独立 `/eval` 页面；离线评测分层为程序断言与 Jev judge。
+- 评测：独立仓库 `../ttzmchatbot-eval`；YAML 测试集、白盒跑批、规则 + Jev 事实口径 + 人工评审与校准。
 - 鉴权：JWT，角色 customer / agent / supervisor。
 - 测试：pytest；前端 `npm run build` 与 TypeScript 检查。
 
@@ -43,7 +44,9 @@
 - 后端测试：`cd backend && pytest`
 - 前端构建：`cd frontend && npm run build`
 - 重建示例数据：`cd backend && python -m app.seed --force`
-- 评测门禁：`cd backend && python scripts/eval_gate.py`
+- 评测门禁：`cd ../ttzmchatbot-eval/backend && python scripts/eval_gate.py`
+- 产品一键启动：`python scripts/dev_product.py`
+- 评测机一键启动：`cd ../ttzmchatbot-eval && python scripts/dev_eval.py`
 - OpenSpec 校验：`openspec validate refund-workbench-v1 --strict`
 - 重新生成场景 xlsx：`python scripts/build_scenario_xlsx_rebuild.py`（需要 openpyxl）
 
