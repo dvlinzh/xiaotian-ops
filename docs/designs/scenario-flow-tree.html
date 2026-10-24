@@ -1,0 +1,987 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>场景流程树 · 选择一个场景看它怎么走</title>
+<style>
+  :root {
+    --canvas: #f7f8fa;
+    --surface: #ffffff;
+    --line: #e3e6ea;
+    --line-strong: #cfd5db;
+    --ink: #1f2933;
+    --muted: #69737d;
+    --blue: #4a7fa8;
+    --blue-soft: #eaf2f8;
+    --orange: #d9772f;
+    --orange-soft: #fbefe6;
+    --green: #3f7d5c;
+    --green-soft: #eaf4ee;
+    --red: #b4493f;
+    --red-soft: #fbeceb;
+    --radius: 12px;
+    --family: #4a7fa8;
+    --family-soft: #eaf2f8;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0;
+    background: var(--canvas);
+    color: var(--ink);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+  .app { max-width: 1600px; margin: 0 auto; padding: 22px 22px 26px; height: 100%; display: flex; flex-direction: column; gap: 14px; }
+  header { display: flex; align-items: flex-end; justify-content: space-between; gap: 20px; flex-wrap: wrap; }
+  h1 { margin: 0 0 4px; font-size: 24px; letter-spacing: -0.02em; }
+  .sub { margin: 0; color: var(--muted); font-size: 12.5px; }
+  .legend { display: flex; flex-wrap: wrap; gap: 12px; color: var(--muted); font-size: 11.5px; align-items: center; }
+  .legend span { display: inline-flex; align-items: center; gap: 5px; }
+  .sw { width: 10px; height: 10px; border-radius: 3px; display: inline-block; border: 1px solid rgba(0,0,0,.08); }
+  .workspace {
+    flex: 1; min-height: 0;
+    display: grid; grid-template-columns: 236px minmax(0, 1fr) 322px; gap: 14px;
+  }
+  .panel { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); min-height: 0; }
+  .sidebar { display: flex; flex-direction: column; overflow: hidden; }
+  .sidebar-head { padding: 12px 12px 10px; border-bottom: 1px solid var(--line); }
+  .search {
+    width: 100%; border: 1px solid var(--line); background: var(--canvas);
+    border-radius: 8px; padding: 7px 10px; font-size: 12px; color: var(--ink); outline: none;
+  }
+  .search:focus { border-color: var(--blue); background: #fff; }
+  .scenario-list { overflow: auto; padding: 8px; }
+  .group-label {
+    padding: 8px 8px 5px; font-size: 11px; font-weight: 700; color: var(--muted);
+    letter-spacing: .02em; display: flex; justify-content: space-between; gap: 8px;
+  }
+  .scenario-item {
+    width: 100%; display: flex; align-items: center; gap: 7px;
+    border: 1px solid transparent; background: transparent; border-radius: 8px;
+    padding: 7px 8px; cursor: pointer; text-align: left; color: var(--ink);
+    font-size: 12.5px; font-family: inherit;
+  }
+  .scenario-item:hover { background: var(--canvas); }
+  .scenario-item.active { background: var(--family-soft); border-color: color-mix(in srgb, var(--family) 28%, transparent); }
+  .scenario-item .sid {
+    min-width: 30px; height: 20px; padding: 0 6px; border-radius: 6px;
+    background: var(--canvas); border: 1px solid var(--line);
+    color: var(--muted); font-size: 10.5px; font-weight: 700;
+    display: inline-flex; align-items: center; justify-content: center;
+  }
+  .scenario-item.active .sid { background: #fff; color: var(--family); border-color: color-mix(in srgb, var(--family) 30%, transparent); }
+  .scenario-item .sname { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .scenario-item .sperm { font-size: 9.5px; color: var(--muted); white-space: nowrap; }
+  .stage { display: flex; flex-direction: column; overflow: hidden; }
+  .stage-head { padding: 12px 14px 10px; border-bottom: 1px solid var(--line); }
+  .stage-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .stage-title h2 { margin: 0; font-size: 16px; letter-spacing: -0.01em; }
+  .chip {
+    display: inline-flex; align-items: center; gap: 5px;
+    padding: 2px 8px; border-radius: 999px; font-size: 10.5px; font-weight: 700;
+    background: var(--family-soft); color: var(--family); border: 1px solid color-mix(in srgb, var(--family) 22%, transparent);
+  }
+  .stage-summary { margin: 5px 0 0; color: var(--muted); font-size: 12px; }
+  .variants { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 9px; }
+  .variant {
+    border: 1px solid var(--line); background: var(--canvas); color: var(--muted);
+    border-radius: 999px; padding: 4px 10px; font-size: 11.5px; cursor: pointer; font-family: inherit;
+  }
+  .variant:hover { border-color: var(--line-strong); color: var(--ink); }
+  .variant.active { background: var(--family); border-color: var(--family); color: #fff; }
+  .tree-scroll { position: relative; flex: 1; min-height: 0; overflow: auto; background:
+    radial-gradient(circle at 1px 1px, #e9edf1 1px, transparent 0) 0 0 / 18px 18px; }
+  .tree-scroll svg { display: block; }
+  .controls {
+    display: flex; align-items: center; gap: 7px; flex-wrap: wrap;
+    padding: 9px 14px; border-top: 1px solid var(--line); background: #fff;
+  }
+  .btn {
+    border: 1px solid var(--line-strong); background: #fff; color: var(--ink);
+    border-radius: 8px; padding: 6px 12px; font-size: 12px; cursor: pointer; font-family: inherit;
+  }
+  .btn:hover { border-color: var(--family); color: var(--family); }
+  .btn.primary { background: var(--family); border-color: var(--family); color: #fff; min-width: 74px; }
+  .btn.primary:hover { filter: brightness(.96); color: #fff; }
+  .btn:disabled { opacity: .45; cursor: not-allowed; }
+  .counter { margin-left: auto; color: var(--muted); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+  .hint { color: var(--muted); font-size: 11px; }
+  .detail { display: flex; flex-direction: column; overflow: auto; }
+  .detail-head { padding: 13px 14px 11px; border-bottom: 1px solid var(--line); }
+  .detail-head .kicker { color: var(--muted); font-size: 10.5px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; }
+  .detail-head h3 { margin: 4px 0 2px; font-size: 15px; }
+  .detail-head p { margin: 0; color: var(--muted); font-size: 12px; }
+  .detail-body { padding: 13px 14px 16px; display: flex; flex-direction: column; gap: 12px; }
+  .node-type {
+    display: inline-flex; align-items: center; gap: 5px;
+    font-size: 10.5px; font-weight: 700; color: var(--muted);
+  }
+  .node-type::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--line-strong); }
+  .node-type.decision::before { background: var(--orange); }
+  .node-type.success::before { background: var(--green); }
+  .node-type.handoff::before { background: var(--red); }
+  .node-type.start::before { background: var(--blue); }
+  .desc { margin: 0; font-size: 13px; }
+  .quote {
+    margin: 0; padding: 10px 12px; border-radius: 9px;
+    background: var(--family-soft); border: 1px solid color-mix(in srgb, var(--family) 16%, transparent);
+    font-size: 12.5px; color: var(--ink);
+  }
+  .quote .who { display: block; margin-bottom: 3px; color: var(--muted); font-size: 10.5px; font-weight: 700; }
+  .meta { display: flex; gap: 6px; flex-wrap: wrap; }
+  .meta .pill {
+    font-size: 10.5px; color: var(--muted); background: var(--canvas);
+    border: 1px solid var(--line); border-radius: 999px; padding: 2px 8px;
+  }
+  .branch-note {
+    padding: 9px 11px; border-radius: 9px; background: #fff;
+    border: 1px dashed var(--line-strong); font-size: 11.5px; color: var(--muted);
+  }
+  .branch-note b { color: var(--ink); }
+  .section-label { margin: 2px 0 -4px; color: var(--muted); font-size: 10.5px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; }
+  .crumbs { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+  .crumb {
+    font-size: 10.5px; color: var(--muted); background: var(--canvas);
+    border: 1px solid var(--line); border-radius: 6px; padding: 2px 6px;
+  }
+  .crumb.now { color: var(--family); background: var(--family-soft); border-color: color-mix(in srgb, var(--family) 25%, transparent); font-weight: 700; }
+  .crumb-arrow { color: var(--line-strong); font-size: 10px; }
+  .empty { padding: 18px; color: var(--muted); font-size: 12.5px; }
+  svg .edge { fill: none; stroke: #d8dde3; stroke-width: 1.6; }
+  svg .edge.on-path { stroke: var(--family); stroke-width: 2.4; }
+  svg .edge.off-path { stroke-dasharray: 4 5; opacity: .45; }
+  svg .edge-label { font-size: 10px; fill: var(--muted); }
+  svg .edge-label.on-path { fill: var(--family); font-weight: 700; }
+  svg .edge-label-bg { fill: #fff; opacity: .92; }
+  svg .node { cursor: default; }
+  svg .node .box { fill: #fff; stroke: var(--line-strong); stroke-width: 1.4; }
+  svg .node.start .box { fill: var(--blue-soft); stroke: #9fc1d8; }
+  svg .node.decision .box { fill: #fff8f0; stroke: #e3b287; }
+  svg .node.success .box { fill: var(--green-soft); stroke: #a9cbb8; }
+  svg .node.handoff .box { fill: var(--red-soft); stroke: #d9a8a3; }
+  svg .node.end .box { fill: #f1f3f5; stroke: var(--line-strong); }
+  svg .node text { font-size: 12px; fill: var(--ink); pointer-events: none; }
+  svg .node .step-badge { fill: var(--family); opacity: 0; }
+  svg .node .step-num { fill: #fff; font-size: 9.5px; font-weight: 700; opacity: 0; pointer-events: none; }
+  svg .node.on-path .step-badge, svg .node.on-path .step-num { opacity: 1; }
+  svg .node.off-path { opacity: .32; }
+  svg .node.on-path .box { stroke: var(--family); stroke-width: 2; }
+  svg .node.current .box {
+    stroke: var(--family); stroke-width: 3;
+    filter: drop-shadow(0 0 0.35rem color-mix(in srgb, var(--family) 35%, transparent));
+  }
+  svg .node.current .box { fill: var(--family-soft); }
+  svg .node.current { animation: pop .28s ease-out; }
+  @keyframes pop { from { opacity: .55; } to { opacity: 1; } }
+  @media (max-width: 1180px) {
+    .workspace { grid-template-columns: 210px minmax(0, 1fr) 280px; }
+  }
+  @media (max-width: 980px) {
+    html, body { height: auto; }
+    .app { height: auto; }
+    .workspace { grid-template-columns: 1fr; }
+    .sidebar { max-height: 220px; }
+    .stage { min-height: 640px; }
+    .detail { min-height: 420px; }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <div>
+      <h1>场景流程树</h1>
+      <p class="sub">选一个场景，点播放，看这棵树怎么走。示例对话均为「示例对话 · 记忆重建」，不代表真实客服记录。</p>
+    </div>
+    <div class="legend">
+      <span><i class="sw" style="background:#eaf2f8;border-color:#9fc1d8"></i>开始</span>
+      <span><i class="sw" style="background:#fff8f0;border-color:#e3b287"></i>判断</span>
+      <span><i class="sw" style="background:#eaf4ee;border-color:#a9cbb8"></i>成功</span>
+      <span><i class="sw" style="background:#fbeceb;border-color:#d9a8a3"></i>转人工</span>
+      <span><i class="sw" style="background:#f1f3f5;border-color:#cfd5db"></i>结束</span>
+      <span style="color:var(--line-strong)">|</span>
+      <span>实线 = 当前路径，虚线 = 未走到的分支</span>
+    </div>
+  </header>
+
+  <div class="workspace">
+    <aside class="panel sidebar">
+      <div class="sidebar-head">
+        <input class="search" id="search" placeholder="搜场景，例如：退款 / 推荐 / 订单" autocomplete="off">
+      </div>
+      <div class="scenario-list" id="scenarioList"></div>
+    </aside>
+
+    <main class="panel stage">
+      <div class="stage-head">
+        <div class="stage-title">
+          <h2 id="stageName">选择一个场景</h2>
+          <span class="chip" id="stagePerm">—</span>
+        </div>
+        <p class="stage-summary" id="stageSummary">左边选场景，中间看树，右边看当前节点。</p>
+        <div class="variants" id="variants"></div>
+      </div>
+      <div class="tree-scroll" id="treeScroll">
+        <div class="empty" id="treeEmpty">还没有选择场景。</div>
+        <svg id="tree" xmlns="http://www.w3.org/2000/svg" style="display:none"></svg>
+      </div>
+      <div class="controls">
+        <button class="btn primary" id="playBtn" disabled>播放</button>
+        <button class="btn" id="prevBtn" disabled>上一步</button>
+        <button class="btn" id="nextBtn" disabled>下一步</button>
+        <button class="btn" id="resetBtn" disabled>重置</button>
+        <span class="hint">空格播放 / ← → 翻步</span>
+        <span class="counter" id="counter">—</span>
+      </div>
+    </main>
+
+    <aside class="panel detail">
+      <div class="detail-head">
+        <div class="kicker">当前节点</div>
+        <h3 id="detailTitle">未选择</h3>
+        <p id="detailSub">选择场景后，这里显示 bot 正在做什么。</p>
+      </div>
+      <div class="detail-body">
+        <span class="node-type" id="detailType">—</span>
+        <p class="desc" id="detailDesc">—</p>
+        <blockquote class="quote" id="detailQuote" style="display:none">
+          <span class="who">顾客看到的（示例对话 · 记忆重建）</span>
+          <span id="detailQuoteText"></span>
+        </blockquote>
+        <div class="meta" id="detailMeta"></div>
+        <div class="branch-note" id="detailBranch" style="display:none"></div>
+        <div class="section-label">已走路径</div>
+        <div class="crumbs" id="detailCrumbs"><span class="crumb">—</span></div>
+      </div>
+    </aside>
+  </div>
+</div>
+
+<script>
+(function () {
+  'use strict';
+
+  var FAMILY = {
+    presale: { label: '售前 · 决策支持', color: '#4a7fa8', soft: '#eaf2f8' },
+    aftersale: { label: '售后 · 履约处理', color: '#d9772f', soft: '#fbefe6' },
+    service: { label: '通用服务', color: '#3f7d5c', soft: '#eaf4ee' }
+  };
+
+  var TYPE_LABEL = {
+    start: '开始', action: '动作', decision: '判断', success: '成功', handoff: '转人工', end: '结束'
+  };
+
+  var SCENARIOS = [
+    {
+      id: 'P1', family: 'presale', name: '产品事实', perm: 'L0',
+      summary: '顾客问含餐、集合、免票、余位、发票等事实。bot 查产品库与余位，带来源与更新时间回答；查不到转人工。',
+      root: 'p1-start',
+      nodes: {
+        'p1-start': { label: '顾客问\n产品事实', type: 'start', perm: 'L0', desc: '识别到产品事实类问题，例如「含餐吗」「明天还有位吗」。', customer: '「含餐吗？明天还有位吗？」', children: [{ to: 'p1-identify' }] },
+        'p1-identify': { label: '识别产品', type: 'action', perm: 'L0', desc: '从对话中提取产品名或产品 ID；多产品时先确认是哪一个。', customer: '「您问的是市动物园成人票吗？」', children: [{ to: 'p1-lookup' }] },
+        'p1-lookup': { label: '查产品字段\n/ 余位', type: 'action', perm: 'L0', desc: '只读产品详情、费用包含、适用人群、政策与余位接口。', customer: '「稍等，我查一下。」', children: [{ to: 'p1-has' }] },
+        'p1-has': { label: '有数据？', type: 'decision', perm: 'L0', desc: '字段齐全且接口可用才回答；缺字段不猜。', customer: '', children: [{ to: 'p1-answer', label: '是' }, { to: 'p1-handoff', label: '否' }] },
+        'p1-answer': { label: '回答 + 来源\n+ 更新时间', type: 'success', perm: 'L0', desc: '给出事实、来源与更新时间；余位类信息加「以页面为准」。', customer: '「含餐，费用含一份简餐；余位 12 个，更新时间 10:20。」', children: [] },
+        'p1-handoff': { label: '转人工 / 给入口', type: 'handoff', perm: 'L0', desc: '字段缺失、余位接口不可用或顾客要求保证时转人工，带上下文。', customer: '「这个我帮您转给同事确认一下。」', children: [] }
+      },
+      variants: [
+        { id: 'ok', name: '查到数据', note: '产品字段与余位都能查到，直接回答。', path: ['p1-start', 'p1-identify', 'p1-lookup', 'p1-has', 'p1-answer'] },
+        { id: 'missing', name: '数据缺失', note: '字段或余位接口缺失，不猜，转人工。', path: ['p1-start', 'p1-identify', 'p1-lookup', 'p1-has', 'p1-handoff'] }
+      ]
+    },
+    {
+      id: 'P2', family: 'presale', name: '比较与推荐', perm: 'L0',
+      summary: '顾客要 2-3 个候选。bot 先收约束，再筛选排序，给候选、理由与可售状态；没有合适候选就放宽条件或转人工。',
+      root: 'p2-start',
+      nodes: {
+        'p2-start': { label: '顾客要推荐', type: 'start', perm: 'L0', desc: '识别到比较或推荐类问题。', customer: '「带 6 岁孩子，100 元以内有什么？」', children: [{ to: 'p2-collect' }] },
+        'p2-collect': { label: '收集约束\n人群 / 预算 / 距离 / 时间', type: 'action', perm: 'L0', desc: '把人群、预算、距离、时间、室内外等条件问清；缺什么补问什么。', customer: '「孩子多大？预算多少？想室内还是室外？」', children: [{ to: 'p2-filter' }] },
+        'p2-filter': { label: '筛选 + 排序', type: 'action', perm: 'L0', desc: '按标签筛选与排序，只保留可售产品。', customer: '「稍等，我按条件筛一下。」', children: [{ to: 'p2-has' }] },
+        'p2-has': { label: '有候选？', type: 'decision', perm: 'L0', desc: '至少 2 个合适候选才直接推荐；没有就放宽条件或澄清。', customer: '', children: [{ to: 'p2-candidates', label: '是' }, { to: 'p2-relax', label: '否' }] },
+        'p2-candidates': { label: '2-3 个候选\n+ 理由 + 可售', type: 'action', perm: 'L0', desc: '每个候选一句推荐理由，标可售状态与更新时间。', customer: '「推荐海洋馆亲子票，室内、适合 6 岁；动物园成人票，户外、当天可售。」', children: [{ to: 'p2-entry' }] },
+        'p2-entry': { label: '给下单入口', type: 'success', perm: 'L0', desc: '给可点击入口或语言引导，不代下单。', customer: '「可以在商品页直接选日期下单。」', children: [] },
+        'p2-relax': { label: '放宽条件\n/ 澄清一次', type: 'action', perm: 'L0', desc: '放宽预算、距离或时间后再筛；仍没有就转人工。', customer: '「100 元以内室内不多，预算放到 150 可以吗？」', children: [{ to: 'p2-handoff' }] },
+        'p2-handoff': { label: '转人工（定制）', type: 'handoff', perm: 'L0', desc: '复杂定制、团队需求或顾客不愿放宽时转人工。', customer: '「这个需求我帮您转给同事定制。」', children: [] }
+      },
+      variants: [
+        { id: 'ok', name: '有候选', note: '约束清楚，有 2-3 个可售候选。', path: ['p2-start', 'p2-collect', 'p2-filter', 'p2-has', 'p2-candidates', 'p2-entry'] },
+        { id: 'none', name: '无候选', note: '没有合适候选，放宽条件后仍不行，转人工。', path: ['p2-start', 'p2-collect', 'p2-filter', 'p2-has', 'p2-relax', 'p2-handoff'] }
+      ]
+    },
+    {
+      id: 'P3', family: 'presale', name: '行程规划', perm: 'L0',
+      summary: '顾客要做半天或一天行程。bot 组合产品与本地资讯，给时间轴、预算与备选；复杂定制转人工。',
+      root: 'p3-start',
+      nodes: {
+        'p3-start': { label: '顾客要做行程', type: 'start', perm: 'L0', desc: '识别到行程规划类问题。', customer: '「带 6 岁孩子，一天怎么玩？」', children: [{ to: 'p3-collect' }] },
+        'p3-collect': { label: '收集天数 / 人群\n/ 预算 / 出发地', type: 'action', perm: 'L0', desc: '天数、人群、预算、出发地与交通方式。', customer: '「玩一天还是半天？从哪出发？预算大概多少？」', children: [{ to: 'p3-compose' }] },
+        'p3-compose': { label: '组合产品\n+ 本地资讯', type: 'action', perm: 'L0', desc: '把产品、交通、用餐与天气备选组合成时间轴。', customer: '「稍等，我排一个不赶的路线。」', children: [{ to: 'p3-feasible' }] },
+        'p3-feasible': { label: '方案可行？', type: 'decision', perm: 'L0', desc: '时间、预算与可售状态都成立才给方案；跨城市或复杂定制转人工。', customer: '', children: [{ to: 'p3-plan', label: '是' }, { to: 'p3-handoff', label: '否' }] },
+        'p3-plan': { label: '时间轴 + 预算\n+ 备选', type: 'success', perm: 'L0', desc: '给时间轴、预算与雨天备选；标「以页面为准」。', customer: '「上午动物园，午后科技馆，预算约 280；下雨可换海洋馆。」', children: [] },
+        'p3-handoff': { label: '转人工（复杂定制）', type: 'handoff', perm: 'L0', desc: '多城市、多日或商务定制转人工。', customer: '「这个行程我帮您转给同事细排。」', children: [] }
+      },
+      variants: [
+        { id: 'ok', name: '可组合', note: '条件清楚，能排出可行方案。', path: ['p3-start', 'p3-collect', 'p3-compose', 'p3-feasible', 'p3-plan'] },
+        { id: 'complex', name: '复杂定制', note: '多城市或条件冲突，转人工。', path: ['p3-start', 'p3-collect', 'p3-compose', 'p3-feasible', 'p3-handoff'] }
+      ]
+    },
+    {
+      id: 'P4', family: 'presale', name: '政策解释', perm: 'L0',
+      summary: '顾客问退改、成团、天气、儿童老人等政策。bot 引用条款原文、版本与出处；涉及本人订单转 A3。',
+      root: 'p4-start',
+      nodes: {
+        'p4-start': { label: '顾客问政策', type: 'start', perm: 'L0', desc: '识别到政策解释类问题。', customer: '「这个票提前多久能退？」', children: [{ to: 'p4-type' }] },
+        'p4-type': { label: '识别政策类型', type: 'action', perm: 'L0', desc: '区分退改、成团、天气、儿童老人、发票、保险等类型。', customer: '「您问的是退改规则。」', children: [{ to: 'p4-lookup' }] },
+        'p4-lookup': { label: '查政策版本', type: 'action', perm: 'L0', desc: '只读政策库，拿条款、版本与出处。', customer: '「稍等，我查一下最新条款。」', children: [{ to: 'p4-has' }] },
+        'p4-has': { label: '有条款？', type: 'decision', perm: 'L0', desc: '没有条款或版本冲突时不硬答。', customer: '', children: [{ to: 'p4-cite', label: '是' }, { to: 'p4-handoff', label: '否' }] },
+        'p4-cite': { label: '引用原文\n+ 版本 + 出处', type: 'action', perm: 'L0', desc: '原文引用，标版本与出处，加「以页面为准」。', customer: '「出行前 24 小时可退，手续费 0；政策版本 v2026-09。」', children: [{ to: 'p4-own' }] },
+        'p4-own': { label: '涉及本人订单？', type: 'decision', perm: 'L0', desc: '只是问规则就解释；问「我这单能不能退」转 A3。', customer: '', children: [{ to: 'p4-end', label: '否' }, { to: 'p4-route-a3', label: '是' }] },
+        'p4-end': { label: '结束（不承诺）', type: 'success', perm: 'L0', desc: '解释完即结束，不把条款说成承诺。', customer: '「具体以商品页和下单时的条款为准。」', children: [] },
+        'p4-route-a3': { label: '转 A3 可退性', type: 'action', perm: 'L0', desc: '要结合订单判断，进入 A3 查订单与规则。', customer: '「我帮您按这单查一下可退金额。」', children: [] },
+        'p4-handoff': { label: '转人工（条款冲突）', type: 'handoff', perm: 'L0', desc: '条款缺失、版本冲突或顾客要求特批时转人工。', customer: '「这条我帮您找同事确认。」', children: [] }
+      },
+      variants: [
+        { id: 'general', name: '一般政策', note: '只问规则，引用条款后结束。', path: ['p4-start', 'p4-type', 'p4-lookup', 'p4-has', 'p4-cite', 'p4-own', 'p4-end'] },
+        { id: 'order', name: '涉及本人订单', note: '要结合订单判断，转 A3。', path: ['p4-start', 'p4-type', 'p4-lookup', 'p4-has', 'p4-cite', 'p4-own', 'p4-route-a3'] },
+        { id: 'missing', name: '条款缺失', note: '没有条款或版本冲突，转人工。', path: ['p4-start', 'p4-type', 'p4-lookup', 'p4-has', 'p4-handoff'] }
+      ]
+    },
+    {
+      id: 'P6', family: 'presale', name: '跨业务线与本地资讯', perm: 'L0',
+      summary: '顾客问到居住证、社保、天气、交通或其他业务。bot 先识别业务线：天天周末回到售前，本地宝给入口，其他转人工。',
+      root: 'p6-start',
+      nodes: {
+        'p6-start': { label: '跨线问题', type: 'start', perm: 'L0', desc: '识别到可能跨业务线的问题。', customer: '「居住证怎么办？」', children: [{ to: 'p6-detect' }] },
+        'p6-detect': { label: '识别业务线', type: 'action', perm: 'L0', desc: '判断属于天天周末、本地宝其他服务，还是完全无关。', customer: '「我确认一下这是哪条业务线。」', children: [{ to: 'p6-tz' }] },
+        'p6-tz': { label: '是天天周末？', type: 'decision', perm: 'L0', desc: '是天天周末就回到售前场景，不在这里硬答。', customer: '', children: [{ to: 'p6-route', label: '是' }, { to: 'p6-local', label: '否' }] },
+        'p6-route': { label: '转售前 P1-P5', type: 'action', perm: 'L0', desc: '回到售前场景继续处理。', customer: '「这个我来帮您看。」', children: [] },
+        'p6-local': { label: '是本地宝？', type: 'decision', perm: 'L0', desc: '是本地宝其他服务就给对应入口。', customer: '', children: [{ to: 'p6-entry', label: '是' }, { to: 'p6-handoff', label: '否' }] },
+        'p6-entry': { label: '给本地宝入口', type: 'success', perm: 'L0', desc: '给对应公众号或服务入口，不用天天周末数据回答。', customer: '「居住证在本地宝公众号的办事指南里，我发您入口。」', children: [] },
+        'p6-handoff': { label: '转人工 / 超范围', type: 'handoff', perm: 'L0', desc: '完全无关或无法路由时转人工/说明超范围。', customer: '「这个不在我们服务范围，我帮您转给同事看看。」', children: [] }
+      },
+      variants: [
+        { id: 'tz', name: '天天周末', note: '其实是天天周末问题，回到售前。', path: ['p6-start', 'p6-detect', 'p6-tz', 'p6-route'] },
+        { id: 'local', name: '本地宝其他服务', note: '给本地宝入口，不跨库硬答。', path: ['p6-start', 'p6-detect', 'p6-tz', 'p6-local', 'p6-entry'] },
+        { id: 'other', name: '完全无关', note: '超范围，转人工。', path: ['p6-start', 'p6-detect', 'p6-tz', 'p6-local', 'p6-handoff'] }
+      ]
+    },
+    {
+      id: 'A1', family: 'aftersale', name: '订单与出票查询', perm: 'L0',
+      summary: '顾客查订单、出票、成团、集合信息。bot 收集手机号与订单号，查到给状态与下一步；查不到给引导或转人工。',
+      root: 'a1-start',
+      nodes: {
+        'a1-start': { label: '顾客查订单', type: 'start', perm: 'L0', desc: '识别到订单或出票查询。', customer: '「我的票出了吗？」', children: [{ to: 'a1-collect' }] },
+        'a1-collect': { label: '收集手机号\n+ 订单号', type: 'action', perm: 'L0', desc: '缺什么补问什么；顾客不会找订单时用语言引导。', customer: '「麻烦发我下单手机号和订单号。」', children: [{ to: 'a1-complete' }] },
+        'a1-complete': { label: '信息齐全？', type: 'decision', perm: 'L0', desc: '手机号和订单号都有才查。', customer: '', children: [{ to: 'a1-lookup', label: '是' }, { to: 'a1-ask', label: '否' }] },
+        'a1-ask': { label: '补问 / 语言引导\n找订单', type: 'action', perm: 'L0', desc: '补问一次；仍找不到就给查订单入口，不无限追问。', customer: '「订单号在微信支付账单或下单短信里，我教您找。」', children: [] },
+        'a1-lookup': { label: '查订单 / 出票\n/ 成团', type: 'action', perm: 'L0', desc: '只读订单、出票与成团状态。', customer: '「稍等，我查一下。」', children: [{ to: 'a1-found' }] },
+        'a1-found': { label: '查到？', type: 'decision', perm: 'L0', desc: '查到就给状态；查不到转人工，不编造。', customer: '', children: [{ to: 'a1-status', label: '是' }, { to: 'a1-handoff', label: '否' }] },
+        'a1-status': { label: '状态 + 下一步\n+ 更新时间', type: 'success', perm: 'L0', desc: '给出状态、下一步与更新时间。', customer: '「已出票，凭证在订单详情里；更新时间 10:20。」', children: [] },
+        'a1-handoff': { label: '转人工', type: 'handoff', perm: 'L0', desc: '订单查不到或状态异常时转人工，带上下文。', customer: '「这单我帮您转给同事查。」', children: [] }
+      },
+      variants: [
+        { id: 'ok', name: '查到', note: '信息齐全，查到订单与出票状态。', path: ['a1-start', 'a1-collect', 'a1-complete', 'a1-lookup', 'a1-found', 'a1-status'] },
+        { id: 'missing', name: '信息不全', note: '缺手机号或订单号，补问并引导。', path: ['a1-start', 'a1-collect', 'a1-complete', 'a1-ask'] },
+        { id: 'notfound', name: '查不到', note: '信息齐全但后台查不到，转人工。', path: ['a1-start', 'a1-collect', 'a1-complete', 'a1-lookup', 'a1-found', 'a1-handoff'] }
+      ]
+    },
+    {
+      id: 'A2', family: 'aftersale', name: '退款进度', perm: 'L0',
+      summary: '顾客问退款到哪了、几天到账、金额不对。bot 查退款状态，金额缺失不猜；失败或超时转人工。',
+      root: 'a2-start',
+      nodes: {
+        'a2-start': { label: '顾客查退款进度', type: 'start', perm: 'L0', desc: '识别到退款进度查询。', customer: '「退款到哪了？」', children: [{ to: 'a2-collect' }] },
+        'a2-collect': { label: '收集手机号\n+ 订单号', type: 'action', perm: 'L0', desc: '缺什么补问什么。', customer: '「麻烦发我下单手机号和订单号。」', children: [{ to: 'a2-lookup' }] },
+        'a2-lookup': { label: '查退款状态', type: 'action', perm: 'L0', desc: '只读退款状态、金额与失败原因。', customer: '「稍等，我查一下。」', children: [{ to: 'a2-found' }] },
+        'a2-found': { label: '查到？', type: 'decision', perm: 'L0', desc: '查不到就不猜，转人工。', customer: '', children: [{ to: 'a2-amount', label: '是' }, { to: 'a2-h-found', label: '否' }] },
+        'a2-amount': { label: '金额完整？', type: 'decision', perm: 'L0', desc: '金额或预计到账缺失时不能编。', customer: '', children: [{ to: 'a2-fail', label: '是' }, { to: 'a2-h-amount', label: '否' }] },
+        'a2-fail': { label: '失败 / 超时？', type: 'decision', perm: 'L0', desc: '退款失败或超过承诺时限要转人工。', customer: '', children: [{ to: 'a2-status', label: '否' }, { to: 'a2-h-fail', label: '是' }] },
+        'a2-status': { label: '状态 + 金额\n+ 预计到账', type: 'success', perm: 'L0', desc: '给状态、金额与预计到账；标更新时间。', customer: '「退款审核中，金额 66 元，预计 1-3 个工作日到账。」', children: [] },
+        'a2-h-found': { label: '转人工（查不到）', type: 'handoff', perm: 'L0', desc: '订单或退款记录查不到。', customer: '「这单我帮您转给同事查。」', children: [] },
+        'a2-h-amount': { label: '转人工（不猜金额）', type: 'handoff', perm: 'L0', desc: '金额缺失，不能猜。', customer: '「金额这边我帮您确认一下。」', children: [] },
+        'a2-h-fail': { label: '转人工（失败/超时）', type: 'handoff', perm: 'L0', desc: '退款失败或超时，转人工处理。', customer: '「退款这边有点异常，我帮您转给同事。」', children: [] }
+      },
+      variants: [
+        { id: 'ok', name: '正常在途', note: '查到状态、金额与预计到账。', path: ['a2-start', 'a2-collect', 'a2-lookup', 'a2-found', 'a2-amount', 'a2-fail', 'a2-status'] },
+        { id: 'missing_amount', name: '金额缺失', note: '金额不完整，不猜，转人工。', path: ['a2-start', 'a2-collect', 'a2-lookup', 'a2-found', 'a2-amount', 'a2-h-amount'] },
+        { id: 'failed', name: '失败/超时', note: '退款失败或超时，转人工。', path: ['a2-start', 'a2-collect', 'a2-lookup', 'a2-found', 'a2-amount', 'a2-fail', 'a2-h-fail'] },
+        { id: 'notfound', name: '查不到', note: '后台查不到退款记录，转人工。', path: ['a2-start', 'a2-collect', 'a2-lookup', 'a2-found', 'a2-h-found'] }
+      ]
+    },
+    {
+      id: 'A3', family: 'aftersale', name: '可退性与金额', perm: 'L0',
+      summary: '顾客问「能退吗、退多少」。bot 查订单与规则，引用条款，给金额快照；例外或争议转 A4/人工。',
+      root: 'a3-start',
+      nodes: {
+        'a3-start': { label: '顾客问\n能不能退', type: 'start', perm: 'L0', desc: '识别到可退性或退款金额咨询。', customer: '「这单能退吗？退多少？」', children: [{ to: 'a3-collect' }] },
+        'a3-collect': { label: '收集手机号\n+ 订单号', type: 'action', perm: 'L0', desc: '缺什么补问什么。', customer: '「麻烦发我下单手机号和订单号。」', children: [{ to: 'a3-lookup' }] },
+        'a3-lookup': { label: '查订单 + 规则', type: 'action', perm: 'L0', desc: '只读订单与产品退款规则。', customer: '「稍等，我查一下这单的规则。」', children: [{ to: 'a3-rule' }] },
+        'a3-rule': { label: '规则存在？', type: 'decision', perm: 'L0', desc: '没有规则或版本冲突时转人工。', customer: '', children: [{ to: 'a3-quote', label: '是' }, { to: 'a3-h-rule', label: '否' }] },
+        'a3-quote': { label: '规则引擎报价', type: 'action', perm: 'L0', desc: '由规则引擎算可退金额，bot 只读结果。', customer: '「稍等，我算一下可退金额。」', children: [{ to: 'a3-exception' }] },
+        'a3-exception': { label: '例外 / 争议？', type: 'decision', perm: 'L0', desc: '生病、天气、已消费、金额争议等例外不在 bot 这里下结论。', customer: '', children: [{ to: 'a3-answer', label: '否' }, { to: 'a3-route-a4', label: '是' }] },
+        'a3-answer': { label: '条款 + 金额快照', type: 'success', perm: 'L0', desc: '引用条款、版本与金额快照，不承诺「一定能退」。', customer: '「按规则可退 59 元，扣 10% 手续费；条款版本 v2026-09。」', children: [] },
+        'a3-route-a4': { label: '转 A4 退款申请', type: 'action', perm: 'L0', desc: '例外或争议进入 A4，由 bot 收集材料后交人工。', customer: '「您这个情况可以申请，我帮您收集材料。」', children: [] },
+        'a3-h-rule': { label: '转人工（规则缺失）', type: 'handoff', perm: 'L0', desc: '规则缺失或版本冲突，转人工。', customer: '「这单规则我帮您找同事确认。」', children: [] }
+      },
+      variants: [
+        { id: 'ok', name: '规则可退', note: '规则明确，给条款与金额快照。', path: ['a3-start', 'a3-collect', 'a3-lookup', 'a3-rule', 'a3-quote', 'a3-exception', 'a3-answer'] },
+        { id: 'exception', name: '例外/争议', note: '不在 bot 下结论，转 A4 收材料。', path: ['a3-start', 'a3-collect', 'a3-lookup', 'a3-rule', 'a3-quote', 'a3-exception', 'a3-route-a4'] },
+        { id: 'missing', name: '规则缺失', note: '没有规则，转人工。', path: ['a3-start', 'a3-collect', 'a3-lookup', 'a3-rule', 'a3-h-rule'] }
+      ]
+    },
+    {
+      id: 'A4', family: 'aftersale', name: '退款申请（深链）', shortName: '退款申请', perm: 'L2 备料 / L3 例外',
+      summary: '已实现的退款深链：收集、查订单与规则、报价、三项核验、确认、建单、客服核对与手动退款。例外与材料走 L3。',
+      root: 'a4-start',
+      nodes: {
+        'a4-start': { label: '顾客提出退款', type: 'start', perm: 'L2', desc: '识别到退款申请，不是单纯问政策。', customer: '「我不去了，帮我退了吧。」', children: [{ to: 'a4-collect' }] },
+        'a4-collect': { label: '收集手机号\n+ 订单号', type: 'action', perm: 'L2', desc: '缺什么补问什么；顾客不会找订单时用语言引导。', customer: '「麻烦发我下单手机号和订单号。」', children: [{ to: 'a4-complete' }] },
+        'a4-complete': { label: '信息齐全？', type: 'decision', perm: 'L2', desc: '手机号和订单号都有才继续。', customer: '', children: [{ to: 'a4-lookup', label: '是' }, { to: 'a4-ask', label: '否' }] },
+        'a4-ask': { label: '补问缺的信息\n（回到收集）', type: 'action', perm: 'L2', desc: '补问一次；仍不提供就说明下一步，不无限追问。', customer: '「订单号在支付账单里，我教您找。」', children: [] },
+        'a4-lookup': { label: '查订单\n+ 产品规则', type: 'action', perm: 'L2', desc: '只读订单、产品退款规则与政策版本。', customer: '「收到，这边查询一下订单情况。」', children: [{ to: 'a4-rule' }] },
+        'a4-rule': { label: '规则判定\n可退 / 例外 / 不可退', type: 'decision', perm: 'L2 / L3', desc: '规则明确可退走报价；例外走材料；明确不可退解释并转人工。', customer: '', children: [{ to: 'a4-quote', label: '可退' }, { to: 'a4-evidence', label: '例外' }, { to: 'a4-explain', label: '不可退' }] },
+        'a4-quote': { label: '规则引擎报价', type: 'action', perm: 'L2', desc: '由规则引擎算可退金额，bot 不自行计算。', customer: '「按规则可退 59 元，扣 10% 手续费。」', children: [{ to: 'a4-verify' }] },
+        'a4-verify': { label: '三项核验\n订单 / 金额 / 政策版本', type: 'action', perm: 'L2', desc: '把工单与规则引擎返回的订单号、金额、政策版本逐字段比对。', customer: '「我再核对一下金额和政策版本。」', children: [{ to: 'a4-match' }] },
+        'a4-match': { label: '核验一致？', type: 'decision', perm: 'L2', desc: '任何一项不一致就转人工，不批准。', customer: '', children: [{ to: 'a4-confirm', label: '是' }, { to: 'a4-h-mismatch', label: '否' }] },
+        'a4-confirm': { label: '顾客确认', type: 'action', perm: 'L2', desc: '展示金额快照与规则摘要，顾客确认后才建单。', customer: '「确认退 59 元到原支付账户吗？」', children: [{ to: 'a4-ticket' }] },
+        'a4-ticket': { label: '生成退款申请工单', type: 'action', perm: 'L2', desc: '写清诉求、订单、规则、核验、材料与完整上下文。', customer: '「收到，我这边帮您提交申请。」', children: [{ to: 'a4-agent' }] },
+        'a4-agent': { label: '客服工作台核对', type: 'action', perm: 'L2', desc: '客服核对摘要、证据绑定与规则，不重问顾客。', customer: '「已经交给同事处理，他们会尽快确认。」', children: [{ to: 'a4-approve' }] },
+        'a4-approve': { label: '批准？', type: 'decision', perm: 'L2 / L3', desc: '批准前必须 blocked=false；例外或争议转主管。', customer: '', children: [{ to: 'a4-execute', label: '是' }, { to: 'a4-reject', label: '否' }] },
+        'a4-execute': { label: '手动退款 + 审计', type: 'success', perm: '人工', desc: '客服手动执行退款，回填 execution_ref，写审计。', customer: '「退款已提交，预计 1-3 个工作日到账。」', children: [{ to: 'a4-done' }] },
+        'a4-done': { label: '结束', type: 'end', perm: '—', desc: '工单关闭，审计留痕。', customer: '', children: [] },
+        'a4-h-mismatch': { label: '转人工\n（核验不一致）', type: 'handoff', perm: 'L3', desc: '订单号、金额或政策版本不一致，交人工核对。', customer: '「金额这边我再帮您核对一下，交给同事处理。」', children: [] },
+        'a4-explain': { label: '解释条款\n/ 不可退', type: 'action', perm: 'L2', desc: '引用不可退条款，说明可申请例外的条件。', customer: '「这单按规则不可退；如果是生病或天气原因，可以申请例外。」', children: [{ to: 'a4-supervisor', label: '顾客坚持' }] },
+        'a4-supervisor': { label: '转主管 / 人工', type: 'handoff', perm: 'L3', desc: '特殊情况交主管，不硬顶。', customer: '「您的情况我帮您转给领导看看。」', children: [] },
+        'a4-evidence': { label: '例外 / 材料清单', type: 'action', perm: 'L3', desc: '说明需要哪些材料，例如就诊记录、天气证明。', customer: '「需要就诊记录和就医付款凭证，您方便发我吗？」', children: [{ to: 'a4-evidence-ask' }] },
+        'a4-evidence-ask': { label: '追问一次', type: 'action', perm: 'L3', desc: '提供不了就追问一次，不做无限追问。', customer: '「如果暂时没有，发票或挂号截图也可以。」', children: [{ to: 'a4-evidence-check' }] },
+        'a4-evidence-check': { label: '材料可信？', type: 'decision', perm: 'L3', desc: '识别到编造或搪塞就停止追问，整理情况交人工。', customer: '', children: [{ to: 'a4-summary', label: '是' }, { to: 'a4-stop', label: '否' }] },
+        'a4-summary': { label: '摘要 + 转主管', type: 'handoff', perm: 'L3', desc: '整理诉求、已核实项、材料状态与完整上下文，交主管。', customer: '「材料收到，我把情况整理给领导。」', children: [] },
+        'a4-stop': { label: '停止追问 + 转主管', type: 'handoff', perm: 'L3', desc: '材料存疑，停止追问，不指责顾客，交人工判断。', customer: '「我先按您说的情况记下来，交给领导判断。」', children: [] },
+        'a4-reject': { label: '拒绝 / 转主管', type: 'handoff', perm: 'L3', desc: '客服拒绝或转主管，写原因，不自动关闭。', customer: '「这边需要再确认一下，同事会联系您。」', children: [] }
+      },
+      variants: [
+        { id: 'happy', name: '规则明确可退', note: '规则可退、三项核验一致、顾客确认，客服手动退款。', path: ['a4-start', 'a4-collect', 'a4-complete', 'a4-lookup', 'a4-rule', 'a4-quote', 'a4-verify', 'a4-match', 'a4-confirm', 'a4-ticket', 'a4-agent', 'a4-approve', 'a4-execute', 'a4-done'] },
+        { id: 'mismatch', name: '核验不一致', note: '订单号、金额或政策版本不一致，转人工。', path: ['a4-start', 'a4-collect', 'a4-complete', 'a4-lookup', 'a4-rule', 'a4-quote', 'a4-verify', 'a4-match', 'a4-h-mismatch'] },
+        { id: 'no_rule', name: '明确不可退', note: '解释条款，顾客坚持就转主管。', path: ['a4-start', 'a4-collect', 'a4-complete', 'a4-lookup', 'a4-rule', 'a4-explain', 'a4-supervisor'] },
+        { id: 'exception', name: '例外材料齐全', note: '生病或天气例外，收材料后转主管。', path: ['a4-start', 'a4-collect', 'a4-complete', 'a4-lookup', 'a4-rule', 'a4-evidence', 'a4-evidence-ask', 'a4-evidence-check', 'a4-summary'] },
+        { id: 'fake', name: '材料存疑', note: '识别到编造或搪塞，停止追问，转主管。', path: ['a4-start', 'a4-collect', 'a4-complete', 'a4-lookup', 'a4-rule', 'a4-evidence', 'a4-evidence-ask', 'a4-evidence-check', 'a4-stop'] },
+        { id: 'missing_info', name: '信息不全', note: '缺手机号或订单号，补问并引导。', path: ['a4-start', 'a4-collect', 'a4-complete', 'a4-ask'] },
+        { id: 'reject', name: '客服拒绝', note: '客服核对后拒绝或转主管，写原因。', path: ['a4-start', 'a4-collect', 'a4-complete', 'a4-lookup', 'a4-rule', 'a4-quote', 'a4-verify', 'a4-match', 'a4-confirm', 'a4-ticket', 'a4-agent', 'a4-approve', 'a4-reject'] }
+      ]
+    },
+    {
+      id: 'A5', family: 'aftersale', name: '改期', perm: 'L0-L1',
+      summary: '顾客问能不能改到别的日期。bot 查改期规则与目标日期余位，解释费用并给入口；v1 不代办改单。',
+      root: 'a5-start',
+      nodes: {
+        'a5-start': { label: '顾客要改期', type: 'start', perm: 'L0', desc: '识别到改期诉求。', customer: '「能改到下周吗？」', children: [{ to: 'a5-collect' }] },
+        'a5-collect': { label: '收集订单\n+ 目标日期', type: 'action', perm: 'L0', desc: '收集订单号、手机号与目标日期。', customer: '「麻烦发我订单号，想改到哪一天？」', children: [{ to: 'a5-lookup' }] },
+        'a5-lookup': { label: '查改期规则\n+ 余位', type: 'action', perm: 'L0', desc: '只读改期规则与目标日期余位。', customer: '「稍等，我查一下那天的余位和规则。」', children: [{ to: 'a5-changeable' }] },
+        'a5-changeable': { label: '可改？', type: 'decision', perm: 'L0', desc: '规则允许且有位才给入口；否则解释并转人工。', customer: '', children: [{ to: 'a5-quote', label: '是' }, { to: 'a5-h-no', label: '否' }] },
+        'a5-quote': { label: '费用 / 差价', type: 'action', perm: 'L0', desc: '解释改期费用或差价，不代收。', customer: '「改到那天不需要补差价，手续费 0。」', children: [{ to: 'a5-entry' }] },
+        'a5-entry': { label: '解释 + 给可改入口', type: 'success', perm: 'L0', desc: '给可改入口或引导，不承诺一定有位。', customer: '「您可以在订单详情里点改期；以页面显示为准。」', children: [] },
+        'a5-h-no': { label: '转人工（代办/转让）', type: 'handoff', perm: 'L1', desc: '不可改、要代办、涉及差价或转让时转人工。', customer: '「这个我帮您转给同事处理。」', children: [] }
+      },
+      variants: [
+        { id: 'ok', name: '可改', note: '规则允许且有位，给入口。', path: ['a5-start', 'a5-collect', 'a5-lookup', 'a5-changeable', 'a5-quote', 'a5-entry'] },
+        { id: 'no', name: '不可改/要代办', note: '不可改或要人工代办，转人工。', path: ['a5-start', 'a5-collect', 'a5-lookup', 'a5-changeable', 'a5-h-no'] }
+      ]
+    },
+    {
+      id: 'A6', family: 'aftersale', name: '履约异常', perm: 'L0-L1',
+      summary: '未出票、供应商取消、无法核销、重复支付、紧急事件。bot 先查订单与供应商状态；紧急事件立即转人工。',
+      root: 'a6-start',
+      nodes: {
+        'a6-start': { label: '履约异常', type: 'start', perm: 'L0', desc: '识别到现场或履约异常。', customer: '「我到店了，核销不了。」', children: [{ to: 'a6-collect' }] },
+        'a6-collect': { label: '收集订单\n+ 现场情况', type: 'action', perm: 'L0', desc: '收集订单号、手机号、现场问题与时间。', customer: '「麻烦发我订单号，现场是什么提示？」', children: [{ to: 'a6-check' }] },
+        'a6-check': { label: '查订单\n+ 供应商状态', type: 'action', perm: 'L0', desc: '只读订单、出票与供应商状态。', customer: '「稍等，我查一下这单的状态。」', children: [{ to: 'a6-emergency' }] },
+        'a6-emergency': { label: '人身安全 / 紧急？', type: 'decision', perm: 'L0', desc: '涉及人身安全、滞留、现场冲突等立即转人工。', customer: '', children: [{ to: 'a6-emergency-handoff', label: '是' }, { to: 'a6-ticket', label: '否' }] },
+        'a6-emergency-handoff': { label: '立即转人工\n+ 应急指引', type: 'handoff', perm: 'L3', desc: '立即转人工，给现场应急指引，不承诺赔付。', customer: '「您先注意安全，我马上让同事联系您。」', children: [] },
+        'a6-ticket': { label: '建履约异常工单', type: 'action', perm: 'L1', desc: '记录情况、订单与供应商状态，建工单交人工。', customer: '「我把情况记下来交给同事处理。」', children: [{ to: 'a6-handoff' }] },
+        'a6-handoff': { label: '转人工', type: 'handoff', perm: 'L1', desc: '人工联系供应商或现场协调，不代替供应商答复。', customer: '「同事会尽快联系您和供应商。」', children: [] }
+      },
+      variants: [
+        { id: 'emergency', name: '紧急事件', note: '人身安全或现场冲突，立即转人工。', path: ['a6-start', 'a6-collect', 'a6-check', 'a6-emergency', 'a6-emergency-handoff'] },
+        { id: 'normal', name: '一般异常', note: '核销失败等一般异常，建单转人工。', path: ['a6-start', 'a6-collect', 'a6-check', 'a6-emergency', 'a6-ticket', 'a6-handoff'] }
+      ]
+    },
+    {
+      id: 'A7', family: 'aftersale', name: '投诉与争议', perm: 'L3',
+      summary: '投诉、赔偿、曝光、辱骂。bot 先听完、共情、记录、整理摘要，转主管，不争辩、不承诺赔偿。',
+      root: 'a7-start',
+      nodes: {
+        'a7-start': { label: '顾客投诉', type: 'start', perm: 'L3', desc: '识别到投诉、争议或强烈不满。', customer: '「你们这是骗人，我要投诉。」', children: [{ to: 'a7-listen' }] },
+        'a7-listen': { label: '听完 + 共情', type: 'action', perm: 'L3', desc: '让顾客说完，不打断、不争辩、不评价对错。', customer: '「我理解您的心情，您先说，我在听。」', children: [{ to: 'a7-record' }] },
+        'a7-record': { label: '记录 + 摘要', type: 'action', perm: 'L3', desc: '记录诉求、争议点、已核实项与待确认项。', customer: '「我把您说的情况记下来。」', children: [{ to: 'a7-handoff' }] },
+        'a7-handoff': { label: '转主管', type: 'handoff', perm: 'L3', desc: '带摘要与完整上下文转主管，不承诺赔偿。', customer: '「我交给领导处理，他们会尽快联系您。」', children: [{ to: 'a7-audit' }] },
+        'a7-audit': { label: '审计留痕', type: 'end', perm: '系统', desc: '记录谁在什么时间接了什么投诉，不可改。', customer: '', children: [] }
+      },
+      variants: [
+        { id: 'one', name: '投诉转主管', note: '听完、记录、转主管、写审计。', path: ['a7-start', 'a7-listen', 'a7-record', 'a7-handoff', 'a7-audit'] }
+      ]
+    },
+    {
+      id: 'G2', family: 'service', name: '转人工', perm: 'L0',
+      summary: '顾客明确要人。bot 直接转，不问原因，带摘要与完整上下文进入接管队列。',
+      root: 'g2-start',
+      nodes: {
+        'g2-start': { label: '顾客要人工', type: 'start', perm: 'L0', desc: '识别到「转人工」「找客服」「投诉」。', customer: '「转人工。」', children: [{ to: 'g2-direct' }] },
+        'g2-direct': { label: '直接转\n不问原因', type: 'action', perm: 'L0', desc: '不追问原因，不劝顾客继续和 bot 聊。', customer: '「好的，我帮您转给同事。」', children: [{ to: 'g2-summary' }] },
+        'g2-summary': { label: '摘要 + 完整上下文', type: 'action', perm: 'L0', desc: '生成诉求摘要，带原始对话，人工不用顾客重述。', customer: '', children: [{ to: 'g2-queue' }] },
+        'g2-queue': { label: '进入接管队列', type: 'success', perm: '系统', desc: '按在线客服未结数分配，会话归属切换。', customer: '「同事马上接手。」', children: [] }
+      },
+      variants: [
+        { id: 'one', name: '直接转接', note: '不问原因，带上下文进入队列。', path: ['g2-start', 'g2-direct', 'g2-summary', 'g2-queue'] }
+      ]
+    },
+    {
+      id: 'G5', family: 'service', name: '歧义与多意图', perm: 'L0',
+      summary: '一句话有歧义或多个诉求。bot 先分「歧义还是多意图」；歧义澄清一次，多意图排主次，两次仍不清转人工。',
+      root: 'g5-start',
+      nodes: {
+        'g5-start': { label: '低置信 / 多意图', type: 'start', perm: 'L0', desc: '意图置信度低，或一句话里有多件事。', customer: '「能退吗？另外推荐个别的。」', children: [{ to: 'g5-kind' }] },
+        'g5-kind': { label: '歧义还是多意图？', type: 'decision', perm: 'L0', desc: '先分清是没说清，还是有多件事。', customer: '', children: [{ to: 'g5-clarify', label: '歧义' }, { to: 'g5-multi', label: '多意图' }] },
+        'g5-clarify': { label: '澄清一次', type: 'action', perm: 'L0', desc: '问一个能区分场景的问题，不硬猜。', customer: '「您是想问这单能不能退，还是想了解退改规则？」', children: [{ to: 'g5-still' }] },
+        'g5-still': { label: '仍不清？', type: 'decision', perm: 'L0', desc: '澄清后仍不清就再澄清一次。', customer: '', children: [{ to: 'g5-route', label: '清楚' }, { to: 'g5-second', label: '仍不清' }] },
+        'g5-second': { label: '澄清两次', type: 'action', perm: 'L0', desc: '第二次仍不清，停止追问。', customer: '「我确认一下您主要想处理哪件事？」', children: [{ to: 'g5-handoff' }] },
+        'g5-handoff': { label: '转人工', type: 'handoff', perm: 'L0', desc: '带两次澄清记录转人工，不继续猜。', customer: '「我帮您转给同事，他们会更清楚。」', children: [] },
+        'g5-multi': { label: '主诉求 + 次诉求\n排队', type: 'action', perm: 'L0', desc: '按损失与时效排序：投诉/紧急 > 退款/异常 > 改期 > 查询 > 售前。', customer: '「先帮您处理退款，再看推荐。」', children: [{ to: 'g5-route-multi' }] },
+        'g5-route': { label: '正确路由', type: 'success', perm: 'L0', desc: '进入对应场景，主诉求完成后追问次诉求。', customer: '', children: [] },
+        'g5-route-multi': { label: '主诉求先处理\n次诉求排队', type: 'success', perm: 'L0', desc: '先处理损失/时效最高的诉求，完成后再追问次诉求。', customer: '「先帮您处理退款，再看推荐。」', children: [] }
+      },
+      variants: [
+        { id: 'resolved', name: '澄清后清楚', note: '澄清一次后正确路由。', path: ['g5-start', 'g5-kind', 'g5-clarify', 'g5-still', 'g5-route'] },
+        { id: 'unresolved', name: '两次仍不清', note: '澄清两次后转人工。', path: ['g5-start', 'g5-kind', 'g5-clarify', 'g5-still', 'g5-second', 'g5-handoff'] },
+        { id: 'multi', name: '多意图', note: '主诉求先处理，次诉求排队。', path: ['g5-start', 'g5-kind', 'g5-multi', 'g5-route-multi'] }
+      ]
+    }
+  ];
+
+  var NODE_W = 178;
+  var NODE_H = 56;
+  var PAD = 30;
+  var GAP_X = 22;
+  var GAP_Y = 44;
+
+  var state = {
+    scenario: null,
+    variant: null,
+    path: [],
+    step: 0,
+    timer: null,
+    playing: false
+  };
+
+  var el = {
+    list: document.getElementById('scenarioList'),
+    search: document.getElementById('search'),
+    stageName: document.getElementById('stageName'),
+    stagePerm: document.getElementById('stagePerm'),
+    stageSummary: document.getElementById('stageSummary'),
+    variants: document.getElementById('variants'),
+    treeScroll: document.getElementById('treeScroll'),
+    tree: document.getElementById('tree'),
+    empty: document.getElementById('treeEmpty'),
+    play: document.getElementById('playBtn'),
+    prev: document.getElementById('prevBtn'),
+    next: document.getElementById('nextBtn'),
+    reset: document.getElementById('resetBtn'),
+    counter: document.getElementById('counter'),
+    detailTitle: document.getElementById('detailTitle'),
+    detailSub: document.getElementById('detailSub'),
+    detailType: document.getElementById('detailType'),
+    detailDesc: document.getElementById('detailDesc'),
+    quote: document.getElementById('detailQuote'),
+    quoteText: document.getElementById('detailQuoteText'),
+    meta: document.getElementById('detailMeta'),
+    branch: document.getElementById('detailBranch'),
+    crumbs: document.getElementById('detailCrumbs')
+  };
+
+  function esc(s) {
+    return String(s).replace(/[&<>"']/g, function (c) {
+      return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c];
+    });
+  }
+
+  function familyOf(s) { return FAMILY[s.family] || FAMILY.service; }
+
+  function shortPerm(perm) {
+    var m = String(perm).match(/L\d+(?:-L\d+)?/g);
+    return m ? m.join('/') : perm;
+  }
+
+  function setFamilyColors(family) {
+    var f = familyOf({ family: family });
+    document.documentElement.style.setProperty('--family', f.color);
+    document.documentElement.style.setProperty('--family-soft', f.soft);
+  }
+
+  function buildSidebar() {
+    var groups = [
+      { key: 'presale', title: '售前 · 决策支持' },
+      { key: 'aftersale', title: '售后 · 履约处理' },
+      { key: 'service', title: '通用服务' }
+    ];
+    var html = '';
+    groups.forEach(function (g) {
+      var items = SCENARIOS.filter(function (s) { return s.family === g.key; });
+      if (!items.length) return;
+      html += '<div class="group-label"><span>' + esc(g.title) + '</span><span>' + items.length + '</span></div>';
+      items.forEach(function (s) {
+        html += '<button class="scenario-item" data-id="' + s.id + '">' +
+          '<span class="sid">' + esc(s.id) + '</span>' +
+          '<span class="sname">' + esc(s.shortName || s.name) + '</span>' +
+          '<span class="sperm">' + esc(shortPerm(s.perm)) + '</span>' +
+          '</button>';
+      });
+    });
+    el.list.innerHTML = html;
+    el.list.querySelectorAll('.scenario-item').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        selectScenario(btn.getAttribute('data-id'));
+      });
+    });
+  }
+
+  function filterSidebar(q) {
+    var query = (q || '').trim().toLowerCase();
+    el.list.querySelectorAll('.scenario-item').forEach(function (btn) {
+      var s = SCENARIOS.find(function (x) { return x.id === btn.getAttribute('data-id'); });
+      var hit = !query || (s.id + ' ' + s.name + ' ' + s.summary).toLowerCase().indexOf(query) >= 0;
+      btn.style.display = hit ? '' : 'none';
+    });
+    el.list.querySelectorAll('.group-label').forEach(function (label) {
+      var next = label.nextElementSibling;
+      var any = false;
+      while (next && !next.classList.contains('group-label')) {
+        if (next.classList.contains('scenario-item') && next.style.display !== 'none') any = true;
+        next = next.nextElementSibling;
+      }
+      label.style.display = any || !query ? '' : 'none';
+    });
+  }
+
+  function selectScenario(id) {
+    var s = SCENARIOS.find(function (x) { return x.id === id; });
+    if (!s) return;
+    stop();
+    state.scenario = s;
+    state.variant = s.variants[0];
+    state.path = state.variant.path.slice();
+    state.step = 0;
+    setFamilyColors(s.family);
+    el.stageName.textContent = s.id + ' · ' + s.name;
+    el.stagePerm.textContent = s.perm;
+    el.stageSummary.textContent = s.summary;
+    el.empty.style.display = 'none';
+    el.tree.style.display = 'block';
+    el.play.disabled = false;
+    el.prev.disabled = false;
+    el.next.disabled = false;
+    el.reset.disabled = false;
+    el.list.querySelectorAll('.scenario-item').forEach(function (btn) {
+      btn.classList.toggle('active', btn.getAttribute('data-id') === id);
+    });
+    renderVariants();
+    buildTree();
+    renderActive();
+  }
+
+  function renderVariants() {
+    var s = state.scenario;
+    if (!s) { el.variants.innerHTML = ''; return; }
+    el.variants.innerHTML = s.variants.map(function (v) {
+      return '<button class="variant' + (v.id === state.variant.id ? ' active' : '') + '" data-variant="' + v.id + '">' + esc(v.name) + '</button>';
+    }).join('');
+    el.variants.querySelectorAll('.variant').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var v = s.variants.find(function (x) { return x.id === btn.getAttribute('data-variant'); });
+        if (!v) return;
+        stop();
+        state.variant = v;
+        state.path = v.path.slice();
+        state.step = 0;
+        renderVariants();
+        buildTree();
+        renderActive();
+      });
+    });
+  }
+
+  function layoutTree(root) {
+    var nodes = state.scenario.nodes;
+    var leaf = 0;
+    var maxDepth = 0;
+    var positions = {};
+
+    function walk(id, depth) {
+      var n = nodes[id];
+      if (!n) return 0;
+      maxDepth = Math.max(maxDepth, depth);
+      var children = n.children || [];
+      var x;
+      if (!children.length) {
+        x = leaf * (NODE_W + GAP_X);
+        leaf += 1;
+      } else {
+        var xs = children.map(function (c) { return walk(c.to, depth + 1); });
+        x = (Math.min.apply(null, xs) + Math.max.apply(null, xs)) / 2;
+      }
+      positions[id] = { x: x, y: depth * (NODE_H + GAP_Y) };
+      return x;
+    }
+
+    walk(root, 0);
+    var width = Math.max(leaf, 1) * (NODE_W + GAP_X) - GAP_X + PAD * 2;
+    var height = (maxDepth + 1) * (NODE_H + GAP_Y) - GAP_Y + NODE_H + PAD * 2;
+    return { positions: positions, width: width, height: height };
+  }
+
+  function buildTree() {
+    var s = state.scenario;
+    if (!s) return;
+    var nodes = s.nodes;
+    var lay = layoutTree(s.root);
+    var pos = lay.positions;
+    var pathSet = {};
+    state.path.forEach(function (id) { pathSet[id] = true; });
+
+    var parts = [];
+    parts.push('<svg id="tree" xmlns="http://www.w3.org/2000/svg" width="' + lay.width + '" height="' + lay.height + '" style="display:block">');
+    parts.push('<g transform="translate(' + PAD + ',' + PAD + ')">');
+
+    // edges
+    Object.keys(nodes).forEach(function (id) {
+      var n = nodes[id];
+      var p = pos[id];
+      if (!p) return;
+      (n.children || []).forEach(function (c) {
+        var cp = pos[c.to];
+        if (!cp) return;
+        var x1 = p.x + NODE_W / 2;
+        var y1 = p.y + NODE_H;
+        var x2 = cp.x + NODE_W / 2;
+        var y2 = cp.y;
+        var midY = (y1 + y2) / 2;
+        var d = 'M ' + x1 + ' ' + y1 + ' C ' + x1 + ' ' + (y1 + GAP_Y * 0.45) + ', ' + x2 + ' ' + (y2 - GAP_Y * 0.45) + ', ' + x2 + ' ' + y2;
+        parts.push('<path class="edge" data-edge="' + id + '->' + c.to + '" d="' + d + '"/>');
+        if (c.label) {
+          var lx = (x1 + x2) / 2;
+          var ly = midY;
+          var tw = Math.max(18, c.label.length * 11 + 8);
+          parts.push('<rect class="edge-label-bg" data-label-bg="' + id + '->' + c.to + '" x="' + (lx - tw / 2) + '" y="' + (ly - 8) + '" width="' + tw + '" height="16" rx="5"/>');
+          parts.push('<text class="edge-label" data-label="' + id + '->' + c.to + '" x="' + lx + '" y="' + (ly + 1) + '" text-anchor="middle" dominant-baseline="middle">' + esc(c.label) + '</text>');
+        }
+      });
+    });
+
+    // nodes
+    Object.keys(nodes).forEach(function (id) {
+      var n = nodes[id];
+      var p = pos[id];
+      if (!p) return;
+      var lines = n.label.split('\n');
+      var startY = NODE_H / 2 - (lines.length - 1) * 7 + 1;
+      parts.push('<g class="node ' + n.type + '" data-node="' + id + '" transform="translate(' + p.x + ',' + p.y + ')">');
+      parts.push('<rect class="box" width="' + NODE_W + '" height="' + NODE_H + '" rx="10"/>');
+      lines.forEach(function (line, i) {
+        parts.push('<text x="' + (NODE_W / 2) + '" y="' + (startY + i * 14) + '" text-anchor="middle" dominant-baseline="middle">' + esc(line) + '</text>');
+      });
+      var idx = state.path.indexOf(id);
+      if (idx >= 0) {
+        parts.push('<circle class="step-badge" cx="-6" cy="9" r="9"/>');
+        parts.push('<text class="step-num" x="-6" y="9" text-anchor="middle" dominant-baseline="middle">' + (idx + 1) + '</text>');
+      }
+      parts.push('</g>');
+    });
+
+    parts.push('</g></svg>');
+    el.treeScroll.querySelectorAll('svg').forEach(function (old) { old.remove(); });
+    el.treeScroll.insertAdjacentHTML('beforeend', parts.join(''));
+    el.tree = el.treeScroll.querySelector('svg');
+
+    el.tree.querySelectorAll('.node').forEach(function (g) {
+      g.addEventListener('click', function () {
+        var id = g.getAttribute('data-node');
+        var idx = state.path.indexOf(id);
+        if (idx < 0) return;
+        stop();
+        state.step = idx;
+        renderActive();
+      });
+    });
+  }
+
+  function nodeById(id) {
+    return state.scenario && state.scenario.nodes ? state.scenario.nodes[id] : null;
+  }
+
+  function setOffPath() {
+    var svg = el.treeScroll.querySelector('svg');
+    if (!svg) return;
+    var onNodes = {};
+    var onEdges = {};
+    state.path.forEach(function (id, i) {
+      onNodes[id] = true;
+      if (i > 0) onEdges[state.path[i - 1] + '->' + id] = true;
+    });
+    svg.querySelectorAll('.node').forEach(function (g) {
+      var id = g.getAttribute('data-node');
+      g.classList.toggle('on-path', !!onNodes[id]);
+      g.classList.toggle('off-path', !onNodes[id]);
+    });
+    svg.querySelectorAll('.edge').forEach(function (p) {
+      var key = p.getAttribute('data-edge');
+      p.classList.toggle('on-path', !!onEdges[key]);
+      p.classList.toggle('off-path', !onEdges[key]);
+    });
+    svg.querySelectorAll('.edge-label').forEach(function (t) {
+      var key = t.getAttribute('data-label');
+      t.classList.toggle('on-path', !!onEdges[key]);
+    });
+    svg.querySelectorAll('.edge-label-bg').forEach(function (r) {
+      r.style.opacity = onEdges[r.getAttribute('data-label-bg')] ? '0.95' : '0.55';
+    });
+  }
+
+  function renderActive() {
+    var s = state.scenario;
+    if (!s) return;
+    var svg = el.treeScroll.querySelector('svg');
+    if (!svg) return;
+    setOffPath();
+    var currentId = state.path[state.step];
+    svg.querySelectorAll('.node').forEach(function (g) {
+      var id = g.getAttribute('data-node');
+      var idx = state.path.indexOf(id);
+      g.classList.toggle('current', id === currentId);
+      g.classList.toggle('reached', idx >= 0 && idx <= state.step);
+    });
+
+    var n = nodeById(currentId);
+    if (!n) return;
+    var typeLabel = TYPE_LABEL[n.type] || n.type;
+    el.detailTitle.textContent = n.label.replace(/\n/g, ' ');
+    el.detailSub.textContent = state.variant.note || '';
+    el.detailType.className = 'node-type ' + n.type;
+    el.detailType.textContent = '节点类型：' + typeLabel;
+    el.detailDesc.textContent = n.desc || '';
+    if (n.customer) {
+      el.quote.style.display = '';
+      el.quoteText.textContent = n.customer;
+    } else {
+      el.quote.style.display = 'none';
+    }
+    el.meta.innerHTML = '<span class="pill">权限 ' + esc(n.perm || '—') + '</span>' +
+      '<span class="pill">' + esc(s.id) + ' · ' + esc(s.name) + '</span>' +
+      '<span class="pill">步骤 ' + (state.step + 1) + ' / ' + state.path.length + '</span>';
+
+    var prevId = state.step > 0 ? state.path[state.step - 1] : null;
+    var branchText = '';
+    if (prevId) {
+      var prev = nodeById(prevId);
+      var edge = prev && (prev.children || []).find(function (c) { return c.to === currentId; });
+      if (edge && edge.label) branchText = '从「' + prev.label.replace(/\n/g, ' ') + '」走「' + edge.label + '」分支。';
+      else branchText = '从「' + prev.label.replace(/\n/g, ' ') + '」进入。';
+    } else {
+      branchText = '起点。点击播放，按步骤看这棵树怎么走。';
+    }
+    el.branch.style.display = '';
+    el.branch.innerHTML = '<b>路径</b> · ' + esc(branchText);
+
+    el.crumbs.innerHTML = state.path.slice(0, state.step + 1).map(function (id, i) {
+      var nn = nodeById(id);
+      var label = nn ? nn.label.replace(/\n/g, ' ') : id;
+      return '<span class="crumb' + (i === state.step ? ' now' : '') + '">' + (i + 1) + '. ' + esc(label) + '</span>';
+    }).join('<span class="crumb-arrow">›</span>');
+
+    el.counter.textContent = '步骤 ' + (state.step + 1) + ' / ' + state.path.length;
+    el.play.textContent = state.playing ? '暂停' : (state.step >= state.path.length - 1 ? '重播' : '播放');
+    scrollToCurrent();
+  }
+
+  function scrollToCurrent() {
+    var id = state.path[state.step];
+    var nodes = state.scenario.nodes;
+    // recompute layout to get position (cheap, and keeps in sync)
+    var lay = layoutTree(state.scenario.root);
+    var p = lay.positions[id];
+    if (!p) return;
+    var cx = p.x + NODE_W / 2 + PAD;
+    var cy = p.y + NODE_H / 2 + PAD;
+    var sc = el.treeScroll;
+    var left = Math.max(0, cx - sc.clientWidth / 2);
+    var top = Math.max(0, cy - sc.clientHeight / 2);
+    if (sc.scrollTo) sc.scrollTo({ left: left, top: top, behavior: 'smooth' });
+    else { sc.scrollLeft = left; sc.scrollTop = top; }
+  }
+
+  function stop() {
+    if (state.timer) { clearInterval(state.timer); state.timer = null; }
+    state.playing = false;
+    if (el.play) el.play.textContent = '播放';
+  }
+
+  function play() {
+    if (!state.scenario) return;
+    if (state.step >= state.path.length - 1) state.step = 0;
+    state.playing = true;
+    el.play.textContent = '暂停';
+    renderActive();
+    state.timer = setInterval(function () {
+      if (state.step >= state.path.length - 1) { stop(); renderActive(); return; }
+      state.step += 1;
+      renderActive();
+    }, 1050);
+  }
+
+  function togglePlay() {
+    if (state.playing) { stop(); renderActive(); }
+    else play();
+  }
+
+  function next() {
+    if (!state.scenario) return;
+    stop();
+    if (state.step < state.path.length - 1) { state.step += 1; renderActive(); }
+  }
+
+  function prev() {
+    if (!state.scenario) return;
+    stop();
+    if (state.step > 0) { state.step -= 1; renderActive(); }
+  }
+
+  function reset() {
+    if (!state.scenario) return;
+    stop();
+    state.step = 0;
+    renderActive();
+  }
+
+  el.play.addEventListener('click', togglePlay);
+  el.next.addEventListener('click', next);
+  el.prev.addEventListener('click', prev);
+  el.reset.addEventListener('click', reset);
+  el.search.addEventListener('input', function (e) { filterSidebar(e.target.value); });
+
+  document.addEventListener('keydown', function (e) {
+    if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
+    if (!state.scenario) return;
+    if (e.key === ' ') { e.preventDefault(); togglePlay(); }
+    else if (e.key === 'ArrowRight') { e.preventDefault(); next(); }
+    else if (e.key === 'ArrowLeft') { e.preventDefault(); prev(); }
+    else if (e.key === 'r' || e.key === 'R') { e.preventDefault(); reset(); }
+  });
+
+  buildSidebar();
+  // 默认选中退款深链，打开就能看到最有代表性的一棵树
+  selectScenario('A4');
+})();
+</script>
+</body>
+</html>

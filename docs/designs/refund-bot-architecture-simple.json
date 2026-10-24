@@ -1,0 +1,59 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "客服机器人怎么工作",
+    "locale": "zh-CN",
+    "quality_profile": "showcase",
+    "viewBox": [1160, 620]
+  },
+  "components": [
+    { "id": "customer", "type": "external", "label": "顾客", "sublabel": "微信里发消息", "pos": [40, 280], "size": [120, 64] },
+    { "id": "bot", "type": "backend", "label": "客服机器人", "sublabel": "七步固定流程", "pos": [250, 260], "size": [230, 120], "tag": "FastAPI + LangGraph" },
+    { "id": "model", "type": "external", "label": "大模型", "sublabel": "DeepSeek", "pos": [290, 70], "size": [170, 70], "tag": "只做语言" },
+    { "id": "rules", "type": "database", "label": "订单与退款规则", "sublabel": "后台数据", "pos": [250, 450], "size": [230, 80] },
+    { "id": "ticket", "type": "database", "label": "退款工单", "sublabel": "一张写清情况的申请单", "pos": [580, 450], "size": [210, 80] },
+    { "id": "workbench", "type": "frontend", "label": "客服工作台", "sublabel": "核对 + 批准", "pos": [640, 260], "size": [200, 100] },
+    { "id": "human", "type": "external", "label": "人工退款", "sublabel": "客服手动执行", "pos": [940, 270], "size": [170, 80] }
+  ],
+  "boundaries": [
+    { "kind": "region", "label": "客服系统（本地演示）", "wraps": ["bot", "rules", "ticket", "workbench"] }
+  ],
+  "connections": [
+    { "id": "customer-to-bot", "from": "customer", "to": "bot", "label": "说问题", "variant": "emphasis" },
+    { "id": "bot-to-model", "from": "bot", "to": "model", "label": "请它听懂 / 措辞", "fromSide": "top", "toSide": "bottom" },
+    { "id": "bot-to-rules", "from": "bot", "to": "rules", "label": "查订单和政策", "labelAt": [365, 415] },
+    { "id": "bot-to-ticket", "from": "bot", "to": "ticket", "label": "写一张申请单" },
+    { "id": "ticket-to-workbench", "from": "ticket", "to": "workbench", "label": "送到客服桌上", "fromSide": "top", "toSide": "bottom" },
+    { "id": "workbench-to-human", "from": "workbench", "to": "human", "label": "核对后手动退款", "variant": "emphasis" }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "顾客这一侧",
+      "items": [
+        "只用说话：不点按钮、不弹卡片",
+        "信息不全时，机器人会追问",
+        "确认退款也只用一句「确认退款」"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "机器人内部：七步固定流程",
+      "items": [
+        "安检 → 改写 → 听懂 → 查单 → 核验 → 决定 → 回话",
+        "金额和规则由代码算，模型不碰钱",
+        "模型只做三件事：改写、听懂、闲聊措辞"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "人工这一侧",
+      "items": [
+        "工单带着订单、政策原文和证据",
+        "客服核对后，自己手动退款",
+        "每一步都留审计记录"
+      ]
+    }
+  ]
+}

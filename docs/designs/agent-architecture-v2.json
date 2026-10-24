@@ -1,0 +1,69 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "Agent 架构 v2：八节点",
+    "locale": "zh-CN",
+    "quality_profile": "showcase",
+    "viewBox": [1240, 620]
+  },
+  "components": [
+    { "id": "screen", "type": "security", "label": "1 安检", "sublabel": "词表拦截", "pos": [30, 90], "size": [120, 72] },
+    { "id": "rewrite", "type": "backend", "label": "2 改写", "sublabel": "口语 → 规范句", "pos": [174, 90], "size": [120, 72] },
+    { "id": "understand", "type": "backend", "label": "3 听懂", "sublabel": "场景 + 槽位", "pos": [318, 90], "size": [120, 72] },
+    { "id": "plan", "type": "backend", "label": "4 排事", "sublabel": "任务 + 优先级", "tag": "新节点", "pos": [462, 90], "size": [120, 72] },
+    { "id": "lookup", "type": "database", "label": "5 查单", "sublabel": "订单 + 规则", "pos": [606, 90], "size": [120, 72] },
+    { "id": "verify", "type": "security", "label": "6 核验", "sublabel": "三项对一遍", "pos": [750, 90], "size": [120, 72] },
+    { "id": "resolve", "type": "backend", "label": "7 决定", "sublabel": "建单 / 转人工", "pos": [894, 90], "size": [120, 72] },
+    { "id": "respond", "type": "frontend", "label": "8 回话", "sublabel": "话术优先", "pos": [1038, 90], "size": [120, 72] },
+    { "id": "model", "type": "external", "label": "大模型", "sublabel": "DeepSeek", "tag": "只在 3 处调用", "pos": [100, 330], "size": [180, 64] },
+    { "id": "tasks", "type": "database", "label": "任务账本", "sublabel": "conversation_tasks", "tag": "一行一个任务", "pos": [320, 330], "size": [190, 64] },
+    { "id": "tools", "type": "backend", "label": "工具与业务数据", "sublabel": "订单 / 规则 / 工单", "tag": "普通函数，不是 MCP", "pos": [550, 330], "size": [210, 64] },
+    { "id": "memory", "type": "database", "label": "记忆与审计", "sublabel": "agent_traces + 摘要", "tag": "可回查原话", "pos": [800, 330], "size": [210, 64] }
+  ],
+  "boundaries": [
+    { "kind": "region", "label": "Agent 运行时（LangGraph）", "wraps": ["screen", "rewrite", "understand", "plan", "lookup", "verify", "resolve", "respond"] }
+  ],
+  "connections": [
+    { "id": "screen-rewrite", "from": "screen", "to": "rewrite", "variant": "emphasis" },
+    { "id": "rewrite-understand", "from": "rewrite", "to": "understand", "variant": "emphasis" },
+    { "id": "understand-plan", "from": "understand", "to": "plan", "variant": "emphasis" },
+    { "id": "plan-lookup", "from": "plan", "to": "lookup", "variant": "emphasis" },
+    { "id": "lookup-verify", "from": "lookup", "to": "verify", "variant": "emphasis" },
+    { "id": "verify-resolve", "from": "verify", "to": "resolve", "variant": "emphasis" },
+    { "id": "resolve-respond", "from": "resolve", "to": "respond", "variant": "emphasis" },
+    { "id": "rewrite-model", "from": "rewrite", "to": "model", "label": "改写 / 听懂 / 回话", "variant": "dashed", "fromSide": "bottom", "toSide": "top" },
+    { "id": "plan-tasks", "from": "plan", "to": "tasks", "label": "读 / 写任务", "variant": "emphasis", "fromSide": "bottom", "toSide": "top" },
+    { "id": "lookup-tools", "from": "lookup", "to": "tools", "label": "查单 / 建单 / 转人工", "fromSide": "bottom", "toSide": "top" },
+    { "id": "resolve-memory", "from": "resolve", "to": "memory", "label": "写 trace", "fromSide": "bottom", "toSide": "top" }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "模型只在这三处出现",
+      "items": [
+        "改写：把口语变成规范句",
+        "听懂：场景、槽位、情绪",
+        "回话：只有开放表达才调模型"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "任务账本记住每件事",
+      "items": [
+        "继续 / 切换 / 排队 / 关闭",
+        "优先级：投诉 > 退款/履约 > 改期 > 查询 > 售前",
+        "多订单 = 多张工单挂在同一个任务下"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "记忆与审计",
+      "items": [
+        "原话永远保留，不删",
+        "规范化的话带原话编号，可回查",
+        "超过 10 条写摘要，之后每 5 条更新"
+      ]
+    }
+  ]
+}
