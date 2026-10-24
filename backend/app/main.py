@@ -5,7 +5,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from .api import auth, chat, settings as settings_api, tickets
+from .api import auth, chat, conversations, settings as settings_api, tickets
 from .config import settings
 from .db import Base, engine
 from .seed import seed_if_empty
@@ -28,6 +28,8 @@ app.add_middleware(
 )
 app.include_router(auth.router)
 app.include_router(chat.router)
+app.include_router(conversations.router)
+app.include_router(conversations.agents_router)
 app.include_router(tickets.router)
 app.include_router(settings_api.router)
 

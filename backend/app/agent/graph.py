@@ -10,6 +10,7 @@ from langgraph.graph import END, START, StateGraph
 from sqlalchemy.orm import Session
 
 from ..models import ChatSession, ConversationMessage, Order, RefundRule, Ticket, User
+from ..services import conversations as conversation_service
 from ..services.rules import RefundQuote, quote_refund
 from ..services.tickets import add_event, create_ticket, transition_ticket, verify_snapshot
 from . import screening
@@ -957,9 +958,10 @@ def run_chat(db: Session, session_id: str | None, message: str) -> dict:
     session_id = session_id or f"S-{uuid.uuid4().hex[:10]}"
     session = db.get(ChatSession, session_id)
     if session is None:
-        session = ChatSession(session_id=session_id, state={})
-        db.add(session)
-        db.flush()
+        session = conversation_service.create_session(db, session_id)
+    elif session.handling_mode == "closed":
+        conversation_service.reopen(db, session)
+
     history_rows = (
         db.query(ConversationMessage)
         .filter(ConversationMessage.session_id == session_id)
@@ -967,8 +969,39 @@ def run_chat(db: Session, session_id: str | None, message: str) -> dict:
         .all()
     )
     history = [{"role": row.role, "content": row.content} for row in history_rows]
-    db.add(ConversationMessage(session_id=session_id, role="user", content=message))
+
+    user_message = ConversationMessage(session_id=session_id, role="user", content=message)
+    db.add(user_message)
     db.flush()
+    user_message_id = user_message.id
+    session.last_message_at = datetime.utcnow()
+    session.unread_for_agent = (session.unread_for_agent or 0) + 1
+    conversation_service.refresh_session(db, session, message)
+
+    if session.handling_mode in ("human", "waiting_human"):
+        # 人工接管后 AI 停发；顾客消息只落库，由客服回复。
+        db.commit()
+        return {
+            "session_id": session_id,
+            "reply": "",
+            "ticket_id": None,
+            "ticket_status": None,
+            "intent": session.intent,
+            "mode": (session.state or {}).get("mode"),
+            "blocked": False,
+            "route": "human",
+            "handoff": session.handling_mode == "waiting_human",
+            "handling_mode": session.handling_mode,
+            "message_id": user_message_id,
+            "reply_message_id": None,
+            "rewrite_level": LEVEL_SKIPPED,
+            "rewrite_reason": "human_mode",
+            "rewrite_text": message,
+            "screening": {"action": "none"},
+        }
+
+    # 先把顾客消息提交，模型生成期间客服可以接管；接管后本轮 bot 消息丢弃。
+    db.commit()
 
     graph = build_graph(db)
     initial: ChatState = {
@@ -979,28 +1012,63 @@ def run_chat(db: Session, session_id: str | None, message: str) -> dict:
     }
     result = graph.invoke(initial)
     reply = result.get("reply") or "抱歉，我这边没有理解，麻烦再说一遍。"
-    db.add(ConversationMessage(session_id=session_id, role="bot", content=reply))
-    previous_state = session.state or {}
-    new_state = result.get("session_state") or {}
-    if previous_state.get("flow") and not new_state.get("flow"):
-        new_state["flow"] = previous_state["flow"]
-    if (
-        result.get("intent") == "refund"
-        and new_state.get("mode") in ("collecting", "awaiting_confirmation", "awaiting_evidence")
-        and not new_state.get("flow")
-    ):
-        new_state["flow"] = "refund"
-    session.state = new_state
+    session = db.get(ChatSession, session_id)
+
+    guard = (
+        db.query(ChatSession)
+        .filter(ChatSession.session_id == session_id, ChatSession.handling_mode == "ai")
+        .update({ChatSession.last_message_at: datetime.utcnow()}, synchronize_session=False)
+    )
+    reply_message_id = None
+    handling_mode = session.handling_mode
+    if guard:
+        previous_state = session.state or {}
+        new_state = result.get("session_state") or {}
+        if previous_state.get("flow") and not new_state.get("flow"):
+            new_state["flow"] = previous_state["flow"]
+        if (
+            result.get("intent") == "refund"
+            and new_state.get("mode") in ("collecting", "awaiting_confirmation", "awaiting_evidence")
+            and not new_state.get("flow")
+        ):
+            new_state["flow"] = "refund"
+        session.state = new_state
+        if result.get("handoff") or result.get("ticket_status") == "escalated":
+            session.handling_mode = "waiting_human"
+            session.waiting_since = datetime.utcnow()
+            conversation_service.add_event(
+                db,
+                session,
+                None,
+                "handoff",
+                "ai",
+                "waiting_human",
+                result.get("handoff_reason") or "AI 转人工",
+            )
+        bot_message = ConversationMessage(session_id=session_id, role="bot", content=reply)
+        db.add(bot_message)
+        db.flush()
+        reply_message_id = bot_message.id
+        handling_mode = session.handling_mode
+    else:
+        db.refresh(session)
+        handling_mode = session.handling_mode
+
+    conversation_service.refresh_session(db, session, message)
     db.commit()
     return {
         "session_id": session_id,
-        "reply": reply,
+        "reply": reply if reply_message_id else "",
         "ticket_id": result.get("ticket_id"),
         "ticket_status": result.get("ticket_status"),
-        "intent": result.get("intent"),
+        "intent": result.get("intent") or session.intent,
         "mode": result.get("mode"),
         "blocked": bool(result.get("blocked")),
         "route": result.get("route"),
+        "handoff": handling_mode == "waiting_human",
+        "handling_mode": handling_mode,
+        "message_id": user_message_id,
+        "reply_message_id": reply_message_id,
         "rewrite_level": result.get("rewrite_level"),
         "rewrite_reason": result.get("rewrite_reason"),
         "rewrite_text": result.get("rewrite_text"),

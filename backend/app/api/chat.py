@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from datetime import datetime
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from sqlalchemy.orm import Session
@@ -9,7 +10,14 @@ from ..agent.graph import run_chat
 from ..agent.llm import ModelNotConfigured
 from ..db import get_db
 from ..models import ChatSession, ConversationMessage, Ticket
-from ..schemas import ChatRequest, ChatResponse, EvidenceUploadResponse, MessageOut
+from ..schemas import (
+    ChatPollOut,
+    ChatRequest,
+    ChatResponse,
+    EvidenceUploadResponse,
+    MessageOut,
+)
+from ..services import conversations as conversation_service
 from ..services.evidence import EvidenceError, save_evidence
 from ..services.tickets import OPEN_STATUSES, transition_ticket
 
@@ -33,15 +41,26 @@ def chat(payload: ChatRequest, db: Session = Depends(get_db)):
         )
 
 
-@router.get("/{session_id}", response_model=list[MessageOut])
-def history(session_id: str, db: Session = Depends(get_db)):
-    rows = (
-        db.query(ConversationMessage)
-        .filter(ConversationMessage.session_id == session_id)
-        .order_by(ConversationMessage.created_at.asc())
-        .all()
+@router.get("/{session_id}", response_model=ChatPollOut)
+def history(
+    session_id: str,
+    after_id: int | None = None,
+    db: Session = Depends(get_db),
+):
+    session = db.get(ChatSession, session_id)
+    if session is None:
+        raise HTTPException(status_code=404, detail="会话不存在")
+    query = db.query(ConversationMessage).filter(
+        ConversationMessage.session_id == session_id
     )
-    return [MessageOut.model_validate(row) for row in rows]
+    if after_id is not None:
+        query = query.filter(ConversationMessage.id > after_id)
+    rows = query.order_by(ConversationMessage.id.asc()).all()
+    return ChatPollOut(
+        messages=[MessageOut.model_validate(row) for row in rows],
+        handling_mode=session.handling_mode,
+        reply=None,
+    )
 
 
 @router.post("/{session_id}/evidence", response_model=EvidenceUploadResponse)
@@ -77,6 +96,8 @@ async def upload_evidence(
             session_id=session_id, role="user", content=f"[图片：{item['file_name']}]"
         )
     )
+    session = db.get(ChatSession, session_id)
+    ai_mode = session is None or session.handling_mode == "ai"
     if ticket.status == "evidence_needed":
         # 状态机：evidence_needed → in_review（材料补齐）；是否升级由人工决定。
         transition_ticket(db, ticket, "evidence_provided", None, note="顾客已上传证明材料")
@@ -86,14 +107,19 @@ async def upload_evidence(
         )
     else:
         reply = "收到，材料已经记在工单里了，工作人员核对时会一起看。"
-    db.add(ConversationMessage(session_id=session_id, role="bot", content=reply))
-    # 材料已通过上传接口收到，会话状态同步结束，避免下一条消息再次触发升级。
-    session = db.get(ChatSession, session_id)
+    if ai_mode:
+        db.add(ConversationMessage(session_id=session_id, role="bot", content=reply))
+    else:
+        reply = ""
     if session is not None:
-        state = dict(session.state or {})
-        state["mode"] = "done"
-        state.pop("pending", None)
-        session.state = state
+        session.last_message_at = datetime.utcnow()
+        if ai_mode:
+            # 材料已通过上传接口收到，会话状态同步结束，避免下一条消息再次触发升级。
+            state = dict(session.state or {})
+            state["mode"] = "done"
+            state.pop("pending", None)
+            session.state = state
+        conversation_service.refresh_session(db, session)
     try:
         db.commit()
     except Exception as exc:  # noqa: BLE001

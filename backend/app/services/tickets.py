@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from ..config import settings
 from ..models import (
+    ChatSession,
     ConversationMessage,
     Order,
     RefundRule,
@@ -404,7 +405,20 @@ def create_ticket(
     )
     add_event(db, ticket, None, "create", "", status, f"{created_by} 创建工单")
     if status == "new":
-        assign_ticket(db, ticket)
+        # 会话 owner 是权威归属；投诉工单仍走轮转/主管，不在这里改写。
+        owner = None
+        if session_id and intent != "complaint":
+            session = db.get(ChatSession, session_id)
+            if session is not None and session.owner_id:
+                owner = db.get(User, session.owner_id)
+        if owner is not None:
+            ticket.assignee_id = owner.id
+            ticket.assigned_at = now
+            add_event(
+                db, ticket, None, "assign", status, status, f"分配给会话 owner {owner.name}"
+            )
+        else:
+            assign_ticket(db, ticket)
     return ticket
 
 

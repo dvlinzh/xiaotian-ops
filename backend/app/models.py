@@ -199,6 +199,7 @@ class ConversationMessage(Base):
     session_id: Mapped[str] = mapped_column(String(100), index=True)
     role: Mapped[str] = mapped_column(String(20))
     content: Mapped[str] = mapped_column(Text)
+    actor_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
@@ -207,9 +208,35 @@ class ChatSession(Base):
 
     session_id: Mapped[str] = mapped_column(String(100), primary_key=True)
     state: Mapped[dict] = mapped_column(JSON, default=dict)
+    owner_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True, index=True)
+    conversation_no: Mapped[str | None] = mapped_column(String(20), nullable=True, unique=True, index=True)
+    handling_mode: Mapped[str] = mapped_column(String(20), default="ai", index=True)
+    intent: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    request_summary: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    progress_summary: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    assigned_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    last_message_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, index=True)
+    waiting_since: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    unread_for_agent: Mapped[int] = mapped_column(Integer, default=0)
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    close_reason: Mapped[str | None] = mapped_column(String(40), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
 
+    owner = relationship("User", foreign_keys=[owner_id])
+
+
+class ConversationEvent(Base):
+    __tablename__ = "conversation_events"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    session_id: Mapped[str] = mapped_column(String(100), index=True)
+    actor_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    action: Mapped[str] = mapped_column(String(30))
+    before: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    after: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    note: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
 
 
 class ScreeningEvent(Base):

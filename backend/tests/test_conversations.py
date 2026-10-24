@@ -1,0 +1,398 @@
+from __future__ import annotations
+
+import json
+from datetime import datetime, timedelta
+
+from app.agent.graph import run_chat
+from app.models import ChatSession, ConversationMessage, Ticket, User
+from app.security import hash_password
+from app.services import conversations as svc
+from app.services.rules import quote_refund
+from app.services.tickets import create_ticket
+
+
+def _auth(client, email, password="demo1234"):
+    response = client.post(
+        "/api/auth/login", json={"email": email, "password": password}
+    )
+    assert response.status_code == 200, response.text
+    return {"Authorization": f"Bearer {response.json()['access_token']}"}
+
+
+def _session_with_ticket(db, seeded, session_id="S-conv-1"):
+    session = svc.create_session(db, session_id)
+    db.add(
+        ConversationMessage(
+            session_id=session_id, role="user", content="想退票"
+        )
+    )
+    db.commit()
+    quote = quote_refund(seeded.order_full, seeded.zoo_rule)
+    ticket = create_ticket(
+        db,
+        seeded.order_full,
+        seeded.zoo_rule,
+        quote,
+        "想退票",
+        "退款：订单 8821",
+        "change_of_plan",
+        session_id=session_id,
+        summary="顾客想退票",
+        intent="refund",
+    )
+    db.commit()
+    return session, ticket
+
+
+def test_conversation_list_and_detail(client, db, seeded):
+    session, ticket = _session_with_ticket(db, seeded)
+    headers = _auth(client, "agent@test.local")
+
+    listing = client.get("/api/conversations?scope=mine", headers=headers)
+    assert listing.status_code == 200, listing.text
+    items = listing.json()
+    assert len(items) == 1
+    assert items[0]["conversation_no"] == "C-1001"
+    assert items[0]["owner"]["name"] == "小周"
+    assert items[0]["customer_name"] == "张女士"
+
+    detail = client.get(f"/api/conversations/{session.session_id}", headers=headers)
+    assert detail.status_code == 200, detail.text
+    body = detail.json()
+    assert body["progress_summary"].startswith("已确认可退 ¥128.00")
+    assert body["order"]["no"] == "8821"
+    assert {fact["label"] for fact in body["key_facts"]} >= {"可退金额", "退款规则"}
+    assert body["messages"]
+    assert body["events"]
+
+
+def test_conversation_permissions(client, db, seeded):
+    session, _ = _session_with_ticket(db, seeded)
+    other = User(
+        email="agent2@test.local",
+        password_hash=hash_password("demo1234"),
+        name="小陈",
+        role="agent",
+        status="online",
+    )
+    db.add(other)
+    db.commit()
+
+    assert client.get(f"/api/conversations/{session.session_id}").status_code == 401
+    other_headers = _auth(client, "agent2@test.local")
+    assert (
+        client.get(f"/api/conversations/{session.session_id}", headers=other_headers).status_code
+        == 403
+    )
+    assert client.get("/api/conversations?scope=mine", headers=other_headers).json() == []
+    assert (
+        client.post(
+            f"/api/conversations/{session.session_id}/takeover", headers=other_headers
+        ).status_code
+        == 403
+    )
+
+
+def test_takeover_handback_and_message(client, db, seeded):
+    session, _ = _session_with_ticket(db, seeded)
+    headers = _auth(client, "agent@test.local")
+
+    takeover = client.post(
+        f"/api/conversations/{session.session_id}/takeover", headers=headers
+    )
+    assert takeover.status_code == 200, takeover.text
+    assert takeover.json()["handling_mode"] == "human"
+    assert takeover.json()["owner"]["name"] == "小周"
+
+    sent = client.post(
+        f"/api/conversations/{session.session_id}/messages",
+        headers=headers,
+        json={"content": "我在，您把就诊记录发我。"},
+    )
+    assert sent.status_code == 200, sent.text
+    assert sent.json()["role"] == "agent"
+
+    poll = client.get(f"/api/chat/{session.session_id}")
+    assert poll.status_code == 200
+    assert poll.json()["handling_mode"] == "human"
+    assert poll.json()["messages"][-1]["content"] == "我在，您把就诊记录发我。"
+
+    handback = client.post(
+        f"/api/conversations/{session.session_id}/handback", headers=headers
+    )
+    assert handback.status_code == 200, handback.text
+    assert handback.json()["handling_mode"] == "ai"
+
+
+def test_message_requires_human_and_owner(client, db, seeded):
+    session, _ = _session_with_ticket(db, seeded)
+    headers = _auth(client, "agent@test.local")
+    response = client.post(
+        f"/api/conversations/{session.session_id}/messages",
+        headers=headers,
+        json={"content": "你好"},
+    )
+    assert response.status_code == 409
+
+
+def test_reassign_syncs_ordinary_ticket_but_keeps_escalated(client, db, seeded):
+    session, ticket = _session_with_ticket(db, seeded)
+    other = User(
+        email="agent2@test.local",
+        password_hash=hash_password("demo1234"),
+        name="小陈",
+        role="agent",
+        status="online",
+    )
+    db.add(other)
+    db.commit()
+    supervisor_headers = _auth(client, "supervisor@test.local")
+
+    response = client.post(
+        f"/api/conversations/{session.session_id}/reassign",
+        headers=supervisor_headers,
+        json={"owner_id": other.id},
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["owner"]["name"] == "小陈"
+    db.expire_all()
+    refreshed = db.get(Ticket, ticket.id)
+    assert refreshed.assignee_id == other.id
+
+    escalated = create_ticket(
+        db,
+        seeded.order_fee,
+        seeded.museum_rule,
+        quote_refund(seeded.order_fee, seeded.museum_rule),
+        "我要投诉",
+        "投诉",
+        "complaint",
+        session_id=session.session_id,
+        status="escalated",
+        intent="complaint",
+    )
+    escalated.assignee_id = seeded.supervisor.id
+    db.commit()
+    response = client.post(
+        f"/api/conversations/{session.session_id}/reassign",
+        headers=supervisor_headers,
+        json={"owner_id": seeded.agent.id},
+    )
+    assert response.status_code == 200
+    db.expire_all()
+    assert db.get(Ticket, escalated.id).assignee_id == seeded.supervisor.id
+
+
+def test_close_and_reopen(client, db, seeded):
+    session, _ = _session_with_ticket(db, seeded)
+    headers = _auth(client, "agent@test.local")
+    closed = client.post(
+        f"/api/conversations/{session.session_id}/close",
+        headers=headers,
+        json={"reason": "resolved"},
+    )
+    assert closed.status_code == 200, closed.text
+    assert closed.json()["handling_mode"] == "closed"
+    assert closed.json()["close_reason"] == "resolved"
+
+    svc.reopen(db, session)
+    db.commit()
+    assert session.handling_mode == "ai"
+    assert session.closed_at is None
+
+
+def test_handback_allows_escalated_ticket(client, db, seeded):
+    session, ticket = _session_with_ticket(db, seeded)
+    session.handling_mode = "human"
+    ticket.status = "escalated"
+    db.commit()
+    headers = _auth(client, "agent@test.local")
+
+    response = client.post(
+        f"/api/conversations/{session.session_id}/handback", headers=headers
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["handling_mode"] == "ai"
+    db.expire_all()
+    assert db.get(Ticket, ticket.id).status == "escalated"
+
+
+def test_waiting_overdue_is_reported_in_list_and_summary(client, db, seeded):
+    session, _ = _session_with_ticket(db, seeded)
+    session.handling_mode = "waiting_human"
+    session.waiting_since = datetime.utcnow() - timedelta(minutes=11)
+    db.commit()
+
+    agent_headers = _auth(client, "agent@test.local")
+    listing = client.get("/api/conversations?scope=mine", headers=agent_headers)
+    assert listing.status_code == 200, listing.text
+    item = listing.json()[0]
+    assert item["overdue"] is True
+    assert item["waiting_seconds"] >= 11 * 60
+
+    supervisor_headers = _auth(client, "supervisor@test.local")
+    summary = client.get("/api/conversations/summary", headers=supervisor_headers)
+    assert summary.status_code == 200, summary.text
+    assert summary.json()["overdue"] >= 1
+
+
+def test_handback_rejects_fund_or_closed_ticket(client, db, seeded):
+    session, ticket = _session_with_ticket(db, seeded)
+    session.handling_mode = "human"
+    ticket.status = "refunded"
+    db.commit()
+    headers = _auth(client, "agent@test.local")
+
+    response = client.post(
+        f"/api/conversations/{session.session_id}/handback", headers=headers
+    )
+    assert response.status_code == 409
+    assert "资金或关闭阶段" in response.json()["detail"]
+
+
+def test_closed_conversation_is_read_only(client, db, seeded):
+    session, _ = _session_with_ticket(db, seeded)
+    agent_headers = _auth(client, "agent@test.local")
+    supervisor_headers = _auth(client, "supervisor@test.local")
+    assert (
+        client.post(
+            f"/api/conversations/{session.session_id}/close",
+            headers=agent_headers,
+            json={"reason": "resolved"},
+        ).status_code
+        == 200
+    )
+
+    again = client.post(
+        f"/api/conversations/{session.session_id}/close",
+        headers=agent_headers,
+        json={"reason": "other"},
+    )
+    assert again.status_code == 409
+
+    reassign = client.post(
+        f"/api/conversations/{session.session_id}/reassign",
+        headers=supervisor_headers,
+        json={"owner_id": seeded.agent.id},
+    )
+    assert reassign.status_code == 409
+
+
+def test_reopen_reassigns_to_an_online_agent(db, seeded):
+    session = svc.create_session(db, "S-reopen")
+    old_owner = db.get(User, seeded.agent.id)
+    old_owner.status = "offline"
+    other = User(
+        email="agent-reopen@test.local",
+        password_hash=hash_password("demo1234"),
+        name="小陈",
+        role="agent",
+        status="online",
+    )
+    db.add(other)
+    session.handling_mode = "closed"
+    db.commit()
+
+    svc.reopen(db, session)
+    db.commit()
+    assert session.handling_mode == "ai"
+    assert session.owner_id == other.id
+
+
+def test_agent_message_and_events_include_actor_name(client, db, seeded):
+    session, _ = _session_with_ticket(db, seeded)
+    headers = _auth(client, "agent@test.local")
+    assert (
+        client.post(
+            f"/api/conversations/{session.session_id}/takeover", headers=headers
+        ).status_code
+        == 200
+    )
+    assert (
+        client.post(
+            f"/api/conversations/{session.session_id}/messages",
+            headers=headers,
+            json={"content": "我在，您把材料发我。"},
+        ).status_code
+        == 200
+    )
+
+    detail = client.get(
+        f"/api/conversations/{session.session_id}", headers=headers
+    ).json()
+    agent_messages = [row for row in detail["messages"] if row["role"] == "agent"]
+    assert agent_messages[-1]["actor_name"] == "小周"
+    takeover_events = [row for row in detail["events"] if row["action"] == "takeover"]
+    assert takeover_events[-1]["actor_name"] == "小周"
+
+
+def test_takeover_after_supervisor_returns_409(client, db, seeded):
+    session, _ = _session_with_ticket(db, seeded)
+    agent_headers = _auth(client, "agent@test.local")
+    supervisor_headers = _auth(client, "supervisor@test.local")
+    assert (
+        client.post(
+            f"/api/conversations/{session.session_id}/takeover",
+            headers=supervisor_headers,
+        ).status_code
+        == 200
+    )
+
+    response = client.post(
+        f"/api/conversations/{session.session_id}/takeover", headers=agent_headers
+    )
+    assert response.status_code == 409
+    assert "林主管" in response.json()["detail"]
+
+
+def test_chat_human_mode_stores_message_without_bot_reply(db, seeded):
+    session = svc.create_session(db, "S-human")
+    session.handling_mode = "human"
+    session.owner_id = seeded.agent.id
+    db.commit()
+
+    result = run_chat(db, "S-human", "你好")
+    assert result["reply"] == ""
+    assert result["handling_mode"] == "human"
+    db.expire_all()
+    rows = (
+        db.query(ConversationMessage)
+        .filter(ConversationMessage.session_id == "S-human")
+        .order_by(ConversationMessage.id.asc())
+        .all()
+    )
+    assert [row.role for row in rows] == ["user"]
+
+
+def test_handoff_sets_waiting_human(db, seeded, monkeypatch):
+    def fake_chat_completion(db, messages, temperature=0.2, response_format=None):
+        return json.dumps(
+            {
+                "intent": "complaint",
+                "phone": "13800008821",
+                "order_no": "8821",
+                "reason": "service",
+                "wants_human": True,
+                "emotion": "angry",
+            },
+            ensure_ascii=False,
+        )
+
+    monkeypatch.setattr("app.agent.graph.chat_completion", fake_chat_completion)
+    result = run_chat(db, "S-handoff", "我要投诉")
+    assert result["handoff"] is True
+    assert result["handling_mode"] == "waiting_human"
+    db.expire_all()
+    session = db.get(ChatSession, "S-handoff")
+    assert session.handling_mode == "waiting_human"
+    assert session.waiting_since is not None
+
+
+def test_summary_supervisor_only(client, db, seeded):
+    _session_with_ticket(db, seeded)
+    agent_headers = _auth(client, "agent@test.local")
+    assert client.get("/api/conversations/summary", headers=agent_headers).status_code == 403
+    supervisor_headers = _auth(client, "supervisor@test.local")
+    response = client.get("/api/conversations/summary", headers=supervisor_headers)
+    assert response.status_code == 200
+    assert response.json()["ai"] == 1

@@ -42,6 +42,10 @@ class Settings:
     priority_high_amount: float = float(os.getenv("PRIORITY_HIGH_AMOUNT", "200"))
     sla_first_response_minutes: int = int(os.getenv("SLA_FIRST_RESPONSE_MINUTES", "10"))
     sla_resolution_minutes: int = int(os.getenv("SLA_RESOLUTION_MINUTES", "30"))
+    # 会话等待接管超时（设计 §4）：waiting_human 超过该分钟数记为 overdue。
+    conversation_wait_timeout_minutes: int = int(
+        os.getenv("CONVERSATION_WAIT_TIMEOUT_MINUTES", "10")
+    )
 
 
 settings = Settings()

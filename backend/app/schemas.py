@@ -40,6 +40,10 @@ class ChatResponse(BaseModel):
     mode: str | None = None
     blocked: bool = False
     route: str | None = None
+    handoff: bool = False
+    handling_mode: str | None = None
+    message_id: int | None = None
+    reply_message_id: int | None = None
 
 
 class MessageOut(BaseModel):
@@ -48,7 +52,137 @@ class MessageOut(BaseModel):
     id: int
     role: str
     content: str
+    actor_id: int | None = None
     created_at: datetime
+
+
+class ChatPollOut(BaseModel):
+    messages: list[MessageOut]
+    handling_mode: str
+    reply: str | None = None
+
+
+class ConversationOwnerOut(BaseModel):
+    id: int
+    name: str
+
+
+class ConversationCustomerOut(BaseModel):
+    name: str
+    phone_masked: str
+    history_count: int = 0
+
+
+class ConversationOrderOut(BaseModel):
+    no: str
+    product_name: str
+    product_url: str = ""
+    travel_date: datetime
+    quantity: int = 1
+    paid_amount: float
+    payment_method: str = ""
+    ordered_at: datetime
+    status: str = ""
+
+
+class ConversationKeyFactOut(BaseModel):
+    label: str
+    value: str
+    kind: str = "text"
+
+
+class ConversationHistoryOut(BaseModel):
+    date: str
+    topic: str
+    outcome: str
+
+
+class ConversationTicketBriefOut(BaseModel):
+    id: int
+    ticket_no: str
+    status: str
+    intent: str
+    refundable_amount: float
+
+
+class ConversationEventOut(BaseModel):
+    id: int
+    actor_id: int | None = None
+    actor_name: str | None = None
+    action: str
+    before: str | None = None
+    after: str | None = None
+    note: str | None = None
+    created_at: datetime
+
+
+class ConversationMessageOut(BaseModel):
+    id: int
+    role: str
+    content: str
+    actor_id: int | None = None
+    actor_name: str | None = None
+    created_at: datetime
+
+
+class ConversationListItem(BaseModel):
+    session_id: str
+    conversation_no: str = ""
+    handling_mode: str
+    owner: ConversationOwnerOut | None = None
+    customer_name: str | None = None
+    product_name: str | None = None
+    order_no: str | None = None
+    last_message: str = ""
+    last_message_at: datetime | None = None
+    waiting_seconds: int = 0
+    overdue: bool = False
+    intent: str = "other"
+    unread: int = 0
+    closed_at: datetime | None = None
+    close_reason: str | None = None
+
+
+class ConversationDetail(ConversationListItem):
+    request_summary: str = ""
+    progress_summary: str = ""
+    customer: ConversationCustomerOut | None = None
+    order: ConversationOrderOut | None = None
+    key_facts: list[ConversationKeyFactOut] = []
+    tickets: list[ConversationTicketBriefOut] = []
+    history: list[ConversationHistoryOut] = []
+    events: list[ConversationEventOut] = []
+    messages: list[ConversationMessageOut] = []
+    steps: list[dict] = []
+
+
+class ConversationSummaryOut(BaseModel):
+    ai: int
+    waiting_human: int
+    human: int
+    closed: int
+    overdue: int
+    today_closed: int
+
+
+class ConversationMessageIn(BaseModel):
+    content: str = Field(min_length=1, max_length=4000)
+
+
+class ConversationCloseIn(BaseModel):
+    reason: str
+
+
+class ConversationReassignIn(BaseModel):
+    owner_id: int
+
+
+class AgentOut(BaseModel):
+    id: int
+    name: str
+    status: str
+    open_conversations: int = 0
+
 
 
 class EvidenceUploadResponse(BaseModel):
