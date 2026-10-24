@@ -97,7 +97,7 @@ async def upload_evidence(
         )
     )
     session = db.get(ChatSession, session_id)
-    ai_mode = session is None or session.handling_mode == "ai"
+    ai_mode = session is not None and session.handling_mode == "ai"
     if ticket.status == "evidence_needed":
         # 状态机：evidence_needed → in_review（材料补齐）；是否升级由人工决定。
         transition_ticket(db, ticket, "evidence_provided", None, note="顾客已上传证明材料")

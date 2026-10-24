@@ -12,7 +12,8 @@ from __future__ import annotations
 from datetime import datetime, time
 
 from fastapi import HTTPException
-from sqlalchemy import func
+from sqlalchemy import case, func
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..config import settings
@@ -99,19 +100,39 @@ def add_event(
         note=note,
     )
     db.add(event)
+    tickets = (
+        db.query(Ticket)
+        .filter(Ticket.session_id == session.session_id)
+        .order_by(Ticket.id.asc())
+        .all()
+    )
+    for ticket in tickets:
+        add_ticket_event(db, ticket, actor, action, before, after, note)
     return event
 
 
 def create_session(db: Session, session_id: str) -> ChatSession:
-    session = ChatSession(
-        session_id=session_id,
-        state={},
-        handling_mode="ai",
-        conversation_no=next_conversation_no(db),
-        last_message_at=_now(),
-    )
-    db.add(session)
-    db.flush()
+    for attempt in range(5):
+        session = ChatSession(
+            session_id=session_id,
+            state={},
+            handling_mode="ai",
+            conversation_no=next_conversation_no(db),
+            last_message_at=_now(),
+        )
+        savepoint = db.begin_nested()
+        try:
+            db.add(session)
+            db.flush()
+            savepoint.commit()
+        except IntegrityError:
+            savepoint.rollback()
+            if attempt == 4:
+                raise
+            continue
+        break
+    else:
+        raise RuntimeError("unable to allocate conversation number")
     assign_owner(db, session)
     return session
 
@@ -230,9 +251,13 @@ def progress_summary_for(session: ChatSession, ticket: Ticket | None) -> str:
     if ticket.intent == "refund":
         amount = f"¥{ticket.refundable_amount:.2f}"
         missing = missing_evidence(ticket)
-        if ticket.status == "evidence_needed" and missing:
-            if ticket.refundable_amount <= 0:
+        if ticket.refundable_amount <= 0:
+            if missing:
                 return f"按规则暂不可退，等待{missing[0]}"
+            if ticket.status in {"new", "in_review", "evidence_needed"}:
+                return "按规则暂不可退，例外待人工核对"
+            return f"按规则暂不可退，{PROGRESS_LABELS.get(ticket.status, '处理中')}"
+        if ticket.status == "evidence_needed" and missing:
             return f"可退 {amount}，等待{missing[0]}"
         if ticket.status == "new":
             return f"已确认可退 {amount}，等待客服处理"
@@ -246,17 +271,23 @@ def key_facts_for(ticket: Ticket | None) -> list[dict]:
     order = ticket.order
     if ticket.intent == "refund":
         missing = missing_evidence(ticket)
-        if ticket.refundable_amount <= 0 and missing:
-            return [
+        if ticket.refundable_amount <= 0:
+            facts = [
                 {
                     "label": "规则结论",
                     "value": "按规则暂不可退，例外待人工核对",
                     "kind": "warning",
                 },
                 {"label": "退款规则", "value": ticket.policy_text or "—", "kind": "text"},
-                {"label": "缺少材料", "value": "、".join(missing), "kind": "warning"},
-                {"label": "规则版本", "value": ticket.rule_version or "—", "kind": "mono"},
             ]
+            if missing:
+                facts.append(
+                    {"label": "缺少材料", "value": "、".join(missing), "kind": "warning"}
+                )
+            facts.append(
+                {"label": "规则版本", "value": ticket.rule_version or "—", "kind": "mono"}
+            )
+            return facts
         facts = [
             {"label": "可退金额", "value": f"¥{ticket.refundable_amount:.2f}", "kind": "amount"},
             {"label": "退款规则", "value": ticket.policy_text or "—", "kind": "text"},
@@ -355,14 +386,20 @@ def order_payload(ticket: Ticket | None) -> dict | None:
     }
 
 
-def customer_payload(db: Session, ticket: Ticket | None) -> dict | None:
+def customer_payload(
+    db: Session, ticket: Ticket | None, session_id: str
+) -> dict | None:
     if ticket is None:
         return None
     order = ticket.order
     history_count = (
         db.query(func.count(func.distinct(Ticket.session_id)))
         .join(Order, Ticket.order_id == Order.id)
-        .filter(Order.customer_phone == order.customer_phone)
+        .filter(
+            Order.customer_phone == order.customer_phone,
+            Ticket.session_id.isnot(None),
+            Ticket.session_id != session_id,
+        )
         .scalar()
         or 0
     )
@@ -414,7 +451,7 @@ def ticket_brief(ticket: Ticket) -> dict:
 
 
 def refresh_session(db: Session, session: ChatSession, message: str | None = None) -> Ticket | None:
-    ticket = latest_ticket(db, session.session_id)
+    ticket = latest_open_ticket(db, session.session_id) or latest_ticket(db, session.session_id)
     session.intent = classify_intent(
         message or "",
         ticket.intent if ticket else None,
@@ -437,6 +474,9 @@ def takeover(db: Session, session: ChatSession, actor: User) -> None:
     session.assigned_at = _now()
     session.waiting_since = None
     session.unread_for_agent = 0
+    state = dict(session.state or {})
+    state.pop("escalated_handback", None)
+    session.state = state
     add_event(db, session, actor, "takeover", before, "human", f"{actor.name} 接管")
     sync_ticket_assignee(db, session, actor)
     refresh_session(db, session)
@@ -445,14 +485,16 @@ def takeover(db: Session, session: ChatSession, actor: User) -> None:
 def handback(db: Session, session: ChatSession, actor: User) -> None:
     if session.handling_mode != "human":
         raise HTTPException(status_code=409, detail="只有人工接待中的会话可以交还 AI")
-    ticket = latest_ticket(db, session.session_id)
+    ticket = latest_open_ticket(db, session.session_id) or latest_ticket(db, session.session_id)
     if ticket and ticket.status in {"refund_pending", "refunded", "rejected", "closed"}:
         raise HTTPException(status_code=409, detail="工单已进入资金或关闭阶段，不能交还")
     state = dict(session.state or {})
     state["mode"] = "collecting"
     state.pop("pending", None)
     state.pop("handoff", None)
+    state.pop("pending_human_request", None)
     state.pop("screening_stop", None)
+    state["escalated_handback"] = bool(ticket and ticket.status == "escalated")
     session.state = state
     session.handling_mode = "ai"
     session.waiting_since = None
@@ -464,8 +506,8 @@ def reassign(db: Session, session: ChatSession, actor: User, target_id: int) -> 
     if session.handling_mode == "closed":
         raise HTTPException(status_code=409, detail="会话已关闭，不能改派")
     target = db.get(User, target_id)
-    if target is None or target.role != "agent":
-        raise HTTPException(status_code=400, detail="改派目标必须是在职客服")
+    if target is None or target.role != "agent" or target.status != "online":
+        raise HTTPException(status_code=400, detail="改派目标必须是在线客服")
     before = str(session.owner_id or "")
     session.owner_id = target.id
     session.assigned_at = _now()
@@ -496,6 +538,8 @@ def reopen(db: Session, session: ChatSession, reason: str = "new_customer_messag
     state["mode"] = "collecting"
     state.pop("pending", None)
     state.pop("handoff", None)
+    state.pop("pending_human_request", None)
+    state.pop("escalated_handback", None)
     state.pop("screening_stop", None)
     session.state = state
     session.handling_mode = "ai"
@@ -553,7 +597,7 @@ def list_conversations(
     db: Session, user: User, scope: str = "mine", status: str | None = None
 ) -> list[dict]:
     query = db.query(ChatSession)
-    if user.role == "agent" or scope == "mine":
+    if user.role != "supervisor" or scope == "mine":
         query = query.filter(ChatSession.owner_id == user.id)
     if status:
         query = query.filter(ChatSession.handling_mode == status)
@@ -575,9 +619,16 @@ def list_conversations(
         else []
     )
     latest: dict[str, Ticket] = {}
+    latest_open: dict[str, Ticket] = {}
     for ticket in tickets:
         if ticket.session_id:
             latest[ticket.session_id] = ticket
+            if ticket.status in OPEN_STATUSES:
+                latest_open[ticket.session_id] = ticket
+    selected = {
+        session_id: latest_open.get(session_id, ticket)
+        for session_id, ticket in latest.items()
+    }
     owner_ids = {s.owner_id for s in sessions if s.owner_id}
     owners = (
         {u.id: u for u in db.query(User).filter(User.id.in_(owner_ids)).all()}
@@ -588,7 +639,7 @@ def list_conversations(
     timeout = settings.conversation_wait_timeout_minutes * 60
     items: list[dict] = []
     for session in sessions:
-        ticket = latest.get(session.session_id)
+        ticket = selected.get(session.session_id)
         order = ticket.order if ticket else None
         waiting = 0
         if session.handling_mode == "waiting_human" and session.waiting_since:
@@ -606,6 +657,7 @@ def list_conversations(
                 "last_message": last[session.session_id].content if session.session_id in last else "",
                 "last_message_at": session.last_message_at,
                 "waiting_seconds": waiting,
+                "wait_timeout_seconds": timeout,
                 "overdue": session.handling_mode == "waiting_human" and waiting > timeout,
                 "intent": session.intent or (ticket.intent if ticket else "other"),
                 "unread": session.unread_for_agent,
@@ -633,7 +685,11 @@ def conversation_detail(db: Session, session: ChatSession) -> dict:
     tickets = (
         db.query(Ticket)
         .filter(Ticket.session_id == session.session_id)
-        .order_by(Ticket.created_at.desc(), Ticket.id.desc())
+        .order_by(
+            case((Ticket.status.in_(OPEN_STATUSES), 0), else_=1),
+            Ticket.created_at.desc(),
+            Ticket.id.desc(),
+        )
         .all()
     )
     owner = db.get(User, session.owner_id) if session.owner_id else None
@@ -651,6 +707,7 @@ def conversation_detail(db: Session, session: ChatSession) -> dict:
         else {}
     )
     now = _now()
+    timeout = settings.conversation_wait_timeout_minutes * 60
     waiting = 0
     if session.handling_mode == "waiting_human" and session.waiting_since:
         waiting = max(0, int((now - session.waiting_since).total_seconds()))
@@ -666,8 +723,8 @@ def conversation_detail(db: Session, session: ChatSession) -> dict:
         "last_message": last,
         "last_message_at": session.last_message_at,
         "waiting_seconds": waiting,
-        "overdue": session.handling_mode == "waiting_human"
-        and waiting > settings.conversation_wait_timeout_minutes * 60,
+        "wait_timeout_seconds": timeout,
+        "overdue": session.handling_mode == "waiting_human" and waiting > timeout,
         "intent": session.intent or (ticket.intent if ticket else "other"),
         "unread": session.unread_for_agent,
         "closed_at": session.closed_at,
@@ -675,7 +732,7 @@ def conversation_detail(db: Session, session: ChatSession) -> dict:
         "request_summary": session.request_summary
         or request_summary_for(None, ticket),
         "progress_summary": progress_summary_for(session, ticket),
-        "customer": customer_payload(db, ticket),
+        "customer": customer_payload(db, ticket, session.session_id),
         "order": order_payload(ticket),
         "key_facts": key_facts_for(ticket),
         "tickets": [ticket_brief(t) for t in tickets],

@@ -223,7 +223,9 @@ export default function CustomerChat() {
       applyChatResult(result, tempId);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "网络异常，请稍后再试");
+      setMessages((prev) => prev.filter((message) => message.id !== tempId));
       push({ role: "bot", content: "抱歉，系统暂时有点问题，麻烦稍后再试一次。" });
+      throw err;
     } finally {
       setBusy(false);
     }
@@ -288,6 +290,9 @@ export default function CustomerChat() {
     } catch (err) {
       const message = err instanceof ApiError ? err.message : "图片发送失败，请稍后再试";
       setError(message);
+      previewsRef.current.delete(content);
+      URL.revokeObjectURL(previewUrl);
+      setMessages((prev) => prev.filter((item) => item.id !== tempId));
       push({ role: "bot", content: `图片没有发成功：${message}。您可以再发一次，或者直接告诉我情况。` });
     } finally {
       setBusy(false);

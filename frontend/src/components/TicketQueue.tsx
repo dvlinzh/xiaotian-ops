@@ -1,5 +1,5 @@
 import type { Ticket } from "../types";
-import { formatTime, maskName } from "../format";
+import { formatTime, maskName, serverDate } from "../format";
 import StatusBadge, { statusLabel } from "./StatusBadge";
 
 const FILTERS: { value: string; label: string }[] = [
@@ -13,7 +13,10 @@ const FILTERS: { value: string; label: string }[] = [
 ];
 
 function waitingText(createdAt: string): string {
-  const minutes = Math.max(0, Math.floor((Date.now() - new Date(createdAt).getTime()) / 60000));
+  const created = serverDate(createdAt);
+  const minutes = created
+    ? Math.max(0, Math.floor((Date.now() - created.getTime()) / 60000))
+    : 0;
   if (minutes < 60) return `等待 ${minutes} 分钟`;
   return `等待 ${Math.floor(minutes / 60)} 小时 ${minutes % 60} 分`;
 }

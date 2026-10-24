@@ -10,6 +10,7 @@ from sqlalchemy.pool import StaticPool
 from .agent.tools import build_ticket_content, get_rule
 from .db import Base, SessionLocal, engine
 from .models import (
+    ChatSession,
     ConversationMessage,
     Order,
     Product,
@@ -18,6 +19,7 @@ from .models import (
     User,
 )
 from .security import hash_password
+from .services.conversations import progress_summary_for
 from .services.rules import quote_refund
 from .services.tickets import create_ticket, transition_ticket
 
@@ -223,17 +225,40 @@ def populate(
                 transition_ticket(db, ticket, "approve", supervisor, note="核对通过", rule_confirmed=True)
             return ticket
 
-        make_ticket(order1, "change_of_plan", "明天去不了了，能退吗", "none", "none", "S-demo-1040")
-        make_ticket(order2, "change_of_plan", "临时有事去不了，退我 88", "escalate", "none", "S-demo-1041")
-        make_ticket(
-            order3,
-            "illness",
-            "孩子发烧了，明天真去不了，能全退吗",
-            "request_evidence",
-            "requested",
-            "S-demo-1042",
-        )
-        make_ticket(order4, "other", "这个票我不想去了，帮我退了吧", "approve", "none", "S-demo-1039")
+        tickets = {
+            "S-demo-1040": make_ticket(
+                order1,
+                "change_of_plan",
+                "明天去不了了，能退吗",
+                "none",
+                "none",
+                "S-demo-1040",
+            ),
+            "S-demo-1041": make_ticket(
+                order2,
+                "change_of_plan",
+                "临时有事去不了，退我 88",
+                "escalate",
+                "none",
+                "S-demo-1041",
+            ),
+            "S-demo-1042": make_ticket(
+                order3,
+                "illness",
+                "孩子发烧了，明天真去不了，能全退吗",
+                "request_evidence",
+                "requested",
+                "S-demo-1042",
+            ),
+            "S-demo-1039": make_ticket(
+                order4,
+                "other",
+                "这个票我不想去了，帮我退了吧",
+                "approve",
+                "none",
+                "S-demo-1039",
+            ),
+        }
 
         if with_conversations:
             conversations = {
@@ -275,12 +300,43 @@ def populate(
                             session_id=session_id, role=role, content=content
                         )
                     )
+            now = datetime.utcnow()
+            session_specs = (
+                ("S-demo-1040", agent1, "human", "C-1001"),
+                ("S-demo-1041", agent1, "waiting_human", "C-1002"),
+                ("S-demo-1042", agent2, "waiting_human", "C-1003"),
+                ("S-demo-1039", agent1, "ai", "C-1004"),
+            )
+            for index, (session_id, owner, mode, conversation_no) in enumerate(
+                session_specs
+            ):
+                ticket = tickets[session_id]
+                last_message_at = now - timedelta(minutes=(index + 1) * 3)
+                session = ChatSession(
+                    session_id=session_id,
+                    state={"mode": "done"},
+                    owner_id=owner.id,
+                    conversation_no=conversation_no,
+                    handling_mode=mode,
+                    intent=ticket.intent,
+                    request_summary=ticket.customer_request[:200],
+                    assigned_at=last_message_at - timedelta(minutes=12),
+                    last_message_at=last_message_at,
+                    waiting_since=(
+                        last_message_at if mode == "waiting_human" else None
+                    ),
+                    unread_for_agent=1 if mode == "waiting_human" else 0,
+                    created_at=last_message_at - timedelta(minutes=20),
+                )
+                session.progress_summary = progress_summary_for(session, ticket)
+                db.add(session)
 
     return {
         "users": 3,
         "products": len(products),
         "orders": 4 + len(extra_orders),
         "tickets": 4 if with_tickets else 0,
+        "sessions": 4 if with_tickets and with_conversations else 0,
     }
 
 

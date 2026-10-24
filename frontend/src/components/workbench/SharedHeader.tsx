@@ -1,5 +1,4 @@
 import type { Agent, ConversationDetail, ConversationListItem, ConversationSummary } from "../../types";
-import { WAIT_TIMEOUT_SECONDS } from "./listUtils";
 
 interface Props {
   detail: ConversationDetail | null;
@@ -17,6 +16,9 @@ export default function SharedHeader({ detail, supervisor, items, agents, summar
   const maxWait = items.reduce(
     (max, item) => (item.handling_mode === "waiting_human" ? Math.max(max, item.waiting_seconds) : max),
     0,
+  );
+  const maxWaitOverdue = items.some(
+    (item) => item.handling_mode === "waiting_human" && item.overdue,
   );
   const title = detail
     ? detail.customer_name ?? detail.conversation_no ?? "顾客"
@@ -41,7 +43,7 @@ export default function SharedHeader({ detail, supervisor, items, agents, summar
             </span>
             <span className="wb-metrics">
               在线 <b>{online}</b> · 未分配 <b>{unassigned}</b> · 最长等待{" "}
-              <b className={maxWait > WAIT_TIMEOUT_SECONDS ? "bad" : ""}>
+              <b className={maxWaitOverdue ? "bad" : ""}>
                 {Math.floor(maxWait / 60)} 分钟
               </b>
             </span>

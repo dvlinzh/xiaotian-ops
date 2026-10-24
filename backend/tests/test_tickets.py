@@ -108,6 +108,7 @@ def test_approve_then_execute_writes_audit(db, seeded):
     transition_ticket(db, ticket, "execute", seeded.agent)
     db.commit()
     assert ticket.status == "refunded"
+    assert ticket.execution_status == "executed"
     assert ticket.execution_ref == f"SIM-{ticket.ticket_no}"
     assert ticket.executed_by_id == seeded.agent.id
     assert [event.action for event in ticket.events] == [
@@ -287,6 +288,57 @@ def test_approve_requires_rule_confirmation(db, seeded):
         db, ticket, "approve", seeded.agent, note="核对过了", rule_confirmed=True
     )
     assert ticket.status == "refund_pending"
+
+
+def test_refund_amount_must_match_rule_amount_for_approve_and_execute(db, seeded):
+    ticket = _make_ticket(db, seeded)
+    transition_ticket(db, ticket, "open", seeded.agent)
+    db.commit()
+
+    with pytest.raises(HTTPException) as approve_error:
+        transition_ticket(
+            db,
+            ticket,
+            "approve",
+            seeded.agent,
+            refund_amount=999999,
+            rule_confirmed=True,
+        )
+    assert approve_error.value.status_code == 400
+    assert ticket.status == "in_review"
+
+    transition_ticket(
+        db,
+        ticket,
+        "approve",
+        seeded.agent,
+        refund_amount=128,
+        rule_confirmed=True,
+    )
+    db.commit()
+    assert ticket.refund_amount == 128
+
+    with pytest.raises(HTTPException) as execute_error:
+        transition_ticket(
+            db,
+            ticket,
+            "execute",
+            seeded.agent,
+            refund_amount=999999,
+        )
+    assert execute_error.value.status_code == 400
+    assert ticket.status == "refund_pending"
+
+    transition_ticket(
+        db,
+        ticket,
+        "execute",
+        seeded.agent,
+        refund_amount=128,
+    )
+    db.commit()
+    assert ticket.status == "refunded"
+    assert ticket.execution_status == "executed"
 
 
 def test_open_requires_core_fields(db, seeded):

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from datetime import datetime, timedelta
 
 from fastapi import HTTPException
@@ -462,6 +463,15 @@ def transition_ticket(
         raise HTTPException(status_code=409, detail="证据绑定未通过（blocked），不能批准；请先补齐来源或转主管")
     if action == "approve" and not rule_confirmed:
         raise HTTPException(status_code=400, detail="批准前需要客服确认已核对规则与政策版本（rule_confirmed）")
+    if action in ("approve", "execute") and refund_amount is not None:
+        if (
+            not math.isfinite(refund_amount)
+            or abs(refund_amount - ticket.refundable_amount) > 0.005
+        ):
+            raise HTTPException(
+                status_code=400,
+                detail=f"退款金额必须等于规则可退金额 ¥{ticket.refundable_amount:.2f}",
+            )
     if action == "open":
         missing = [
             label
@@ -531,6 +541,7 @@ def transition_ticket(
             ticket.handoff_summary = note
     elif action == "approve":
         ticket.status = "refund_pending"
+        ticket.execution_status = "pending"
         ticket.decision = "refund"
         ticket.decision_reason = note
         ticket.approved_by_id = actor.id if actor else None
@@ -542,6 +553,7 @@ def transition_ticket(
         ticket.decision_reason = note
     elif action == "execute":
         ticket.status = "refunded"
+        ticket.execution_status = "executed"
         ticket.execution_ref = f"SIM-{ticket.ticket_no}"
         ticket.executed_by_id = actor.id if actor else None
         ticket.executed_at = datetime.utcnow()

@@ -528,6 +528,32 @@ def build_graph(db: Session):
                     state["ticket_status"] = ticket.status
                     state["handoff"] = True
             return state
+
+        pending_human = session_state.get("pending_human_request")
+        if isinstance(pending_human, dict):
+            order = get_order(db, slots.get("order_no"), slots.get("phone"))
+            if order:
+                note = str(pending_human.get("note") or "顾客要求人工")
+                ticket = _create_handoff_ticket(
+                    db,
+                    order,
+                    str(pending_human.get("request") or state["message"]),
+                    str(pending_human.get("normalized") or state["message"][:200]),
+                    str(pending_human.get("reason") or state.get("reason", "other")),
+                    state["session_id"],
+                    note,
+                )
+                state["ticket_id"] = ticket.id
+                state["ticket_status"] = ticket.status
+                state["handoff"] = True
+                state["handoff_reason"] = note
+                state["pending_human_resolved"] = True
+                state["reply"] = "好的，我帮您把情况转给领导处理，他们会尽快跟进。"
+                state["mode"] = "done"
+                state["route"] = "deterministic"
+                state["session_state"] = {"mode": "done", "slots": slots}
+                return state
+
         mode = state.get("mode") or session_state.get("mode", "collecting")
         message = state["message"]
 
@@ -711,6 +737,13 @@ def build_graph(db: Session):
             state["mode"] = "done" if order else "collecting"
             state["route"] = "deterministic"
             state["session_state"] = {"mode": state["mode"], "slots": slots}
+            if not order:
+                state["session_state"]["pending_human_request"] = {
+                    "request": message,
+                    "normalized": message[:200],
+                    "reason": state.get("reason", "other"),
+                    "note": "顾客明确要求人工或投诉",
+                }
             return state
 
         # ---- 非退款意图：改期/查单走固定话术，开放表达交给模型，含糊先澄清 ----
@@ -766,6 +799,13 @@ def build_graph(db: Session):
                 state["mode"] = "collecting"
             state["route"] = "deterministic"
             state["session_state"] = {"mode": state["mode"], "slots": slots}
+            if not order:
+                state["session_state"]["pending_human_request"] = {
+                    "request": message,
+                    "normalized": message[:200],
+                    "reason": state.get("reason", "other"),
+                    "note": "连续两轮无法澄清意图，转人工",
+                }
             return state
 
         # ---- 退款主流程 ----------------------------------------------------
@@ -841,6 +881,8 @@ def build_graph(db: Session):
             )
             state["ticket_id"] = ticket.id
             state["ticket_status"] = ticket.status
+            state["handoff"] = True
+            state["handoff_reason"] = "例外情形，需材料后转人工"
             state["mode"] = "awaiting_evidence"
             state["route"] = "deterministic"
             state["session_state"] = {
@@ -1000,6 +1042,39 @@ def run_chat(db: Session, session_id: str | None, message: str) -> dict:
             "screening": {"action": "none"},
         }
 
+    if (session.state or {}).get("escalated_handback"):
+        reply = (
+            "这笔申请已由主管人工跟进。我只能帮您解释当前状态，"
+            "不能重复转交或承诺退款结果，请等待人工继续处理。"
+        )
+        bot_message = ConversationMessage(
+            session_id=session_id,
+            role="bot",
+            content=reply,
+        )
+        db.add(bot_message)
+        db.flush()
+        conversation_service.refresh_session(db, session, message)
+        db.commit()
+        return {
+            "session_id": session_id,
+            "reply": reply,
+            "ticket_id": None,
+            "ticket_status": None,
+            "intent": session.intent,
+            "mode": (session.state or {}).get("mode"),
+            "blocked": False,
+            "route": "template",
+            "handoff": False,
+            "handling_mode": "ai",
+            "message_id": user_message_id,
+            "reply_message_id": bot_message.id,
+            "rewrite_level": LEVEL_SKIPPED,
+            "rewrite_reason": "escalated_handback",
+            "rewrite_text": message,
+            "screening": {"action": "none"},
+        }
+
     # 先把顾客消息提交，模型生成期间客服可以接管；接管后本轮 bot 消息丢弃。
     db.commit()
 
@@ -1027,13 +1102,22 @@ def run_chat(db: Session, session_id: str | None, message: str) -> dict:
         if previous_state.get("flow") and not new_state.get("flow"):
             new_state["flow"] = previous_state["flow"]
         if (
+            previous_state.get("pending_human_request")
+            and not result.get("pending_human_resolved")
+            and not new_state.get("pending_human_request")
+        ):
+            new_state["pending_human_request"] = previous_state["pending_human_request"]
+        if (
             result.get("intent") == "refund"
             and new_state.get("mode") in ("collecting", "awaiting_confirmation", "awaiting_evidence")
             and not new_state.get("flow")
         ):
             new_state["flow"] = "refund"
         session.state = new_state
-        if result.get("handoff") or result.get("ticket_status") == "escalated":
+        if result.get("handoff") or result.get("ticket_status") in {
+            "escalated",
+            "evidence_needed",
+        }:
             session.handling_mode = "waiting_human"
             session.waiting_since = datetime.utcnow()
             conversation_service.add_event(

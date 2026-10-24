@@ -1,15 +1,7 @@
 import type { ConversationListItem } from "../../types";
+import { serverDate } from "../../format";
 
-/** 与后端 CONVERSATION_WAIT_TIMEOUT_MINUTES 默认 10 分钟保持一致。 */
-export const WAIT_TIMEOUT_SECONDS = 600;
-
-/** 后端返回的是无时区 UTC 时间；按 UTC 解析，避免浏览器当成本地时间。 */
-export function serverDate(iso: string | null | undefined): Date | null {
-  if (!iso) return null;
-  const text = /[zZ]|[+-]\d{2}:?\d{2}$/.test(iso) ? iso : `${iso}Z`;
-  const date = new Date(text);
-  return Number.isNaN(date.getTime()) ? null : date;
-}
+export { serverDate } from "../../format";
 
 export function timeValue(iso: string | null | undefined): number {
   return serverDate(iso)?.getTime() ?? 0;

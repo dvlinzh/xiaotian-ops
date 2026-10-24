@@ -136,6 +136,7 @@ class ConversationListItem(BaseModel):
     last_message: str = ""
     last_message_at: datetime | None = None
     waiting_seconds: int = 0
+    wait_timeout_seconds: int = 600
     overdue: bool = False
     intent: str = "other"
     unread: int = 0

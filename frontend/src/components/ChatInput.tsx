@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 
 interface Props {
-  onSend: (text: string) => void;
+  onSend: (text: string) => Promise<void>;
   onPickImage: (file: File) => void;
   disabled?: boolean;
 }
@@ -10,11 +10,15 @@ export default function ChatInput({ onSend, onPickImage, disabled }: Props) {
   const [text, setText] = useState("");
   const fileRef = useRef<HTMLInputElement>(null);
 
-  const submit = () => {
+  const submit = async () => {
     const value = text.trim();
     if (!value || disabled) return;
     setText("");
-    onSend(value);
+    try {
+      await onSend(value);
+    } catch {
+      setText((current) => current || value);
+    }
   };
 
   return (
@@ -49,11 +53,16 @@ export default function ChatInput({ onSend, onPickImage, disabled }: Props) {
         onKeyDown={(event) => {
           if (event.key === "Enter" && !event.shiftKey) {
             event.preventDefault();
-            submit();
+            void submit();
           }
         }}
       />
-      <button type="button" className="primary-button" onClick={submit} disabled={disabled || !text.trim()}>
+      <button
+        type="button"
+        className="primary-button"
+        onClick={() => void submit()}
+        disabled={disabled || !text.trim()}
+      >
         发送
       </button>
     </div>

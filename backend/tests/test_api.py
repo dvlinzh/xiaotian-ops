@@ -287,9 +287,11 @@ def test_manual_ticket_creation(client, db, seeded):
     assert response.status_code == 200, response.text
     body = response.json()
     assert body["status"] == "new"
+    assert body["intent"] == "refund"
     assert body["session_id"] is None
     ticket = db.get(Ticket, body["id"])
     assert ticket.created_by == "human"
+    assert ticket.intent == "refund"
     assert ticket.ticket_no == f"T-{1042 + ticket.id}"
 
     missing = client.post(

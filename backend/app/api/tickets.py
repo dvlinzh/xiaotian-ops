@@ -133,6 +133,7 @@ def create_manual_ticket(
         summary=summary,
         key_facts=facts,
         status="new",
+        intent="refund",
         handoff_summary=handoff_summary,
     )
     db.commit()

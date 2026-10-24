@@ -16,7 +16,7 @@ from ..schemas import (
     ConversationReassignIn,
     ConversationSummaryOut,
 )
-from ..security import get_current_user, require_roles
+from ..security import require_roles
 from ..services import conversations as svc
 
 router = APIRouter(prefix="/api/conversations", tags=["conversations"])
@@ -96,7 +96,7 @@ def list_conversations(
     scope: str = "mine",
     status: str | None = None,
     db: Session = Depends(get_db),
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_roles("agent", "supervisor")),
 ):
     return svc.list_conversations(db, user, scope=scope, status=status)
 
@@ -105,7 +105,7 @@ def list_conversations(
 def conversation_detail(
     session_id: str,
     db: Session = Depends(get_db),
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_roles("agent", "supervisor")),
 ):
     session = _get_session(db, session_id)
     _ensure_access(session, user)
@@ -119,7 +119,7 @@ def conversation_detail(
 def takeover(
     session_id: str,
     db: Session = Depends(get_db),
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_roles("agent", "supervisor")),
 ):
     session = _get_session(db, session_id)
     _ensure_takeover_access(db, session, user)
@@ -132,7 +132,7 @@ def takeover(
 def handback(
     session_id: str,
     db: Session = Depends(get_db),
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_roles("agent", "supervisor")),
 ):
     session = _get_session(db, session_id)
     _ensure_access(session, user)
@@ -159,7 +159,7 @@ def send_message(
     session_id: str,
     payload: ConversationMessageIn,
     db: Session = Depends(get_db),
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_roles("agent", "supervisor")),
 ):
     session = _get_session(db, session_id)
     if session.owner_id != user.id:
@@ -185,7 +185,7 @@ def close(
     session_id: str,
     payload: ConversationCloseIn,
     db: Session = Depends(get_db),
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_roles("agent", "supervisor")),
 ):
     session = _get_session(db, session_id)
     _ensure_access(session, user)

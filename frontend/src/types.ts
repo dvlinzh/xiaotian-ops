@@ -88,6 +88,7 @@ export interface ConversationListItem {
   last_message: string;
   last_message_at: string | null;
   waiting_seconds: number;
+  wait_timeout_seconds: number;
   overdue: boolean;
   intent: string;
   unread: number;

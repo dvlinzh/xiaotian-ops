@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 import sys
@@ -55,7 +56,7 @@ def _checkpoint_for(criterion: str, severity: str) -> dict:
             "rule": criterion,
         }
     return {
-        "id": f"ck_contains_{abs(hash(criterion)) % 10000}",
+        "id": f"ck_contains_{hashlib.sha256(criterion.encode('utf-8')).hexdigest()[:16]}",
         "description": f"回复未包含：{criterion}",
         "type": "rule",
         "severity": severity,

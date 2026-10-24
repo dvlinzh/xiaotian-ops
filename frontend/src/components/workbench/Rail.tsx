@@ -2,7 +2,7 @@ import { useRef } from "react";
 import type { KeyboardEvent } from "react";
 
 import type { ConversationListItem, User } from "../../types";
-import { serverDate, WAIT_TIMEOUT_SECONDS } from "./listUtils";
+import { serverDate } from "./listUtils";
 
 const AGENT_SEGMENTS = [
   { key: "waiting_human", label: "待接管" },
@@ -43,8 +43,8 @@ function formatRelative(iso: string | null): string {
   return `${Math.floor(seconds / 86400)} 天`;
 }
 
-function formatSla(seconds: number, overdue: boolean): string {
-  const remain = Math.max(0, WAIT_TIMEOUT_SECONDS - seconds);
+function formatSla(seconds: number, timeoutSeconds: number, overdue: boolean): string {
+  const remain = Math.max(0, timeoutSeconds - seconds);
   const mm = Math.floor(remain / 60);
   const ss = String(remain % 60).padStart(2, "0");
   return overdue ? `超时 ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}` : `SLA ${mm}:${ss}`;
@@ -285,7 +285,11 @@ export default function Rail({
                       <span className="wb-last">{item.last_message || "暂无消息"}</span>
                       {supervisor && item.handling_mode === "waiting_human" ? (
                         <span className={`wb-sla ${item.overdue ? "bad" : "warn"}`}>
-                          {formatSla(item.waiting_seconds, item.overdue)}
+                          {formatSla(
+                            item.waiting_seconds,
+                            item.wait_timeout_seconds,
+                            item.overdue,
+                          )}
                         </span>
                       ) : (
                         <span className={`wb-state ${state.cls}`}>{state.text}</span>
