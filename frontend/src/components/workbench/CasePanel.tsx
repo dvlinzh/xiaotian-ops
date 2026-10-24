@@ -63,9 +63,10 @@ interface Props {
   detail: ConversationDetail;
   onOpenTicket?: (ticketId: number) => void;
   actions?: ReactNode;
+  showTicketLink?: boolean;
 }
 
-export default function CasePanel({ detail, onOpenTicket, actions }: Props) {
+export default function CasePanel({ detail, onOpenTicket, actions, showTicketLink = false }: Props) {
   const ticket = detail.tickets[0] ?? null;
   const order = detail.order;
   const statusText = ticket ? TICKET_STATUS[ticket.status] ?? ticket.status : HANDLING[detail.handling_mode] ?? "—";
@@ -83,7 +84,18 @@ export default function CasePanel({ detail, onOpenTicket, actions }: Props) {
         <section>
           <div className="wb-section-head">
             <h2 className="wb-section-title">诉求</h2>
-            <span className={`wb-chip ${warn ? "warn" : ""}`}>{statusText}</span>
+            <div className="wb-section-right">
+              {showTicketLink && ticket && onOpenTicket ? (
+                <button
+                  type="button"
+                  className="wb-link wb-ticket-link"
+                  onClick={() => onOpenTicket(ticket.id)}
+                >
+                  工单 {ticket.ticket_no} ↗
+                </button>
+              ) : null}
+              <span className={`wb-chip ${warn ? "warn" : ""}`}>{statusText}</span>
+            </div>
           </div>
           <p className="wb-request-text">{detail.request_summary || "等待顾客说明"}</p>
           <p className="wb-progress">{detail.progress_summary || "AI 正在了解情况"}</p>

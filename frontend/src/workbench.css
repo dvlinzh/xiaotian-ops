@@ -139,7 +139,12 @@
 .wb-msg.bot .wb-bubble { background: var(--wb-blue-soft); border: 1px solid var(--wb-blue-line); color: var(--wb-ink); border-top-right-radius: 6px; }
 .wb-msg.agent .wb-bubble { background: var(--wb-ink); color: #fff; border-top-right-radius: 6px; }
 .wb-msg-time { font-size: 10px; color: var(--wb-muted); margin-top: 5px; }
-.wb-chat-empty { margin: auto; color: var(--wb-muted); font-size: 12.5px; }
+.wb-chat-empty {
+  margin: auto; color: var(--wb-muted); font-size: 12.5px;
+  display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center;
+}
+.wb-chat-empty p { margin: 0; }
+.wb-empty-sub { color: var(--wb-muted); font-size: 11.5px; }
 .wb-skel-msg {
   height: 52px; width: 58%; border-radius: 18px; background: #f1f3f6;
   animation: wb-shimmer 1.4s ease infinite;
@@ -190,6 +195,8 @@
 .wb-session-meta { display: flex; gap: 10px; font-size: 11px; color: var(--wb-muted); }
 .wb-session-meta .mono { font-family: var(--wb-mono); font-size: 10.5px; }
 .wb-section-head { display: flex; align-items: center; justify-content: space-between; margin: 16px 0 8px; }
+.wb-section-right { display: flex; align-items: center; gap: 8px; }
+.wb-ticket-link { font-size: 10.5px; white-space: nowrap; }
 .wb-section-title { margin: 0; font-size: 12.5px; font-weight: 600; color: var(--wb-ink); }
 .wb-chip { font-size: 10px; padding: 2px 8px; border-radius: 999px; background: var(--wb-line-soft); color: var(--wb-muted); }
 .wb-chip.warn { background: var(--wb-orange-soft); color: #9a5a20; }

@@ -38,7 +38,7 @@ export default function SupervisorLive({ user, onLogout, onStatus }: Props) {
     close,
     reassign,
   } = useConversations("all", true);
-  const [segment, setSegment] = useState("active");
+  const [segment, setSegment] = useState("waiting");
   const [groupBy, setGroupBy] = useState<"status" | "agent">("agent");
   const [filter, setFilter] = useState("");
   const [ticketId, setTicketId] = useState<number | null>(null);
@@ -97,6 +97,7 @@ export default function SupervisorLive({ user, onLogout, onStatus }: Props) {
   const statusMessage = connectionLost ? "连接中断，正在重试" : error;
   const canAct = detail != null && detail.handling_mode !== "closed";
   const readOnly = detail != null && detail.owner?.id !== user.id;
+  const activeCount = items.filter((item) => item.handling_mode !== "closed").length;
 
   return (
     <div className="wb-app">
@@ -139,13 +140,30 @@ export default function SupervisorLive({ user, onLogout, onStatus }: Props) {
           />
         ) : (
           <main className="wb-chat">
-            <div className="wb-chat-empty">选择一条会话开始</div>
+            <div className="wb-chat-empty">
+              {segment === "waiting" && activeCount > 0 ? (
+                <>
+                  <p>暂无待接管</p>
+                  <p className="wb-empty-sub">全部进行中 {activeCount} 条会话</p>
+                  <button
+                    type="button"
+                    className="wb-btn primary"
+                    onClick={() => setSegment("active")}
+                  >
+                    查看全部会话
+                  </button>
+                </>
+              ) : (
+                "选择一条会话开始"
+              )}
+            </div>
           </main>
         )}
         {detail ? (
           <CasePanel
             detail={detail}
             onOpenTicket={setTicketId}
+            showTicketLink
             actions={
               canAct ? (
                 <>
