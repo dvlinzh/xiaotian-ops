@@ -75,6 +75,9 @@ class Ticket(Base):
     # 先以空串落库满足 NOT NULL，随后立即更新为真实编号。
     ticket_no: Mapped[str] = mapped_column(String(50), unique=True, index=True, default="")
     order_id: Mapped[int] = mapped_column(ForeignKey("orders.id"), index=True)
+    open_order_id: Mapped[int | None] = mapped_column(
+        ForeignKey("orders.id"), nullable=True, unique=True, index=True
+    )
     session_id: Mapped[str | None] = mapped_column(String(100), nullable=True, index=True)
     created_by: Mapped[str] = mapped_column(String(20), default="bot")
     # intent/source 为 docs/ticket-schema.md 必填字段（source 是入口渠道，创建者用 created_by）。
@@ -140,7 +143,7 @@ class Ticket(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
 
-    order: Mapped[Order] = relationship()
+    order: Mapped[Order] = relationship(foreign_keys=[order_id])
     assignee: Mapped[User | None] = relationship(foreign_keys=[assignee_id])
     events: Mapped[list["TicketEvent"]] = relationship(
         back_populates="ticket", cascade="all, delete-orphan", order_by="TicketEvent.created_at"

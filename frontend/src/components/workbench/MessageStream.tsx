@@ -42,7 +42,7 @@ export default function MessageStream({
           (item) =>
             item.sessionId === detail.session_id &&
             !detail.messages.some(
-              (message) => message.role === "agent" && message.content === item.content,
+              (message) => message.client_message_id === item.clientMessageId,
             ),
         )
       : [];

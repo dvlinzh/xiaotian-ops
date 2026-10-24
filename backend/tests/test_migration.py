@@ -6,6 +6,8 @@ import sqlite3
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
 from migrate_ticket_columns import (  # noqa: E402
@@ -212,3 +214,62 @@ def test_migration_backfills_ticket_rule_snapshot(tmp_path):
     assert row[3] == 48
     assert row[4] == 1.0
     conn.close()
+
+
+def _make_open_ticket_db(path: Path, duplicate: bool = False) -> None:
+    conn = sqlite3.connect(path)
+    conn.execute(
+        """
+        CREATE TABLE tickets (
+            id INTEGER PRIMARY KEY,
+            ticket_no VARCHAR(50) NOT NULL,
+            status VARCHAR(30),
+            priority VARCHAR(20),
+            rule_version VARCHAR(50),
+            order_id INTEGER
+        )
+        """
+    )
+    conn.execute(
+        "INSERT INTO tickets (id, ticket_no, status, order_id) "
+        "VALUES (1, 'T-1', 'new', 42)"
+    )
+    if duplicate:
+        conn.execute(
+            "INSERT INTO tickets (id, ticket_no, status, order_id) "
+            "VALUES (2, 'T-2', 'in_review', 42)"
+        )
+    conn.execute(
+        """
+        CREATE TABLE refund_rules (
+            id INTEGER PRIMARY KEY,
+            version VARCHAR(50),
+            policy_text TEXT
+        )
+        """
+    )
+    conn.commit()
+    conn.close()
+
+
+def test_migration_backfills_unique_open_ticket_slot(tmp_path):
+    db = tmp_path / "app.db"
+    _make_open_ticket_db(db)
+    result = migrate(db)
+    assert result["backfilled"]["open_ticket_slots"] >= 1
+    conn = sqlite3.connect(db)
+    assert conn.execute(
+        "SELECT open_order_id FROM tickets WHERE id=1"
+    ).fetchone()[0] == 42
+    indexes = {
+        row[1] for row in conn.execute("PRAGMA index_list(tickets)").fetchall()
+    }
+    assert "ix_tickets_open_order_id" in indexes
+    conn.close()
+
+
+def test_migration_rejects_duplicate_open_tickets(tmp_path):
+    db = tmp_path / "app.db"
+    _make_open_ticket_db(db, duplicate=True)
+    with pytest.raises(RuntimeError, match="多张未结工单"):
+        migrate(db)

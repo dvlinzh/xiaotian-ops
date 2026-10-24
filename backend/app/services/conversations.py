@@ -25,7 +25,7 @@ from ..models import (
     Ticket,
     User,
 )
-from .tickets import OPEN_STATUSES, add_event as add_ticket_event, pick_agent
+from .tickets import OPEN_STATUSES, add_event as add_ticket_event
 
 CONVERSATION_CLOSE_REASONS = {
     "resolved",
@@ -161,10 +161,36 @@ def create_session(db: Session, session_id: str) -> ChatSession:
     return session
 
 
+def pick_conversation_agent(db: Session) -> User | None:
+    users = db.query(User).filter(User.role == "agent", User.status == "online").all()
+    if not users:
+        return None
+
+    def load(user: User) -> tuple[int, datetime, int]:
+        open_count = (
+            db.query(func.count(ChatSession.session_id))
+            .filter(
+                ChatSession.owner_id == user.id,
+                ChatSession.handling_mode != "closed",
+            )
+            .scalar()
+            or 0
+        )
+        last_assigned = (
+            db.query(func.max(ChatSession.assigned_at))
+            .filter(ChatSession.owner_id == user.id)
+            .scalar()
+            or datetime.min
+        )
+        return int(open_count), last_assigned, user.id
+
+    return min(users, key=load)
+
+
 def assign_owner(db: Session, session: ChatSession) -> User | None:
     if session.owner_id:
         return db.get(User, session.owner_id)
-    target = pick_agent(db, "agent")
+    target = pick_conversation_agent(db)
     if target is None:
         return None
     session.owner_id = target.id
@@ -373,15 +399,20 @@ def steps_for(session: ChatSession, ticket: Ticket | None) -> list[dict]:
                 "label": "查订单",
                 "state": "done",
                 "detail": ticket.order.order_no if ticket.order else "",
-            },
-            {"key": "rules", "label": "核规则", "state": "done", "detail": rule_detail},
+            }
+        ]
+        if ticket.rule_id is not None:
+            steps.append(
+                {"key": "rules", "label": "核规则", "state": "done", "detail": rule_detail}
+            )
+        steps.append(
             {
                 "key": "ticket",
                 "label": "建单",
                 "state": "done",
                 "detail": f"{ticket.ticket_no} · {STATUS_LABELS.get(ticket.status, ticket.status)}",
-            },
-        ]
+            }
+        )
     if mode == "waiting_human":
         steps.append(
             {"key": "handoff", "label": "转人工", "state": "waiting", "detail": "等待接管"}
@@ -828,6 +859,7 @@ def conversation_detail(db: Session, session: ChatSession) -> dict:
                 "actor_name": actors[message.actor_id].name
                 if message.actor_id and message.actor_id in actors
                 else None,
+                "client_message_id": message.client_message_id,
                 "created_at": message.created_at,
             }
             for message in messages

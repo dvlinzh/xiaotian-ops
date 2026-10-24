@@ -5,9 +5,9 @@ from fastapi.testclient import TestClient
 
 from app.db import get_db
 from app.main import app
-from app.models import Ticket
+from app.models import ChatSession, Ticket
 from app.services.rules import quote_refund
-from app.services.tickets import create_ticket
+from app.services.tickets import create_ticket, transition_ticket
 
 
 @pytest.fixture()
@@ -247,6 +247,76 @@ def test_evidence_upload_rejects_bad_type(client, db, seeded, tmp_path, monkeypa
     )
     assert response.status_code == 400
     assert "图片" in response.json()["detail"]
+
+
+def test_evidence_commit_failure_does_not_leak_exception(
+    client, db, seeded, tmp_path, monkeypatch
+):
+    from app.config import settings as app_settings
+
+    monkeypatch.setattr(app_settings, "evidence_dir", tmp_path / "evidence")
+    db.add(
+        ChatSession(
+            session_id="S-evidence-commit",
+            state={"mode": "awaiting_evidence"},
+            handling_mode="ai",
+            conversation_no="C-3001",
+        )
+    )
+    create_ticket(
+        db,
+        seeded.order_no_refund,
+        seeded.hot_rule,
+        quote_refund(seeded.order_no_refund, seeded.hot_rule),
+        "孩子病了",
+        "退款：订单 8764",
+        "illness",
+        session_id="S-evidence-commit",
+        evidence_status="requested",
+        status="evidence_needed",
+    )
+    db.commit()
+
+    def fail_commit():
+        raise RuntimeError("secret database detail")
+
+    monkeypatch.setattr(db, "commit", fail_commit)
+    response = client.post(
+        "/api/chat/S-evidence-commit/evidence",
+        files={"file": ("record.png", b"\x89PNG\r\n", "image/png")},
+    )
+    assert response.status_code == 500
+    assert response.json()["detail"] == "材料保存失败，请稍后再试"
+    assert "secret" not in response.text
+
+
+def test_ticket_action_failure_does_not_leak_exception(client, db, seeded, monkeypatch):
+    ticket = create_ticket(
+        db,
+        seeded.order_full,
+        seeded.zoo_rule,
+        quote_refund(seeded.order_full, seeded.zoo_rule),
+        "退款",
+        "退款：订单 8821",
+        "change_of_plan",
+        summary="退款",
+        intent="refund",
+    )
+    db.commit()
+    headers = _auth(client, "agent@test.local")
+
+    def fail_commit():
+        raise RuntimeError("secret SQL statement")
+
+    monkeypatch.setattr(db, "commit", fail_commit)
+    response = client.post(
+        f"/api/tickets/{ticket.id}/actions",
+        headers=headers,
+        json={"action": "open"},
+    )
+    assert response.status_code == 500
+    assert response.json()["detail"] == "工单操作失败，请稍后再试"
+    assert "secret" not in response.text
 
 
 def test_evidence_upload_requires_open_ticket(client):

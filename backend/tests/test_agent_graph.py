@@ -9,6 +9,7 @@ from app.agent import judge as judge_module
 from app.agent.tools import get_order, get_refund_rule, handoff, judge_summary, verify_snapshot
 from app.models import Ticket, TicketSupplement
 from app.services import conversations as conversation_service
+from app.services import tickets as ticket_service
 from app.services.rules import quote_refund
 from app.services.tickets import create_ticket, transition_ticket
 
@@ -292,9 +293,105 @@ def test_refund_flow_reuses_existing_evidence_ticket(db, seeded, no_model):
     assert result["ticket_id"] == ticket.id
     assert result["ticket_status"] == "evidence_needed"
     assert result["handling_mode"] == "waiting_human"
+    assert "已有待补材料的工单" in result["reply"]
     assert (
         db.query(Ticket)
         .filter(Ticket.session_id == session.session_id)
+        .count()
+        == 1
+    )
+
+
+def test_handoff_reuse_keeps_ai_session_for_in_review_ticket(db, seeded, no_model):
+    session = conversation_service.create_session(db, "S-reused-in-review")
+    ticket = create_ticket(
+        db,
+        seeded.order_full,
+        seeded.zoo_rule,
+        quote_refund(seeded.order_full, seeded.zoo_rule),
+        "首次退款",
+        "退款：订单 8821",
+        "change_of_plan",
+        session_id=session.session_id,
+        summary="首次退款",
+        intent="refund",
+    )
+    transition_ticket(db, ticket, "open", seeded.agent)
+    db.commit()
+
+    result = run_chat(
+        db,
+        session.session_id,
+        "我要人工，手机 13800008821，订单 8821",
+    )
+    db.refresh(ticket)
+    assert ticket.status == "in_review"
+    assert result["handling_mode"] == "ai"
+    assert result["handoff"] is False
+    assert "已有处理中的工单" in result["reply"]
+    assert (
+        db.query(TicketSupplement)
+        .filter(TicketSupplement.ticket_id == ticket.id)
+        .count()
+        == 1
+    )
+
+
+def test_confirmation_reason_reextract_routes_to_evidence(db, seeded, no_model):
+    first = run_chat(
+        db,
+        "S-confirm-reason",
+        "手机号 13800008821，订单 8821，我想退款",
+    )
+    assert first["mode"] == "awaiting_confirmation"
+    assert first["ticket_id"] is None
+
+    second = run_chat(db, "S-confirm-reason", "孩子发烧了，确认退款")
+    ticket = db.get(Ticket, second["ticket_id"])
+    assert ticket is not None
+    assert ticket.reason_category == "illness"
+    assert ticket.status == "evidence_needed"
+
+
+def test_open_ticket_unique_conflict_falls_back_to_supplement(db, seeded, monkeypatch):
+    first = create_ticket(
+        db,
+        seeded.order_full,
+        seeded.zoo_rule,
+        quote_refund(seeded.order_full, seeded.zoo_rule),
+        "首次退款",
+        "退款：订单 8821",
+        "change_of_plan",
+        summary="首次退款",
+        intent="refund",
+    )
+    db.commit()
+    original = ticket_service.find_open_ticket
+    calls = {"count": 0}
+
+    def miss_once(db_session, order_id):
+        calls["count"] += 1
+        if calls["count"] == 1:
+            return None
+        return original(db_session, order_id)
+
+    monkeypatch.setattr(ticket_service, "find_open_ticket", miss_once)
+    reused = create_ticket(
+        db,
+        seeded.order_full,
+        seeded.zoo_rule,
+        quote_refund(seeded.order_full, seeded.zoo_rule),
+        "并发补充",
+        "退款：订单 8821",
+        "change_of_plan",
+        summary="并发补充",
+        intent="refund",
+    )
+    db.commit()
+    assert reused.id == first.id
+    assert (
+        db.query(TicketSupplement)
+        .filter(TicketSupplement.ticket_id == first.id)
         .count()
         == 1
     )

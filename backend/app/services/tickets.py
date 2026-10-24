@@ -5,6 +5,7 @@ from datetime import datetime, timedelta
 
 from fastapi import HTTPException
 from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..config import settings
@@ -144,7 +145,11 @@ def assign_unassigned_tickets(db: Session) -> int:
 def find_open_ticket(db: Session, order_id: int) -> Ticket | None:
     return (
         db.query(Ticket)
-        .filter(Ticket.order_id == order_id, Ticket.status.in_(OPEN_STATUSES))
+        .filter(
+            Ticket.order_id == order_id,
+            Ticket.open_order_id == order_id,
+            Ticket.status.in_(OPEN_STATUSES),
+        )
         .order_by(Ticket.created_at.desc(), Ticket.id.desc())
         .first()
     )
@@ -349,6 +354,7 @@ def create_ticket(
     now = datetime.utcnow()
     ticket = Ticket(
         order_id=order.id,
+        open_order_id=order.id if status in OPEN_STATUSES else None,
         session_id=session_id,
         created_by=created_by,
         status=status,
@@ -384,8 +390,21 @@ def create_ticket(
         first_response_due_at=now + timedelta(minutes=settings.sla_first_response_minutes),
         resolve_due_at=now + timedelta(minutes=settings.sla_resolution_minutes),
     )
-    db.add(ticket)
-    db.flush()
+    savepoint = db.begin_nested()
+    try:
+        db.add(ticket)
+        db.flush()
+        savepoint.commit()
+    except IntegrityError:
+        savepoint.rollback()
+        existing = find_open_ticket(db, order.id)
+        if existing is None:
+            raise
+        content = customer_request or normalized_request
+        if content:
+            add_supplement(db, existing, content, source="customer", session_id=session_id)
+        existing._created_this_call = False
+        return existing
     ticket.ticket_no = ticket_no_for(ticket.id)
     # 三项核验以写入时的订单 / 规则 / 报价为准计算，不写死。
     ticket.verification = verify_snapshot(
@@ -551,10 +570,12 @@ def transition_ticket(
         ticket.refund_amount = refund_amount if refund_amount is not None else ticket.refundable_amount
     elif action == "reject":
         ticket.status = "rejected"
+        ticket.open_order_id = None
         ticket.decision = "reject"
         ticket.decision_reason = note
     elif action == "execute":
         ticket.status = "refunded"
+        ticket.open_order_id = None
         ticket.execution_status = "executed"
         ticket.execution_ref = f"SIM-{ticket.ticket_no}"
         ticket.executed_by_id = actor.id if actor else None
@@ -562,6 +583,7 @@ def transition_ticket(
         ticket.refund_amount = refund_amount if refund_amount is not None else ticket.refundable_amount
     elif action == "close":
         ticket.status = "closed"
+        ticket.open_order_id = None
         ticket.closed_by_id = actor.id if actor else None
         ticket.closed_at = datetime.utcnow()
         ticket.close_reason = close_reason

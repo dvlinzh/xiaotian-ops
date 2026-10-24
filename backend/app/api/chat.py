@@ -124,7 +124,8 @@ async def upload_evidence(
         db.commit()
     except Exception as exc:  # noqa: BLE001
         db.rollback()
-        raise HTTPException(status_code=500, detail=f"材料保存失败：{exc}") from exc
+        logger.exception("evidence upload commit failed for session %s", session_id)
+        raise HTTPException(status_code=500, detail="材料保存失败，请稍后再试") from exc
     return EvidenceUploadResponse(
         ok=True,
         ticket_id=ticket.id,

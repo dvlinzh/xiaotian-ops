@@ -69,19 +69,22 @@ def _source_text(message: str, history: list[dict], slots: dict) -> str:
     return "\n".join(parts)
 
 
-def extract_intent_slots(message: str) -> dict:
-    phone_match = PHONE_RE.search(message)
-    phone = phone_match.group(0) if phone_match else None
+def extract_intent_slots(message: str) -> dict[str, object]:
+    phone_matches = list(PHONE_RE.finditer(message))
+    phone = phone_matches[0].group(0) if phone_matches else None
     order_no = None
     explicit_order = re.search(r"订单号?\s*[:：]?\s*(\d{4,8})", message)
     if explicit_order:
         order_no = explicit_order.group(1)
     else:
         for match in ORDER_RE.finditer(message):
-            candidate = match.group(1)
-            if phone and candidate in phone:
+            if any(
+                match.start() >= phone_match.start()
+                and match.end() <= phone_match.end()
+                for phone_match in phone_matches
+            ):
                 continue
-            order_no = candidate
+            order_no = match.group(1)
             break
 
     cancellation = any(
@@ -91,13 +94,16 @@ def extract_intent_slots(message: str) -> dict:
             "不想退",
             "不要退",
             "不退款",
+            "不准备退",
+            "没打算退",
+            "不打算退",
             "无需退",
             "不用退",
             "取消退",
             "先不退",
         )
     )
-    intent = "other"
+    intent = None
     if any(key in message for key in ("改期", "改到", "换一天")):
         intent = "change"
     elif any(key in message for key in ("查", "到哪", "进度")):
@@ -106,21 +112,51 @@ def extract_intent_slots(message: str) -> dict:
         intent = "complaint"
     elif not cancellation and any(key in message for key in ("退", "退款")):
         intent = "refund"
+    elif cancellation:
+        intent = "cancel"
 
-    reason = "change_of_plan"
+    reason = None
     if any(key in message for key in ("生病", "发烧", "医院", "病")):
         reason = "illness"
     elif any(key in message for key in ("雨", "天气", "台风", "下雪")):
         reason = "weather"
     elif any(key in message for key in ("去过了", "消费", "玩完")):
         reason = "consumed"
+    elif any(key in message for key in ("去不了", "临时有事", "改期", "改到", "换一天")):
+        reason = "change_of_plan"
+
+    human_withdrawal = any(
+        key in message
+        for key in (
+            "不用人工",
+            "不要人工",
+            "不想人工",
+            "不想找人工",
+            "不需要人工",
+            "取消人工",
+            "撤回人工",
+        )
+    )
+    if human_withdrawal:
+        wants_human = False
+    elif any(key in message for key in ("人工", "领导", "投诉")):
+        wants_human = True
+    else:
+        wants_human = None
+
+    if any(key in message for key in ("投诉", "垃圾", "骗")):
+        emotion = "angry"
+    elif any(key in message for key in ("平静", "不生气", "不急")):
+        emotion = "calm"
+    else:
+        emotion = None
     return {
         "intent": intent,
         "phone": phone,
         "order_no": order_no,
         "reason": reason,
-        "wants_human": any(key in message for key in ("人工", "领导", "投诉")),
-        "emotion": "angry" if any(key in message for key in ("投诉", "垃圾", "骗")) else "calm",
+        "wants_human": wants_human,
+        "emotion": emotion,
     }
 
 
@@ -153,20 +189,24 @@ def _validate(normalized: str, message: str, history: list[dict], slots: dict) -
     return None
 
 
-def _semantic_of(data: dict | None) -> dict | None:
-    if not data:
-        return None
+def _semantic_of(data: dict | None) -> tuple[dict | None, bool]:
+    if not isinstance(data, dict) or "semantic" not in data:
+        return None, True
     semantic = data.get("semantic")
+    if semantic is None:
+        return None, False
     if not isinstance(semantic, dict):
-        return None
+        return None, True
     category = semantic.get("category")
     if category not in ("political", "porn"):
-        return None
+        return None, True
     try:
-        confidence = float(semantic.get("confidence") or 0.0)
+        confidence = float(semantic["confidence"])
     except (TypeError, ValueError):
-        confidence = 0.0
-    return {"category": category, "confidence": confidence}
+        return None, True
+    if not 0 <= confidence <= 1:
+        return None, True
+    return {"category": category, "confidence": confidence}, False
 
 
 def _call_llm(complete, db, system: str, message: str, history: list[dict]) -> dict | None:
@@ -212,8 +252,7 @@ def run_rewrite(
             "semantic": None,
             "semantic_unavailable": True,
         }
-    semantic = _semantic_of(data)
-    initial_semantic_unavailable = data is None
+    semantic, initial_semantic_unavailable = _semantic_of(data)
     normalized = str((data or {}).get("normalized_query") or "").strip()
     failure = _validate(normalized, message, history, slots)
     if data is not None and failure is None:
@@ -223,7 +262,7 @@ def run_rewrite(
             "reason": "ok",
             "text": normalized,
             "semantic": semantic,
-            "semantic_unavailable": False,
+            "semantic_unavailable": initial_semantic_unavailable,
         }
 
     # L1b 严格重试（L1 调用成功但校验失败）
@@ -240,7 +279,7 @@ def run_rewrite(
                 "reason": f"l1_failed:{reason}",
                 "text": retry_text,
                 "semantic": semantic,
-                "semantic_unavailable": initial_semantic_unavailable,
+                "semantic_unavailable": initial_semantic_unavailable or retry_unavailable,
             }
     except Exception:  # noqa: BLE001 - 重试失败继续降级
         retry_unavailable = True

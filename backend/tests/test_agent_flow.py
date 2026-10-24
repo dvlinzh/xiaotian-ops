@@ -133,6 +133,9 @@ def test_evidence_claim_without_file_does_not_fabricate(db, seeded, monkeypatch)
     ticket = db.get(Ticket, first["ticket_id"])
     assert ticket.evidence_status == "requested"
     assert ticket.evidence_items == []
+    session = db.get(ChatSession, session_id)
+    session.handling_mode = "ai"
+    db.commit()
 
     # 只在文字里说「已经发了」，没有真实上传：不伪造材料记录
     second = run_chat(db, session_id, "图片我已经发过去了")
@@ -158,6 +161,9 @@ def test_evidence_refusal_marks_asked_once_then_stops(db, seeded, monkeypatch):
     ticket = db.get(Ticket, first["ticket_id"])
     assert ticket.status == "evidence_needed"
     assert ticket.evidence_status == "requested"
+    session = db.get(ChatSession, session_id)
+    session.handling_mode = "ai"
+    db.commit()
 
     # 第一次说提供不了：追问一次
     second = run_chat(db, session_id, "开不出证明，没有材料")
@@ -168,4 +174,49 @@ def test_evidence_refusal_marks_asked_once_then_stops(db, seeded, monkeypatch):
     third = run_chat(db, session_id, "真的没有，提供不了")
     ticket = db.get(Ticket, first["ticket_id"])
     assert ticket.evidence_status == "asked_once_not_provided"
+    assert ticket.status == "escalated"
+
+
+def test_evidence_terms_with_refusal_do_not_loop(db, seeded, monkeypatch):
+    def fake_chat_completion(db, messages, temperature=0.2, response_format=None):
+        return json.dumps(
+            {"intent": "refund", "reason": "illness", "wants_human": False, "emotion": "calm"},
+            ensure_ascii=False,
+        )
+
+    monkeypatch.setattr("app.agent.graph.chat_completion", fake_chat_completion)
+    session_id = "S-test-evidence-refusal-terms"
+    first = run_chat(db, session_id, "13700008764，订单 8764，孩子生病了要退款")
+    ticket_id = first["ticket_id"]
+    session = db.get(ChatSession, session_id)
+    session.handling_mode = "ai"
+    db.commit()
+
+    second = run_chat(db, session_id, "我没有就诊记录，提供不了")
+    assert "再试着提供" in second["reply"]
+    assert db.get(Ticket, ticket_id).status == "evidence_needed"
+
+    third = run_chat(db, session_id, "病历也找不到，还是提供不了")
+    ticket = db.get(Ticket, ticket_id)
+    assert ticket.evidence_status == "asked_once_not_provided"
+    assert ticket.status == "escalated"
+
+
+def test_fabricated_evidence_stops_immediately(db, seeded, monkeypatch):
+    def fake_chat_completion(db, messages, temperature=0.2, response_format=None):
+        return json.dumps(
+            {"intent": "refund", "reason": "illness", "wants_human": False, "emotion": "calm"},
+            ensure_ascii=False,
+        )
+
+    monkeypatch.setattr("app.agent.graph.chat_completion", fake_chat_completion)
+    session_id = "S-test-evidence-fabrication"
+    first = run_chat(db, session_id, "13700008764，订单 8764，孩子生病了要退款")
+    session = db.get(ChatSession, session_id)
+    session.handling_mode = "ai"
+    db.commit()
+    second = run_chat(db, session_id, "懒得找病历")
+    ticket = db.get(Ticket, first["ticket_id"])
+    assert second["ticket_id"] == ticket.id
+    assert ticket.evidence_status == "suspected_fabrication"
     assert ticket.status == "escalated"

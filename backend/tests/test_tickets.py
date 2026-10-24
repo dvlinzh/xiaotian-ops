@@ -42,6 +42,7 @@ def test_create_ticket_assigns_online_agent_without_status_change(db, seeded):
     assert ticket.assignee_id == seeded.agent.id
     assert ticket.requested_amount is None
     assert ticket.refundable_amount == 128.0
+    assert ticket.open_order_id == seeded.order_full.id
     assert [event.action for event in ticket.events] == ["create", "assign"]
     assert ticket.events[1].actor_role == "system"
     assert ticket.events[1].before == "new"
@@ -108,6 +109,7 @@ def test_approve_then_execute_writes_audit(db, seeded):
     transition_ticket(db, ticket, "execute", seeded.agent)
     db.commit()
     assert ticket.status == "refunded"
+    assert ticket.open_order_id is None
     assert ticket.execution_status == "executed"
     assert ticket.execution_ref == f"SIM-{ticket.ticket_no}"
     assert ticket.executed_by_id == seeded.agent.id

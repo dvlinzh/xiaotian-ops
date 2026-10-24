@@ -41,6 +41,8 @@ def _ensure_takeover_access(db: Session, session: ChatSession, user: User) -> No
     """客服接管自己的会话；若会话已被他人接管，返回 409 供前端刷新。"""
     if user.role == "supervisor" or session.owner_id == user.id:
         return
+    if session.owner_id is None:
+        return
     owner = db.get(User, session.owner_id) if session.owner_id else None
     if session.handling_mode == "human" and owner is not None:
         raise HTTPException(status_code=409, detail=f"已被 {owner.name} 接管")

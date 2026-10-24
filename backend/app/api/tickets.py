@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -22,6 +23,7 @@ from ..services.rules import quote_refund
 from ..services.tickets import OPEN_STATUSES, create_ticket, list_tickets, transition_ticket
 
 router = APIRouter(prefix="/api/tickets", tags=["tickets"])
+logger = logging.getLogger(__name__)
 
 
 def ticket_to_out(ticket: Ticket) -> TicketOut:
@@ -209,4 +211,5 @@ def act_on_ticket(
         raise
     except Exception as exc:  # noqa: BLE001
         db.rollback()
-        raise HTTPException(status_code=500, detail=f"工单操作失败：{exc}") from exc
+        logger.exception("ticket action failed for ticket %s", ticket_id)
+        raise HTTPException(status_code=500, detail="工单操作失败，请稍后再试") from exc

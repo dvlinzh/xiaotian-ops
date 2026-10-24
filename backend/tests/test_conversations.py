@@ -350,6 +350,52 @@ def test_reopen_reassigns_to_an_online_agent(db, seeded):
     assert session.owner_id == other.id
 
 
+def test_new_conversations_are_load_balanced_by_open_sessions(db, seeded):
+    other = User(
+        email="agent-balance@test.local",
+        password_hash=hash_password("demo1234"),
+        name="小李",
+        role="agent",
+        status="online",
+    )
+    db.add(other)
+    db.commit()
+
+    first = svc.create_session(db, "S-balance-1")
+    second = svc.create_session(db, "S-balance-2")
+    db.commit()
+    assert first.owner_id == seeded.agent.id
+    assert second.owner_id == other.id
+
+
+def test_agent_can_claim_unassigned_conversation(client, db, seeded):
+    other = User(
+        email="agent-claim@test.local",
+        password_hash=hash_password("demo1234"),
+        name="小王",
+        role="agent",
+        status="online",
+    )
+    db.add(other)
+    db.flush()
+    session = ChatSession(
+        session_id="S-unassigned-claim",
+        state={},
+        conversation_no="C-2000",
+        handling_mode="ai",
+    )
+    db.add(session)
+    db.commit()
+    headers = _auth(client, "agent-claim@test.local")
+
+    response = client.post(
+        f"/api/conversations/{session.session_id}/takeover",
+        headers=headers,
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["owner"]["id"] == other.id
+
+
 def test_agent_message_and_events_include_actor_name(client, db, seeded):
     session, _ = _session_with_ticket(db, seeded)
     headers = _auth(client, "agent@test.local")
@@ -476,6 +522,35 @@ def test_conversation_steps_without_ticket_start_with_intake(client, db, seeded)
     ).json()
     assert [step["key"] for step in detail["steps"]] == ["intake"]
     assert detail["steps"][0]["label"] == "了解诉求"
+
+
+def test_conversation_steps_omit_rule_check_without_rule_lookup(
+    client, db, seeded
+):
+    session = svc.create_session(db, "S-steps-complaint")
+    create_ticket(
+        db,
+        seeded.order_full,
+        None,
+        None,
+        "我要投诉",
+        "投诉：服务问题",
+        "complaint",
+        session_id=session.session_id,
+        summary="投诉服务问题",
+        status="escalated",
+        intent="complaint",
+    )
+    db.commit()
+    headers = _auth(client, "agent@test.local")
+
+    detail = client.get(
+        f"/api/conversations/{session.session_id}", headers=headers
+    ).json()
+    keys = [step["key"] for step in detail["steps"]]
+    assert "lookup" in keys
+    assert "rules" not in keys
+    assert "ticket" in keys
 
 
 def test_conversation_steps_mark_waiting_handoff(client, db, seeded):
@@ -687,6 +762,28 @@ def test_pending_human_request_survives_contact_details(db, seeded):
     assert "conversation_handoff" in {event.action for event in ticket.events}
 
 
+def test_pending_human_request_can_be_withdrawn(db, seeded):
+    first = run_chat(db, None, "我要人工")
+    session_id = first["session_id"]
+    second = run_chat(db, session_id, "算了，不用人工了")
+    assert second["ticket_id"] is None
+    assert second["handling_mode"] == "ai"
+    db.expire_all()
+    assert "pending_human_request" not in db.get(ChatSession, session_id).state
+    assert db.query(Ticket).filter(Ticket.session_id == session_id).count() == 0
+
+
+def test_pending_human_request_releases_unrelated_turn(db, seeded):
+    first = run_chat(db, None, "我要人工")
+    session_id = first["session_id"]
+    second = run_chat(db, session_id, "我还想问退款")
+    assert second["ticket_id"] is None
+    assert second["handoff"] is False
+    db.expire_all()
+    assert "pending_human_request" not in db.get(ChatSession, session_id).state
+    assert db.query(Ticket).filter(Ticket.session_id == session_id).count() == 0
+
+
 def test_repeated_ambiguity_keeps_pending_human_request(db, seeded):
     first = run_chat(db, None, "你好")
     session_id = first["session_id"]
@@ -879,6 +976,14 @@ def test_agent_message_retry_is_idempotent(client, db, seeded):
     assert second.status_code == 200
     assert second.json()["id"] == first.json()["id"]
     assert second.json()["client_message_id"] == "client-message-1"
+    detail = client.get(
+        f"/api/conversations/{session.session_id}", headers=headers
+    ).json()
+    assert [
+        message["client_message_id"]
+        for message in detail["messages"]
+        if message["role"] == "agent"
+    ] == ["client-message-1"]
     assert (
         db.query(ConversationMessage)
         .filter(

@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import re
 import uuid
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from datetime import datetime
 
 from langgraph.graph import END, START, StateGraph
@@ -40,8 +40,20 @@ FALLBACK_OPEN_REPLY = (
 HANDOFF_TARGET = "供应商/领导"
 
 
+@dataclass(frozen=True)
+class TicketCreation:
+    ticket: Ticket
+    created: bool
+
+
 def _fallback_understand(message: str) -> dict:
-    return extract_intent_slots(message)
+    result = extract_intent_slots(message)
+    if result["intent"] in (None, "cancel"):
+        result["intent"] = "other"
+    result["reason"] = result["reason"] or "other"
+    result["wants_human"] = bool(result["wants_human"])
+    result["emotion"] = result["emotion"] or "calm"
+    return result
 
 
 def _parse_json(text: str) -> dict | None:
@@ -123,10 +135,10 @@ def _create_handoff_ticket(
     note: str,
     *,
     intent: str = "complaint",
-) -> Ticket:
+) -> TicketCreation:
     ticket = handoff(db, order, request, normalized, reason, session_id, note, intent=intent)
     if not getattr(ticket, "_created_this_call", True):
-        return ticket
+        return TicketCreation(ticket, False)
     supervisor = _get_supervisor(db)
     if ticket.assignee_id is None and supervisor is not None:
         ticket.assignee_id = supervisor.id
@@ -135,7 +147,7 @@ def _create_handoff_ticket(
             db, ticket, None, "assign", ticket.status, ticket.status, f"转主管：{supervisor.name}"
         )
     _maybe_judge(db, ticket)
-    return ticket
+    return TicketCreation(ticket, True)
 
 
 def _create_refund_ticket(
@@ -150,7 +162,7 @@ def _create_refund_ticket(
     status: str,
     evidence_status: str,
     note: str = "",
-) -> Ticket:
+) -> TicketCreation:
     summary, facts, handoff = build_ticket_content(
         order, quote, reason, request, normalized, evidence_status, note
     )
@@ -172,13 +184,40 @@ def _create_refund_ticket(
         handoff_summary=handoff,
     )
     if not getattr(ticket, "_created_this_call", True):
-        return ticket
+        return TicketCreation(ticket, False)
     if status == "evidence_needed":
         transition_ticket(db, ticket, "bot_request_evidence", None)
     elif status == "escalated":
         transition_ticket(db, ticket, "bot_escalate", None)
     _maybe_judge(db, ticket)
-    return ticket
+    return TicketCreation(ticket, True)
+
+
+def _finish_reused_ticket(
+    state: ChatState,
+    ticket: Ticket,
+    slots: dict,
+    note: str,
+) -> ChatState:
+    if ticket.status == "escalated":
+        reply = "这个订单已有升级工单在人工处理，本次补充已记录在原工单。"
+    elif ticket.status == "evidence_needed":
+        reply = "这个订单已有待补材料的工单，本次补充已记录在原工单。"
+    elif ticket.status == "refund_pending":
+        reply = "这个订单已进入退款处理，本次补充已记录在原工单。"
+    else:
+        reply = "这个订单已有处理中的工单，本次补充已记录在原工单。"
+    state["ticket_id"] = ticket.id
+    state["ticket_status"] = ticket.status
+    state["ticket_reused"] = True
+    state["pending_human_resolved"] = True
+    state["handoff"] = ticket.status in {"escalated", "evidence_needed"}
+    state["handoff_reason"] = note if state["handoff"] else ""
+    state["reply"] = reply
+    state["mode"] = "done"
+    state["route"] = "deterministic"
+    state["session_state"] = {"mode": "done", "slots": slots}
+    return state
 
 
 def _merge_slots(state: ChatState) -> None:
@@ -343,12 +382,21 @@ def build_graph(db: Session):
         mode = session_state.get("mode", "collecting")
         if mode in ("awaiting_confirmation", "awaiting_evidence"):
             # 确认与材料阶段不调模型；只做关键词槽位抽取，支持中途改单。
-            extracted = _fallback_understand(state["message"])
+            extracted = extract_intent_slots(state["message"])
             slots = dict(session_state.get("slots") or {})
             for key in ("phone", "order_no"):
                 if extracted.get(key):
                     state[key] = extracted[key]  # type: ignore[literal-required]
                     slots[key] = extracted[key]
+            explicit_reason = extracted.get("reason")
+            if mode == "awaiting_confirmation" and explicit_reason:
+                state["reason"] = explicit_reason
+                slots["reason"] = explicit_reason
+                pending = session_state.get("pending") or {}
+                if pending and explicit_reason != pending.get("reason"):
+                    session_state.pop("pending", None)
+                    session_state["mode"] = "collecting"
+                    mode = "collecting"
             session_state["slots"] = slots
             state["intent"] = session_state.get("flow", "refund")
             state["mode"] = mode
@@ -433,7 +481,7 @@ def build_graph(db: Session):
             flag = state.get("screening_flag") or {}
             order = get_order(db, slots.get("order_no"), slots.get("phone"))
             if order:
-                ticket = _create_handoff_ticket(
+                creation = _create_handoff_ticket(
                     db,
                     order,
                     message,
@@ -442,6 +490,9 @@ def build_graph(db: Session):
                     state["session_id"],
                     note,
                 )
+                ticket = creation.ticket
+                if not creation.created:
+                    return _finish_reused_ticket(state, ticket, slots, note)
                 state["ticket_id"] = ticket.id
                 state["ticket_status"] = ticket.status
                 state["handoff"] = True
@@ -467,11 +518,11 @@ def build_graph(db: Session):
         if session_state.get("pending_screening_handoff"):
             order = get_order(db, slots.get("order_no"), slots.get("phone"))
             if order:
-                flag = state.get("screening_flag") or {}
-                note = state.get("handoff_reason") or (
+                flag = state.get("screening_flag") or session_state.get("screening_flag") or {}
+                note = state.get("handoff_reason") or session_state.get("handoff_reason") or (
                     f"疑似敏感内容（{flag.get('category', '未知类别')}）"
                 )
-                ticket = _create_handoff_ticket(
+                creation = _create_handoff_ticket(
                     db,
                     order,
                     state["message"],
@@ -480,6 +531,9 @@ def build_graph(db: Session):
                     state["session_id"],
                     note,
                 )
+                ticket = creation.ticket
+                if not creation.created:
+                    return _finish_reused_ticket(state, ticket, slots, note)
                 state["ticket_id"] = ticket.id
                 state["ticket_status"] = ticket.status
                 state["handoff"] = True
@@ -508,7 +562,7 @@ def build_graph(db: Session):
             if state.get("handoff_reason") and state.get("order_id"):
                 order = db.get(Order, state["order_id"])
                 if order:
-                    ticket = _create_handoff_ticket(
+                    creation = _create_handoff_ticket(
                         db,
                         order,
                         state["message"],
@@ -517,6 +571,11 @@ def build_graph(db: Session):
                         state["session_id"],
                         state["handoff_reason"],
                     )
+                    ticket = creation.ticket
+                    if not creation.created:
+                        return _finish_reused_ticket(
+                            state, ticket, slots, state["handoff_reason"]
+                        )
                     state["ticket_id"] = ticket.id
                     state["ticket_status"] = ticket.status
                     state["handoff"] = True
@@ -524,10 +583,41 @@ def build_graph(db: Session):
 
         pending_human = session_state.get("pending_human_request")
         if isinstance(pending_human, dict):
+            withdrawal = any(
+                key in state["message"]
+                for key in (
+                    "不用人工",
+                    "不要人工",
+                    "不想人工",
+                    "不想找人工",
+                    "不需要人工",
+                    "取消人工",
+                    "撤回人工",
+                    "不用了",
+                    "算了",
+                )
+            )
+            if withdrawal:
+                session_state.pop("pending_human_request", None)
+                state["pending_human_cleared"] = True
+                state["reply"] = "好的，已撤回人工请求。还需要我帮您处理退款吗？"
+                state["mode"] = "done"
+                state["route"] = "deterministic"
+                state["session_state"] = {"mode": "done", "slots": slots}
+                return state
+
+            extracted = extract_intent_slots(state["message"])
+            if not extracted.get("phone") and not extracted.get("order_no"):
+                session_state.pop("pending_human_request", None)
+                state["pending_human_cleared"] = True
+                state["session_state"] = session_state
+                pending_human = None
+
+        if isinstance(pending_human, dict):
             order = get_order(db, slots.get("order_no"), slots.get("phone"))
             if order:
                 note = str(pending_human.get("note") or "顾客要求人工")
-                ticket = _create_handoff_ticket(
+                creation = _create_handoff_ticket(
                     db,
                     order,
                     str(pending_human.get("request") or state["message"]),
@@ -536,6 +626,9 @@ def build_graph(db: Session):
                     state["session_id"],
                     note,
                 )
+                ticket = creation.ticket
+                if not creation.created:
+                    return _finish_reused_ticket(state, ticket, slots, note)
                 state["ticket_id"] = ticket.id
                 state["ticket_status"] = ticket.status
                 state["handoff"] = True
@@ -580,7 +673,7 @@ def build_graph(db: Session):
                         state["mode"] = "collecting"
                         state["session_state"] = {"mode": "collecting", "slots": slots}
                         return state
-                    ticket = _create_refund_ticket(
+                    creation = _create_refund_ticket(
                         db,
                         order,
                         rule,
@@ -592,6 +685,11 @@ def build_graph(db: Session):
                         "new",
                         "none",
                     )
+                    ticket = creation.ticket
+                    if not creation.created:
+                        return _finish_reused_ticket(
+                            state, ticket, slots, "订单已有处理中的退款工单"
+                        )
                     state["reply"] = (
                         f"好的，已经帮您把退款申请整理好交给{HANDOFF_TARGET}了。工单号 {ticket.ticket_no}，"
                         "稍后会有工作人员帮您处理。"
@@ -626,10 +724,77 @@ def build_graph(db: Session):
                 state["mode"] = "collecting"
                 state["session_state"] = {"mode": "collecting", "slots": slots}
                 return state
-            evidence_signal = any(
-                k in message for k in ("图", "已发", "上传", "就诊", "病历", "凭证", "照片")
+            fabrication = any(
+                k in message for k in ("编", "假的", "骗", "不想找", "懒得", "不准备找", "没打算找")
             )
-            refusal = any(k in message for k in ("没有", "提供不了", "开不出", "找不到", "算了"))
+            refusal = any(
+                k in message
+                for k in (
+                    "没有",
+                    "提供不了",
+                    "开不出",
+                    "找不到",
+                    "算了",
+                    "不想找",
+                    "懒得",
+                    "不准备找",
+                    "没打算找",
+                )
+            )
+            evidence_signal = any(
+                k in message
+                for k in ("已发", "发了", "发过去", "发送了", "发送过", "上传了", "传了", "提交了")
+            )
+            if fabrication:
+                ticket.evidence_status = "suspected_fabrication"
+                transition_ticket(
+                    db,
+                    ticket,
+                    "escalate",
+                    None,
+                    note="疑似编造材料，停止追问，转主管判断",
+                )
+                state["reply"] = (
+                    "好的，我不再追问材料了。已经把您的情况写清楚交给领导，他们会根据实际情况处理。"
+                )
+                state["ticket_id"] = ticket.id
+                state["ticket_status"] = ticket.status
+                state["mode"] = "done"
+                state["route"] = "deterministic"
+                state["session_state"] = {"mode": "done", "slots": slots}
+                return state
+            if refusal:
+                if not session_state.get("evidence_asked_once"):
+                    state["reply"] = (
+                        "理解。这边需要您再试着提供一下证明材料哦，比如就诊记录、就医付款凭证；"
+                        "如果确实没有，也请告诉我，我帮您把情况写清楚交给领导判断。"
+                    )
+                    state["mode"] = "awaiting_evidence"
+                    state["route"] = "deterministic"
+                    state["session_state"] = {
+                        "mode": "awaiting_evidence",
+                        "slots": slots,
+                        "ticket_id": ticket.id,
+                        "evidence_asked_once": True,
+                    }
+                    return state
+                ticket.evidence_status = "asked_once_not_provided"
+                transition_ticket(
+                    db,
+                    ticket,
+                    "escalate",
+                    None,
+                    note="追问一次仍未提供材料，停止追问，转主管判断",
+                )
+                state["reply"] = (
+                    "好的，我不再追问材料了。已经把您的情况写清楚交给领导，他们会根据实际情况处理。"
+                )
+                state["ticket_id"] = ticket.id
+                state["ticket_status"] = ticket.status
+                state["mode"] = "done"
+                state["route"] = "deterministic"
+                state["session_state"] = {"mode": "done", "slots": slots}
+                return state
             if evidence_signal:
                 files = [
                     item for item in (ticket.evidence_items or []) if item.get("file_id")
@@ -663,43 +828,6 @@ def build_graph(db: Session):
                 state["route"] = "deterministic"
                 state["session_state"] = {"mode": "done", "slots": slots}
                 return state
-            if refusal:
-                if not session_state.get("evidence_asked_once"):
-                    state["reply"] = (
-                        "理解。这边需要您再试着提供一下证明材料哦，比如就诊记录、就医付款凭证；"
-                        "如果确实没有，也请告诉我，我帮您把情况写清楚交给领导判断。"
-                    )
-                    state["mode"] = "awaiting_evidence"
-                    state["route"] = "deterministic"
-                    state["session_state"] = {
-                        "mode": "awaiting_evidence",
-                        "slots": slots,
-                        "ticket_id": ticket.id,
-                        "evidence_asked_once": True,
-                    }
-                    return state
-                fabrication = any(k in message for k in ("编", "假的", "骗", "不想找", "懒得"))
-                ticket.evidence_status = (
-                    "suspected_fabrication" if fabrication else "asked_once_not_provided"
-                )
-                transition_ticket(
-                    db,
-                    ticket,
-                    "escalate",
-                    None,
-                    note="疑似编造材料，停止追问，转主管判断"
-                    if fabrication
-                    else "追问一次仍未提供材料，停止追问，转主管判断",
-                )
-                state["reply"] = (
-                    "好的，我不再追问材料了。已经把您的情况写清楚交给领导，他们会根据实际情况处理。"
-                )
-                state["ticket_id"] = ticket.id
-                state["ticket_status"] = ticket.status
-                state["mode"] = "done"
-                state["route"] = "deterministic"
-                state["session_state"] = {"mode": "done", "slots": slots}
-                return state
             state["reply"] = "您方便的话，把证明材料拍成图片发给我就好，比如就诊记录、就医付款凭证。"
             state["mode"] = "awaiting_evidence"
             state["route"] = "deterministic"
@@ -717,7 +845,7 @@ def build_graph(db: Session):
         if state.get("wants_human") or intent == "complaint" or state.get("emotion") == "angry":
             order = get_order(db, slots.get("order_no"), slots.get("phone"))
             if order:
-                ticket = _create_handoff_ticket(
+                creation = _create_handoff_ticket(
                     db,
                     order,
                     message,
@@ -726,6 +854,11 @@ def build_graph(db: Session):
                     state["session_id"],
                     "顾客明确要求人工或投诉",
                 )
+                ticket = creation.ticket
+                if not creation.created:
+                    return _finish_reused_ticket(
+                        state, ticket, slots, "顾客明确要求人工或投诉"
+                    )
                 state["ticket_id"] = ticket.id
                 state["ticket_status"] = ticket.status
                 state["handoff"] = True
@@ -778,7 +911,7 @@ def build_graph(db: Session):
                 return state
             order = get_order(db, slots.get("order_no"), slots.get("phone"))
             if order:
-                ticket = _create_handoff_ticket(
+                creation = _create_handoff_ticket(
                     db,
                     order,
                     message,
@@ -787,6 +920,11 @@ def build_graph(db: Session):
                     state["session_id"],
                     "连续两轮无法澄清意图，转人工",
                 )
+                ticket = creation.ticket
+                if not creation.created:
+                    return _finish_reused_ticket(
+                        state, ticket, slots, "连续两轮无法澄清意图"
+                    )
                 state["ticket_id"] = ticket.id
                 state["ticket_status"] = ticket.status
                 state["handoff"] = True
@@ -831,7 +969,7 @@ def build_graph(db: Session):
         if state.get("lookup_error") == "no_rule":
             order = db.get(Order, state.get("order_id"))
             if order:
-                ticket = _create_handoff_ticket(
+                creation = _create_handoff_ticket(
                     db,
                     order,
                     message,
@@ -840,6 +978,11 @@ def build_graph(db: Session):
                     state["session_id"],
                     "该产品查不到退款规则，转人工",
                 )
+                ticket = creation.ticket
+                if not creation.created:
+                    return _finish_reused_ticket(
+                        state, ticket, slots, "该产品查不到退款规则，转人工"
+                    )
                 state["ticket_id"] = ticket.id
                 state["ticket_status"] = ticket.status
                 state["handoff"] = True
@@ -860,7 +1003,7 @@ def build_graph(db: Session):
         normalized = f"退款：订单 {order.order_no}，原因 {reason_label(reason)}"
 
         if reason in ("illness", "weather", "consumed") or rule.evidence_required:
-            ticket = _create_refund_ticket(
+            creation = _create_refund_ticket(
                 db,
                 order,
                 rule,
@@ -873,6 +1016,11 @@ def build_graph(db: Session):
                 "requested",
                 "例外情形，需材料后转人工",
             )
+            ticket = creation.ticket
+            if not creation.created:
+                return _finish_reused_ticket(
+                    state, ticket, slots, "例外情形，需材料后转人工"
+                )
             evidence_types = "、".join(rule.evidence_types or ["就诊记录", "就医付款凭证"])
             state["reply"] = (
                 f"先别着急。这个产品的退款需要提供证明材料，比如{evidence_types}。"
@@ -892,7 +1040,7 @@ def build_graph(db: Session):
             return state
 
         if not quote.eligible:
-            ticket = _create_refund_ticket(
+            creation = _create_refund_ticket(
                 db,
                 order,
                 rule,
@@ -905,6 +1053,14 @@ def build_graph(db: Session):
                 "none",
                 "规则判定不可退或可退金额为 0，转人工",
             )
+            ticket = creation.ticket
+            if not creation.created:
+                return _finish_reused_ticket(
+                    state,
+                    ticket,
+                    slots,
+                    "规则判定不可退或可退金额为 0，转人工",
+                )
             state["reply"] = (
                 f"查到了：{quote.reason}。这个金额我这边改不了，"
                 "但我可以把您的情况和诉求整理给领导，让他们帮您看看。"
@@ -1103,6 +1259,7 @@ def run_chat(db: Session, session_id: str | None, message: str) -> dict:
         if (
             previous_state.get("pending_human_request")
             and not result.get("pending_human_resolved")
+            and not result.get("pending_human_cleared")
             and not new_state.get("pending_human_request")
         ):
             new_state["pending_human_request"] = previous_state["pending_human_request"]

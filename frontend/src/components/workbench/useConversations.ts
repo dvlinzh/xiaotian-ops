@@ -190,6 +190,19 @@ export function useConversations(scope: "mine" | "all", supervisor: boolean) {
     [runAction],
   );
 
+  const refreshAfterSend = useCallback(
+    async (id: string): Promise<void> => {
+      try {
+        const data = await api.conversation(id);
+        if (selectedRef.current === id) setDetail(data);
+      } catch {
+        setError("消息已发送，会话刷新稍后自动恢复");
+      }
+      await loadList();
+    },
+    [loadList],
+  );
+
   const send = useCallback(
     async (content: string): Promise<boolean> => {
       const id = selectedRef.current;
@@ -200,13 +213,6 @@ export function useConversations(scope: "mine" | "all", supervisor: boolean) {
       setError("");
       try {
         await api.sendConversationMessage(id, text, clientMessageId);
-        const data = await api.conversation(id);
-        if (selectedRef.current === id) setDetail(data);
-        setFailed((prev) =>
-          prev.filter((item) => item.clientMessageId !== clientMessageId),
-        );
-        await loadList();
-        return true;
       } catch (err) {
         const message = messageOf(err, "发送失败");
         const failedId = failedIdRef.current;
@@ -221,12 +227,17 @@ export function useConversations(scope: "mine" | "all", supervisor: boolean) {
             error: message,
           },
         ]);
-        return false;
-      } finally {
         setBusy(false);
+        return false;
       }
+      setFailed((prev) =>
+        prev.filter((item) => item.clientMessageId !== clientMessageId),
+      );
+      await refreshAfterSend(id);
+      setBusy(false);
+      return true;
     },
-    [loadList],
+    [refreshAfterSend],
   );
 
   const retry = useCallback(
@@ -241,22 +252,20 @@ export function useConversations(scope: "mine" | "all", supervisor: boolean) {
           entry.content,
           entry.clientMessageId,
         );
-        const data = await api.conversation(entry.sessionId);
-        if (selectedRef.current === entry.sessionId) setDetail(data);
-        setFailed((prev) => prev.filter((item) => item.id !== failedId));
-        await loadList();
-        return true;
       } catch (err) {
         const message = messageOf(err, "发送失败");
         setFailed((prev) =>
           prev.map((item) => (item.id === failedId ? { ...item, error: message } : item)),
         );
-        return false;
-      } finally {
         setBusy(false);
+        return false;
       }
+      setFailed((prev) => prev.filter((item) => item.id !== failedId));
+      await refreshAfterSend(entry.sessionId);
+      setBusy(false);
+      return true;
     },
-    [loadList],
+    [refreshAfterSend],
   );
 
   const refresh = useCallback(async (): Promise<void> => {
