@@ -131,3 +131,70 @@ def test_migration_backfills_conversations(tmp_path):
     }
     assert tables == {"conversation_events"}
     conn.close()
+
+
+def _make_ticket_rule_db(path: Path) -> None:
+    conn = sqlite3.connect(path)
+    conn.execute(
+        """
+        CREATE TABLE tickets (
+            id INTEGER PRIMARY KEY,
+            ticket_no VARCHAR(50) NOT NULL,
+            status VARCHAR(30),
+            priority VARCHAR(20),
+            rule_version VARCHAR(50),
+            rule_id INTEGER,
+            rule_source VARCHAR(100) DEFAULT '',
+            rule_evidence_required INTEGER DEFAULT 0,
+            rule_evidence_types JSON DEFAULT '[]',
+            rule_refund_window_hours INTEGER,
+            rule_fee_rate REAL
+        )
+        """
+    )
+    conn.execute(
+        "INSERT INTO tickets (ticket_no, status, priority, rule_version, rule_id) "
+        "VALUES ('T-1045', 'evidence_needed', 'normal', 'v2026-09', 3)"
+    )
+    conn.execute(
+        """
+        CREATE TABLE refund_rules (
+            id INTEGER PRIMARY KEY,
+            version VARCHAR(50),
+            policy_text TEXT,
+            source VARCHAR(100) DEFAULT '后台配置',
+            evidence_required INTEGER DEFAULT 0,
+            evidence_types JSON DEFAULT '[]',
+            refund_window_hours INTEGER,
+            fee_rate REAL
+        )
+        """
+    )
+    conn.execute(
+        "INSERT INTO refund_rules "
+        "(id, version, policy_text, source, evidence_required, evidence_types, refund_window_hours, fee_rate) "
+        "VALUES (3, 'v2026-09', '病假例外需材料', '后台配置', 1, "
+        "'[\"就诊记录\", \"就医付款凭证\"]', 48, 1.0)"
+    )
+    conn.commit()
+    conn.close()
+
+
+def test_migration_backfills_ticket_rule_snapshot(tmp_path):
+    db = tmp_path / "app.db"
+    _make_ticket_rule_db(db)
+
+    result = migrate(db)
+    assert result["backfilled"]["rule_snapshot"] >= 1
+
+    conn = sqlite3.connect(db)
+    row = conn.execute(
+        "SELECT rule_source, rule_evidence_required, rule_evidence_types, "
+        "rule_refund_window_hours, rule_fee_rate FROM tickets WHERE ticket_no='T-1045'"
+    ).fetchone()
+    assert row[0] == "后台配置"
+    assert row[1] == 1
+    assert "就诊记录" in row[2]
+    assert row[3] == 48
+    assert row[4] == 1.0
+    conn.close()

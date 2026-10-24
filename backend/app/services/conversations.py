@@ -231,6 +231,8 @@ def progress_summary_for(session: ChatSession, ticket: Ticket | None) -> str:
         amount = f"¥{ticket.refundable_amount:.2f}"
         missing = missing_evidence(ticket)
         if ticket.status == "evidence_needed" and missing:
+            if ticket.refundable_amount <= 0:
+                return f"按规则暂不可退，等待{missing[0]}"
             return f"可退 {amount}，等待{missing[0]}"
         if ticket.status == "new":
             return f"已确认可退 {amount}，等待客服处理"
@@ -243,11 +245,22 @@ def key_facts_for(ticket: Ticket | None) -> list[dict]:
         return []
     order = ticket.order
     if ticket.intent == "refund":
+        missing = missing_evidence(ticket)
+        if ticket.refundable_amount <= 0 and missing:
+            return [
+                {
+                    "label": "规则结论",
+                    "value": "按规则暂不可退，例外待人工核对",
+                    "kind": "warning",
+                },
+                {"label": "退款规则", "value": ticket.policy_text or "—", "kind": "text"},
+                {"label": "缺少材料", "value": "、".join(missing), "kind": "warning"},
+                {"label": "规则版本", "value": ticket.rule_version or "—", "kind": "mono"},
+            ]
         facts = [
             {"label": "可退金额", "value": f"¥{ticket.refundable_amount:.2f}", "kind": "amount"},
             {"label": "退款规则", "value": ticket.policy_text or "—", "kind": "text"},
         ]
-        missing = missing_evidence(ticket)
         if missing:
             facts.append({"label": "缺少材料", "value": "、".join(missing), "kind": "warning"})
         facts.append({"label": "规则版本", "value": ticket.rule_version or "—", "kind": "mono"})
@@ -661,8 +674,7 @@ def conversation_detail(db: Session, session: ChatSession) -> dict:
         "close_reason": session.close_reason,
         "request_summary": session.request_summary
         or request_summary_for(None, ticket),
-        "progress_summary": session.progress_summary
-        or progress_summary_for(session, ticket),
+        "progress_summary": progress_summary_for(session, ticket),
         "customer": customer_payload(db, ticket),
         "order": order_payload(ticket),
         "key_facts": key_facts_for(ticket),

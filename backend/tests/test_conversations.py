@@ -436,3 +436,32 @@ def test_conversation_steps_mark_waiting_handoff(client, db, seeded):
     ).json()
     handoff = [step for step in detail["steps"] if step["key"] == "handoff"]
     assert handoff and handoff[0]["state"] == "waiting"
+
+
+def test_zero_refund_with_evidence_uses_exception_copy(client, db, seeded):
+    session = svc.create_session(db, "S-hot-zero")
+    quote = quote_refund(seeded.order_no_refund, seeded.hot_rule)
+    ticket = create_ticket(
+        db,
+        seeded.order_no_refund,
+        seeded.hot_rule,
+        quote,
+        "孩子发烧了",
+        "退款：订单 8764，原因 illness",
+        "illness",
+        session_id="S-hot-zero",
+        status="evidence_needed",
+        intent="refund",
+        evidence_status="requested",
+    )
+    db.commit()
+    headers = _auth(client, "agent@test.local")
+
+    detail = client.get(
+        f"/api/conversations/{session.session_id}", headers=headers
+    ).json()
+    assert ticket.rule_evidence_required is True
+    assert detail["progress_summary"].startswith("按规则暂不可退")
+    labels = {fact["label"]: fact["value"] for fact in detail["key_facts"]}
+    assert labels["规则结论"].startswith("按规则暂不可退")
+    assert "就诊记录" in labels["缺少材料"]

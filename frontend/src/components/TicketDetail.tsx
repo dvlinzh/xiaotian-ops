@@ -130,6 +130,9 @@ export default function TicketDetail({
         <div className="detail-amount">
           <span className="muted small">可退金额</span>
           <strong>¥{ticket.refundable_amount.toFixed(2)}</strong>
+          {ticket.refundable_amount <= 0 && ticket.rule_evidence_required ? (
+            <span className="muted small">例外待人工核对</span>
+          ) : null}
         </div>
       </header>
 

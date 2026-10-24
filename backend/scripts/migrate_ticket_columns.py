@@ -188,6 +188,56 @@ def _backfill_conversations(conn: sqlite3.Connection, handling_added: bool) -> d
     return result
 
 
+def _backfill_ticket_rule_snapshot(conn: sqlite3.Connection) -> int:
+    """旧工单的规则快照回填：从 refund_rules 复制证据/窗口/费率。幂等。"""
+    if not (_table_exists(conn, "tickets") and _table_exists(conn, "refund_rules")):
+        return 0
+    ticket_cols = _existing_columns(conn, "tickets")
+    rule_cols = _existing_columns(conn, "refund_rules")
+    needed_ticket = {
+        "rule_id",
+        "rule_source",
+        "rule_refund_window_hours",
+        "rule_fee_rate",
+        "rule_evidence_required",
+        "rule_evidence_types",
+    }
+    needed_rule = {"source", "refund_window_hours", "fee_rate", "evidence_required", "evidence_types"}
+    if not (needed_ticket <= ticket_cols and needed_rule <= rule_cols):
+        return 0
+    cur = conn.execute(
+        """
+        UPDATE tickets
+        SET rule_source = CASE
+                WHEN rule_source IS NULL OR rule_source = ''
+                THEN COALESCE((SELECT r.source FROM refund_rules r WHERE r.id = tickets.rule_id), '')
+                ELSE rule_source END,
+            rule_refund_window_hours = COALESCE(
+                rule_refund_window_hours,
+                (SELECT r.refund_window_hours FROM refund_rules r WHERE r.id = tickets.rule_id)
+            ),
+            rule_fee_rate = COALESCE(
+                rule_fee_rate,
+                (SELECT r.fee_rate FROM refund_rules r WHERE r.id = tickets.rule_id)
+            ),
+            rule_evidence_required = CASE
+                WHEN rule_evidence_required = 0
+                THEN COALESCE(
+                    (SELECT r.evidence_required FROM refund_rules r WHERE r.id = tickets.rule_id), 0
+                )
+                ELSE rule_evidence_required END,
+            rule_evidence_types = CASE
+                WHEN rule_evidence_types IS NULL OR rule_evidence_types = '[]'
+                THEN COALESCE(
+                    (SELECT r.evidence_types FROM refund_rules r WHERE r.id = tickets.rule_id), '[]'
+                )
+                ELSE rule_evidence_types END
+        WHERE rule_id IS NOT NULL
+        """
+    )
+    return cur.rowcount or 0
+
+
 def migrate(db_path: Path | str = DEFAULT_DB) -> dict:
     """备份并补齐缺失列；返回 {"backup": 路径, "added": {...}, "skipped": {...}, "backfilled": {...}}。"""
     db_path = Path(db_path)
@@ -227,6 +277,7 @@ def migrate(db_path: Path | str = DEFAULT_DB) -> dict:
             if _table_exists(conn, "chat_sessions")
             else {"last_message_at": 0, "conversation_no": 0, "closed": 0}
         )
+        backfilled["rule_snapshot"] = _backfill_ticket_rule_snapshot(conn)
         conn.commit()
         return {
             "backup": str(backup),
@@ -258,7 +309,8 @@ def main() -> int:
             "会话回填："
             f"最后消息 {backfilled.get('last_message_at', 0)} 条，"
             f"会话号 {backfilled.get('conversation_no', 0)} 条，"
-            f"关闭旧会话 {backfilled.get('closed', 0)} 条"
+            f"关闭旧会话 {backfilled.get('closed', 0)} 条，"
+            f"规则快照 {backfilled.get('rule_snapshot', 0)} 张工单"
         )
     print("迁移完成")
     return 0
