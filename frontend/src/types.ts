@@ -105,7 +105,7 @@ export interface ConversationDetail extends ConversationListItem {
   history: ConversationHistory[];
   events: ConversationEvent[];
   messages: Message[];
-  steps: Record<string, unknown>[];
+  steps: ConversationStep[];
 }
 
 export interface ConversationSummary {
@@ -115,6 +115,13 @@ export interface ConversationSummary {
   closed: number;
   overdue: number;
   today_closed: number;
+}
+
+export interface ConversationStep {
+  key: string;
+  label: string;
+  state: string;
+  detail?: string;
 }
 
 export interface Agent {

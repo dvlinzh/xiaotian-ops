@@ -21,8 +21,13 @@ function timeOf(iso: string): string {
 
 export default function MessageStream({ detail, readOnly, busy, onTakeover, onHandback, onSend }: Props) {
   const [draft, setDraft] = useState("");
+  const [stepsOpen, setStepsOpen] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
   const mode = detail.handling_mode;
+
+  useEffect(() => {
+    setStepsOpen(false);
+  }, [detail.session_id]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ block: "end" });
@@ -37,6 +42,34 @@ export default function MessageStream({ detail, readOnly, busy, onTakeover, onHa
 
   return (
     <main className="wb-chat">
+      {detail.steps.length > 0 ? (
+        <section className={`wb-steps ${stepsOpen ? "open" : ""}`} aria-label="AI 处理步骤">
+          <button
+            type="button"
+            className="wb-steps-head"
+            aria-expanded={stepsOpen}
+            aria-controls="wb-steps-body"
+            onClick={() => setStepsOpen((value) => !value)}
+          >
+            <span className="wb-steps-title">AI 处理步骤</span>
+            <span className="wb-steps-count">{detail.steps.length} 步</span>
+            <span className="wb-steps-chevron" aria-hidden>
+              {stepsOpen ? "−" : "+"}
+            </span>
+          </button>
+          {stepsOpen ? (
+            <div className="wb-steps-body" id="wb-steps-body">
+              {detail.steps.map((step) => (
+                <div className={`wb-step ${step.state}`} key={step.key}>
+                  <span className="wb-step-dot" aria-hidden />
+                  <span className="wb-step-label">{step.label}</span>
+                  {step.detail ? <span className="wb-step-detail">{step.detail}</span> : null}
+                </div>
+              ))}
+            </div>
+          ) : null}
+        </section>
+      ) : null}
       <div className="wb-messages" role="log" aria-live="polite">
         {detail.messages.length === 0 ? (
           <div className="wb-chat-empty">暂无消息</div>

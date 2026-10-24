@@ -142,6 +142,24 @@
 .wb-demo-tag { font-size: 10px; color: var(--wb-muted); border: 1px dashed var(--wb-line); border-radius: 999px; padding: 2px 9px; white-space: nowrap; }
 
 .wb-chat { grid-column: 1; grid-row: 2; display: flex; flex-direction: column; min-height: 0; background: var(--wb-surface); }
+.wb-steps {
+  margin: 10px 28px 0; flex: 0 0 auto;
+  border: 1px solid var(--wb-line); border-radius: 12px; background: var(--wb-surface);
+}
+.wb-steps-head {
+  display: flex; align-items: center; gap: 8px; width: 100%;
+  border: 0; background: none; padding: 8px 12px; font-size: 11.5px; color: var(--wb-muted); text-align: left;
+}
+.wb-steps-title { font-weight: 600; color: var(--wb-text-2); }
+.wb-steps-count { font-size: 10.5px; color: var(--wb-muted); }
+.wb-steps-chevron { margin-left: auto; font-size: 14px; line-height: 1; color: var(--wb-muted); }
+.wb-steps-body { display: flex; flex-wrap: wrap; gap: 12px; padding: 0 12px 10px; }
+.wb-step { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--wb-text-2); }
+.wb-step-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--wb-line); flex: 0 0 auto; }
+.wb-step.done .wb-step-dot { background: var(--wb-blue); }
+.wb-step.waiting .wb-step-dot { background: var(--wb-orange); }
+.wb-step.active .wb-step-dot { background: var(--wb-orange); box-shadow: 0 0 0 3px var(--wb-orange-soft); }
+.wb-step-detail { color: var(--wb-muted); font-size: 10.5px; }
 .wb-messages { flex: 1; overflow: auto; padding: 26px 28px 12px; display: flex; flex-direction: column; gap: 16px; }
 .wb-msg { max-width: 76%; display: flex; flex-direction: column; }
 .wb-msg.customer { align-self: flex-start; align-items: flex-start; }

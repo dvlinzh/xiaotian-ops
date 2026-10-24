@@ -282,6 +282,49 @@ def key_facts_for(ticket: Ticket | None) -> list[dict]:
     ]
 
 
+def steps_for(session: ChatSession, ticket: Ticket | None) -> list[dict]:
+    """模板化 AI 处理步骤；不调用模型，只描述已发生的可核对动作。"""
+    mode = session.handling_mode
+    if ticket is None:
+        steps = [
+            {
+                "key": "intake",
+                "label": "了解诉求",
+                "state": "done",
+                "detail": "AI 正在了解情况" if mode in ("ai", "waiting_human") else "",
+            }
+        ]
+    else:
+        missing = missing_evidence(ticket)
+        rule_detail = ticket.rule_version or ""
+        if missing:
+            rule_detail = f"{rule_detail} · 需补 {'、'.join(missing)}"
+        steps = [
+            {
+                "key": "lookup",
+                "label": "查订单",
+                "state": "done",
+                "detail": ticket.order.order_no if ticket.order else "",
+            },
+            {"key": "rules", "label": "核规则", "state": "done", "detail": rule_detail},
+            {
+                "key": "ticket",
+                "label": "建单",
+                "state": "done",
+                "detail": f"{ticket.ticket_no} · {STATUS_LABELS.get(ticket.status, ticket.status)}",
+            },
+        ]
+    if mode == "waiting_human":
+        steps.append(
+            {"key": "handoff", "label": "转人工", "state": "waiting", "detail": "等待接管"}
+        )
+    elif mode == "human":
+        steps.append(
+            {"key": "handoff", "label": "转人工", "state": "done", "detail": "已接管"}
+        )
+    return steps
+
+
 def order_payload(ticket: Ticket | None) -> dict | None:
     if ticket is None:
         return None
@@ -653,7 +696,7 @@ def conversation_detail(db: Session, session: ChatSession) -> dict:
             }
             for message in messages
         ],
-        "steps": [],
+        "steps": steps_for(session, ticket),
     }
 
 

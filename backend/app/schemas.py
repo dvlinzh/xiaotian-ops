@@ -143,6 +143,13 @@ class ConversationListItem(BaseModel):
     close_reason: str | None = None
 
 
+class ConversationStepOut(BaseModel):
+    key: str
+    label: str
+    state: str = "done"
+    detail: str = ""
+
+
 class ConversationDetail(ConversationListItem):
     request_summary: str = ""
     progress_summary: str = ""
@@ -153,7 +160,7 @@ class ConversationDetail(ConversationListItem):
     history: list[ConversationHistoryOut] = []
     events: list[ConversationEventOut] = []
     messages: list[ConversationMessageOut] = []
-    steps: list[dict] = []
+    steps: list[ConversationStepOut] = []
 
 
 class ConversationSummaryOut(BaseModel):

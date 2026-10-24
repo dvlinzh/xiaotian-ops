@@ -396,3 +396,43 @@ def test_summary_supervisor_only(client, db, seeded):
     response = client.get("/api/conversations/summary", headers=supervisor_headers)
     assert response.status_code == 200
     assert response.json()["ai"] == 1
+
+
+def test_conversation_steps_are_template_generated(client, db, seeded):
+    session, ticket = _session_with_ticket(db, seeded)
+    headers = _auth(client, "agent@test.local")
+
+    detail = client.get(
+        f"/api/conversations/{session.session_id}", headers=headers
+    ).json()
+    steps = detail["steps"]
+    assert [step["key"] for step in steps] == ["lookup", "rules", "ticket"]
+    assert steps[0]["label"] == "查订单" and steps[0]["detail"] == "8821"
+    assert steps[2]["label"] == "建单"
+    assert steps[2]["detail"].startswith(ticket.ticket_no)
+
+
+def test_conversation_steps_without_ticket_start_with_intake(client, db, seeded):
+    session = svc.create_session(db, "S-steps-intake")
+    db.commit()
+    headers = _auth(client, "agent@test.local")
+
+    detail = client.get(
+        f"/api/conversations/{session.session_id}", headers=headers
+    ).json()
+    assert [step["key"] for step in detail["steps"]] == ["intake"]
+    assert detail["steps"][0]["label"] == "了解诉求"
+
+
+def test_conversation_steps_mark_waiting_handoff(client, db, seeded):
+    session, _ = _session_with_ticket(db, seeded)
+    session.handling_mode = "waiting_human"
+    session.waiting_since = datetime.utcnow()
+    db.commit()
+    headers = _auth(client, "agent@test.local")
+
+    detail = client.get(
+        f"/api/conversations/{session.session_id}", headers=headers
+    ).json()
+    handoff = [step for step in detail["steps"] if step["key"] == "handoff"]
+    assert handoff and handoff[0]["state"] == "waiting"
