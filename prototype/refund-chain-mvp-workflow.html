@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>退款链路 MVP — 一体化流程树</title>
+<style>
+  :root{
+    --bg:#f6f7fb; --card:#fff; --ink:#1c2333; --sub:#5b6675;
+    --line:#c9d2e0; --accent:#2563eb; --teal:#0f766e; --warn:#b45309; --red:#b91c1c;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font-family:"Segoe UI","Microsoft YaHei",sans-serif;background:var(--bg);color:var(--ink)}
+  .wrap{max-width:1280px;margin:0 auto;padding:20px}
+  h1{font-size:20px;margin:0 0 4px}
+  .note{color:var(--sub);font-size:12px;margin-bottom:14px}
+  .tree{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:24px 18px;overflow-x:auto}
+  .tree svg{display:block;margin:0 auto;min-width:1080px}
+  .cards{display:flex;gap:12px;flex-wrap:wrap;margin-top:16px}
+  .card{flex:1 1 300px;background:var(--card);border:1px solid var(--line);border-left:4px solid var(--accent);
+        border-radius:8px;padding:12px 14px}
+  .card.amber{border-left-color:var(--warn)}
+  .card.rose{border-left-color:var(--red)}
+  .card h3{margin:0 0 8px;font-size:13px}
+  .card ul{margin:0;padding-left:18px;font-size:11px;color:var(--sub);line-height:1.9}
+  .tag{display:inline-block;font-size:10px;padding:1px 7px;border-radius:99px;background:#e4ecff;color:var(--accent);margin-left:6px}
+  /* SVG 样式 */
+  .spine{fill:#fff;stroke:#2563eb;stroke-width:2}
+  .dec{fill:#fff;stroke:#b45309;stroke-width:2}
+  .side{fill:#fff;stroke:#0f766e;stroke-width:2}
+  .sec{fill:#fff;stroke:#b91c1c;stroke-width:2}
+  .leaf{fill:#eef2f8;stroke:#c9d2e0;stroke-width:1.5}
+  .t1{font-size:13px;font-weight:600;fill:#1c2333}
+  .t2{font-size:11px;fill:#5b6675}
+  .lab{font-size:11px;fill:#2563eb;font-weight:600}
+  .lab-n{font-size:11px;fill:#b91c1c;font-weight:600}
+  .field{font-size:10px;fill:#0f766e}
+  .link{stroke:#2563eb;stroke-width:2;fill:none;marker-end:url(#arr)}
+  .link-w{stroke:#b45309;stroke-width:2;fill:none;marker-end:url(#arrW)}
+  .link-r{stroke:#b91c1c;stroke-width:2;fill:none;marker-end:url(#arrR)}
+  .link-d{stroke:#c9d2e0;stroke-width:1.5;fill:none;marker-end:url(#arrG)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>退款链路 MVP — 一体化流程树 <span class="tag">一个根 · 判定分叉 · 模型长在同一棵树上</span></h1>
+  <div class="note">对照 docs/refund-chain-design.md 与 backend/ 实际代码 · 示例 · 记忆重建 · 手动退款（bot 不碰钱）</div>
+
+  <div class="tree">
+  <svg viewBox="0 0 1180 1030" width="1180" height="1030" xmlns="http://www.w3.org/2000/svg" font-family="Segoe UI, Microsoft YaHei, sans-serif">
+    <defs>
+      <marker id="arr" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#2563eb"/></marker>
+      <marker id="arrW" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#b45309"/></marker>
+      <marker id="arrR" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#b91c1c"/></marker>
+      <marker id="arrG" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#c9d2e0"/></marker>
+    </defs>
+
+    <!-- ===== 主干（右侧竖直） ===== -->
+    <!-- 顾客消息 -->
+    <rect class="spine" x="880" y="10" width="220" height="46" rx="8"/>
+    <text class="t1" x="990" y="30" text-anchor="middle">顾客消息（企业微信 · 纯语言）</text>
+    <text class="t2" x="990" y="47" text-anchor="middle">chat_sessions · conversation_messages</text>
+    <path class="link" d="M990,56 L990,86"/>
+
+    <!-- D1 screen -->
+    <polygon class="dec" points="990,86 1130,132 990,178 850,132"/>
+    <text class="t1" x="990" y="127" text-anchor="middle">screen 输入筛查</text>
+    <text class="t2" x="990" y="144" text-anchor="middle">是退款/规则/金额流程？</text>
+
+    <!-- D1 否：LLM 兜底 -->
+    <path class="link-w" d="M850,132 L620,132"/>
+    <text class="lab-n" x="735" y="122" text-anchor="middle">否 · 闲聊/购买建议/模糊</text>
+    <rect class="side" x="380" y="106" width="220" height="52" rx="8"/>
+    <text class="t1" x="490" y="126" text-anchor="middle">LLM 兜底（ADR-002）</text>
+    <text class="t2" x="490" y="144" text-anchor="middle">失败回落模板 · 明确要人→转人工</text>
+
+    <path class="link" d="M990,178 L990,206"/>
+
+    <!-- D2 understand -->
+    <polygon class="dec" points="990,206 1130,252 990,298 850,252"/>
+    <text class="t1" x="990" y="247" text-anchor="middle">understand 意图·槽位</text>
+    <text class="t2" x="990" y="264" text-anchor="middle">手机号+订单号齐了吗？</text>
+
+    <!-- D2 否：补问 -->
+    <path class="link-w" d="M850,252 L620,252"/>
+    <text class="lab-n" x="735" y="242" text-anchor="middle">否 · 缺信息</text>
+    <rect class="side" x="380" y="226" width="220" height="52" rx="8"/>
+    <text class="t1" x="490" y="246" text-anchor="middle">补问（缺啥问啥）</text>
+    <text class="t2" x="490" y="264" text-anchor="middle">不会找订单→语言引导「我的订单」</text>
+    <path class="link-d" d="M380,252 L300,252 L300,132 L380,132"/>
+    <text class="t2" x="300" y="196" text-anchor="middle" transform="rotate(-90 300 196)">回到对话</text>
+
+    <!-- 情绪/改口分支 -->
+    <path class="link-w" d="M850,275 L760,275 L760,310 L620,310"/>
+    <text class="lab-n" x="710" y="302" text-anchor="middle">情绪升级/改口/多意图</text>
+    <rect class="sec" x="380" y="284" width="220" height="52" rx="8"/>
+    <text class="t1" x="490" y="304" text-anchor="middle">转人工（停止核验）</text>
+    <text class="t2" x="490" y="322" text-anchor="middle">澄清最多两轮 · 跑题两次拉不回</text>
+
+    <path class="link" d="M990,298 L990,326"/>
+
+    <!-- lookup -->
+    <rect class="spine" x="870" y="326" width="240" height="52" rx="8"/>
+    <text class="t1" x="990" y="346" text-anchor="middle">lookup 查后台（先查后答）</text>
+    <text class="t2" x="990" y="364" text-anchor="middle">get_order · get_refund_rule</text>
+
+    <!-- lookup 找不到订单 -->
+    <path class="link-w" d="M870,352 L620,380"/>
+    <text class="lab-n" x="745" y="372" text-anchor="middle">找不到订单</text>
+    <rect class="side" x="380" y="354" width="220" height="52" rx="8"/>
+    <text class="t1" x="490" y="374" text-anchor="middle">语言引导找回</text>
+    <text class="t2" x="490" y="392" text-anchor="middle">引导打开「我的订单」/公众号菜单</text>
+
+    <path class="link" d="M990,378 L990,406"/>
+
+    <!-- D3 规则引擎 -->
+    <polygon class="dec" points="990,406 1130,452 990,498 850,452"/>
+    <text class="t1" x="990" y="447" text-anchor="middle">规则引擎（ADR-006）</text>
+    <text class="t2" x="990" y="464" text-anchor="middle">该产品政策下规则明确？</text>
+
+    <!-- D3 否：例外争议 L3 -->
+    <path class="link-w" d="M850,452 L620,452"/>
+    <text class="lab-n" x="735" y="442" text-anchor="middle">否 · 例外/争议（L3）</text>
+    <rect class="sec" x="330" y="414" width="270" height="76" rx="8"/>
+    <text class="t1" x="465" y="436" text-anchor="middle">收材料 → 整理摘要 → 转主管</text>
+    <text class="t2" x="465" y="454" text-anchor="middle">bot 先收集；提供不了追问一次；</text>
+    <text class="t2" x="465" y="470" text-anchor="middle">疑似编造→停止追问·交人工</text>
+    <text class="field" x="465" y="484" text-anchor="middle">evidence_status · handoff_summary · 完整上下文窗口</text>
+
+    <!-- 是：L2 核验 -->
+    <text class="lab" x="1105" y="522" text-anchor="middle">是 · 规则明确（L2）</text>
+    <path class="link" d="M990,498 L990,536"/>
+    <rect class="spine" x="860" y="536" width="260" height="52" rx="8"/>
+    <text class="t1" x="990" y="556" text-anchor="middle">verify 逐字段核验 + 证据绑定</text>
+    <text class="t2" x="990" y="574" text-anchor="middle">订单号 / 可退金额 / 政策版本 三项一致？</text>
+    <text class="field" x="990" y="592" text-anchor="middle">key_facts[]：text · source_type · source_ref · quote · supported（程序校验）</text>
+
+    <!-- verify 不过：blocked -->
+    <path class="link-r" d="M860,562 L620,562"/>
+    <text class="lab-n" x="740" y="552" text-anchor="middle">任一条不实</text>
+    <rect class="sec" x="370" y="530" width="240" height="64" rx="8"/>
+    <text class="t1" x="490" y="550" text-anchor="middle">blocked 门禁（ADR-003）</text>
+    <text class="t2" x="490" y="568" text-anchor="middle">服务端拒绝 approve · 交人工核对</text>
+    <text class="field" x="490" y="586" text-anchor="middle">blocked_reasons[] · judge_status（v1 默认关闭）</text>
+
+    <path class="link" d="M990,588 L990,626"/>
+
+    <!-- 生成工单 -->
+    <rect class="spine" x="860" y="626" width="260" height="52" rx="8"/>
+    <text class="t1" x="990" y="646" text-anchor="middle">生成退款工单（ADR-004）</text>
+    <text class="t2" x="990" y="664" text-anchor="middle">同订单未结去重 · 追加→补充条目</text>
+    <text class="field" x="990" y="680" text-anchor="middle">tickets：rule_id+version+policy_text 快照 · summary · blocked</text>
+
+    <path class="link" d="M990,678 L990,716"/>
+
+    <!-- 工作台 -->
+    <rect class="spine" x="860" y="716" width="260" height="52" rx="8"/>
+    <text class="t1" x="990" y="736" text-anchor="middle">客服工作台（人工）</text>
+    <text class="t2" x="990" y="754" text-anchor="middle">自动分配（不改状态）· 队列 · 证据面板</text>
+
+    <path class="link" d="M990,768 L990,796"/>
+
+    <!-- D4 批准 -->
+    <polygon class="dec" points="990,796 1120,838 990,880 860,838"/>
+    <text class="t1" x="990" y="833" text-anchor="middle">客服签核</text>
+    <text class="t2" x="990" y="850" text-anchor="middle">blocked=false 才能批准？</text>
+
+    <!-- 否：拒绝 -->
+    <path class="link-w" d="M860,838 L620,838"/>
+    <text class="lab-n" x="740" y="828" text-anchor="middle">否 / 不退款</text>
+    <rect class="leaf" x="380" y="812" width="220" height="52" rx="8"/>
+    <text class="t1" x="490" y="832" text-anchor="middle">rejected / closed</text>
+    <text class="t2" x="490" y="850" text-anchor="middle">选 close_reason · 留痕</text>
+
+    <!-- 是：手动退款 -->
+    <text class="lab" x="1115" y="902" text-anchor="middle">是 · 批准</text>
+    <path class="link" d="M990,880 L990,910"/>
+    <rect class="spine" x="860" y="910" width="260" height="52" rx="8"/>
+    <text class="t1" x="990" y="930" text-anchor="middle">手动退款（ADR-001：bot 不碰钱）</text>
+    <text class="t2" x="990" y="948" text-anchor="middle">refund_pending → refunded · 回填 execution_ref</text>
+
+    <path class="link" d="M990,962 L990,988"/>
+    <rect class="leaf" x="860" y="988" width="260" height="36" rx="8"/>
+    <text class="t1" x="990" y="1011" text-anchor="middle">留痕与关闭 · 审计全程不可改</text>
+    <text class="field" x="740" y="1011" text-anchor="middle">ticket_events：actor · action · before/after · timestamp</text>
+  </svg>
+  </div>
+
+  <div class="cards">
+    <div class="card amber">
+      <h3>树上的四个判定（菱形）</h3>
+      <ul>
+        <li>screen：是不是退款流程？否→LLM 兜底</li>
+        <li>understand：手机号+订单号齐了吗？否→补问</li>
+        <li>规则引擎：该产品政策下规则明确？否→例外 L3</li>
+        <li>客服签核：blocked=false 才能批准？否→拒绝/关闭</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3>长在树上的模型（绿色小字）</h3>
+      <ul>
+        <li>会话：chat_sessions · conversation_messages</li>
+        <li>证据：key_facts[]（source_type/quote/supported）</li>
+        <li>快照：rule_id+version+policy_text 随工单保存</li>
+        <li>审计：ticket_events 不可改</li>
+      </ul>
+    </div>
+    <div class="card rose">
+      <h3>三条红线</h3>
+      <ul>
+        <li>bot 不碰钱，退款人工手动确认（ADR-001）</li>
+        <li>证据绑定是确定性校验，不是模型再判一遍（ADR-003）</li>
+        <li>同一订单只留一张未结工单（ADR-004）</li>
+      </ul>
+    </div>
+  </div>
+</div>
+</body>
+</html>

@@ -1,0 +1,261 @@
+from __future__ import annotations
+
+from datetime import datetime
+
+from sqlalchemy import JSON, DateTime, Float, ForeignKey, Integer, String, Text
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from .db import Base
+
+
+def utcnow() -> datetime:
+    return datetime.utcnow()
+
+
+class User(Base):
+    __tablename__ = "users"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    email: Mapped[str] = mapped_column(String(200), unique=True, index=True)
+    password_hash: Mapped[str] = mapped_column(String(200))
+    name: Mapped[str] = mapped_column(String(100))
+    role: Mapped[str] = mapped_column(String(20), default="agent")
+    status: Mapped[str] = mapped_column(String(20), default="online")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class Product(Base):
+    __tablename__ = "products"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(200))
+    category: Mapped[str] = mapped_column(String(100), default="ticket")
+    description: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class RefundRule(Base):
+    __tablename__ = "refund_rules"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    product_id: Mapped[int] = mapped_column(ForeignKey("products.id"), index=True)
+    version: Mapped[str] = mapped_column(String(50), default="v2026-09")
+    policy_text: Mapped[str] = mapped_column(Text)
+    # 规则来源（工单快照 rule_source 的上游），如「后台配置」。
+    source: Mapped[str] = mapped_column(String(100), default="后台配置")
+    refund_window_hours: Mapped[int] = mapped_column(Integer, default=24)
+    fee_rate: Mapped[float] = mapped_column(Float, default=0.0)
+    evidence_required: Mapped[bool] = mapped_column(default=False)
+    evidence_types: Mapped[list] = mapped_column(JSON, default=list)
+    active: Mapped[bool] = mapped_column(default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class Order(Base):
+    __tablename__ = "orders"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    order_no: Mapped[str] = mapped_column(String(50), unique=True, index=True)
+    product_id: Mapped[int] = mapped_column(ForeignKey("products.id"), index=True)
+    customer_name: Mapped[str] = mapped_column(String(100))
+    customer_phone: Mapped[str] = mapped_column(String(30))
+    travel_time: Mapped[datetime] = mapped_column(DateTime)
+    paid_amount: Mapped[float] = mapped_column(Float)
+    status: Mapped[str] = mapped_column(String(30), default="待出行")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+    product: Mapped[Product] = relationship()
+
+
+class Ticket(Base):
+    __tablename__ = "tickets"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    # 编号在 flush 拿到自增 id 后回填（见 services.tickets.ticket_no_for）；
+    # 先以空串落库满足 NOT NULL，随后立即更新为真实编号。
+    ticket_no: Mapped[str] = mapped_column(String(50), unique=True, index=True, default="")
+    order_id: Mapped[int] = mapped_column(ForeignKey("orders.id"), index=True)
+    open_order_id: Mapped[int | None] = mapped_column(
+        ForeignKey("orders.id"), nullable=True, unique=True, index=True
+    )
+    session_id: Mapped[str | None] = mapped_column(String(100), nullable=True, index=True)
+    created_by: Mapped[str] = mapped_column(String(20), default="bot")
+    # intent/source 为 docs/ticket-schema.md 必填字段（source 是入口渠道，创建者用 created_by）。
+    intent: Mapped[str] = mapped_column(String(30), default="other")
+    source: Mapped[str] = mapped_column(String(20), default="other")
+    assignee_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    status: Mapped[str] = mapped_column(String(30), default="new", index=True)
+    priority: Mapped[str] = mapped_column(String(20), default="normal")
+    customer_request: Mapped[str] = mapped_column(Text, default="")
+    normalized_request: Mapped[str] = mapped_column(Text, default="")
+    reason_category: Mapped[str] = mapped_column(String(50), default="other")
+    requested_amount: Mapped[float | None] = mapped_column(Float, nullable=True)
+    refundable_amount: Mapped[float] = mapped_column(Float, default=0.0)
+    rule_id: Mapped[int | None] = mapped_column(ForeignKey("refund_rules.id"), nullable=True)
+    rule_version: Mapped[str] = mapped_column(String(50), default="")
+    policy_text: Mapped[str] = mapped_column(Text, default="")
+    # 规则快照补全（docs/ticket-schema.md「规则」节）。
+    rule_source: Mapped[str] = mapped_column(String(100), default="")
+    rule_refund_window_hours: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    rule_fee_rate: Mapped[float | None] = mapped_column(Float, nullable=True)
+    rule_evidence_required: Mapped[bool] = mapped_column(default=False)
+    rule_evidence_types: Mapped[list] = mapped_column(JSON, default=list)
+    verification: Mapped[dict] = mapped_column(JSON, default=dict)
+    blocked: Mapped[bool] = mapped_column(default=False)
+    blocked_reasons: Mapped[list] = mapped_column(JSON, default=list)
+    judge_status: Mapped[str] = mapped_column(String(20), default="not_run")
+    judge_model: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    judge_checked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    summary: Mapped[str] = mapped_column(Text, default="")
+    key_facts: Mapped[list] = mapped_column(JSON, default=list)
+    # AI 摘要的可选元数据（docs/ticket-schema.md「AI 摘要」）。
+    uncertainty_flags: Mapped[list] = mapped_column(JSON, default=list)
+    confidence: Mapped[float | None] = mapped_column(Float, nullable=True)
+    model_version: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    evidence_status: Mapped[str] = mapped_column(String(40), default="none")
+    evidence_items: Mapped[list] = mapped_column(JSON, default=list)
+    evidence_notes: Mapped[str] = mapped_column(Text, default="")
+    handoff_summary: Mapped[str] = mapped_column(Text, default="")
+    decision: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    decision_reason: Mapped[str] = mapped_column(Text, default="")
+    approved_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    refund_amount: Mapped[float | None] = mapped_column(Float, nullable=True)
+    execution_status: Mapped[str] = mapped_column(String(20), default="pending")
+    execution_ref: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    executed_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    executed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    verified_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    snapshot_ref: Mapped[str] = mapped_column(String(200), default="")
+    first_response_due_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    resolve_due_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    first_responded_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    assigned_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    customer_id: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    payment_method: Mapped[str] = mapped_column(String(50), default="")
+    order_channel: Mapped[str] = mapped_column(String(50), default="")
+    overdue_level: Mapped[str] = mapped_column(String(30), default="none")
+    closed_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    close_reason: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    close_note: Mapped[str] = mapped_column(Text, default="")
+    assigned_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+    order: Mapped[Order] = relationship(foreign_keys=[order_id])
+    assignee: Mapped[User | None] = relationship(foreign_keys=[assignee_id])
+    events: Mapped[list["TicketEvent"]] = relationship(
+        back_populates="ticket", cascade="all, delete-orphan", order_by="TicketEvent.created_at"
+    )
+    supplements: Mapped[list["TicketSupplement"]] = relationship(
+        back_populates="ticket", cascade="all, delete-orphan", order_by="TicketSupplement.created_at"
+    )
+
+
+class TicketEvent(Base):
+    __tablename__ = "ticket_events"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    ticket_id: Mapped[int] = mapped_column(ForeignKey("tickets.id"), index=True)
+    actor_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    actor_role: Mapped[str] = mapped_column(String(20), default="system")
+    action: Mapped[str] = mapped_column(String(50))
+    before: Mapped[str] = mapped_column(String(50), default="")
+    after: Mapped[str] = mapped_column(String(50), default="")
+    note: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+    ticket: Mapped[Ticket] = relationship(back_populates="events")
+
+
+class TicketSupplement(Base):
+    """同一订单追加的信息，作为独立补充条目挂在原工单下，不并入原摘要。"""
+
+    __tablename__ = "ticket_supplements"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    # 编号在 flush 拿到自增 id 后回填（SUP-{id}），与 ticket_no 同一套两步生成。
+    supplement_no: Mapped[str] = mapped_column(String(50), unique=True, index=True, default="")
+    ticket_id: Mapped[int] = mapped_column(ForeignKey("tickets.id"), index=True)
+    session_id: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    content: Mapped[str] = mapped_column(Text)
+    source: Mapped[str] = mapped_column(String(20), default="customer")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+    ticket: Mapped[Ticket] = relationship(back_populates="supplements")
+
+
+class AppSetting(Base):
+    __tablename__ = "app_settings"
+
+    key: Mapped[str] = mapped_column(String(100), primary_key=True)
+    value: Mapped[str] = mapped_column(Text, default="")
+    updated_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+
+class ConversationMessage(Base):
+    __tablename__ = "conversation_messages"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    session_id: Mapped[str] = mapped_column(String(100), index=True)
+    role: Mapped[str] = mapped_column(String(20))
+    content: Mapped[str] = mapped_column(Text)
+    actor_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    client_message_id: Mapped[str | None] = mapped_column(
+        String(100), nullable=True, unique=True, index=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class ChatSession(Base):
+    __tablename__ = "chat_sessions"
+
+    session_id: Mapped[str] = mapped_column(String(100), primary_key=True)
+    state: Mapped[dict] = mapped_column(JSON, default=dict)
+    owner_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True, index=True)
+    conversation_no: Mapped[str | None] = mapped_column(String(20), nullable=True, unique=True, index=True)
+    handling_mode: Mapped[str] = mapped_column(String(20), default="ai", index=True)
+    intent: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    request_summary: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    progress_summary: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    assigned_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    last_message_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, index=True)
+    waiting_since: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    unread_for_agent: Mapped[int] = mapped_column(Integer, default=0)
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    close_reason: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+    owner = relationship("User", foreign_keys=[owner_id])
+
+
+class ConversationEvent(Base):
+    __tablename__ = "conversation_events"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    session_id: Mapped[str] = mapped_column(String(100), index=True)
+    actor_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    action: Mapped[str] = mapped_column(String(30))
+    before: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    after: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    note: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+
+
+class ScreeningEvent(Base):
+    """筛查审计：词表/语义命中的动作留痕，不存原文（设计 §7）。"""
+
+    __tablename__ = "screening_events"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    session_id: Mapped[str] = mapped_column(String(100), index=True)
+    category: Mapped[str] = mapped_column(String(30))
+    source: Mapped[str] = mapped_column(String(20))  # wordlist / model
+    action: Mapped[str] = mapped_column(String(20))  # blocked / flagged / clarified / handoff / semantic_unavailable
+    confidence: Mapped[float | None] = mapped_column(Float, nullable=True)
+    pattern_id: Mapped[str] = mapped_column(String(100), default="")
+    message_hash: Mapped[str] = mapped_column(String(64), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)

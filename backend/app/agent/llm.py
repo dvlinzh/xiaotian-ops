@@ -1,0 +1,41 @@
+from __future__ import annotations
+
+from sqlalchemy.orm import Session
+
+from ..services.settings import get_model_config
+
+
+class ModelNotConfigured(RuntimeError):
+    pass
+
+
+def chat_completion(
+    db: Session,
+    messages: list[dict],
+    *,
+    temperature: float | None = None,
+    response_format: dict | None = None,
+) -> str:
+    cfg = get_model_config(db)
+    if not cfg["api_key"]:
+        raise ModelNotConfigured("请先在设置中配置模型 API Key")
+    from openai import OpenAI
+
+    client = OpenAI(api_key=cfg["api_key"], base_url=cfg["base_url"], timeout=30)
+    kwargs = {
+        "model": cfg["model"],
+        "messages": messages,
+        "temperature": cfg["temperature"] if temperature is None else temperature,
+        "max_tokens": 800,
+    }
+    if response_format:
+        kwargs["response_format"] = response_format
+    try:
+        response = client.chat.completions.create(**kwargs)
+    except Exception:
+        if response_format:
+            kwargs.pop("response_format", None)
+            response = client.chat.completions.create(**kwargs)
+        else:
+            raise
+    return response.choices[0].message.content or ""

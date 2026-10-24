@@ -1,0 +1,349 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>方案 B · 对话优先 + AI Copilot</title>
+<style>
+  :root {
+    --bg: #f3f7f4;
+    --panel: #ffffff;
+    --ink: #14231c;
+    --muted: #6f7f77;
+    --line: #e2ebe6;
+    --primary: #0f6b4f;
+    --primary-soft: #e2f2ea;
+    --gold: #b7791f;
+    --gold-soft: #fdf3df;
+    --danger: #b3261e;
+    --radius: 16px;
+    --shadow: 0 1px 2px rgba(20,35,28,.06), 0 8px 24px rgba(20,35,28,.05);
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font: 13px/1.6 "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  }
+  button { font: inherit; cursor: pointer; }
+  .shell { height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
+  .top {
+    height: 64px; flex: 0 0 64px; display: flex; align-items: center; gap: 20px;
+    padding: 0 24px; background: rgba(255,255,255,.82); backdrop-filter: blur(10px);
+    border-bottom: 1px solid var(--line);
+  }
+  .brand { display: flex; align-items: baseline; gap: 8px; min-width: 230px; }
+  .brand strong { font-size: 16px; letter-spacing: .4px; }
+  .brand span { color: var(--muted); font-size: 12px; }
+  .nav { display: flex; gap: 6px; flex: 1; }
+  .nav a { color: var(--muted); text-decoration: none; padding: 6px 12px; border-radius: 999px; }
+  .nav a.active { color: var(--primary); background: var(--primary-soft); font-weight: 600; }
+  .top-right { display: flex; align-items: center; gap: 10px; }
+  .pill { border: 1px solid var(--line); background: #fff; border-radius: 999px; padding: 5px 11px; color: var(--muted); font-size: 12px; }
+  .pill.green { color: var(--primary); background: var(--primary-soft); border-color: transparent; }
+  .avatar {
+    width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center;
+    background: var(--primary-soft); color: var(--primary); font-weight: 700; font-size: 12px;
+  }
+  .main { flex: 1; min-height: 0; display: grid; grid-template-columns: 286px minmax(430px, 1fr) 330px; gap: 14px; padding: 14px 18px 18px; }
+
+  /* 会话列表 */
+  .conversations { background: var(--panel); border-radius: var(--radius); box-shadow: var(--shadow); display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+  .conv-head { padding: 16px 16px 10px; }
+  .conv-head h2 { margin: 0; font-size: 15px; }
+  .conv-head p { margin: 3px 0 0; color: var(--muted); font-size: 11px; }
+  .search { margin: 6px 14px 8px; }
+  .search input { width: 100%; border: 1px solid var(--line); background: #f8fbf9; border-radius: 10px; padding: 8px 11px; font: inherit; outline: none; }
+  .conv-list { overflow: auto; padding: 2px 8px 12px; }
+  .conv-section { color: var(--muted); font-size: 10px; letter-spacing: .6px; padding: 10px 8px 5px; }
+  .conv {
+    display: grid; grid-template-columns: 34px 1fr auto; gap: 10px; align-items: start;
+    padding: 10px 8px; border-radius: 12px; cursor: pointer; border: 1px solid transparent;
+  }
+  .conv:hover { background: #f7faf8; }
+  .conv.active { background: var(--primary-soft); border-color: #c9e4d6; }
+  .conv .name { font-weight: 600; font-size: 13px; }
+  .conv .last { color: var(--muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 160px; }
+  .conv .time { color: var(--muted); font-size: 10px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; margin-top: 5px; }
+  .dot.ai { background: #35a36f; }
+  .dot.takeover { background: #d69e2e; }
+  .dot.human { background: #2f6fed; }
+  .tag { display: inline-block; font-size: 10px; padding: 1px 7px; border-radius: 999px; }
+  .tag.ai { color: #0f6b4f; background: #e2f2ea; }
+  .tag.takeover { color: #8a5a00; background: #fdf3df; }
+  .tag.human { color: #1d4ed8; background: #e7efff; }
+  .tag.danger { color: #b3261e; background: #fbe9e7; }
+
+  /* 聊天 */
+  .chat { background: var(--panel); border-radius: var(--radius); box-shadow: var(--shadow); display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+  .chat-head { display: flex; align-items: center; gap: 12px; padding: 15px 18px; border-bottom: 1px solid var(--line); }
+  .chat-head h1 { margin: 0; font-size: 15px; }
+  .chat-head .sub { color: var(--muted); font-size: 11px; margin-top: 2px; }
+  .chat-head .grow { flex: 1; }
+  .btn { border: 1px solid var(--line); background: #fff; border-radius: 10px; padding: 7px 12px; font-size: 12px; }
+  .btn.primary { background: var(--primary); border-color: var(--primary); color: #fff; }
+  .btn.ghost { color: var(--muted); }
+  .btn.small { padding: 4px 9px; font-size: 11px; }
+  .messages { flex: 1; overflow: auto; padding: 16px 20px 8px; display: flex; flex-direction: column; gap: 14px; background: linear-gradient(180deg,#fbfdfc 0%,#fff 40%); }
+  .thought {
+    border: 1px dashed #cfe5d9; background: #f4faf6; border-radius: 12px; padding: 10px 12px;
+    font-size: 11px; color: var(--muted); display: flex; flex-direction: column; gap: 4px;
+  }
+  .thought .step { display: flex; align-items: center; gap: 6px; }
+  .thought .step b { color: var(--primary); font-weight: 600; }
+  .msg { display: flex; gap: 9px; max-width: 84%; }
+  .msg.customer { align-self: flex-start; }
+  .msg.ai { align-self: flex-end; flex-direction: row-reverse; }
+  .bubble { background: #f4f7f5; border-radius: 14px 14px 14px 4px; padding: 10px 13px; color: #23342c; }
+  .msg.ai .bubble { background: var(--primary); color: #fff; border-radius: 14px 14px 4px 14px; }
+  .who { font-size: 10px; color: var(--muted); margin-bottom: 3px; }
+  .msg.ai .who { text-align: right; color: #4d8f73; }
+  .time { font-size: 10px; opacity: .55; margin-top: 4px; }
+  .sources { display: flex; gap: 5px; flex-wrap: wrap; margin-top: 7px; }
+  .source { font-size: 10px; color: var(--primary); background: var(--primary-soft); border-radius: 999px; padding: 2px 7px; }
+  .sender-wrap { padding: 10px 16px 14px; border-top: 1px solid var(--line); }
+  .sender { border: 1.5px solid #d8e7df; border-radius: 14px; padding: 10px; background: #fbfdfc; }
+  .sender .row { display: flex; align-items: flex-end; gap: 8px; }
+  .sender textarea { flex: 1; border: 0; background: transparent; resize: none; min-height: 38px; font: inherit; outline: none; }
+  .sender textarea:disabled { color: var(--muted); }
+  .sender .hint { color: var(--muted); font-size: 11px; margin-bottom: 6px; }
+  .chip-row { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+  .chip { border: 1px solid var(--line); background: #fff; border-radius: 999px; padding: 3px 9px; color: var(--muted); font-size: 11px; }
+
+  /* Copilot */
+  .copilot { background: var(--panel); border-radius: var(--radius); box-shadow: var(--shadow); display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+  .copilot-head { padding: 15px 16px 10px; border-bottom: 1px solid var(--line); }
+  .copilot-head h2 { margin: 0; font-size: 14px; }
+  .copilot-head p { margin: 3px 0 0; color: var(--muted); font-size: 11px; }
+  .copilot-body { overflow: auto; padding: 12px 14px 18px; display: flex; flex-direction: column; gap: 12px; }
+  .card { border: 1px solid var(--line); border-radius: 12px; padding: 11px 12px; background: #fbfdfc; }
+  .card h3 { margin: 0 0 6px; font-size: 11px; color: var(--muted); letter-spacing: .4px; }
+  .card p { margin: 0; font-size: 12px; }
+  .risk { color: #8a5a00; background: var(--gold-soft); border: 1px solid #f0d9a8; border-radius: 10px; padding: 8px 10px; font-size: 11px; }
+  .suggest { background: var(--primary-soft); border: 1px solid #c9e4d6; border-radius: 12px; padding: 10px 11px; font-size: 12px; }
+  .suggest .actions { display: flex; gap: 6px; margin-top: 8px; }
+  .ticket-mini { display: flex; flex-direction: column; gap: 5px; font-size: 12px; }
+  .ticket-mini .row { display: flex; justify-content: space-between; gap: 8px; }
+  .ticket-mini .muted { color: var(--muted); }
+  .open-ticket { width: 100%; margin-top: 8px; }
+  .footer-note { color: var(--muted); font-size: 10px; text-align: center; padding: 0 10px; }
+
+  /* 主管视图 */
+  .supervisor { display: none; flex: 1; min-height: 0; overflow: auto; padding: 18px 22px 26px; }
+  .supervisor.active { display: block; }
+  .kpi-row { display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; margin-bottom: 16px; }
+  .kpi { background: var(--panel); border-radius: 14px; box-shadow: var(--shadow); padding: 14px 16px; }
+  .kpi span { color: var(--muted); font-size: 11px; }
+  .kpi strong { display: block; font-size: 24px; margin-top: 3px; }
+  .wall { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+  .wall-card { background: var(--panel); border-radius: 14px; box-shadow: var(--shadow); padding: 14px; display: flex; flex-direction: column; gap: 8px; }
+  .wall-card .topline { display: flex; align-items: center; gap: 8px; }
+  .wall-card .topline .grow { flex: 1; }
+  .wall-card .name { font-weight: 600; }
+  .wall-card .meta { color: var(--muted); font-size: 11px; }
+  .wall-card .last { color: #42544b; font-size: 12px; background: #f7faf8; border-radius: 10px; padding: 8px 9px; }
+  .wall-card .bottom { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .legend { color: var(--muted); font-size: 11px; margin: 0 0 12px; }
+  .hidden { display: none !important; }
+
+  /* 工单抽屉 */
+  .drawer-mask { position: fixed; inset: 0; background: rgba(20,35,28,.28); display: none; z-index: 30; }
+  .drawer-mask.open { display: block; }
+  .drawer { position: fixed; top: 0; right: 0; bottom: 0; width: 420px; background: #fff; z-index: 31; box-shadow: -12px 0 40px rgba(20,35,28,.18); transform: translateX(100%); transition: transform .25s ease; display: flex; flex-direction: column; }
+  .drawer.open { transform: translateX(0); }
+  .drawer-head { padding: 16px 18px; border-bottom: 1px solid var(--line); display: flex; align-items: center; justify-content: space-between; }
+  .drawer-head h2 { margin: 0; font-size: 15px; }
+  .drawer-body { overflow: auto; padding: 16px 18px 24px; }
+  .drawer .section { margin-bottom: 16px; }
+  .drawer .section h3 { color: var(--muted); font-size: 11px; margin: 0 0 6px; letter-spacing: .4px; }
+  .drawer .kv { display: grid; grid-template-columns: 80px 1fr; gap: 6px 8px; margin: 0; }
+  .drawer .kv dt { color: var(--muted); font-size: 12px; }
+  .drawer .kv dd { margin: 0; font-size: 12px; }
+  .check { color: var(--primary); font-size: 12px; margin-bottom: 5px; }
+  .drawer .actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 14px; }
+</style>
+</head>
+<body>
+<div class="shell">
+  <header class="top">
+    <div class="brand"><strong>天天周末</strong><span>客服工作台 · AI 协作</span></div>
+    <nav class="nav"><a class="active" href="#">工作台</a><a href="#">工单</a><a href="#">设置</a></nav>
+    <div class="top-right">
+      <span class="pill green">● AI 接待中 12</span>
+      <span class="pill">待接管 3</span>
+      <button class="btn ghost" onclick="switchView('supervisor')">主管视图</button>
+      <div class="avatar">周</div>
+    </div>
+  </header>
+
+  <div id="agent-view" class="main">
+    <aside class="conversations">
+      <div class="conv-head"><h2>对话</h2><p>AI 先接待，你随时可以接管</p></div>
+      <div class="search"><input placeholder="搜索顾客、订单、工单" /></div>
+      <div class="conv-list">
+        <div class="conv-section">待接管 2</div>
+        <div class="conv active">
+          <div class="avatar">张</div>
+          <div><div class="name">张女士 <span class="tag takeover">待补材料</span></div><div class="last">需要我发就诊记录吗？</div></div>
+          <div class="time">刚刚</div>
+        </div>
+        <div class="conv">
+          <div class="avatar">赵</div>
+          <div><div class="name">赵先生 <span class="tag danger">超时</span></div><div class="last">你们这个到底能不能退？</div></div>
+          <div class="time">4 分钟</div>
+        </div>
+        <div class="conv-section">AI 接待中 4</div>
+        <div class="conv">
+          <div class="avatar">李</div>
+          <div><div class="name">李先生 <span class="tag ai">AI</span></div><div class="last">博物馆的票能退多少？</div></div>
+          <div class="time">1 分钟</div>
+        </div>
+        <div class="conv">
+          <div class="avatar">陈</div>
+          <div><div class="name">陈女士 <span class="tag ai">AI</span></div><div class="last">温泉票改期可以吗？</div></div>
+          <div class="time">3 分钟</div>
+        </div>
+        <div class="conv-section">人工中 3</div>
+        <div class="conv">
+          <div class="avatar">王</div>
+          <div><div class="name">王女士 <span class="tag human">人工</span></div><div class="last">我已经把材料发过去了</div></div>
+          <div class="time">5 分钟</div>
+        </div>
+      </div>
+    </aside>
+
+    <section class="chat">
+      <header class="chat-head">
+        <div class="avatar">张</div>
+        <div><h1>张女士</h1><div class="sub">订单 8821 · 市动物园成人票 · 出行明天 10:00</div></div>
+        <div class="grow"></div>
+        <span class="tag takeover">待补材料</span>
+        <button class="btn primary">接管对话</button>
+      </header>
+      <div class="messages">
+        <div class="thought">
+          <div class="step"><b>✓</b> 已查订单 8821 · 市动物园成人票 · 实付 ¥128</div>
+          <div class="step"><b>✓</b> 已匹配规则 v2026-09 · 出行前 24 小时可退 · 手续费 0</div>
+          <div class="step"><b>✓</b> 已生成工单 T-1043 · 等待材料</div>
+        </div>
+        <div class="msg customer"><div class="avatar">张</div><div><div class="who">张女士</div><div class="bubble">明天孩子发烧去不了了，动物园的票能退吗？<div class="time">10:21</div></div></div></div>
+        <div class="msg ai"><div class="avatar">AI</div><div><div class="who">AI 接待</div><div class="bubble">先别着急。这个产品出行前 24 小时可退，手续费 0。您把手机号和订单号发我一下，我帮您查。<div class="sources"><span class="source">规则 v2026-09</span><span class="source">产品政策</span></div><div class="time">10:21</div></div></div></div>
+        <div class="msg customer"><div class="avatar">张</div><div><div class="who">张女士</div><div class="bubble">13800008821，订单 8821<div class="time">10:22</div></div></div></div>
+        <div class="msg ai"><div class="avatar">AI</div><div><div class="who">AI 接待</div><div class="bubble">查到了：订单 8821，市动物园成人票，实付 ¥128。按规则可退 ¥128。您确认的话回复「确认退款」。<div class="sources"><span class="source">订单字段</span><span class="source">规则引擎报价</span></div><div class="time">10:22</div></div></div></div>
+        <div class="msg customer"><div class="avatar">张</div><div><div class="who">张女士</div><div class="bubble">确认退款。孩子发烧，需要我发就诊记录吗？<div class="time">10:23</div></div></div></div>
+        <div class="msg ai"><div class="avatar">AI</div><div><div class="who">AI 接待 · 已生成工单 T-1043</div><div class="bubble">是的，麻烦您把就诊记录或就医付款凭证拍给我；材料收到后我会交给供应商/领导处理。<div class="sources"><span class="source">工单 T-1043</span><span class="source">材料要求</span></div><div class="time">10:23</div></div></div></div>
+      </div>
+      <div class="sender-wrap">
+        <div class="sender">
+          <div class="hint">AI 正在接待。接管后你可以直接回复顾客；当前会话已生成工单 T-1043。</div>
+          <div class="row">
+            <button class="btn small">＋</button>
+            <textarea disabled placeholder="AI 接待中，接管后可回复…"></textarea>
+            <button class="btn primary" disabled>发送</button>
+          </div>
+          <div class="chip-row"><button class="chip">请发就诊记录</button><button class="chip">我来帮您核对</button><button class="chip">转主管处理</button></div>
+        </div>
+      </div>
+    </section>
+
+    <aside class="copilot">
+      <div class="copilot-head"><h2>AI Copilot</h2><p>摘要、风险与建议回复</p></div>
+      <div class="copilot-body">
+        <div class="card">
+          <h3>AI 摘要</h3>
+          <p>顾客因孩子发烧申请退款；订单 8821；规则可退 ¥128；已确认退款；当前等待就诊记录。</p>
+        </div>
+        <div class="risk">⚠ AI 不确定：顾客尚未提供就诊记录；疾病原因需人工确认。</div>
+        <div class="card">
+          <h3>建议回复</h3>
+          <div class="suggest">可以这样回：<br />「收到，您把就诊记录拍给我就行；材料到了我这边会连同订单一起交给供应商/领导处理。」<div class="actions"><button class="btn small primary">采用</button><button class="btn small ghost">换一句</button></div></div>
+        </div>
+        <div class="card">
+          <h3>工单</h3>
+          <div class="ticket-mini">
+            <div class="row"><span class="muted">工单号</span><span class="mono">T-1043</span></div>
+            <div class="row"><span class="muted">状态</span><span class="tag takeover">待补材料</span></div>
+            <div class="row"><span class="muted">可退金额</span><strong>¥128.00</strong></div>
+            <div class="row"><span class="muted">规则</span><span>v2026-09 · 24 小时</span></div>
+          </div>
+          <button class="btn open-ticket" onclick="openDrawer()">打开工单详情</button>
+        </div>
+        <div class="footer-note">视觉语言参考 Ant Design X：Bubble / Sender / Conversations / ThoughtChain / Sources</div>
+      </div>
+    </aside>
+  </div>
+
+  <div id="supervisor-view" class="supervisor">
+    <div class="kpi-row">
+      <div class="kpi"><span>AI 接待中</span><strong>12</strong></div>
+      <div class="kpi"><span>待接管</span><strong style="color:#b7791f">3</strong></div>
+      <div class="kpi"><span>人工中</span><strong style="color:#0f6b4f">5</strong></div>
+      <div class="kpi"><span>超时</span><strong style="color:#b3261e">1</strong></div>
+      <div class="kpi"><span>今日关闭</span><strong>18</strong></div>
+    </div>
+    <p class="legend">实时对话墙 · 点击任意会话查看完整聊天与工单。主管可直接接管或改派。</p>
+    <div class="wall">
+      <article class="wall-card">
+        <div class="topline"><div class="avatar">张</div><div class="grow"><div class="name">张女士</div><div class="meta">订单 8821 · 小周</div></div><span class="tag takeover">待补材料</span></div>
+        <div class="last">需要我发就诊记录吗？</div>
+        <div class="bottom"><span class="meta">AI + 人工 · 等待 2 分钟</span><button class="btn small">查看</button></div>
+      </article>
+      <article class="wall-card">
+        <div class="topline"><div class="avatar">李</div><div class="grow"><div class="name">李先生</div><div class="meta">订单 8790 · 小周</div></div><span class="tag ai">AI 接待</span></div>
+        <div class="last">博物馆的票能退多少？</div>
+        <div class="bottom"><span class="meta">AI · 等待 1 分钟</span><button class="btn small">查看</button></div>
+      </article>
+      <article class="wall-card">
+        <div class="topline"><div class="avatar">赵</div><div class="grow"><div class="name">赵先生</div><div class="meta">订单 8700 · 小陈</div></div><span class="tag danger">超时</span></div>
+        <div class="last">你们这个到底能不能退？</div>
+        <div class="bottom"><span class="meta">人工 · 超过 8 分钟</span><button class="btn small primary">接管</button></div>
+      </article>
+      <article class="wall-card">
+        <div class="topline"><div class="avatar">王</div><div class="grow"><div class="name">王女士</div><div class="meta">订单 8764 · 小陈</div></div><span class="tag human">人工</span></div>
+        <div class="last">我已经把材料发过去了</div>
+        <div class="bottom"><span class="meta">人工 · 等待 5 分钟</span><button class="btn small">查看</button></div>
+      </article>
+      <article class="wall-card">
+        <div class="topline"><div class="avatar">陈</div><div class="grow"><div class="name">陈女士</div><div class="meta">订单 8722 · 小周</div></div><span class="tag ai">AI 接待</span></div>
+        <div class="last">温泉票改期可以吗？</div>
+        <div class="bottom"><span class="meta">AI · 等待 3 分钟</span><button class="btn small">查看</button></div>
+      </article>
+      <article class="wall-card">
+        <div class="topline"><div class="avatar">周</div><div class="grow"><div class="name">周先生</div><div class="meta">订单 8691 · 小陈</div></div><span class="tag human">人工</span></div>
+        <div class="last">好的，我明白了，谢谢。</div>
+        <div class="bottom"><span class="meta">人工 · 等待 6 分钟</span><button class="btn small">查看</button></div>
+      </article>
+    </div>
+  </div>
+</div>
+
+<div class="drawer-mask" id="mask" onclick="closeDrawer()"></div>
+<aside class="drawer" id="drawer">
+  <div class="drawer-head"><h2>工单 T-1043</h2><button class="btn small" onclick="closeDrawer()">关闭</button></div>
+  <div class="drawer-body">
+    <div class="section"><h3>顾客与订单</h3><dl class="kv"><dt>顾客</dt><dd>张女士 · 138****8821</dd><dt>订单</dt><dd class="mono">8821</dd><dt>产品</dt><dd>市动物园成人票</dd><dt>出行</dt><dd>明天 10:00</dd><dt>实付</dt><dd>¥128.00</dd></dl></div>
+    <div class="section"><h3>规则与三项核验</h3><dl class="kv"><dt>规则</dt><dd>#3 · v2026-09 · 后台配置</dd><dt>条款</dt><dd>出行前 24 小时可退，手续费 0。</dd></dl><div style="margin-top:8px"><div class="check">✓ 订单号一致</div><div class="check">✓ 可退金额一致</div><div class="check">✓ 政策版本一致</div></div></div>
+    <div class="section"><h3>AI 摘要</h3><p>顾客因孩子发烧申请退款；订单 8821；规则可退 ¥128；已确认退款；当前等待就诊记录。</p></div>
+    <div class="section"><h3>材料</h3><p>待补充：就诊记录、就医付款凭证</p></div>
+    <div class="actions"><button class="btn primary">批准退款</button><button class="btn">转主管</button><button class="btn">补充材料</button><button class="btn">关闭工单</button></div>
+  </div>
+</aside>
+
+<script>
+  function switchView(name) {
+    document.getElementById('agent-view').classList.toggle('hidden', name !== 'agent');
+    document.getElementById('supervisor-view').classList.toggle('active', name === 'supervisor');
+  }
+  function openDrawer() {
+    document.getElementById('drawer').classList.add('open');
+    document.getElementById('mask').classList.add('open');
+  }
+  function closeDrawer() {
+    document.getElementById('drawer').classList.remove('open');
+    document.getElementById('mask').classList.remove('open');
+  }
+</script>
+<script>switchView('supervisor')</script>
+</body>
+</html>

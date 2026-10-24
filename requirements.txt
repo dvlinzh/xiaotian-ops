@@ -3,14 +3,11 @@ fastapi
 uvicorn[standard]
 sqlalchemy
 
-# Agent 编排
+# Agent 编排（v1 政策文本来自 refund_rules，不接向量库）
 langgraph
 
 # 测试
 pytest
-
-# 向量库
-chromadb
 
 # 场景 xlsx 生成脚本依赖（scripts/build_scenario_xlsx_rebuild.py）
 openpyxl>=3.1

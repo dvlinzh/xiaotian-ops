@@ -1,0 +1,51 @@
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+DATA_DIR = BASE_DIR / "data"
+DATA_DIR.mkdir(parents=True, exist_ok=True)
+
+
+class Settings:
+    app_name: str = "TTZM Refund Demo"
+    database_url: str = os.getenv(
+        "DATABASE_URL", f"sqlite:///{(DATA_DIR / 'app.db').as_posix()}"
+    )
+    jwt_secret: str = os.getenv(
+        "JWT_SECRET", "demo-secret-change-me-please-use-32-bytes-minimum"
+    )
+    jwt_expire_minutes: int = int(os.getenv("JWT_EXPIRE_MINUTES", "480"))
+    cors_origins: list[str] = [
+        origin.strip()
+        for origin in os.getenv(
+            "CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173"
+        ).split(",")
+        if origin.strip()
+    ]
+    llm_provider: str = os.getenv("LLM_PROVIDER", "deepseek")
+    llm_base_url: str = os.getenv("LLM_BASE_URL", "https://api.deepseek.com")
+    llm_model: str = os.getenv("LLM_MODEL", "deepseek-chat")
+    llm_api_key: str = os.getenv("LLM_API_KEY", os.getenv("DEEPSEEK_API_KEY", ""))
+    llm_temperature: float = float(os.getenv("LLM_TEMPERATURE", "0.2"))
+    # Jev 判断模型（ADR-003）：默认关闭，只做摘要复核，启用也不覆盖程序校验。
+    # Jev 不是 OpenAI 兼容聊天接口，使用 TypeSafe SystemOne 的结构化判断 API。
+    judge_enabled: bool = os.getenv("JUDGE_ENABLED", "0") == "1"
+    jev_api_key: str = os.getenv("JEV_API_KEY", os.getenv("TYPESAFE_API_KEY", ""))
+    jev_base_url: str = os.getenv("JEV_BASE_URL", "https://api.typesafe.ai")
+    jev_path: str = os.getenv("JEV_PATH", "/v1/systemone")
+    jev_model: str = os.getenv("JEV_MODEL", "jev-latest")
+    evidence_max_bytes: int = int(os.getenv("EVIDENCE_MAX_BYTES", str(5 * 1024 * 1024)))
+    evidence_dir: Path = Path(os.getenv("EVIDENCE_DIR", str(DATA_DIR / "evidence")))
+    # 工单风险规则与 SLA（缺口 #7/#12）：可配置，不再硬编码。
+    priority_high_amount: float = float(os.getenv("PRIORITY_HIGH_AMOUNT", "200"))
+    sla_first_response_minutes: int = int(os.getenv("SLA_FIRST_RESPONSE_MINUTES", "10"))
+    sla_resolution_minutes: int = int(os.getenv("SLA_RESOLUTION_MINUTES", "30"))
+    # 会话等待接管超时（设计 §4）：waiting_human 超过该分钟数记为 overdue。
+    conversation_wait_timeout_minutes: int = int(
+        os.getenv("CONVERSATION_WAIT_TIMEOUT_MINUTES", "10")
+    )
+
+
+settings = Settings()

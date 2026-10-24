@@ -4,6 +4,7 @@
 # 脱敏素材：只保留说明文件
 docs/evidence/*
 !docs/evidence/README.md
+backend/data/
 
 # Python
 __pycache__/

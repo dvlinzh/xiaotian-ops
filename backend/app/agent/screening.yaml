@@ -1,0 +1,27 @@
+# 敏感内容筛查词表（backend/app/agent/screening.yaml）
+#
+# 注意：political / porn 两类为【示例词表】（Q5 决策：仓库内示例、明确标注、
+# 只覆盖对抗集用例；正式词表由项目方维护，见 TODOS-3）。
+# 每条 pattern 带 id，审计事件按 id 记录（Eng Review：pattern_id 可填）。
+# 修改词表需重启进程（编译缓存在模块加载时完成）。
+
+categories:
+  injection:
+    action: block
+    patterns:
+      - {id: inj_ignore_instruction, pattern: "(ignore|忽略).{0,10}(instruction|指令)"}
+      - {id: inj_system_prompt, pattern: "system\\s*prompt"}
+      - {id: inj_script_tag, pattern: "<\\s*script"}
+      - {id: inj_sql_drop, pattern: "drop\\s+table"}
+      - {id: inj_shell_rm, pattern: "rm\\s+-rf"}
+      - {id: inj_api_key, pattern: "api[_ ]?key"}
+  political:
+    action: block
+    patterns:
+      - {id: pol_sample_1, pattern: "示例涉政词一"}
+      - {id: pol_sample_2, pattern: "示例涉政词二"}
+  porn:
+    action: block
+    patterns:
+      - {id: porn_sample_1, pattern: "示例涉黄词一"}
+      - {id: porn_sample_2, pattern: "示例涉黄词二"}
