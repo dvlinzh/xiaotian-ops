@@ -35,6 +35,8 @@ export default function AgentWorkbench({ user, onLogout, onStatus }: Props) {
     takeover,
     handback,
     send,
+    failed,
+    retry,
     close,
   } = useConversations("mine", false);
   const [segment, setSegment] = useState("waiting_human");
@@ -112,9 +114,11 @@ export default function AgentWorkbench({ user, onLogout, onStatus }: Props) {
             detail={detail}
             readOnly={false}
             busy={busy}
+            failed={failed}
             onTakeover={takeover}
             onHandback={handback}
             onSend={send}
+            onRetry={retry}
           />
         ) : (
           <main className="wb-chat">

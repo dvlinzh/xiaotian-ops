@@ -35,6 +35,8 @@ export default function SupervisorLive({ user, onLogout, onStatus }: Props) {
     takeover,
     handback,
     send,
+    failed,
+    retry,
     close,
     reassign,
   } = useConversations("all", true);
@@ -134,9 +136,11 @@ export default function SupervisorLive({ user, onLogout, onStatus }: Props) {
             detail={detail}
             readOnly={readOnly}
             busy={busy}
+            failed={failed}
             onTakeover={takeover}
             onHandback={handback}
             onSend={send}
+            onRetry={retry}
           />
         ) : (
           <main className="wb-chat">

@@ -3,14 +3,17 @@ import { useEffect, useRef, useState } from "react";
 import type { ConversationDetail } from "../../types";
 import { serverDate } from "./listUtils";
 import QuickReplyPicker from "./QuickReplyPicker";
+import type { FailedMessage } from "./useConversations";
 
 interface Props {
   detail: ConversationDetail;
   readOnly: boolean;
   busy: boolean;
+  failed: FailedMessage[];
   onTakeover: () => Promise<boolean>;
   onHandback: () => Promise<boolean>;
   onSend: (content: string) => Promise<boolean>;
+  onRetry: (failedId: number) => Promise<boolean>;
 }
 
 function timeOf(iso: string): string {
@@ -19,11 +22,27 @@ function timeOf(iso: string): string {
   return date.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" });
 }
 
-export default function MessageStream({ detail, readOnly, busy, onTakeover, onHandback, onSend }: Props) {
+export default function MessageStream({
+  detail,
+  readOnly,
+  busy,
+  failed,
+  onTakeover,
+  onHandback,
+  onSend,
+  onRetry,
+}: Props) {
   const [draft, setDraft] = useState("");
   const [stepsOpen, setStepsOpen] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
   const mode = detail.handling_mode;
+  const sessionFailed = failed.filter(
+    (item) =>
+      item.sessionId === detail.session_id &&
+      !detail.messages.some(
+        (message) => message.role === "agent" && message.content === item.content,
+      ),
+  );
 
   useEffect(() => {
     setStepsOpen(false);
@@ -31,7 +50,12 @@ export default function MessageStream({ detail, readOnly, busy, onTakeover, onHa
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ block: "end" });
-  }, [detail.messages.length]);
+  }, [detail.messages.length, sessionFailed.length]);
+
+  const retryFailed = async (item: FailedMessage) => {
+    const ok = await onRetry(item.id);
+    if (ok && draft.trim() === item.content) setDraft("");
+  };
 
   const send = async () => {
     const text = draft.trim();
@@ -71,32 +95,61 @@ export default function MessageStream({ detail, readOnly, busy, onTakeover, onHa
         </section>
       ) : null}
       <div className="wb-messages" role="log" aria-live="polite">
-        {detail.messages.length === 0 ? (
+        {detail.messages.length === 0 && sessionFailed.length === 0 ? (
           <div className="wb-chat-empty">暂无消息</div>
-        ) : (
-          detail.messages.map((message) => {
-            const isCustomer = message.role === "user";
-            const isAgent = message.role === "agent";
-            return (
-              <div
-                key={message.id ?? `${message.created_at}-${message.content}`}
-                className={`wb-msg ${isCustomer ? "customer" : isAgent ? "agent" : "bot"} ${
-                  isCustomer ? "" : "service"
-                }`}
-              >
-                <div className="wb-msg-who">
-                  {isCustomer
-                    ? detail.customer_name ?? "顾客"
-                    : isAgent
-                      ? `${message.actor_name ?? detail.owner?.name ?? "人工"} · 人工`
-                      : "AI"}
-                </div>
-                <div className="wb-bubble">{message.content}</div>
-                <div className="wb-msg-time">{timeOf(message.created_at)}</div>
+        ) : null}
+        {detail.messages.map((message) => {
+          const isCustomer = message.role === "user";
+          const isAgent = message.role === "agent";
+          return (
+            <div
+              key={message.id ?? `${message.created_at}-${message.content}`}
+              className={`wb-msg ${isCustomer ? "customer" : isAgent ? "agent" : "bot"} ${
+                isCustomer ? "" : "service"
+              }`}
+            >
+              <div className="wb-msg-who">
+                {isCustomer
+                  ? detail.customer_name ?? "顾客"
+                  : isAgent
+                    ? `${message.actor_name ?? detail.owner?.name ?? "人工"} · 人工`
+                    : "AI"}
               </div>
-            );
-          })
-        )}
+              <div className="wb-bubble">{message.content}</div>
+              <div className="wb-msg-time">{timeOf(message.created_at)}</div>
+            </div>
+          );
+        })}
+        {sessionFailed.map((item) => (
+          <div className="wb-msg agent service failed" key={`failed-${item.id}`}>
+            <div className="wb-msg-who">{detail.owner?.name ?? "人工"} · 人工</div>
+            <div className="wb-bubble">{item.content}</div>
+            <div className="wb-msg-fail">
+              <span title={item.error}>发送失败</span>
+              <button
+                type="button"
+                className="wb-retry"
+                aria-label="重发这条消息"
+                title={item.error ? `重发这条消息：${item.error}` : "重发这条消息"}
+                disabled={busy}
+                onClick={() => void retryFailed(item)}
+              >
+                <svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+                  <polyline points="21 3 21 9 15 9" />
+                </svg>
+              </button>
+            </div>
+          </div>
+        ))}
         <div ref={bottomRef} />
       </div>
 

@@ -11,6 +11,13 @@ import type {
 const POLL_MS = 2000;
 const FAIL_THRESHOLD = 3;
 
+export interface FailedMessage {
+  id: number;
+  sessionId: string;
+  content: string;
+  error: string;
+}
+
 function messageOf(error: unknown, fallback: string): string {
   if (error instanceof ApiError) return error.message || fallback;
   return fallback;
@@ -31,14 +38,18 @@ export function useConversations(scope: "mine" | "all", supervisor: boolean) {
   const [busy, setBusy] = useState(false);
   const [agents, setAgents] = useState<Agent[]>([]);
   const [summary, setSummary] = useState<ConversationSummary | null>(null);
+  const [failed, setFailed] = useState<FailedMessage[]>([]);
 
   const selectedRef = useRef<string | null>(null);
   const itemsRef = useRef<ConversationListItem[]>([]);
   const listSeq = useRef(0);
   const detailSeq = useRef(0);
   const pollFails = useRef(0);
+  const failedRef = useRef<FailedMessage[]>([]);
+  const failedIdRef = useRef(-1);
 
   itemsRef.current = items;
+  failedRef.current = failed;
 
   const select = useCallback((id: string | null) => {
     if (selectedRef.current === id) return;
@@ -189,10 +200,51 @@ export function useConversations(scope: "mine" | "all", supervisor: boolean) {
         await api.sendConversationMessage(id, text);
         const data = await api.conversation(id);
         if (selectedRef.current === id) setDetail(data);
+        setFailed((prev) =>
+          prev.filter((item) => !(item.sessionId === id && item.content === text)),
+        );
         await loadList();
         return true;
       } catch (err) {
-        setError(messageOf(err, "发送失败"));
+        const message = messageOf(err, "发送失败");
+        const existing = failedRef.current.find(
+          (item) => item.sessionId === id && item.content === text,
+        );
+        if (existing) {
+          setFailed((prev) =>
+            prev.map((item) => (item.id === existing.id ? { ...item, error: message } : item)),
+          );
+        } else {
+          const failedId = failedIdRef.current;
+          failedIdRef.current -= 1;
+          setFailed((prev) => [...prev, { id: failedId, sessionId: id, content: text, error: message }]);
+        }
+        return false;
+      } finally {
+        setBusy(false);
+      }
+    },
+    [loadList],
+  );
+
+  const retry = useCallback(
+    async (failedId: number): Promise<boolean> => {
+      const entry = failedRef.current.find((item) => item.id === failedId);
+      if (!entry) return false;
+      setBusy(true);
+      setError("");
+      try {
+        await api.sendConversationMessage(entry.sessionId, entry.content);
+        const data = await api.conversation(entry.sessionId);
+        if (selectedRef.current === entry.sessionId) setDetail(data);
+        setFailed((prev) => prev.filter((item) => item.id !== failedId));
+        await loadList();
+        return true;
+      } catch (err) {
+        const message = messageOf(err, "发送失败");
+        setFailed((prev) =>
+          prev.map((item) => (item.id === failedId ? { ...item, error: message } : item)),
+        );
         return false;
       } finally {
         setBusy(false);
@@ -222,12 +274,14 @@ export function useConversations(scope: "mine" | "all", supervisor: boolean) {
     busy,
     agents,
     summary,
+    failed,
     select,
     refresh,
     clearError,
     takeover,
     handback,
     send,
+    retry,
     close,
     reassign,
   };

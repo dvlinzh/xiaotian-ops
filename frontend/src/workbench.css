@@ -169,6 +169,16 @@
 .wb-msg.customer .wb-bubble { background: var(--wb-line-soft); color: var(--wb-ink); border-top-left-radius: 6px; }
 .wb-msg.bot .wb-bubble { background: var(--wb-blue-soft); border: 1px solid var(--wb-blue-line); color: var(--wb-ink); border-top-right-radius: 6px; }
 .wb-msg.agent .wb-bubble { background: var(--wb-ink); color: #fff; border-top-right-radius: 6px; }
+.wb-msg.failed .wb-bubble { background: var(--wb-red-soft); border: 1px dashed #eccfcb; color: var(--wb-ink); }
+.wb-msg.failed .wb-msg-who { color: var(--wb-red); }
+.wb-msg-fail { display: flex; align-items: center; gap: 6px; margin-top: 4px; font-size: 10.5px; color: var(--wb-red); }
+.wb-retry {
+  width: 22px; height: 22px; border-radius: 50%; border: 1px solid #eccfcb;
+  background: #fff; color: var(--wb-red); display: grid; place-items: center; padding: 0; cursor: pointer;
+}
+.wb-retry svg { width: 12px; height: 12px; }
+.wb-retry:hover { border-color: var(--wb-red); }
+.wb-retry:disabled { opacity: .5; cursor: not-allowed; }
 .wb-msg-time { font-size: 10px; color: var(--wb-muted); margin-top: 5px; }
 .wb-chat-empty {
   margin: auto; color: var(--wb-muted); font-size: 12.5px;
