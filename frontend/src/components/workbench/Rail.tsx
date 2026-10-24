@@ -204,7 +204,7 @@ export default function Rail({
           </button>
         </nav>
       ) : null}
-      <nav className="wb-tabs">
+      <nav className={`wb-tabs ${supervisor ? "wb-tabs-supervisor" : ""}`}>
         {segments.map((item) => (
           <button
             key={item.key}
@@ -300,7 +300,7 @@ export default function Rail({
       </div>
       <div className="wb-rail-foot">
         <span className="wb-avatar">{user.name.slice(0, 1)}</span>
-        <div>
+        <div className="wb-who">
           <div className="wb-who-name">{user.name}</div>
           <div className="wb-who-sub">{user.role === "supervisor" ? "主管" : "客服"}</div>
         </div>
