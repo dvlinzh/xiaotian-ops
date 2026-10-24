@@ -33,7 +33,7 @@ export default function TicketDrawer({ ticketId, detail, canSupervise, onClose, 
     setError("");
     const load = async () => {
       try {
-        const data = await api.ticket(ticketId);
+        const data = await api.ticket(ticketId, detail?.session_id);
         if (!cancelled) {
           setTicket(data);
           setLoading(false);
@@ -52,14 +52,14 @@ export default function TicketDrawer({ ticketId, detail, canSupervise, onClose, 
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [ticketId]);
+  }, [ticketId, detail?.session_id]);
 
   const onAction = async (payload: ActionPayload) => {
     if (!ticket) return;
     setBusy(true);
     setError("");
     try {
-      const updated = await api.act(ticket.id, payload);
+      const updated = await api.act(ticket.id, payload, detail?.session_id);
       setTicket(updated);
       onChanged();
     } catch (err) {
@@ -78,7 +78,7 @@ export default function TicketDrawer({ ticketId, detail, canSupervise, onClose, 
     }
   };
 
-  const conversation: Message[] = detail && ticket && detail.session_id === ticket.session_id
+  const conversation: Message[] = detail
     ? detail.messages.map((message) => ({
         id: message.id,
         role: message.role,

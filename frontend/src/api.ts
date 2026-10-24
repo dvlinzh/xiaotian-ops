@@ -188,8 +188,11 @@ export const api = {
     return request(`/tickets${query}`);
   },
 
-  ticket(id: number): Promise<Ticket> {
-    return request(`/tickets/${id}`);
+  ticket(id: number, conversationId?: string): Promise<Ticket> {
+    const query = conversationId
+      ? `?session_id=${encodeURIComponent(conversationId)}`
+      : "";
+    return request(`/tickets/${id}${query}`);
   },
 
   act(
@@ -201,8 +204,12 @@ export const api = {
       refund_amount?: number;
       rule_confirmed?: boolean;
     },
+    conversationId?: string,
   ): Promise<Ticket> {
-    return request(`/tickets/${id}/actions`, {
+    const query = conversationId
+      ? `?session_id=${encodeURIComponent(conversationId)}`
+      : "";
+    return request(`/tickets/${id}/actions${query}`, {
       method: "POST",
       body: JSON.stringify(payload),
     });

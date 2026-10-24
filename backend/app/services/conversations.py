@@ -15,7 +15,7 @@ from datetime import datetime, time
 from fastapi import HTTPException
 from sqlalchemy import func, update
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from ..config import settings
 from ..models import (
@@ -272,7 +272,12 @@ def tickets_for_session(db: Session, session_id: str) -> list[Ticket]:
     ticket_ids = ticket_associations(db, [session_id]).get(session_id, set())
     if not ticket_ids:
         return []
-    rows = db.query(Ticket).filter(Ticket.id.in_(ticket_ids)).all()
+    rows = (
+        db.query(Ticket)
+        .options(selectinload(Ticket.order).selectinload(Order.product))
+        .filter(Ticket.id.in_(ticket_ids))
+        .all()
+    )
     return sorted(rows, key=lambda ticket: (ticket.created_at, ticket.id))
 
 
@@ -847,7 +852,10 @@ def list_conversations(
     associations = ticket_associations(db, ids)
     ticket_ids = set().union(*associations.values()) if associations else set()
     tickets = (
-        db.query(Ticket).filter(Ticket.id.in_(ticket_ids)).all()
+        db.query(Ticket)
+        .options(selectinload(Ticket.order).selectinload(Order.product))
+        .filter(Ticket.id.in_(ticket_ids))
+        .all()
         if ticket_ids
         else []
     )

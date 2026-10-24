@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
@@ -18,6 +18,7 @@ from ..schemas import (
     TicketOut,
 )
 from ..security import require_roles
+from ..services import conversations as conversation_service
 from ..services.evidence import EvidenceError, find_evidence, resolve_evidence_path
 from ..services.rules import quote_refund
 from ..services.tickets import OPEN_STATUSES, create_ticket, list_tickets, transition_ticket
@@ -26,8 +27,9 @@ router = APIRouter(prefix="/api/tickets", tags=["tickets"])
 logger = logging.getLogger(__name__)
 
 
-def ticket_to_out(ticket: Ticket) -> TicketOut:
+def ticket_to_out(ticket: Ticket, conversation_id: str | None = None) -> TicketOut:
     order = ticket.order
+    conversation_id = conversation_id or ticket.session_id
     now = datetime.utcnow()
     overdue = False
     if ticket.status in OPEN_STATUSES:
@@ -87,14 +89,25 @@ def ticket_to_out(ticket: Ticket) -> TicketOut:
         resolve_due_at=ticket.resolve_due_at,
         first_responded_at=ticket.first_responded_at,
         overdue=overdue,
-        conversation_id=ticket.session_id,
-        full_context_link=f"/workbench?session_id={ticket.session_id}" if ticket.session_id else None,
+        conversation_id=conversation_id,
+        full_context_link=f"/workbench?session_id={conversation_id}" if conversation_id else None,
         closed_at=ticket.closed_at,
         created_at=ticket.created_at,
         updated_at=ticket.updated_at,
         events=[EventOut.model_validate(event) for event in ticket.events],
         supplements=[SupplementOut.model_validate(item) for item in ticket.supplements],
     )
+
+
+def _ticket_conversation_id(
+    db: Session, ticket: Ticket, session_id: str | None
+) -> str | None:
+    if session_id is None:
+        return ticket.session_id
+    linked = conversation_service.tickets_for_session(db, session_id)
+    if not any(item.id == ticket.id for item in linked):
+        raise HTTPException(status_code=404, detail="工单不属于当前会话")
+    return session_id
 
 
 @router.get("", response_model=list[TicketOut])
@@ -146,13 +159,15 @@ def create_manual_ticket(
 @router.get("/{ticket_id}", response_model=TicketOut)
 def get_ticket(
     ticket_id: int,
+    session_id: str | None = Query(default=None),
     db: Session = Depends(get_db),
     user: User = Depends(require_roles("agent", "supervisor")),
 ):
     ticket = db.get(Ticket, ticket_id)
     if not ticket:
         raise HTTPException(status_code=404, detail="工单不存在")
-    return ticket_to_out(ticket)
+    conversation_id = _ticket_conversation_id(db, ticket, session_id)
+    return ticket_to_out(ticket, conversation_id)
 
 
 @router.get("/{ticket_id}/evidence/{file_id}")
@@ -186,12 +201,14 @@ def download_evidence(
 def act_on_ticket(
     ticket_id: int,
     payload: TicketActionRequest,
+    session_id: str | None = Query(default=None),
     db: Session = Depends(get_db),
     user: User = Depends(require_roles("agent", "supervisor")),
 ):
     ticket = db.get(Ticket, ticket_id)
     if not ticket:
         raise HTTPException(status_code=404, detail="工单不存在")
+    conversation_id = _ticket_conversation_id(db, ticket, session_id)
     try:
         transition_ticket(
             db,
@@ -205,7 +222,7 @@ def act_on_ticket(
         )
         db.commit()
         db.refresh(ticket)
-        return ticket_to_out(ticket)
+        return ticket_to_out(ticket, conversation_id)
     except HTTPException:
         db.rollback()
         raise

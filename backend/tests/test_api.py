@@ -5,7 +5,7 @@ from fastapi.testclient import TestClient
 
 from app.db import get_db
 from app.main import app
-from app.models import ChatSession, Ticket
+from app.models import ChatSession, Ticket, TicketSupplement
 from app.services.rules import quote_refund
 from app.services.tickets import create_ticket, transition_ticket
 
@@ -249,6 +249,84 @@ def test_evidence_upload_rejects_bad_type(client, db, seeded, tmp_path, monkeypa
     assert "图片" in response.json()["detail"]
 
 
+def test_evidence_upload_rejects_oversized_file(
+    client, db, seeded, tmp_path, monkeypatch
+):
+    from app.config import settings as app_settings
+
+    monkeypatch.setattr(app_settings, "evidence_dir", tmp_path / "evidence")
+    monkeypatch.setattr(app_settings, "evidence_max_bytes", 8)
+    db.add(
+        ChatSession(
+            session_id="S-evi-too-large",
+            state={"mode": "awaiting_evidence"},
+            handling_mode="ai",
+            conversation_no="C-3999",
+        )
+    )
+    ticket = create_ticket(
+        db,
+        seeded.order_no_refund,
+        seeded.hot_rule,
+        quote_refund(seeded.order_no_refund, seeded.hot_rule),
+        "孩子病了",
+        "退款：订单 8764",
+        "illness",
+        session_id="S-evi-too-large",
+        evidence_status="requested",
+        status="evidence_needed",
+        intent="refund",
+    )
+    db.commit()
+
+    response = client.post(
+        "/api/chat/S-evi-too-large/evidence",
+        files={"file": ("record.png", b"\x89PNG\r\n\x1a\n0", "image/png")},
+    )
+    assert response.status_code == 400
+    db.refresh(ticket)
+    assert ticket.evidence_items == []
+    assert ticket.status == "evidence_needed"
+
+
+def test_closed_conversation_rejects_evidence_upload(client, db, seeded, tmp_path, monkeypatch):
+    from app.config import settings as app_settings
+
+    monkeypatch.setattr(app_settings, "evidence_dir", tmp_path / "evidence")
+    db.add(
+        ChatSession(
+            session_id="S-evi-closed",
+            state={"mode": "awaiting_evidence"},
+            handling_mode="closed",
+            conversation_no="C-3998",
+        )
+    )
+    ticket = create_ticket(
+        db,
+        seeded.order_no_refund,
+        seeded.hot_rule,
+        quote_refund(seeded.order_no_refund, seeded.hot_rule),
+        "孩子病了",
+        "退款：订单 8764",
+        "illness",
+        session_id="S-evi-closed",
+        evidence_status="requested",
+        status="evidence_needed",
+        intent="refund",
+    )
+    db.commit()
+
+    response = client.post(
+        "/api/chat/S-evi-closed/evidence",
+        files={"file": ("record.png", b"\x89PNG\r\n\x1a\n", "image/png")},
+    )
+    assert response.status_code == 409
+    assert "文字消息" in response.json()["detail"]
+    db.refresh(ticket)
+    assert ticket.evidence_items == []
+    assert ticket.status == "evidence_needed"
+
+
 def test_evidence_commit_failure_does_not_leak_exception(
     client, db, seeded, tmp_path, monkeypatch
 ):
@@ -363,6 +441,25 @@ def test_manual_ticket_creation(client, db, seeded):
     assert ticket.created_by == "human"
     assert ticket.intent == "refund"
     assert ticket.ticket_no == f"T-{1042 + ticket.id}"
+
+    repeated = client.post(
+        "/api/tickets/manual",
+        headers=headers,
+        json={
+            "order_no": "8821",
+            "phone": "13800008821",
+            "request": "客服电话再次补充说明",
+            "reason_category": "change_of_plan",
+        },
+    )
+    assert repeated.status_code == 200, repeated.text
+    supplements = (
+        db.query(TicketSupplement)
+        .filter(TicketSupplement.ticket_id == ticket.id)
+        .all()
+    )
+    assert len(supplements) == 1
+    assert supplements[0].source == "human"
 
     missing = client.post(
         "/api/tickets/manual",

@@ -271,6 +271,10 @@ export default function CustomerChat() {
       });
       return;
     }
+    if (handlingMode === "closed") {
+      setError("本次对话已结束，请先发送文字消息重新开启会话，再发送图片。");
+      return;
+    }
     const content = `[图片：${file.name}]`;
     const previewUrl = URL.createObjectURL(file);
     previewsRef.current.set(content, previewUrl);
@@ -328,7 +332,9 @@ export default function CustomerChat() {
           <div className="chat-mode-note">人工接待中，请稍等。</div>
         ) : null}
         {handlingMode === "closed" ? (
-          <div className="chat-mode-note closed">本次对话已结束，发送新消息可继续咨询。</div>
+          <div className="chat-mode-note closed">
+            本次对话已结束，发送文字消息可继续咨询并重新开启会话；开启后才能发送图片。
+          </div>
         ) : null}
         {messages.length === 0 ? (
           <div className="chat-intro">
@@ -350,7 +356,12 @@ export default function CustomerChat() {
         <div ref={bottomRef} />
       </div>
       <footer className="customer-footer">
-        <ChatInput onSend={send} onPickImage={pickImage} disabled={busy || demoRunning} />
+        <ChatInput
+          onSend={send}
+          onPickImage={pickImage}
+          disabled={busy || demoRunning}
+          imageDisabled={handlingMode === "closed"}
+        />
         <p className="muted small">退款以工作人员核对结果为准，请不要发送与退款无关的个人信息。</p>
       </footer>
     </div>

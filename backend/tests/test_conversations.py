@@ -5,6 +5,7 @@ from datetime import datetime, timedelta
 
 import pytest
 from fastapi import HTTPException
+from sqlalchemy import event
 from sqlalchemy.orm import sessionmaker
 
 from app.agent.graph import run_chat
@@ -930,6 +931,24 @@ def test_supplemental_session_resolves_linked_ticket_everywhere(
     )
     assert linked_list_item["order_no"] == seeded.order_no_refund.order_no
 
+    headers = _auth(client, "agent@test.local")
+    linked_ticket = client.get(
+        f"/api/tickets/{ticket.id}",
+        params={"session_id": second_session.session_id},
+        headers=headers,
+    )
+    assert linked_ticket.status_code == 200, linked_ticket.text
+    assert linked_ticket.json()["conversation_id"] == second_session.session_id
+    assert linked_ticket.json()["full_context_link"] == (
+        f"/workbench?session_id={second_session.session_id}"
+    )
+    wrong_context = client.get(
+        f"/api/tickets/{ticket.id}",
+        params={"session_id": "S-not-associated"},
+        headers=headers,
+    )
+    assert wrong_context.status_code == 404
+
     svc.takeover(db, second_session, seeded.agent)
     db.commit()
     db.expire_all()
@@ -944,6 +963,57 @@ def test_supplemental_session_resolves_linked_ticket_everywhere(
     assert upload.status_code == 200, upload.text
     db.expire_all()
     assert db.get(Ticket, ticket.id).evidence_status == "provided"
+
+
+def test_conversation_list_relation_queries_do_not_scale_with_rows(db, seeded):
+    def add_sessions(prefix: str, count: int) -> None:
+        for index in range(count):
+            order = Order(
+                order_no=f"Q-{prefix}-{index}",
+                product_id=seeded.zoo.id,
+                customer_name=f"客户{index}",
+                customer_phone=f"1350000{prefix[-1]}{index:03d}",
+                travel_time=datetime.utcnow() + timedelta(days=3),
+                paid_amount=100.0,
+            )
+            db.add(order)
+            db.flush()
+            session = svc.create_session(db, f"S-query-{prefix}-{index}")
+            create_ticket(
+                db,
+                order,
+                seeded.zoo_rule,
+                quote_refund(order, seeded.zoo_rule),
+                "想退款",
+                f"退款：订单 {order.order_no}",
+                "change_of_plan",
+                session_id=session.session_id,
+                intent="refund",
+            )
+        db.commit()
+
+    def select_count() -> int:
+        db.expire_all()
+        statements: list[str] = []
+        bind = db.get_bind()
+
+        def record(conn, cursor, statement, parameters, context, executemany):
+            if statement.lstrip().upper().startswith("SELECT"):
+                statements.append(statement)
+
+        event.listen(bind, "before_cursor_execute", record)
+        try:
+            items = svc.list_conversations(db, seeded.supervisor, "all")
+            assert len(items) >= 2
+        finally:
+            event.remove(bind, "before_cursor_execute", record)
+        return len(statements)
+
+    add_sessions("a", 2)
+    few_rows = select_count()
+    add_sessions("b", 4)
+    many_rows = select_count()
+    assert many_rows == few_rows
 
 
 def test_pending_human_request_survives_contact_details(db, seeded):

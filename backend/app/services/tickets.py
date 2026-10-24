@@ -341,12 +341,15 @@ def create_ticket(
 ) -> Ticket:
     if evidence_status not in EVIDENCE_STATUSES:
         raise HTTPException(status_code=400, detail=f"未知材料状态：{evidence_status}")
+    supplement_source = "human" if created_by == "human" else "customer"
     # ADR-004：同一订单只允许一张未结工单；再次申请或补充写入原工单，不新建。
     existing = find_open_ticket(db, order.id)
     if existing is not None:
         content = customer_request or normalized_request
         if content:
-            add_supplement(db, existing, content, source="customer", session_id=session_id)
+            add_supplement(
+                db, existing, content, source=supplement_source, session_id=session_id
+            )
         existing._created_this_call = False
         return existing
 
@@ -402,7 +405,9 @@ def create_ticket(
             raise
         content = customer_request or normalized_request
         if content:
-            add_supplement(db, existing, content, source="customer", session_id=session_id)
+            add_supplement(
+                db, existing, content, source=supplement_source, session_id=session_id
+            )
         existing._created_this_call = False
         return existing
     ticket.ticket_no = ticket_no_for(ticket.id)

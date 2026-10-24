@@ -4,9 +4,15 @@ interface Props {
   onSend: (text: string) => Promise<void>;
   onPickImage: (file: File) => void;
   disabled?: boolean;
+  imageDisabled?: boolean;
 }
 
-export default function ChatInput({ onSend, onPickImage, disabled }: Props) {
+export default function ChatInput({
+  onSend,
+  onPickImage,
+  disabled,
+  imageDisabled,
+}: Props) {
   const [text, setText] = useState("");
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -38,9 +44,9 @@ export default function ChatInput({ onSend, onPickImage, disabled }: Props) {
         type="button"
         className="ghost-button"
         onClick={() => fileRef.current?.click()}
-        disabled={disabled}
+        disabled={disabled || imageDisabled}
         aria-label="发送图片"
-        title="发送证明材料图片"
+        title={imageDisabled ? "请先发送文字消息重新开启会话" : "发送证明材料图片"}
       >
         图片
       </button>

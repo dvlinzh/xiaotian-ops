@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime, timedelta
 
 import pytest
 
 from app.agent.graph import FALLBACK_OPEN_REPLY, build_graph, run_chat
 from app.agent import judge as judge_module
 from app.agent.tools import get_order, get_refund_rule, handoff, judge_summary, verify_snapshot
-from app.models import Ticket, TicketSupplement
+from app.models import ChatSession, Ticket, TicketSupplement
 from app.services import conversations as conversation_service
 from app.services import tickets as ticket_service
 from app.services.rules import quote_refund
@@ -108,6 +109,98 @@ def test_mid_conversation_order_change_rechecks(db, seeded, no_model):
     assert "8790" in changed["reply"]
     assert "26.40" in changed["reply"]
     assert "确认退款" in changed["reply"]
+
+
+def test_confirmation_rechecks_changed_quote_before_creating_ticket(
+    db, seeded, no_model
+):
+    seeded.order_fee.travel_time = datetime.utcnow() + timedelta(hours=3)
+    db.commit()
+    session_id = "S-confirm-quote-change"
+    first = run_chat(
+        db,
+        session_id,
+        "手机号 13900008790，订单 8790，想退款",
+    )
+    assert first["mode"] == "awaiting_confirmation"
+    assert "88.00" in first["reply"]
+
+    seeded.order_fee.travel_time = datetime.utcnow() + timedelta(hours=1)
+    db.commit()
+    changed = run_chat(db, session_id, "确认退款")
+    assert changed["ticket_id"] is None
+    assert changed["mode"] == "awaiting_confirmation"
+    assert "26.40" in changed["reply"]
+    assert db.query(Ticket).count() == 0
+
+    confirmed = run_chat(db, session_id, "确认退款")
+    ticket = db.get(Ticket, confirmed["ticket_id"])
+    assert ticket is not None
+    assert ticket.refundable_amount == 26.4
+    assert ticket.customer_request == "手机号 13900008790，订单 8790，想退款"
+
+
+def test_confirmation_does_not_create_stale_refund_after_departure(
+    db, seeded, no_model
+):
+    seeded.order_fee.travel_time = datetime.utcnow() + timedelta(hours=3)
+    db.commit()
+    session_id = "S-confirm-after-departure"
+    first = run_chat(
+        db,
+        session_id,
+        "手机号 13900008790，订单 8790，想退款",
+    )
+    assert "88.00" in first["reply"]
+
+    seeded.order_fee.travel_time = datetime.utcnow() - timedelta(hours=1)
+    db.commit()
+    changed = run_chat(db, session_id, "确认退款")
+    assert changed["ticket_id"] is None
+    assert changed["mode"] == "awaiting_confirmation"
+    assert "已过出行时间" in changed["reply"]
+
+    confirmed = run_chat(db, session_id, "确认退款")
+    ticket = db.get(Ticket, confirmed["ticket_id"])
+    assert ticket is not None
+    assert ticket.status == "escalated"
+    assert ticket.refundable_amount == 0.0
+    assert confirmed["handling_mode"] == "waiting_human"
+
+
+def test_explicit_human_request_during_confirmation_hands_off(
+    db, seeded, no_model
+):
+    first = run_chat(
+        db,
+        "S-confirm-human",
+        "手机号 13800008821，订单 8821，想退款",
+    )
+    assert first["mode"] == "awaiting_confirmation"
+
+    result = run_chat(db, "S-confirm-human", "我要投诉，马上转人工")
+    assert result["handling_mode"] == "waiting_human"
+    assert result["handoff"] is True
+    assert result["ticket_id"] is not None
+
+
+def test_explicit_human_request_during_evidence_hands_off(
+    db, seeded, no_model
+):
+    first = run_chat(
+        db,
+        "S-evidence-human",
+        "手机号 13700008764，订单 8764，孩子发烧想退款",
+    )
+    assert first["ticket_status"] == "evidence_needed"
+    chat_session = db.get(ChatSession, "S-evidence-human")
+    chat_session.handling_mode = "ai"
+    db.commit()
+
+    result = run_chat(db, "S-evidence-human", "我要投诉，马上转人工")
+    assert result["handling_mode"] == "waiting_human"
+    assert result["handoff"] is True
+    assert result["ticket_id"] == first["ticket_id"]
 
 
 def test_angry_customer_hands_off_immediately(db, seeded, no_model):
@@ -302,7 +395,9 @@ def test_refund_flow_reuses_existing_evidence_ticket(db, seeded, no_model):
     )
 
 
-def test_handoff_reuse_keeps_ai_session_for_in_review_ticket(db, seeded, no_model):
+def test_handoff_reuse_moves_in_review_ticket_session_to_waiting_human(
+    db, seeded, no_model
+):
     session = conversation_service.create_session(db, "S-reused-in-review")
     ticket = create_ticket(
         db,
@@ -326,8 +421,8 @@ def test_handoff_reuse_keeps_ai_session_for_in_review_ticket(db, seeded, no_mode
     )
     db.refresh(ticket)
     assert ticket.status == "in_review"
-    assert result["handling_mode"] == "ai"
-    assert result["handoff"] is False
+    assert result["handling_mode"] == "waiting_human"
+    assert result["handoff"] is True
     assert "已有处理中的工单" in result["reply"]
     assert (
         db.query(TicketSupplement)
