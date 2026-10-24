@@ -3,7 +3,7 @@
 ## ADDED Requirements
 
 ### Requirement: AI 协作工作台布局
-The workbench SHALL use a left conversation rail and a workspace with a shared header, a chat area, and a case panel; the shared header SHALL show the customer and product on the left and the assigned agent on the right, and SHALL NOT show the handling state. The case panel SHALL use the same structure for all intents: request, basic information, key information, then collapsible order details and consultation history.
+The workbench SHALL use a left conversation rail and a workspace with a shared header, a chat area, and a case panel; the shared header SHALL show the customer and product on the left and SHALL NOT show the handling state or the assigned agent. The assigned agent SHALL be shown in the case panel's 接待 field and the rail footer. The case panel SHALL use the same structure for all intents: request, basic information, key information, then collapsible order details and consultation history.
 
 #### Scenario: 客服查看 AI 接待中的会话
 - **WHEN** 客服打开一条 ai 状态的会话
@@ -11,7 +11,7 @@ The workbench SHALL use a left conversation rail and a workspace with a shared h
 
 #### Scenario: 共享顶栏
 - **WHEN** 客服或主管打开任意会话
-- **THEN** 中栏与右栏 SHALL 共用一条顶栏，左侧显示顾客与产品，右侧显示跟单客服；顶栏 SHALL NOT 显示会话状态
+- **THEN** 中栏与右栏 SHALL 共用一条顶栏，左侧显示顾客与产品；顶栏 SHALL NOT 显示会话状态或跟单客服
 
 #### Scenario: 诉求与基本信息
 - **WHEN** 客服打开一条会话

@@ -18,7 +18,6 @@ export default function SharedHeader({ detail, supervisor, items, agents, summar
     (max, item) => (item.handling_mode === "waiting_human" ? Math.max(max, item.waiting_seconds) : max),
     0,
   );
-  const owner = detail?.owner;
   const title = detail
     ? detail.customer_name ?? detail.conversation_no ?? "顾客"
     : "工作台";
@@ -49,10 +48,6 @@ export default function SharedHeader({ detail, supervisor, items, agents, summar
           </>
         ) : null}
         <span className="wb-demo-tag">示例数据 · 记忆重建</span>
-        <span className="wb-owner">
-          <span className="wb-owner-avatar">{owner ? owner.name.slice(0, 1) : "?"}</span>
-          {owner?.name ?? "未分配"}
-        </span>
       </div>
     </header>
   );

@@ -144,8 +144,6 @@
 .wb-head-main h1 { margin: 0; font-size: 15px; font-weight: 600; }
 .wb-head-sub { font-size: 11.5px; color: var(--wb-muted); margin-top: 1px; }
 .wb-head-right { margin-left: auto; display: flex; align-items: center; gap: 10px; }
-.wb-owner { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--wb-muted); }
-.wb-owner-avatar { width: 20px; height: 20px; border-radius: 50%; background: #eef0f3; display: grid; place-items: center; font-size: 10px; font-weight: 600; color: var(--wb-text-2); }
 .wb-metrics { font-size: 10.5px; color: var(--wb-muted); margin-right: 4px; white-space: nowrap; }
 .wb-metrics + .wb-metrics { padding-left: 10px; border-left: 1px solid var(--wb-line); }
 .wb-metrics b { color: var(--wb-ink); font-weight: 600; }
