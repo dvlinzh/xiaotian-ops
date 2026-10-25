@@ -7,9 +7,10 @@ from functools import partial
 from langgraph.graph import END, START, StateGraph
 from sqlalchemy.orm import Session
 
-from ..models import ChatSession, ConversationMessage, ConversationTask
+from ..models import ChatSession, ConversationMessage, ConversationTask, Ticket
 from ..services import conversations as conversation_service
 from ..services import summaries, tasks as task_service, traces
+from ..services.tickets import add_event
 from .llm import chat_completion
 from .nodes.coverage import coverage_node, coverage_route
 from .nodes.lookup import lookup_node
@@ -23,6 +24,7 @@ from .nodes.understand import understand_node
 from .nodes.verify import verify_node
 from .rewrite import LEVEL_SKIPPED
 from .state import ChatState
+from .tools import reused_ticket_reply
 
 
 def build_graph(db: Session):
@@ -113,6 +115,11 @@ def run_chat(db: Session, session_id: str | None, message: str) -> dict:
     }
     result = graph.invoke(initial)
     reply = result.get("reply") or "抱歉，我这边没有理解，麻烦再说一遍。"
+    if result.get("ticket_reused") and result.get("ticket_id"):
+        reused = db.get(Ticket, result["ticket_id"])
+        if reused is not None:
+            reply = reused_ticket_reply(reused.status)
+            result["reply"] = reply
     session = db.get(ChatSession, session_id)
 
     guard = (
@@ -127,6 +134,13 @@ def run_chat(db: Session, session_id: str | None, message: str) -> dict:
         new_state = result.get("session_state") or {}
         if previous_state.get("flow") and not new_state.get("flow"):
             new_state["flow"] = previous_state["flow"]
+        if (
+            previous_state.get("pending_human_request")
+            and not result.get("pending_human_resolved")
+            and not result.get("pending_human_cleared")
+            and not new_state.get("pending_human_request")
+        ):
+            new_state["pending_human_request"] = previous_state["pending_human_request"]
         if (
             result.get("intent") == "refund"
             and new_state.get("mode") in ("collecting", "awaiting_confirmation", "awaiting_evidence")
@@ -146,6 +160,17 @@ def run_chat(db: Session, session_id: str | None, message: str) -> dict:
                 "waiting_human",
                 result.get("handoff_reason") or "AI 转人工",
             )
+            ticket = db.get(Ticket, result["ticket_id"]) if result.get("ticket_id") else None
+            if ticket is not None:
+                add_event(
+                    db,
+                    ticket,
+                    None,
+                    "conversation_handoff",
+                    ticket.status,
+                    ticket.status,
+                    result.get("handoff_reason") or "AI 转人工",
+                )
         bot_message = ConversationMessage(session_id=session_id, role="bot", content=reply)
         db.add(bot_message)
         db.flush()

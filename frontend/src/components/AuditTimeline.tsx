@@ -1,4 +1,5 @@
 import type { TicketEvent } from "../types";
+import { formatTime } from "../format";
 
 const ACTION_LABELS: Record<string, string> = {
   create: "创建工单",
@@ -12,6 +13,14 @@ const ACTION_LABELS: Record<string, string> = {
   execute: "执行退款",
   close: "关闭工单",
   supplement: "顾客补充",
+  conversation_assign: "分配会话归属",
+  conversation_takeover: "接管会话",
+  conversation_handback: "交还会话",
+  conversation_reassign: "改派会话",
+  conversation_close: "关闭会话",
+  conversation_reopen: "重开会话",
+  conversation_message: "客服消息",
+  conversation_handoff: "会话转人工",
 };
 
 function actorLabel(role: string): string {
@@ -32,7 +41,7 @@ export default function AuditTimeline({ events }: { events: TicketEvent[] }) {
             <div className="timeline-head">
               <strong>{ACTION_LABELS[event.action] ?? event.action}</strong>
               <span className="muted">
-                {actorLabel(event.actor_role)} · {new Date(event.created_at).toLocaleString()}
+                {actorLabel(event.actor_role)} · {formatTime(event.created_at)}
               </span>
             </div>
             {event.before || event.after ? (

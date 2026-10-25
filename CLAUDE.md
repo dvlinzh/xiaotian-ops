@@ -7,9 +7,19 @@
 ## 目录
 
 - `backend/`：FastAPI、SQLAlchemy/SQLite、LangGraph Agent、模型设置、pytest
-- `frontend/`：React + Vite + TypeScript（顾客聊天、工作台、设置）
-- `../ttzmchatbot-eval/`：评测机独立仓库（YAML 测试集、白盒跑批、规则 + Jev + 人工评审、CLI 门禁）
-- `docs/`：退款链路设计、需求、场景清单、工单 schema、评测设计、ADR、归档；`docs/evidence/` 为脱敏素材，不提交、不发布；`docs/designs/` 存设计说明与最终视觉稿
+- `frontend/`：React + Vite + TypeScript 应用（顾客聊天、工作台、设置）
+- `../ttzmchatbot-eval/`：评测机独立仓库（YAML 测试集、白盒跑批、规则 + Jev + 人工评审、校准、CLI 门禁）
+- `README.md`：项目入口与启动方式
+- `context.md`：核心术语表（中文 / English / 一句话定义）
+- `design.md`：前端设计指导
+- `docs/refund-chain-design.md`：退款链路的完整设计文档
+- `docs/requirements.md`：需求说明
+- `docs/scenarios-v0.md`、`docs/scenarios-v0.xlsx`、`docs/scenarios-v1.xlsx`：场景×诉求×权限清单
+- `docs/ticket-schema.md`、`docs/eval-refund.md`：工单字段与评测设计
+- `docs/adr/`：架构决策记录（耐久决策，不记录日常小改动）
+- `docs/evidence/`：脱敏真实素材，不提交、不发布
+- `docs/archive/`：旧 PRD、旧稿与历史评审
+- `docs/designs/`：设计说明与最终视觉稿（`workbench-mockups/r-*.html`）
 - `openspec/`：OpenSpec change 与规格
 - `scripts/`：启动脚本与场景 xlsx 构建
 - 根文档：`README.md`（入口与启动）、`context.md`（术语表）、`design.md`（前端设计指导）
@@ -17,7 +27,7 @@
 ## 技术栈
 
 - 前端：React + Vite + TypeScript；后端：FastAPI + uvicorn + SQLAlchemy + SQLite。
-- Agent：LangGraph + DeepSeek（OpenAI 兼容，设置页可配）；八节点图 screen → rewrite → understand → plan → lookup → verify → resolve → respond；任务账本、审计 trace 与摘要落 SQLite；政策文本在 `refund_rules`，随工单快照，v1 不接向量检索。
+- Agent：LangGraph + DeepSeek（OpenAI 兼容，设置页可配）；十节点图 screen → rewrite → understand → plan → lookup → verify → resolve → secondary → coverage → respond；场景卡覆盖 A1/A2/A4/A5/P2/P3/A7，任务账本、任务级 pending_question、审计 trace 与摘要落 SQLite；政策文本在 `refund_rules`，随工单快照，v1 不接向量检索。
 - 鉴权：JWT，角色 customer / agent / supervisor；测试：pytest、前端 `npm run build` 与 TypeScript 检查。
 - 评测：独立仓库 `../ttzmchatbot-eval`。
 

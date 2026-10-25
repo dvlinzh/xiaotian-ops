@@ -50,8 +50,13 @@ def lookup(turn: ScenarioTurn) -> None:
     slots = turn.slots
     order_no = slots.get("order_no")
     phone = state.get("phone") or slots.get("phone")
-    if not order_no:
-        state["missing"] = ["order_no"] if phone else ["phone", "order_no"]
+    if not order_no or not phone:
+        missing = []
+        if not phone:
+            missing.append("phone")
+        if not order_no:
+            missing.append("order_no")
+        state["missing"] = missing
         return
     order = get_order(turn.db, order_no, phone)
     if order is None:

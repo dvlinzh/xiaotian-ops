@@ -54,6 +54,9 @@ def set_session(turn: ScenarioTurn, mode: str, **extra) -> dict:
 
 
 def attach_ticket(turn: ScenarioTurn, ticket) -> None:
+    from ..tools import mark_reused_ticket
+
     turn.state["ticket_id"] = ticket.id
     turn.state["ticket_status"] = ticket.status
-    turn.state["handoff"] = True
+    if not mark_reused_ticket(turn.state, ticket):
+        turn.state["handoff"] = True

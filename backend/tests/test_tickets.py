@@ -42,6 +42,7 @@ def test_create_ticket_assigns_online_agent_without_status_change(db, seeded):
     assert ticket.assignee_id == seeded.agent.id
     assert ticket.requested_amount is None
     assert ticket.refundable_amount == 128.0
+    assert ticket.open_order_id == seeded.order_full.id
     assert [event.action for event in ticket.events] == ["create", "assign"]
     assert ticket.events[1].actor_role == "system"
     assert ticket.events[1].before == "new"
@@ -108,6 +109,8 @@ def test_approve_then_execute_writes_audit(db, seeded):
     transition_ticket(db, ticket, "execute", seeded.agent)
     db.commit()
     assert ticket.status == "refunded"
+    assert ticket.open_order_id is None
+    assert ticket.execution_status == "executed"
     assert ticket.execution_ref == f"SIM-{ticket.ticket_no}"
     assert ticket.executed_by_id == seeded.agent.id
     assert [event.action for event in ticket.events] == [
@@ -243,6 +246,17 @@ def test_system_can_request_and_receive_evidence(db, seeded):
 def test_close_records_validated_reason(db, seeded):
     ticket = _make_ticket(db, seeded)
     db.commit()
+    with pytest.raises(HTTPException) as refunded_error:
+        transition_ticket(
+            db,
+            ticket,
+            "close",
+            seeded.agent,
+            close_reason="refunded",
+        )
+    assert refunded_error.value.status_code == 400
+    assert ticket.status == "new"
+
     transition_ticket(
         db, ticket, "close", seeded.agent, note="顾客自行取消", close_reason="customer_withdrew"
     )
@@ -287,6 +301,57 @@ def test_approve_requires_rule_confirmation(db, seeded):
         db, ticket, "approve", seeded.agent, note="核对过了", rule_confirmed=True
     )
     assert ticket.status == "refund_pending"
+
+
+def test_refund_amount_must_match_rule_amount_for_approve_and_execute(db, seeded):
+    ticket = _make_ticket(db, seeded)
+    transition_ticket(db, ticket, "open", seeded.agent)
+    db.commit()
+
+    with pytest.raises(HTTPException) as approve_error:
+        transition_ticket(
+            db,
+            ticket,
+            "approve",
+            seeded.agent,
+            refund_amount=999999,
+            rule_confirmed=True,
+        )
+    assert approve_error.value.status_code == 400
+    assert ticket.status == "in_review"
+
+    transition_ticket(
+        db,
+        ticket,
+        "approve",
+        seeded.agent,
+        refund_amount=128,
+        rule_confirmed=True,
+    )
+    db.commit()
+    assert ticket.refund_amount == 128
+
+    with pytest.raises(HTTPException) as execute_error:
+        transition_ticket(
+            db,
+            ticket,
+            "execute",
+            seeded.agent,
+            refund_amount=999999,
+        )
+    assert execute_error.value.status_code == 400
+    assert ticket.status == "refund_pending"
+
+    transition_ticket(
+        db,
+        ticket,
+        "execute",
+        seeded.agent,
+        refund_amount=128,
+    )
+    db.commit()
+    assert ticket.status == "refunded"
+    assert ticket.execution_status == "executed"
 
 
 def test_open_requires_core_fields(db, seeded):

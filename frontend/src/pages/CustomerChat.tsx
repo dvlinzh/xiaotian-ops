@@ -223,7 +223,9 @@ export default function CustomerChat() {
       applyChatResult(result, tempId);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "网络异常，请稍后再试");
+      setMessages((prev) => prev.filter((message) => message.id !== tempId));
       push({ role: "bot", content: "抱歉，系统暂时有点问题，麻烦稍后再试一次。" });
+      throw err;
     } finally {
       setBusy(false);
     }
@@ -269,6 +271,10 @@ export default function CustomerChat() {
       });
       return;
     }
+    if (handlingMode === "closed") {
+      setError("本次对话已结束，请先发送文字消息重新开启会话，再发送图片。");
+      return;
+    }
     const content = `[图片：${file.name}]`;
     const previewUrl = URL.createObjectURL(file);
     previewsRef.current.set(content, previewUrl);
@@ -276,19 +282,29 @@ export default function CustomerChat() {
     push({ id: tempId, role: "user", content, imageUrl: previewUrl });
     setBusy(true);
     setError("");
+    let result: Awaited<ReturnType<typeof api.uploadEvidence>>;
     try {
-      const result = await api.uploadEvidence(sessionId, file);
-      if (result.reply) {
-        push({ role: "bot", content: result.reply });
-      }
+      result = await api.uploadEvidence(sessionId, file);
+    } catch (err) {
+      const message = err instanceof ApiError ? err.message : "图片发送失败，请稍后再试";
+      setError(message);
+      previewsRef.current.delete(content);
+      URL.revokeObjectURL(previewUrl);
+      setMessages((prev) => prev.filter((item) => item.id !== tempId));
+      push({ role: "bot", content: `图片没有发成功：${message}。您可以再发一次，或者直接告诉我情况。` });
+      setBusy(false);
+      return;
+    }
+    if (result.reply) {
+      push({ role: "bot", content: result.reply });
+    }
+    try {
       const poll = await api.history(sessionId, lastIdRef.current);
       lastIdRef.current = Math.max(lastIdRef.current, maxId(poll.messages));
       setMessages((prev) => mergeServer(prev, poll.messages));
       setHandlingMode(poll.handling_mode);
-    } catch (err) {
-      const message = err instanceof ApiError ? err.message : "图片发送失败，请稍后再试";
-      setError(message);
-      push({ role: "bot", content: `图片没有发成功：${message}。您可以再发一次，或者直接告诉我情况。` });
+    } catch {
+      setError("图片已发送，消息刷新稍后自动恢复");
     } finally {
       setBusy(false);
     }
@@ -316,7 +332,9 @@ export default function CustomerChat() {
           <div className="chat-mode-note">人工接待中，请稍等。</div>
         ) : null}
         {handlingMode === "closed" ? (
-          <div className="chat-mode-note closed">本次对话已结束，发送新消息可继续咨询。</div>
+          <div className="chat-mode-note closed">
+            本次对话已结束，发送文字消息可继续咨询并重新开启会话；开启后才能发送图片。
+          </div>
         ) : null}
         {messages.length === 0 ? (
           <div className="chat-intro">
@@ -338,7 +356,12 @@ export default function CustomerChat() {
         <div ref={bottomRef} />
       </div>
       <footer className="customer-footer">
-        <ChatInput onSend={send} onPickImage={pickImage} disabled={busy || demoRunning} />
+        <ChatInput
+          onSend={send}
+          onPickImage={pickImage}
+          disabled={busy || demoRunning}
+          imageDisabled={handlingMode === "closed"}
+        />
         <p className="muted small">退款以工作人员核对结果为准，请不要发送与退款无关的个人信息。</p>
       </footer>
     </div>

@@ -122,7 +122,7 @@ def test_presale_stops_after_two_unanswered_asks(db, seeded, no_model):
 
 
 def test_query_card_returns_order_status(db, seeded, no_model):
-    result = run_chat(db, None, "查订单 8821")
+    result = run_chat(db, None, "查订单 13800008821，订单 8821")
     assert result["scenario"] == "A1"
     assert "8821" in result["reply"]
     assert "待出行" in result["reply"]

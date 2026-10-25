@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import math
 from datetime import datetime, timedelta
 
 from fastapi import HTTPException
 from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..config import settings
@@ -145,7 +147,11 @@ def assign_unassigned_tickets(db: Session) -> int:
 def find_open_ticket(db: Session, order_id: int) -> Ticket | None:
     return (
         db.query(Ticket)
-        .filter(Ticket.order_id == order_id, Ticket.status.in_(OPEN_STATUSES))
+        .filter(
+            Ticket.order_id == order_id,
+            Ticket.open_order_id == order_id,
+            Ticket.status.in_(OPEN_STATUSES),
+        )
         .order_by(Ticket.created_at.desc(), Ticket.id.desc())
         .first()
     )
@@ -338,18 +344,23 @@ def create_ticket(
 ) -> Ticket:
     if evidence_status not in EVIDENCE_STATUSES:
         raise HTTPException(status_code=400, detail=f"未知材料状态：{evidence_status}")
+    supplement_source = "human" if created_by == "human" else "customer"
     # ADR-004：同一订单只允许一张未结工单；再次申请或补充写入原工单，不新建。
     existing = find_open_ticket(db, order.id)
     if existing is not None:
         content = customer_request or normalized_request
         if content:
-            add_supplement(db, existing, content, source="customer", session_id=session_id)
+            add_supplement(
+                db, existing, content, source=supplement_source, session_id=session_id
+            )
+        existing._created_this_call = False
         return existing
 
     refundable = quote.refundable_amount if quote else 0.0
     now = datetime.utcnow()
     ticket = Ticket(
         order_id=order.id,
+        open_order_id=order.id if status in OPEN_STATUSES else None,
         session_id=session_id,
         task_id=task_id,
         created_by=created_by,
@@ -386,8 +397,23 @@ def create_ticket(
         first_response_due_at=now + timedelta(minutes=settings.sla_first_response_minutes),
         resolve_due_at=now + timedelta(minutes=settings.sla_resolution_minutes),
     )
-    db.add(ticket)
-    db.flush()
+    savepoint = db.begin_nested()
+    try:
+        db.add(ticket)
+        db.flush()
+        savepoint.commit()
+    except IntegrityError:
+        savepoint.rollback()
+        existing = find_open_ticket(db, order.id)
+        if existing is None:
+            raise
+        content = customer_request or normalized_request
+        if content:
+            add_supplement(
+                db, existing, content, source=supplement_source, session_id=session_id
+            )
+        existing._created_this_call = False
+        return existing
     ticket.ticket_no = ticket_no_for(ticket.id)
     # 三项核验以写入时的订单 / 规则 / 报价为准计算，不写死。
     ticket.verification = verify_snapshot(
@@ -423,6 +449,7 @@ def create_ticket(
             )
         else:
             assign_ticket(db, ticket)
+    ticket._created_this_call = True
     return ticket
 
 
@@ -466,6 +493,15 @@ def transition_ticket(
         raise HTTPException(status_code=409, detail="证据绑定未通过（blocked），不能批准；请先补齐来源或转主管")
     if action == "approve" and not rule_confirmed:
         raise HTTPException(status_code=400, detail="批准前需要客服确认已核对规则与政策版本（rule_confirmed）")
+    if action in ("approve", "execute") and refund_amount is not None:
+        if (
+            not math.isfinite(refund_amount)
+            or abs(refund_amount - ticket.refundable_amount) > 0.005
+        ):
+            raise HTTPException(
+                status_code=400,
+                detail=f"退款金额必须等于规则可退金额 ¥{ticket.refundable_amount:.2f}",
+            )
     if action == "open":
         missing = [
             label
@@ -488,6 +524,12 @@ def transition_ticket(
             status_code=400,
             detail=f"必须提供关闭原因，取值：{'、'.join(CLOSE_REASONS)}",
         )
+    if (
+        action == "close"
+        and close_reason == "refunded"
+        and ticket.status != "refunded"
+    ):
+        raise HTTPException(status_code=400, detail="只有已退款工单可以使用已退款关闭原因")
 
     before = ticket.status
     if action == "open":
@@ -541,6 +583,7 @@ def transition_ticket(
             ticket.handoff_summary = note
     elif action == "approve":
         ticket.status = "refund_pending"
+        ticket.execution_status = "pending"
         ticket.decision = "refund"
         ticket.decision_reason = note
         ticket.approved_by_id = actor.id if actor else None
@@ -548,16 +591,20 @@ def transition_ticket(
         ticket.refund_amount = refund_amount if refund_amount is not None else ticket.refundable_amount
     elif action == "reject":
         ticket.status = "rejected"
+        ticket.open_order_id = None
         ticket.decision = "reject"
         ticket.decision_reason = note
     elif action == "execute":
         ticket.status = "refunded"
+        ticket.open_order_id = None
+        ticket.execution_status = "executed"
         ticket.execution_ref = f"SIM-{ticket.ticket_no}"
         ticket.executed_by_id = actor.id if actor else None
         ticket.executed_at = datetime.utcnow()
         ticket.refund_amount = refund_amount if refund_amount is not None else ticket.refundable_amount
     elif action == "close":
         ticket.status = "closed"
+        ticket.open_order_id = None
         ticket.closed_by_id = actor.id if actor else None
         ticket.closed_at = datetime.utcnow()
         ticket.close_reason = close_reason

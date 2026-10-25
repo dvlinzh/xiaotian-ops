@@ -9,6 +9,7 @@ import json
 
 from app.agent.llm import ModelNotConfigured
 from app.agent.graph import run_chat
+from app.agent.rewrite import extract_intent_slots
 from app.models import ChatSession
 
 
@@ -99,6 +100,49 @@ def test_rewrite_rejects_new_negation(db, seeded, monkeypatch):
     result = run_chat(db, "S-rw-neg", "我娃明天发烧去不了了，想退动物园的票")
     assert result["rewrite_level"] in ("L1b", "L2")
     assert "先不退" not in result["rewrite_text"]
+
+
+def test_rewrite_rejects_changed_refund_polarity(db, seeded, monkeypatch):
+    monkeypatch.setattr(
+        "app.agent.graph.chat_completion",
+        lambda *args, **kwargs: _understand_payload(
+            normalized_query="顾客订单 8821 不准备退款"
+        ),
+    )
+    result = run_chat(db, "S-rw-polarity", "订单 8821，我想退款")
+    assert result["rewrite_level"] == "L3"
+    assert result["rewrite_text"] == "订单 8821，我想退款"
+
+
+def test_extractor_uses_spans_and_preserves_absent_fields():
+    fields = extract_intent_slots("13800008821 8821 想退款")
+    assert fields["phone"] == "13800008821"
+    assert fields["order_no"] == "8821"
+    assert fields["reason"] is None
+    assert fields["wants_human"] is None
+    assert fields["emotion"] is None
+
+
+def test_rewrite_rejects_added_default_reason(db, seeded, monkeypatch):
+    monkeypatch.setattr(
+        "app.agent.graph.chat_completion",
+        lambda *args, **kwargs: _understand_payload(
+            normalized_query="顾客订单 8821，临时去不了想退款"
+        ),
+    )
+    result = run_chat(db, "S-rw-added-reason", "订单 8821，我想退款")
+    assert result["rewrite_level"] == "L3"
+    assert result["rewrite_text"] == "订单 8821，我想退款"
+
+
+def test_rewrite_model_unavailable_uses_original_at_l3(db, seeded, monkeypatch):
+    def raise_no_model(*args, **kwargs):
+        raise ModelNotConfigured("no key")
+
+    monkeypatch.setattr("app.agent.graph.chat_completion", raise_no_model)
+    result = run_chat(db, "S-rw-down-l3", "你好")
+    assert result["rewrite_level"] == "L3"
+    assert result["rewrite_text"] == "你好"
 
 
 def test_awaiting_mode_skips_rewrite(db, seeded, monkeypatch):

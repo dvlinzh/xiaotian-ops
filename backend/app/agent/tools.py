@@ -20,14 +20,15 @@ def reason_label(reason: str) -> str:
 
 
 def find_order(db: Session, order_no: str | None, phone: str | None) -> Order | None:
-    if not order_no and not phone:
+    order_no = (order_no or "").strip()
+    phone = (phone or "").strip()
+    if not order_no or not phone:
         return None
-    query = db.query(Order)
-    if order_no:
-        query = query.filter(Order.order_no == order_no)
-    if phone:
-        query = query.filter(Order.customer_phone == phone)
-    return query.first()
+    return (
+        db.query(Order)
+        .filter(Order.order_no == order_no, Order.customer_phone == phone)
+        .first()
+    )
 
 
 def get_rule(db: Session, product_id: int) -> RefundRule | None:
@@ -85,10 +86,36 @@ def handoff(
         handoff_summary=f"{note}\n{handoff_summary}" if note else handoff_summary,
         task_id=task_id,
     )
-    if ticket.status == "escalated":
-        # 同一订单已有升级中的工单：create_ticket 已追加补充，不重复执行转人工。
+    if not getattr(ticket, "_created_this_call", True):
         return ticket
     return transition_ticket(db, ticket, "bot_escalate", None)
+
+
+def reused_ticket_reply(status: str) -> str:
+    if status == "escalated":
+        return "这个订单已有升级工单在人工处理，本次补充已记录在原工单。"
+    if status == "evidence_needed":
+        return "这个订单已有待补材料的工单，本次补充已记录在原工单。"
+    if status == "refund_pending":
+        return "这个订单已进入退款处理，本次补充已记录在原工单。"
+    return "这个订单已有处理中的工单，本次补充已记录在原工单。"
+
+
+def mark_reused_ticket(state: dict, ticket: Ticket) -> bool:
+    """create_ticket 复用了未结工单时，标记补充说明并调整转人工状态。"""
+    if getattr(ticket, "_created_this_call", True):
+        return False
+    state["ticket_reused"] = True
+    state["pending_human_resolved"] = True
+    explicit_human = bool(
+        state.get("wants_human")
+        or state.get("intent") == "complaint"
+        or state.get("emotion") == "angry"
+    )
+    state["handoff"] = explicit_human or ticket.status in ("escalated", "evidence_needed")
+    state["ticket_id"] = ticket.id
+    state["ticket_status"] = ticket.status
+    return True
 
 
 def judge_summary(db: Session, ticket: Ticket) -> str:

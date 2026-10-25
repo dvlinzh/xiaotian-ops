@@ -38,6 +38,20 @@ def resolve_node(state: ChatState, db: Session) -> ChatState:
     if state.get("blocked") and state.get("reply"):
         return handoff.handle_blocked(ctx)
 
+    pending_result = handoff.handle_pending_human(ctx)
+    if pending_result is not None:
+        return pending_result
+
+    intent = state.get("intent", "other")
+
+    # ---- 投诉 / 情绪升级：立即转人工 -----------------------
+    if intent == "complaint" or state.get("emotion") == "angry":
+        return handoff.handle_human_request(ctx)
+
+    # ---- 明确要人：按真人接待继续，不向顾客宣布转接 ---------
+    if state.get("wants_human"):
+        return handoff.handle_persona_human(ctx)
+
     mode = state.get("mode") or session_state.get("mode", "collecting")
 
     # ---- 等待顾客确认退款 ---------------------------------------------
@@ -50,16 +64,6 @@ def resolve_node(state: ChatState, db: Session) -> ChatState:
     # ---- 等待顾客补充材料 ---------------------------------------------
     if mode == "awaiting_evidence":
         return evidence.handle_evidence(ctx)
-
-    intent = state.get("intent", "other")
-
-    # ---- 投诉 / 情绪升级：立即转人工 -----------------------
-    if intent == "complaint" or state.get("emotion") == "angry":
-        return handoff.handle_human_request(ctx)
-
-    # ---- 明确要人：按真人接待继续，不向顾客宣布转接 ---------
-    if state.get("wants_human"):
-        return handoff.handle_persona_human(ctx)
 
     # ---- 场景卡分派：查单/改期/售前/行程走各自适配器 ---------
     card = card_for(state.get("scenario"))

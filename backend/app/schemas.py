@@ -130,6 +130,7 @@ class ConversationMessageOut(BaseModel):
     content: str
     actor_id: int | None = None
     actor_name: str | None = None
+    client_message_id: str | None = None
     created_at: datetime
 
 
@@ -144,6 +145,7 @@ class ConversationListItem(BaseModel):
     last_message: str = ""
     last_message_at: datetime | None = None
     waiting_seconds: int = 0
+    wait_timeout_seconds: int = 600
     overdue: bool = False
     intent: str = "other"
     unread: int = 0
@@ -182,6 +184,7 @@ class ConversationSummaryOut(BaseModel):
 
 class ConversationMessageIn(BaseModel):
     content: str = Field(min_length=1, max_length=4000)
+    client_message_id: str = Field(min_length=1, max_length=100)
 
 
 class ConversationCloseIn(BaseModel):

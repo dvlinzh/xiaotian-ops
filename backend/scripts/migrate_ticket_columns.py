@@ -20,6 +20,7 @@ DEFAULT_DB = BASE_DIR / "data" / "app.db"
 
 # tickets 新增列：列名 -> DDL（全部 nullable 或带默认）
 TICKET_COLUMNS = {
+    "open_order_id": "INTEGER",
     "intent": "VARCHAR(30) DEFAULT 'other'",
     "source": "VARCHAR(20) DEFAULT 'other'",
     "rule_source": "VARCHAR(100) DEFAULT ''",
@@ -62,7 +63,10 @@ CONVERSATION_COLUMNS = {
     "close_reason": "VARCHAR(40)",
 }
 
-MESSAGE_COLUMNS = {"actor_id": "INTEGER"}
+MESSAGE_COLUMNS = {
+    "actor_id": "INTEGER",
+    "client_message_id": "VARCHAR(100)",
+}
 
 CONVERSATION_EVENTS_DDL = """
 CREATE TABLE IF NOT EXISTS conversation_events (
@@ -78,6 +82,10 @@ CREATE TABLE IF NOT EXISTS conversation_events (
 """
 
 INDEX_SQL = {
+    "tickets": [
+        "CREATE UNIQUE INDEX IF NOT EXISTS ix_tickets_open_order_id "
+        "ON tickets(open_order_id) WHERE open_order_id IS NOT NULL",
+    ],
     "chat_sessions": [
         "CREATE INDEX IF NOT EXISTS ix_chat_sessions_owner_id ON chat_sessions(owner_id)",
         "CREATE UNIQUE INDEX IF NOT EXISTS ix_chat_sessions_conversation_no ON chat_sessions(conversation_no)",
@@ -86,6 +94,8 @@ INDEX_SQL = {
     ],
     "conversation_messages": [
         "CREATE INDEX IF NOT EXISTS ix_conversation_messages_session_id_id ON conversation_messages(session_id, id)",
+        "CREATE UNIQUE INDEX IF NOT EXISTS ix_conversation_messages_client_message_id "
+        "ON conversation_messages(client_message_id) WHERE client_message_id IS NOT NULL",
     ],
     "conversation_events": [
         "CREATE INDEX IF NOT EXISTS ix_conversation_events_session_id ON conversation_events(session_id)",
@@ -238,6 +248,38 @@ def _backfill_ticket_rule_snapshot(conn: sqlite3.Connection) -> int:
     return cur.rowcount or 0
 
 
+def _backfill_open_ticket_slots(conn: sqlite3.Connection) -> int:
+    if not _table_exists(conn, "tickets"):
+        return 0
+    columns = _existing_columns(conn, "tickets")
+    if not {"status", "order_id", "open_order_id"} <= columns:
+        return 0
+    duplicate = conn.execute(
+        """
+        SELECT order_id
+        FROM tickets
+        WHERE status IN ('new', 'in_review', 'evidence_needed', 'escalated', 'refund_pending')
+          AND order_id IS NOT NULL
+        GROUP BY order_id
+        HAVING COUNT(*) > 1
+        LIMIT 1
+        """
+    ).fetchone()
+    if duplicate is not None:
+        raise RuntimeError(f"订单 {duplicate[0]} 存在多张未结工单，无法建立唯一约束")
+    cur = conn.execute(
+        """
+        UPDATE tickets
+        SET open_order_id = CASE
+            WHEN status IN ('new', 'in_review', 'evidence_needed', 'escalated', 'refund_pending')
+            THEN order_id
+            ELSE NULL
+        END
+        """
+    )
+    return cur.rowcount or 0
+
+
 def migrate(db_path: Path | str = DEFAULT_DB) -> dict:
     """备份并补齐缺失列；返回 {"backup": 路径, "added": {...}, "skipped": {...}, "backfilled": {...}}。"""
     db_path = Path(db_path)
@@ -266,6 +308,7 @@ def migrate(db_path: Path | str = DEFAULT_DB) -> dict:
             _add_columns(conn, "conversation_messages", MESSAGE_COLUMNS, added, skipped)
 
         conn.execute(CONVERSATION_EVENTS_DDL)
+        open_slots = _backfill_open_ticket_slots(conn)
         for table, statements in INDEX_SQL.items():
             if not _table_exists(conn, table):
                 continue
@@ -278,6 +321,7 @@ def migrate(db_path: Path | str = DEFAULT_DB) -> dict:
             else {"last_message_at": 0, "conversation_no": 0, "closed": 0}
         )
         backfilled["rule_snapshot"] = _backfill_ticket_rule_snapshot(conn)
+        backfilled["open_ticket_slots"] = open_slots
         conn.commit()
         return {
             "backup": str(backup),
@@ -310,7 +354,8 @@ def main() -> int:
             f"最后消息 {backfilled.get('last_message_at', 0)} 条，"
             f"会话号 {backfilled.get('conversation_no', 0)} 条，"
             f"关闭旧会话 {backfilled.get('closed', 0)} 条，"
-            f"规则快照 {backfilled.get('rule_snapshot', 0)} 张工单"
+            f"规则快照 {backfilled.get('rule_snapshot', 0)} 张工单，"
+            f"未结工单槽 {backfilled.get('open_ticket_slots', 0)} 张"
         )
     print("迁移完成")
     return 0

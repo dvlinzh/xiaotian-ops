@@ -24,12 +24,15 @@ def lookup(turn: ScenarioTurn) -> None:
         ),
         None,
     )
-    lookup_phone = current_phone or (order_entry or {}).get("phone")
+    lookup_phone = current_phone or slots.get("phone") or (order_entry or {}).get("phone")
     if not order_no:
         # 订单号能定位准确订单；只给手机号时仍补问订单号（手机号列表能力后续再做）。
         state["missing"] = (
             ["order_no"] if (current_phone or slots.get("phone")) else ["phone", "order_no"]
         )
+        return
+    if not lookup_phone:
+        state["missing"] = ["phone"]
         return
     order = get_order(turn.db, order_no, lookup_phone)
     if order is None:

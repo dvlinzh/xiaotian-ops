@@ -45,6 +45,10 @@ export default function AgentWorkbench({ user, onLogout, onStatus }: Props) {
   const [closeOpen, setCloseOpen] = useState(false);
   const segmentRef = useRef(segment);
 
+  useEffect(() => {
+    setTicketId(null);
+  }, [detail?.session_id]);
+
   const visible = useMemo(() => {
     const scoped = items
       .filter((item) =>

@@ -246,9 +246,11 @@ def fallback_understand(message: str) -> dict:
     phone_match = PHONE_RE.search(text)
     phone = phone_match.group(0) if phone_match else None
     order_nos = [match.group(1) for match in ORDER_RE.finditer(text)]
-    explicit_order = re.search(r"订单号?\s*[:：]?\s*(\d{4,8})", text)
-    if explicit_order:
-        order_nos = [explicit_order.group(1)] + [no for no in order_nos if no != explicit_order.group(1)]
+    explicit_order = re.search(r"订单号?\s*[:：]?\s*(\d{4,8})(?!\d)", text)
+    if explicit_order and not (phone and explicit_order.group(1) in phone):
+        order_nos = [explicit_order.group(1)] + [
+            no for no in order_nos if no != explicit_order.group(1)
+        ]
     order_nos = list(dict.fromkeys(order_nos))
     order_no = order_nos[0] if order_nos else None
     intent = "refund" if any(k in text for k in ("退", "退款")) else "other"
@@ -344,6 +346,11 @@ def apply_intent_guard(message: str, result: dict) -> dict:
     has_complaint = any(k in text for k in COMPLAINT_HINTS) and not any(
         k in text for k in ("不投诉", "别投诉")
     )
+    if has_refund and not any(
+        k in text for k in ("人工", "领导", "投诉", "真人", "客服")
+    ):
+        # 普通退款问题不因为模型误判而变成「要人工」。
+        result["wants_human"] = False
     if result.get("wants_human") and not has_complaint and result.get("intent") == "complaint":
         # 纯「转人工」不是投诉；保留 wants_human，交给对客接待分支。
         result["intent"] = "other"

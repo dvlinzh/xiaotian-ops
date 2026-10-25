@@ -120,6 +120,12 @@ def understand_node(
     if mode in ("awaiting_confirmation", "awaiting_evidence"):
         # 确认与材料阶段不调模型；只做关键词槽位抽取，支持中途改单/加单。
         extracted = fallback_understand(state["message"])
+        if extracted.get("intent") and extracted["intent"] != "other":
+            state["intent"] = extracted["intent"]
+        if extracted.get("wants_human") is not None:
+            state["wants_human"] = bool(extracted["wants_human"])
+        if extracted.get("emotion"):
+            state["emotion"] = extracted["emotion"]
         slots = dict(session_state.get("slots") or {})
         for key in ("phone", "order_no"):
             if extracted.get(key):
@@ -130,9 +136,21 @@ def understand_node(
             slots["order_nos"] = list(
                 dict.fromkeys((slots.get("order_nos") or []) + extracted["order_nos"])
             )
+        explicit_reason = extracted.get("reason")
+        if explicit_reason == "other":
+            explicit_reason = None
+        if mode == "awaiting_confirmation" and explicit_reason:
+            state["reason"] = explicit_reason
+            slots["reason"] = explicit_reason
+            pending = session_state.get("pending") or {}
+            if pending and explicit_reason != pending.get("reason"):
+                session_state.pop("pending", None)
+                session_state.pop("pending_orders", None)
+                session_state["mode"] = "collecting"
+                mode = "collecting"
         state["confidence"] = 1.0
         session_state["slots"] = slots
-        state["intent"] = session_state.get("flow", "refund")
+        state["intent"] = state.get("intent") or session_state.get("flow", "refund")
         state["mode"] = mode
         state["session_state"] = session_state
         return state

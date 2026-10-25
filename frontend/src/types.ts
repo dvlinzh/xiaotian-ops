@@ -14,6 +14,7 @@ export interface Message {
   content: string;
   actor_id?: number | null;
   actor_name?: string | null;
+  client_message_id?: string | null;
   created_at: string;
 }
 
@@ -88,6 +89,7 @@ export interface ConversationListItem {
   last_message: string;
   last_message_at: string | null;
   waiting_seconds: number;
+  wait_timeout_seconds: number;
   overdue: boolean;
   intent: string;
   unread: number;

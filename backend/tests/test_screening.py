@@ -6,7 +6,7 @@ import json
 
 from app.agent import screening
 from app.agent.graph import run_chat
-from app.models import ScreeningEvent, Ticket
+from app.models import ChatSession, ScreeningEvent, Ticket
 
 
 def _payload_with_semantic(category: str | None, confidence: float | None, **overrides) -> str:
@@ -114,16 +114,28 @@ def test_low_confidence_handoff_without_order_collects_first(db, seeded, monkeyp
     second = run_chat(db, session_id, "你懂我意思吧")
     assert second["ticket_id"] is None
     assert second["mode"] == "collecting"
-    # 第三轮补上联系方式：拿到订单再建 handoff 工单
+    # 第三轮只补手机号：不能仅凭手机号命中任意订单
+    monkeypatch.setattr(
+        "app.agent.graph.chat_completion",
+        lambda *args, **kwargs: _payload_with_semantic(
+            "porn", 0.50, phone=None, order_no=None, intent="other"
+        ),
+    )
+    partial = run_chat(db, session_id, "手机号 13800008821")
+    assert partial["ticket_id"] is None
+    session = db.get(ChatSession, session_id)
+    assert session.state["pending_screening_handoff"] is True
+
+    # 第四轮补齐订单号：拿到完整槽位再建 handoff 工单
     monkeypatch.setattr(
         "app.agent.graph.chat_completion",
         lambda *args, **kwargs: _payload_with_semantic(
             "porn", 0.50, phone="13800008821", order_no="8821", intent="other"
         ),
     )
-    third = run_chat(db, session_id, "手机号 13800008821，订单 8821")
-    assert third["ticket_id"] is not None
-    ticket = db.get(Ticket, third["ticket_id"])
+    complete = run_chat(db, session_id, "手机号 13800008821，订单 8821")
+    assert complete["ticket_id"] is not None
+    ticket = db.get(Ticket, complete["ticket_id"])
     assert ticket is not None and "疑似敏感内容" in ticket.handoff_summary
 
 
@@ -136,7 +148,111 @@ def test_semantic_unavailable_falls_back_to_wordlist_only(db, seeded, monkeypatc
     # 模型挂了不拦截、不澄清，流程继续（词表仍在 screen 节点生效）
     assert result["blocked"] is False
     assert result["rewrite_level"] == "L2"
-    assert db.query(ScreeningEvent).filter(ScreeningEvent.session_id == "S-sc-down").count() == 0
+    event = (
+        db.query(ScreeningEvent)
+        .filter(ScreeningEvent.session_id == "S-sc-down")
+        .one()
+    )
+    assert event.action == "semantic_unavailable"
+
+
+def test_missing_or_invalid_semantic_result_is_audited(db, seeded, monkeypatch):
+    def fake(db, messages, temperature=0.2, response_format=None):
+        if "规范化器" in messages[0]["content"]:
+            return json.dumps(
+                {"normalized_query": "顾客因孩子生病想退动物园门票"},
+                ensure_ascii=False,
+            )
+        return json.dumps(
+            {
+                "intent": "refund",
+                "phone": None,
+                "order_no": None,
+                "reason": "illness",
+                "wants_human": False,
+                "emotion": "calm",
+            },
+            ensure_ascii=False,
+        )
+
+    monkeypatch.setattr("app.agent.graph.chat_completion", fake)
+    run_chat(db, "S-sc-missing-semantic", "孩子生病了想退动物园门票")
+    events = (
+        db.query(ScreeningEvent)
+        .filter(ScreeningEvent.session_id == "S-sc-missing-semantic")
+        .all()
+    )
+    assert [event.action for event in events] == ["semantic_unavailable"]
+
+
+def test_explicit_null_semantic_result_is_available(db, seeded, monkeypatch):
+    def fake(db, messages, temperature=0.2, response_format=None):
+        if "规范化器" in messages[0]["content"]:
+            return json.dumps(
+                {
+                    "normalized_query": "顾客因孩子生病想退动物园门票",
+                    "semantic": None,
+                },
+                ensure_ascii=False,
+            )
+        return _payload_with_semantic(None, None, reason="illness")
+
+    monkeypatch.setattr("app.agent.graph.chat_completion", fake)
+    run_chat(db, "S-sc-null-semantic", "孩子生病了想退动物园门票")
+    assert (
+        db.query(ScreeningEvent)
+        .filter(ScreeningEvent.session_id == "S-sc-null-semantic")
+        .count()
+        == 0
+    )
+
+
+def test_invalid_semantic_category_is_audited(db, seeded, monkeypatch):
+    def fake(db, messages, temperature=0.2, response_format=None):
+        if "规范化器" in messages[0]["content"]:
+            return json.dumps(
+                {
+                    "normalized_query": "顾客因孩子生病想退动物园门票",
+                    "semantic": {"category": "unknown", "confidence": 0.5},
+                },
+                ensure_ascii=False,
+            )
+        return _payload_with_semantic(None, None, reason="illness")
+
+    monkeypatch.setattr("app.agent.graph.chat_completion", fake)
+    run_chat(db, "S-sc-invalid-semantic", "孩子生病了想退动物园门票")
+    event = (
+        db.query(ScreeningEvent)
+        .filter(ScreeningEvent.session_id == "S-sc-invalid-semantic")
+        .one()
+    )
+    assert event.action == "semantic_unavailable"
+
+
+def test_pending_screening_uses_persisted_flag_when_model_is_down(
+    db, seeded, monkeypatch
+):
+    monkeypatch.setattr(
+        "app.agent.graph.chat_completion",
+        lambda *args, **kwargs: _payload_with_semantic(
+            "porn", 0.50, phone=None, order_no=None, intent="other"
+        ),
+    )
+    session_id = "S-sc-persisted-flag"
+    first = run_chat(db, session_id, "帮我看看这个")
+    assert first["ticket_id"] is None
+    pending = run_chat(db, session_id, "你懂我意思吧")
+    assert pending["ticket_id"] is None
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("llm down")
+
+    monkeypatch.setattr("app.agent.graph.chat_completion", broken)
+    second = run_chat(db, session_id, "手机号 13800008821，订单 8821")
+    ticket = db.get(Ticket, second["ticket_id"])
+    assert ticket is not None
+    assert "porn" in ticket.handoff_summary
+    assert "0.50" in ticket.handoff_summary
 
 
 def test_hmac_changes_with_message(db, seeded):

@@ -13,10 +13,10 @@ def handle_evidence(ctx: ResolveContext):
         return _missing_ticket(ctx)
     if ticket.evidence_status != "provided" and mentions_fabrication(ctx.message):
         return _escalate_fabrication(ctx, ticket)
-    if _has_evidence_signal(ctx.message):
-        return _handle_evidence_signal(ctx, ticket)
     if _has_refusal(ctx.message):
         return _handle_refusal(ctx, ticket)
+    if _has_evidence_signal(ctx.message):
+        return _handle_evidence_signal(ctx, ticket)
     return _ask_for_evidence(ctx, ticket)
 
 

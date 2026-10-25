@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from sqlalchemy.orm import Session
 
 from ...state import ChatState
+from ...tools import mark_reused_ticket
 
 
 @dataclass
@@ -24,4 +25,5 @@ class ResolveContext:
     def attach_ticket(self, ticket) -> None:
         self.state["ticket_id"] = ticket.id
         self.state["ticket_status"] = ticket.status
-        self.state["handoff"] = True
+        if not mark_reused_ticket(self.state, ticket):
+            self.state["handoff"] = True

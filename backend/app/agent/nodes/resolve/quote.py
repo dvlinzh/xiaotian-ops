@@ -7,7 +7,7 @@ from ....services.rules import RefundQuote
 from ....services.tickets import add_supplement, find_open_ticket, transition_ticket
 from ... import persona
 from ...text import confirmation_choice
-from ...tools import reason_label
+from ...tools import mark_reused_ticket, reason_label, reused_ticket_reply
 from ...actions import create_refund_ticket
 from .context import ResolveContext
 
@@ -25,6 +25,30 @@ def handle_quote(ctx: ResolveContext):
 
     existing = find_open_ticket(ctx.db, order.id)
     if existing is not None:
+        reused_evidence = existing.status == "escalated" or (
+            existing.status == "evidence_needed"
+            and (reason in ("illness", "weather", "consumed") or rule.evidence_required)
+        )
+        if reused_evidence:
+            if ctx.message:
+                add_supplement(
+                    ctx.db,
+                    existing,
+                    ctx.message,
+                    source="customer",
+                    session_id=state["session_id"],
+                )
+            state["ticket_id"] = existing.id
+            state["ticket_status"] = existing.status
+            state["ticket_reused"] = True
+            state["pending_human_resolved"] = True
+            state["handoff"] = True
+            state["handoff_reason"] = "订单已有处理中的退款工单"
+            state["reply"] = reused_ticket_reply(existing.status)
+            state["mode"] = "done"
+            state["route"] = "deterministic"
+            ctx.set_session("done")
+            return state
         choice = confirmation_choice(ctx.message)
         if choice == "confirm":
             state["ticket_id"] = existing.id
@@ -101,6 +125,12 @@ def _request_evidence(ctx, order, rule, quote, reason, normalized):
         "例外情形，需材料后转人工",
         task_id=state.get("task_id"),
     )
+    if mark_reused_ticket(state, ticket):
+        state["reply"] = reused_ticket_reply(ticket.status)
+        state["mode"] = "done"
+        state["route"] = "deterministic"
+        ctx.set_session("done")
+        return state
     evidence_types = "、".join(rule.evidence_types or ["就诊记录", "就医付款凭证"])
     state["reply"] = persona.render(
         "evidence_request",
@@ -109,6 +139,8 @@ def _request_evidence(ctx, order, rule, quote, reason, normalized):
     )
     state["ticket_id"] = ticket.id
     state["ticket_status"] = ticket.status
+    state["handoff"] = True
+    state["handoff_reason"] = "例外情形，需材料后转人工"
     state["mode"] = "awaiting_evidence"
     state["route"] = "deterministic"
     ctx.set_session("awaiting_evidence", ticket_id=ticket.id)
@@ -131,6 +163,12 @@ def _escalate_ineligible(ctx, order, rule, quote, reason, normalized):
         "规则判定不可退或可退金额为 0，转人工",
         task_id=state.get("task_id"),
     )
+    if mark_reused_ticket(state, ticket):
+        state["reply"] = reused_ticket_reply(ticket.status)
+        state["mode"] = "done"
+        state["route"] = "deterministic"
+        ctx.set_session("done")
+        return state
     state["reply"] = (
         f"查到了：{quote.reason}。这个金额我这边改不了，"
         "但我可以把您的情况和诉求整理给领导，让他们帮您看看。"
@@ -154,6 +192,15 @@ def _prepare_pending(ctx, order, rule, quote, reason, normalized):
         "request": ctx.message,
         "normalized": normalized,
         "quote": asdict(quote),
+        "rule_snapshot": {
+            "id": rule.id,
+            "version": rule.version,
+            "policy_text": rule.policy_text,
+            "refund_window_hours": rule.refund_window_hours,
+            "fee_rate": float(rule.fee_rate or 0),
+            "evidence_required": bool(rule.evidence_required),
+            "evidence_types": list(rule.evidence_types or []),
+        },
     }
     task = (
         ctx.db.get(ConversationTask, state["task_id"])

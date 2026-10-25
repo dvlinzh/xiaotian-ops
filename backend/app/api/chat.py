@@ -8,8 +8,9 @@ from sqlalchemy.orm import Session
 
 from ..agent.graph import run_chat
 from ..agent.llm import ModelNotConfigured
+from ..config import settings
 from ..db import get_db
-from ..models import ChatSession, ConversationMessage, Ticket
+from ..models import ChatSession, ConversationMessage
 from ..schemas import (
     ChatPollOut,
     ChatRequest,
@@ -19,7 +20,7 @@ from ..schemas import (
 )
 from ..services import conversations as conversation_service
 from ..services.evidence import EvidenceError, save_evidence
-from ..services.tickets import OPEN_STATUSES, transition_ticket
+from ..services.tickets import transition_ticket
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/chat", tags=["chat"])
@@ -70,15 +71,23 @@ async def upload_evidence(
     db: Session = Depends(get_db),
 ):
     """顾客发证明材料图片：本地落盘、记到工单并在消息流里留痕。"""
-    ticket = (
-        db.query(Ticket)
-        .filter(Ticket.session_id == session_id, Ticket.status.in_(OPEN_STATUSES))
-        .order_by(Ticket.created_at.desc(), Ticket.id.desc())
-        .first()
-    )
+    session = db.get(ChatSession, session_id)
+    if session is not None and session.handling_mode == "closed":
+        raise HTTPException(
+            status_code=409, detail="本次对话已结束，请先发送文字消息重新开启会话"
+        )
+    ticket = conversation_service.latest_open_ticket(db, session_id)
     if ticket is None:
         raise HTTPException(status_code=404, detail="当前会话还没有待补材料的工单，请先完成退款申请")
-    data = await file.read()
+    data = await file.read(settings.evidence_max_bytes + 1)
+    if len(data) > settings.evidence_max_bytes:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "图片太大了，请控制在 "
+                f"{settings.evidence_max_bytes // (1024 * 1024)}MB 以内"
+            ),
+        )
     try:
         item = save_evidence(
             db,
@@ -96,8 +105,7 @@ async def upload_evidence(
             session_id=session_id, role="user", content=f"[图片：{item['file_name']}]"
         )
     )
-    session = db.get(ChatSession, session_id)
-    ai_mode = session is None or session.handling_mode == "ai"
+    ai_mode = session is not None and session.handling_mode == "ai"
     if ticket.status == "evidence_needed":
         # 状态机：evidence_needed → in_review（材料补齐）；是否升级由人工决定。
         transition_ticket(db, ticket, "evidence_provided", None, note="顾客已上传证明材料")
@@ -124,7 +132,8 @@ async def upload_evidence(
         db.commit()
     except Exception as exc:  # noqa: BLE001
         db.rollback()
-        raise HTTPException(status_code=500, detail=f"材料保存失败：{exc}") from exc
+        logger.exception("evidence upload commit failed for session %s", session_id)
+        raise HTTPException(status_code=500, detail="材料保存失败，请稍后再试") from exc
     return EvidenceUploadResponse(
         ok=True,
         ticket_id=ticket.id,

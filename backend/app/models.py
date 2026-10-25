@@ -102,6 +102,9 @@ class Ticket(Base):
     # 先以空串落库满足 NOT NULL，随后立即更新为真实编号。
     ticket_no: Mapped[str] = mapped_column(String(50), unique=True, index=True, default="")
     order_id: Mapped[int] = mapped_column(ForeignKey("orders.id"), index=True)
+    open_order_id: Mapped[int | None] = mapped_column(
+        ForeignKey("orders.id"), nullable=True, unique=True, index=True
+    )
     session_id: Mapped[str | None] = mapped_column(String(100), nullable=True, index=True)
     task_id: Mapped[int | None] = mapped_column(
         ForeignKey("conversation_tasks.id"), nullable=True, index=True
@@ -170,7 +173,7 @@ class Ticket(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
 
-    order: Mapped[Order] = relationship()
+    order: Mapped[Order] = relationship(foreign_keys=[order_id])
     assignee: Mapped[User | None] = relationship(foreign_keys=[assignee_id])
     events: Mapped[list["TicketEvent"]] = relationship(
         back_populates="ticket", cascade="all, delete-orphan", order_by="TicketEvent.created_at"
@@ -230,6 +233,9 @@ class ConversationMessage(Base):
     role: Mapped[str] = mapped_column(String(20))
     content: Mapped[str] = mapped_column(Text)
     actor_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    client_message_id: Mapped[str | None] = mapped_column(
+        String(100), nullable=True, unique=True, index=True
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 

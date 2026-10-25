@@ -37,6 +37,15 @@ def rewrite_node(
     state["rewrite_level"] = result["level"]
     state["rewrite_reason"] = result["reason"]
     state["rewrite_text"] = result["text"]
+    if result.get("semantic_unavailable"):
+        screening.record_event(
+            db,
+            state["session_id"],
+            category="semantic",
+            source="model",
+            action="semantic_unavailable",
+            message=state["message"],
+        )
     semantic = result.get("semantic")
     state["semantic_screen"] = semantic or {}
     if semantic:
@@ -97,10 +106,19 @@ def rewrite_node(
                     "source": "model",
                     "confidence": confidence,
                 }
+                state["screening_flag"] = {
+                    "category": category,
+                    "confidence": confidence,
+                }
                 state["reply"] = screening.CLARIFY_REPLY
                 state["route"] = "deterministic"
                 state["mode"] = "collecting"
+                note = f"疑似敏感内容（{category}，置信度 {confidence:.2f}）"
+                state["handoff_reason"] = note
                 session_state["screening_clarify_asked"] = True
+                session_state["pending_screening_handoff"] = True
+                session_state["screening_flag"] = state["screening_flag"]
+                session_state["handoff_reason"] = note
                 state["session_state"] = session_state
                 state["screening_stop"] = True
     else:

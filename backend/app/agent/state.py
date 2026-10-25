@@ -68,6 +68,9 @@ class ChatState(TypedDict, total=False):
     ticket_id: int | None
     ticket_ids: list[int]
     ticket_status: str | None
+    ticket_reused: bool
+    pending_human_resolved: bool
+    pending_human_cleared: bool
     handoff: bool
     handoff_reason: str
     clarify_count: int

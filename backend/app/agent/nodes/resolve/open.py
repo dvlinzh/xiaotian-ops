@@ -51,7 +51,8 @@ def handle_non_refund(ctx: ResolveContext):
         state["reply"] = persona.render("greeting", message)
         state["mode"] = "collecting"
         state["route"] = "deterministic"
-        ctx.set_session("collecting")
+        # 招呼也算一次含糊轮，避免「你好 → 闲聊 → 含糊」绕过澄清上限。
+        ctx.set_session("collecting", clarify_count=1)
         return state
 
     intent = state.get("intent", "other")
@@ -111,5 +112,13 @@ def handle_non_refund(ctx: ResolveContext):
         state["reply"] = "好的，您的情况我记下了。麻烦您把手机号和订单号发我一下，我帮您登记～"
         state["mode"] = "collecting"
     state["route"] = "deterministic"
-    ctx.set_session(state["mode"])
+    extra = {}
+    if not order:
+        extra["pending_human_request"] = {
+            "request": ctx.message,
+            "normalized": ctx.message[:200],
+            "reason": state.get("reason", "other"),
+            "note": "连续两轮无法澄清意图，转人工",
+        }
+    ctx.set_session(state["mode"], **extra)
     return state

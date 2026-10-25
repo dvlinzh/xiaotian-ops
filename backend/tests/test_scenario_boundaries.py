@@ -5,7 +5,7 @@ import pytest
 from app.agent.graph import run_chat
 from app.agent.nodes.understand import understand_message
 from app.agent.text import confirmation_choice, fallback_understand
-from app.models import Ticket
+from app.models import ChatSession, Ticket
 from app.services.rules import quote_refund
 from app.services.tickets import create_ticket, transition_ticket
 
@@ -185,6 +185,10 @@ def test_fabrication_claim_escalates_immediately(db, seeded):
     first = run_chat(db, None, "孩子生病了，能退吗")
     sid = first["session_id"]
     run_chat(db, sid, f"{order.customer_phone}，订单 {order.order_no}")
+    # 材料类工单会先转人工；这里模拟工作台交还 AI 后继续对话。
+    session = db.get(ChatSession, sid)
+    session.handling_mode = "ai"
+    db.commit()
     last = run_chat(db, sid, "我是编的")
     assert "不再追问" in last["reply"]
     ticket = (
