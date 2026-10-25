@@ -1,4 +1,0 @@
-ignore_patterns:
-  - "docs/designs/workbench-mockups/**"
-  - "docs/archive/**"
-  - "prototype/**"
