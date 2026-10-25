@@ -60,10 +60,19 @@ def test_call_jev_posts_structured_request(monkeypatch):
     assert captured["headers"]["Authorization"] == "Bearer jev-key"
 
 
-def test_graph_has_six_nodes(db):
+def test_graph_has_eight_nodes(db):
     graph = build_graph(db)
     nodes = set(graph.get_graph().nodes)
-    assert {"screen", "understand", "lookup", "verify", "resolve", "respond"} <= nodes
+    assert {
+        "screen",
+        "rewrite",
+        "understand",
+        "plan",
+        "lookup",
+        "verify",
+        "resolve",
+        "respond",
+    } <= nodes
 
 
 def test_open_ended_uses_llm_route(db, seeded, monkeypatch):
@@ -74,27 +83,59 @@ def test_open_ended_uses_llm_route(db, seeded, monkeypatch):
         return "周末推荐去市动物园，适合带孩子，不过具体票价以页面为准哦。"
 
     monkeypatch.setattr("app.agent.graph.chat_completion", fake_chat_completion)
-    result = run_chat(db, "S-open", "周末有什么好玩的推荐吗")
+    result = run_chat(db, "S-open", "给我点建议吧")
     assert result["route"] == "llm"
     assert "动物园" in result["reply"]
     assert result["ticket_id"] is None
 
 
 def test_open_ended_falls_back_to_template_without_model(db, seeded, no_model):
-    result = run_chat(db, "S-open-fallback", "周末有什么好玩的推荐吗")
+    result = run_chat(db, "S-open-fallback", "给我点建议吧")
     assert result["route"] == "template"
     assert result["reply"] == FALLBACK_OPEN_REPLY
-    assert "人工" in result["reply"]
+    assert "人工" not in result["reply"]
 
 
 def test_ambiguous_input_clarifies_then_hands_off(db, seeded, no_model):
     first = run_chat(db, "S-vague", "嗯那个东西")
-    assert "退款" in first["reply"] or "转给领导" in first["reply"]
+    assert any(k in first["reply"] for k in ("咨询", "帮到您", "帮您看"))
+    assert "退款" not in first["reply"]
     second = run_chat(db, "S-vague", "就是想问问")
-    assert "转给领导" in second["reply"]
+    assert "退款" not in second["reply"]
     third = run_chat(db, "S-vague", "还是那个")
     assert "手机号" in third["reply"] and "订单号" in third["reply"]
     assert db.query(Ticket).count() == 0
+
+
+def test_greeting_is_human_like(db, seeded, no_model):
+    result = run_chat(db, "S-greet", "你好")
+    assert "客服助手" not in result["reply"]
+    assert "您是想咨询退款" not in result["reply"]
+    assert "在的" in result["reply"]
+
+
+def test_morning_greeting_matches_customer(db, seeded, no_model):
+    result = run_chat(db, "S-greet-morning", "早上好，有人吗")
+    assert result["reply"] == "早上好，在的亲～"
+
+
+def test_identity_question_answers_honestly(db, seeded, no_model):
+    result = run_chat(db, "S-identity", "你是真人吗")
+    assert "不是真人" in result["reply"] or "智能客服" in result["reply"]
+    assert "客服助手" not in result["reply"]
+
+
+def test_human_request_does_not_announce_transfer(db, seeded, no_model):
+    result = run_chat(db, "S-human", "转人工")
+    assert "转给领导" not in result["reply"]
+    assert "帮您转接" not in result["reply"]
+    assert "已转人工" not in result["reply"]
+    assert any(k in result["reply"] for k in ("您说", "帮您看"))
+
+
+def test_emoji_only_gets_human_ack(db, seeded, no_model):
+    result = run_chat(db, "S-emoji", "😭😭")
+    assert "您好" in result["reply"] or "在的" in result["reply"]
 
 
 def test_mid_conversation_order_change_rechecks(db, seeded, no_model):

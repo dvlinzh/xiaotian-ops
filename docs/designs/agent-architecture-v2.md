@@ -1,8 +1,9 @@
 # Agent 架构 v2：多任务、多订单、可审计
 
-> 状态：DRAFT（2026-10-24）· 分支 `phase-3/scenario-design`
+> 状态：已实现（2026-10-25）· 分支 `phase-3/scenario-design`
+> **架构基准（2026-10-25 更新）**：以 [`agent-architecture-v6.png`](agent-architecture-v6.png)（源文件 `agent-architecture-v6.svg`）与交互草图 [`agent-architecture-sketch.html`](agent-architecture-sketch.html) 为准。本文描述 v2 已落地的任务账本、plan 节点、trace 与摘要；v6 在其上补充场景任务卡、任务处理循环与覆盖核对，详见 `openspec/changes/conversation-reply-policy/` 与 ADR-013、ADR-014。
 > 依据：本轮 grilling 决策 + `backend/app/agent/graph.py` 现状
-> 这不是最终实现文档；A1/A2 等场景后续追加。
+> 已落地任务账本、plan 节点、trace、摘要、A4 多订单；按用户决定暂不做场景扩张，A1/A2/A3/A5/P2/P3 保留为后续可选项；改写+理解合并、工作台 trace UI 仍可另行评估。
 
 ## 1. 现在是什么
 
@@ -32,6 +33,8 @@ screen → rewrite → understand → lookup → verify → resolve → respond
 ```
 screen → rewrite → understand → plan → lookup → verify → resolve → respond
 ```
+
+> 2026-10-25 起，Phase 1 在 `resolve` 与 `respond` 之间加入确定性 `coverage` 节点（核对本轮任务是否都有处置结果，缺失先回任务循环补一次，仍缺则转人工或安全说明），实际为九节点；`lookup/verify/resolve` 按场景卡分派。见 ADR-014 与 `openspec/changes/conversation-reply-policy/`。
 
 新增 `plan`（排事）：
 

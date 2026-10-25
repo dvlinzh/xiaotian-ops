@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 
 import { api, ApiError } from "../api";
-import type { ModelSettings } from "../types";
+import type { BehaviorSettings, ModelSettings } from "../types";
 
 const PROVIDERS = [
   { value: "deepseek", label: "DeepSeek（OpenAI 兼容）" },
@@ -20,6 +20,12 @@ export default function Settings() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
+  const [behavior, setBehavior] = useState<BehaviorSettings | null>(null);
+  const [maxTasks, setMaxTasks] = useState(2);
+  const [maxChars, setMaxChars] = useState(300);
+  const [behaviorBusy, setBehaviorBusy] = useState(false);
+  const [behaviorError, setBehaviorError] = useState("");
+  const [behaviorNotice, setBehaviorNotice] = useState("");
 
   useEffect(() => {
     api
@@ -32,6 +38,14 @@ export default function Settings() {
         setTemperature(value.temperature);
       })
       .catch((err) => setError(err instanceof ApiError ? err.message : "设置加载失败"));
+    api
+      .getBehaviorSettings()
+      .then((value) => {
+        setBehavior(value);
+        setMaxTasks(value.max_tasks_per_turn);
+        setMaxChars(value.max_reply_chars);
+      })
+      .catch((err) => setBehaviorError(err instanceof ApiError ? err.message : "行为参数加载失败"));
   }, []);
 
   const save = async (event: FormEvent) => {
@@ -68,6 +82,25 @@ export default function Settings() {
       setError(err instanceof ApiError ? err.message : "连接测试失败");
     } finally {
       setBusy(false);
+    }
+  };
+
+  const saveBehavior = async (event: FormEvent) => {
+    event.preventDefault();
+    setBehaviorBusy(true);
+    setBehaviorError("");
+    setBehaviorNotice("");
+    try {
+      const updated = await api.saveBehaviorSettings({
+        max_tasks_per_turn: maxTasks,
+        max_reply_chars: maxChars,
+      });
+      setBehavior(updated);
+      setBehaviorNotice("已保存。下一轮对话起生效。");
+    } catch (err) {
+      setBehaviorError(err instanceof ApiError ? err.message : "行为参数保存失败");
+    } finally {
+      setBehaviorBusy(false);
     }
   };
 
@@ -141,6 +174,47 @@ export default function Settings() {
         {testResult ? (
           <div className={`callout ${testResult.ok ? "success" : "danger"}`}>{testResult.message}</div>
         ) : null}
+      </form>
+
+      <form className="panel form-stack settings-form" onSubmit={saveBehavior}>
+        <h2>对话行为</h2>
+        <div className="muted small">
+          仅主管可改。追问上限、任务优先级与场景规则留在代码与场景卡中，不在这里配置。
+        </div>
+        {behavior ? (
+          <div className="muted small">
+            当前生效：每轮最多 {behavior.max_tasks_per_turn} 个任务，单条回复 {behavior.max_reply_chars} 字。
+          </div>
+        ) : null}
+        {behaviorError ? <div className="callout danger">{behaviorError}</div> : null}
+        {behaviorNotice ? <div className="callout success">{behaviorNotice}</div> : null}
+        <label>
+          每轮最多处理任务数（1–3）
+          <input
+            type="number"
+            min={1}
+            max={3}
+            step={1}
+            value={maxTasks}
+            onChange={(event) => setMaxTasks(Number(event.target.value))}
+          />
+        </label>
+        <label>
+          单条回复字数上限（40–1000）
+          <input
+            type="number"
+            min={40}
+            max={1000}
+            step={10}
+            value={maxChars}
+            onChange={(event) => setMaxChars(Number(event.target.value))}
+          />
+        </label>
+        <div className="action-row">
+          <button type="submit" className="primary-button" disabled={behaviorBusy}>
+            {behaviorBusy ? "处理中…" : "保存行为参数"}
+          </button>
+        </div>
       </form>
     </div>
   );

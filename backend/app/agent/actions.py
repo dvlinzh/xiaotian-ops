@@ -39,8 +39,11 @@ def create_handoff_ticket(
     note: str,
     *,
     intent: str = "complaint",
+    task_id: int | None = None,
 ) -> Ticket:
-    ticket = handoff(db, order, request, normalized, reason, session_id, note, intent=intent)
+    ticket = handoff(
+        db, order, request, normalized, reason, session_id, note, intent=intent, task_id=task_id
+    )
     supervisor = get_supervisor(db)
     if ticket.assignee_id is None and supervisor is not None:
         ticket.assignee_id = supervisor.id
@@ -64,6 +67,7 @@ def create_refund_ticket(
     status: str,
     evidence_status: str,
     note: str = "",
+    task_id: int | None = None,
 ) -> Ticket:
     summary, facts, handoff_summary = build_ticket_content(
         order, quote, reason, request, normalized, evidence_status, note
@@ -85,6 +89,7 @@ def create_refund_ticket(
         status="new",
         intent="refund",
         handoff_summary=handoff_summary,
+        task_id=task_id,
     )
     if existing is not None:
         # 同一订单已有未结工单：create_ticket 已写入补充条目，不再执行只允许从 new 出发的 bot 转换。

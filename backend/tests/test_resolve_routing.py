@@ -68,8 +68,14 @@ def test_routes_awaiting_evidence(monkeypatch):
 
 
 def test_routes_human_request(monkeypatch):
-    called = _stub(monkeypatch, handoff_mod, "handle_human_request")
+    called = _stub(monkeypatch, handoff_mod, "handle_persona_human")
     resolve_node(_state(wants_human=True), None)
+    assert called == ["handle_persona_human"]
+
+
+def test_routes_complaint_to_handoff(monkeypatch):
+    called = _stub(monkeypatch, handoff_mod, "handle_human_request")
+    resolve_node(_state(intent="complaint"), None)
     assert called == ["handle_human_request"]
 
 

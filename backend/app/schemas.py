@@ -35,15 +35,23 @@ class ChatResponse(BaseModel):
     session_id: str
     reply: str
     ticket_id: int | None = None
+    ticket_ids: list[int] = Field(default_factory=list)
     ticket_status: str | None = None
     intent: str | None = None
     mode: str | None = None
     blocked: bool = False
     route: str | None = None
+    reply_mode: str | None = None
     handoff: bool = False
     handling_mode: str | None = None
     message_id: int | None = None
     reply_message_id: int | None = None
+    task_id: int | None = None
+    active_task_id: int | None = None
+    primary_task_id: int | None = None
+    priority_hint: list[dict] | None = None
+    scenario: str | None = None
+    confidence: float | None = None
 
 
 class MessageOut(BaseModel):
@@ -309,6 +317,16 @@ class ModelSettingsIn(BaseModel):
     model: str
     api_key: str | None = None
     temperature: float = 0.2
+
+
+class BehaviorSettingsIn(BaseModel):
+    max_tasks_per_turn: int = Field(default=2, ge=1, le=3)
+    max_reply_chars: int = Field(default=300, ge=40, le=1000)
+
+
+class BehaviorSettingsOut(BaseModel):
+    max_tasks_per_turn: int
+    max_reply_chars: int
 
 
 class ModelSettingsOut(BaseModel):

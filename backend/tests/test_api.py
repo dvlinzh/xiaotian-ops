@@ -37,6 +37,31 @@ def test_health(client):
     assert response.json()["ok"] is True
 
 
+def test_chat_exposes_task_and_traces(client, seeded, monkeypatch):
+    from app.agent.llm import ModelNotConfigured
+
+    def raise_not_configured(*args, **kwargs):
+        raise ModelNotConfigured("no key")
+
+    monkeypatch.setattr("app.agent.graph.chat_completion", raise_not_configured)
+
+    chat = client.post("/api/chat", json={"message": "明天去不了了，能退吗"})
+    assert chat.status_code == 200, chat.text
+    data = chat.json()
+    assert data["scenario"] == "A4"
+    assert data["task_id"] is not None
+
+    headers = _auth(client, "agent@test.local")
+    traces = client.get(
+        f"/api/conversations/{data['session_id']}/traces", headers=headers
+    )
+    assert traces.status_code == 200, traces.text
+    rows = traces.json()
+    assert len(rows) == 1
+    assert rows[0]["task_id"] == data["task_id"]
+    assert rows[0]["reply"] == data["reply"]
+
+
 def test_login_success_and_failure(client, seeded):
     response = client.post(
         "/api/auth/login",

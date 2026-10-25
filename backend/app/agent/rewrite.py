@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 
 from .prompts import L1_SYSTEM, L1B_SYSTEM
-from .text import parse_json
+from .text import history_message, parse_json
 
 LEVEL_L1 = "L1"
 LEVEL_L1B = "L1b"
@@ -78,7 +78,7 @@ def _semantic_of(data: dict | None) -> dict | None:
 def _call_llm(complete, db, system: str, message: str, history: list[dict]) -> dict | None:
     messages = [{"role": "system", "content": system}]
     for item in history[-10:]:
-        messages.append({"role": item["role"], "content": item["content"]})
+        messages.append(history_message(item))
     messages.append({"role": "user", "content": message})
     raw = complete(db, messages, temperature=0, response_format={"type": "json_object"})
     return parse_json(raw)

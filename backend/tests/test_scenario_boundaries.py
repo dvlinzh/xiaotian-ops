@@ -10,6 +10,16 @@ from app.services.rules import quote_refund
 from app.services.tickets import create_ticket, transition_ticket
 
 
+@pytest.fixture()
+def no_model(monkeypatch):
+    from app.agent.llm import ModelNotConfigured
+
+    def raise_not_configured(*args, **kwargs):
+        raise ModelNotConfigured("no key")
+
+    monkeypatch.setattr("app.agent.graph.chat_completion", raise_not_configured)
+
+
 def _fake_complete(payload: str):
     def complete(*args, **kwargs):
         return payload
@@ -188,7 +198,7 @@ def test_fabrication_claim_escalates_immediately(db, seeded):
     assert ticket.status == "escalated"
 
 
-def test_repeat_confirm_after_ticket_does_not_requote(db, seeded):
+def test_repeat_confirm_after_ticket_does_not_requote(db, seeded, no_model):
     order = seeded.order_full
     first = run_chat(db, None, "明天去不了了，能退吗")
     sid = first["session_id"]
@@ -196,4 +206,21 @@ def test_repeat_confirm_after_ticket_does_not_requote(db, seeded):
     created = run_chat(db, sid, "确认退款")
     assert created["ticket_id"] is not None
     repeated = run_chat(db, sid, "确认退款")
-    assert "已经有一张处理中的工单" in repeated["reply"]
+    assert "已经有一张处理中的工单" not in repeated["reply"]
+    assert "嗯嗯" in repeated["reply"] or "好的" in repeated["reply"]
+
+
+def test_withdraw_after_ticket_closes_new_ticket(db, seeded, no_model):
+    order = seeded.order_full
+    first = run_chat(db, None, "明天去不了了，能退吗")
+    sid = first["session_id"]
+    run_chat(db, sid, f"{order.customer_phone}，订单 {order.order_no}")
+    created = run_chat(db, sid, "确认退款")
+    ticket = db.get(Ticket, created["ticket_id"])
+    assert ticket is not None
+
+    withdrawn = run_chat(db, sid, "不退了")
+    db.refresh(ticket)
+    assert ticket.status == "closed"
+    assert ticket.close_reason == "customer_withdrew"
+    assert "取消" in withdrawn["reply"]

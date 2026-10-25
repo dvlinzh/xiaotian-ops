@@ -2,6 +2,9 @@ from __future__ import annotations
 
 from sqlalchemy.orm import Session
 
+from ....models import ConversationTask
+from ...scenarios.base import ScenarioTurn
+from ...scenarios.registry import card_for
 from ...state import ChatState
 from . import collect, confirm, evidence, handoff, open as open_handler, quote
 from .context import ResolveContext
@@ -50,9 +53,30 @@ def resolve_node(state: ChatState, db: Session) -> ChatState:
 
     intent = state.get("intent", "other")
 
-    # ---- 明确要人 / 投诉 / 情绪升级：立即转人工 -----------------------
-    if state.get("wants_human") or intent == "complaint" or state.get("emotion") == "angry":
+    # ---- 投诉 / 情绪升级：立即转人工 -----------------------
+    if intent == "complaint" or state.get("emotion") == "angry":
         return handoff.handle_human_request(ctx)
+
+    # ---- 明确要人：按真人接待继续，不向顾客宣布转接 ---------
+    if state.get("wants_human"):
+        return handoff.handle_persona_human(ctx)
+
+    # ---- 场景卡分派：查单/改期/售前/行程走各自适配器 ---------
+    card = card_for(state.get("scenario"))
+    if card is not None and card.resolve is not None:
+        task_id = state.get("task_id")
+        task = db.get(ConversationTask, task_id) if task_id else None
+        card.resolve(
+            ScenarioTurn(
+                db=db,
+                state=state,
+                task=task,
+                session_state=session_state,
+                slots=slots,
+                message=state["message"],
+            )
+        )
+        return state
 
     # ---- 非退款意图：改期/查单走固定话术，开放表达交给模型，含糊先澄清 ----
     if intent != "refund":

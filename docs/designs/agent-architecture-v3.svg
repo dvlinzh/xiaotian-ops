@@ -1,0 +1,183 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1240" viewBox="0 0 1600 1240" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif">
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#475569"/></marker><marker id="arrow-dashed" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#64748b"/></marker></defs>
+<rect width="1600" height="1240" fill="#f8fafc"/>
+<text x="60" y="52" font-size="27" font-weight="700" fill="#0f172a">Agent 架构 v3</text><text x="60" y="80" font-size="15" fill="#475569">统一对话流水线：输入、理解、编排、查询、核验、处置、回复</text><text x="60" y="105" font-size="13" fill="#64748b">模型仅负责语义理解与措辞生成；退款事实由确定性流程核验</text>
+<rect x="1000" y="34" width="20" height="12" rx="6" fill="#e8f1fb" stroke="#4a7fa8"/>
+<text x="1026" y="44" font-size="12" fill="#334155">消息</text>
+<polygon points="1115,34 1125,34 1130,40 1125,46 1115,46 1110,40" fill="#e8f1fb" stroke="#4a7fa8"/>
+<text x="1136" y="44" font-size="12" fill="#334155">筛查</text>
+<rect x="1220" y="34" width="20" height="12" rx="2" fill="#eef7ee" stroke="#3f7a4f"/>
+<text x="1246" y="44" font-size="12" fill="#334155">理解</text>
+<rect x="1330" y="34" width="20" height="12" rx="2" fill="#fff7e8" stroke="#b7791f"/>
+<text x="1356" y="44" font-size="12" fill="#334155">任务</text>
+<rect x="1440" y="34" width="20" height="12" rx="5" fill="#f3e8ff" stroke="#7c3aed"/>
+<text x="1466" y="44" font-size="12" fill="#334155">回复</text>
+<polygon points="1005,64 1015,64 1020,70 1015,76 1005,76 1000,70" fill="#f3e8ff" stroke="#7c3aed"/>
+<text x="1026" y="74" font-size="12" fill="#334155">校验</text>
+<path d="M 1110,67 A 10,3 0 0 1 1130,67 L 1130,73 A 10,3 0 0 1 1110,73 Z" fill="#f1f5f9" stroke="#64748b"/>
+<text x="1136" y="74" font-size="12" fill="#334155">状态</text>
+<rect x="1220" y="64" width="20" height="12" rx="3" fill="#f1f5f9" stroke="#64748b"/>
+<rect x="1223" y="67" width="14" height="6" rx="2" fill="none" stroke="#64748b" stroke-dasharray="2 2"/>
+<text x="1246" y="74" font-size="12" fill="#334155">人工</text>
+<polygon points="1335,64 1345,64 1350,70 1345,76 1335,76 1330,70" fill="#fef2f2" stroke="#b91c1c"/>
+<text x="1356" y="74" font-size="12" fill="#334155">外部</text>
+<g id="node-persona-note" class="node">
+<rect x="60" y="140" width="270" height="210" rx="10" fill="#f0f9ff" stroke="#0284c7" stroke-width="1.5" stroke-dasharray="6 5"/>
+<text x="74" y="165" font-size="14" font-weight="700" fill="#0f172a">人设与系统提示词（System Prompt）</text>
+<text x="74" y="188" font-size="12" fill="#334155">• 采用天天周末客服的对话风格</text>
+<text x="74" y="209" font-size="12" fill="#334155">• 不主动声明为 AI；被直接询问时如实说明</text>
+<text x="74" y="230" font-size="12" fill="#334155">• 不作承诺，不使用内部称谓</text>
+<text x="74" y="251" font-size="12" fill="#334155">• 避免机械复述，按缺失信息继续追问</text>
+<text x="74" y="272" font-size="12" fill="#334155">• 先查询后台事实，再作答复</text>
+</g>
+<g id="node-entry-note" class="node">
+<rect x="1080" y="140" width="310" height="190" rx="10" fill="#fffbeb" stroke="#d97706" stroke-width="1.5" stroke-dasharray="6 5"/>
+<text x="1094" y="165" font-size="14" font-weight="700" fill="#0f172a">输入处理说明</text>
+<text x="1094" y="188" font-size="12" fill="#334155">• 输入筛查：违禁词与敏感内容，命中即拦截</text>
+<text x="1094" y="209" font-size="12" fill="#334155">• 语句规范化：口语整理为完整规范的陈述</text>
+<text x="1094" y="230" font-size="12" fill="#334155">• 规范化结果仅供后续理解，不直接回复顾客</text>
+<text x="1094" y="251" font-size="12" fill="#334155">• 输入筛查不调用模型</text>
+</g>
+<g id="node-customer" class="node">
+<rect x="650" y="100" width="300" height="54" rx="27.0" fill="#e8f1fb" stroke="#4a7fa8" stroke-width="1.8"/>
+<text x="800.0" y="132.0" text-anchor="middle" font-size="15" font-weight="700" fill="#0f172a">顾客消息 / 客服消息</text>
+</g>
+<g id="node-screen" class="node">
+<polygon points="670,190 930,190 950,235.0 930,280 670,280 650,235.0" fill="#e8f1fb" stroke="#4a7fa8" stroke-width="1.8"/>
+<text x="800.0" y="214" text-anchor="middle" font-size="15" font-weight="700" fill="#0f172a">输入筛查</text>
+<text x="800.0" y="236" text-anchor="middle" font-size="12.5" fill="#334155">违禁词与敏感内容筛查</text>
+<text x="800.0" y="253" text-anchor="middle" font-size="12.5" fill="#334155">命中即拦截，不进入后续流程</text>
+<text x="800.0" y="270" text-anchor="middle" font-size="12.5" fill="#334155">(Screen)</text>
+</g>
+<g id="node-rewrite" class="node">
+<rect x="650" y="296" width="300" height="90" rx="11" fill="#e8f1fb" stroke="#4a7fa8" stroke-width="1.6"/>
+<text x="800.0" y="320" text-anchor="middle" font-size="15" font-weight="700" fill="#0f172a">语句规范化</text>
+<text x="800.0" y="342" text-anchor="middle" font-size="12.5" fill="#334155">口语整理为完整、规范的陈述</text>
+<text x="800.0" y="359" text-anchor="middle" font-size="12.5" fill="#334155">仅供后续理解，不直接回复顾客</text>
+<text x="800.0" y="376" text-anchor="middle" font-size="12.5" fill="#334155">(Rewrite)</text>
+</g>
+<g id="node-understand" class="node">
+<rect x="650" y="402" width="300" height="96" rx="3" fill="#eef7ee" stroke="#3f7a4f" stroke-width="1.6"/>
+<text x="800.0" y="426" text-anchor="middle" font-size="15" font-weight="700" fill="#0f172a">意图与任务识别</text>
+<text x="800.0" y="448" text-anchor="middle" font-size="12.5" fill="#334155">识别意图、任务与缺失信息</text>
+<text x="800.0" y="465" text-anchor="middle" font-size="12.5" fill="#334155">判断是否回答上一问题或新任务</text>
+<text x="800.0" y="482" text-anchor="middle" font-size="12.5" fill="#334155">(Understand)</text>
+</g>
+<g id="node-plan" class="node">
+<rect x="650" y="514" width="300" height="96" rx="3" fill="#eef7ee" stroke="#3f7a4f" stroke-width="1.6"/>
+<text x="800.0" y="538" text-anchor="middle" font-size="15" font-weight="700" fill="#0f172a">任务编排</text>
+<text x="800.0" y="560" text-anchor="middle" font-size="12.5" fill="#334155">读取任务账本，确定本轮任务</text>
+<text x="800.0" y="577" text-anchor="middle" font-size="12.5" fill="#334155">每轮最多处理 2 个任务</text>
+<text x="800.0" y="594" text-anchor="middle" font-size="12.5" fill="#334155">(Plan)</text>
+</g>
+<g id="node-task-loop" class="node">
+<rect x="480" y="620" width="660" height="130" rx="12" fill="#fff7e8" stroke="#b7791f" stroke-width="1.8" stroke-dasharray="7 5"/>
+<text x="810.0" y="646" text-anchor="middle" font-size="14" font-weight="700" fill="#7c4a03">任务处理循环（每轮最多 2 个任务）</text>
+</g>
+<g id="node-lookup" class="node">
+<rect x="500" y="652" width="190" height="82" rx="3" fill="#fff7e8" stroke="#b7791f" stroke-width="1.6"/>
+<text x="595.0" y="676" text-anchor="middle" font-size="15" font-weight="700" fill="#0f172a">信息查询</text>
+<text x="595.0" y="698" text-anchor="middle" font-size="12.5" fill="#334155">订单、规则、产品等事实</text>
+<text x="595.0" y="715" text-anchor="middle" font-size="12.5" fill="#334155">(Lookup)</text>
+</g>
+<g id="node-verify" class="node">
+<rect x="715" y="652" width="190" height="82" rx="3" fill="#fff7e8" stroke="#b7791f" stroke-width="1.6"/>
+<text x="810.0" y="676" text-anchor="middle" font-size="15" font-weight="700" fill="#0f172a">事实核验</text>
+<text x="810.0" y="698" text-anchor="middle" font-size="12.5" fill="#334155">订单号、金额、规则版本</text>
+<text x="810.0" y="715" text-anchor="middle" font-size="12.5" fill="#334155">(Verify)</text>
+</g>
+<g id="node-resolve" class="node">
+<rect x="930" y="652" width="190" height="82" rx="3" fill="#fff7e8" stroke="#b7791f" stroke-width="1.6"/>
+<text x="1025.0" y="676" text-anchor="middle" font-size="15" font-weight="700" fill="#0f172a">决策与处置</text>
+<text x="1025.0" y="698" text-anchor="middle" font-size="12.5" fill="#334155">追问、报价、建单、交接、答复</text>
+<text x="1025.0" y="715" text-anchor="middle" font-size="12.5" fill="#334155">(Resolve)</text>
+</g>
+<g id="node-coverage" class="node">
+<polygon points="670,763 930,763 950,779.0 930,795 670,795 650,779.0" fill="#eef7ee" stroke="#3f7a4f" stroke-width="1.8"/>
+<text x="800.0" y="787" text-anchor="middle" font-size="15" font-weight="700" fill="#0f172a">任务覆盖核对 (Coverage)</text>
+</g>
+<g id="node-compose" class="node">
+<rect x="650" y="812" width="300" height="84" rx="11" fill="#f3e8ff" stroke="#7c3aed" stroke-width="1.6"/>
+<text x="800.0" y="836" text-anchor="middle" font-size="15" font-weight="700" fill="#0f172a">回复合成</text>
+<text x="800.0" y="858" text-anchor="middle" font-size="12.5" fill="#334155">合并处置结果，每轮 1 到 2 条</text>
+<text x="800.0" y="875" text-anchor="middle" font-size="12.5" fill="#334155">(Compose)</text>
+</g>
+<g id="node-guard" class="node">
+<polygon points="670,918 930,918 950,960.0 930,1002 670,1002 650,960.0" fill="#f3e8ff" stroke="#7c3aed" stroke-width="1.8"/>
+<text x="800.0" y="942" text-anchor="middle" font-size="15" font-weight="700" fill="#0f172a">输出校验</text>
+<text x="800.0" y="964" text-anchor="middle" font-size="12.5" fill="#334155">事实、承诺、身份、长度、敏感内容</text>
+<text x="800.0" y="981" text-anchor="middle" font-size="12.5" fill="#334155">(Guard)</text>
+</g>
+<g id="node-respond" class="node">
+<rect x="650" y="1024" width="300" height="76" rx="11" fill="#f3e8ff" stroke="#7c3aed" stroke-width="1.6"/>
+<text x="800.0" y="1048" text-anchor="middle" font-size="15" font-weight="700" fill="#0f172a">发送与审计</text>
+<text x="800.0" y="1070" text-anchor="middle" font-size="12.5" fill="#334155">落库并写入审计 trace</text>
+<text x="800.0" y="1087" text-anchor="middle" font-size="12.5" fill="#334155">(Respond)</text>
+</g>
+<g id="node-reply" class="node">
+<rect x="650" y="1120" width="300" height="50" rx="25.0" fill="#f3e8ff" stroke="#7c3aed" stroke-width="1.8"/>
+<text x="800.0" y="1150.0" text-anchor="middle" font-size="15" font-weight="700" fill="#0f172a">顾客</text>
+</g>
+<g id="node-model" class="node">
+<polygon points="100,402 310,402 330,447.0 310,492 100,492 80,447.0" fill="#fef2f2" stroke="#b91c1c" stroke-width="1.8"/>
+<text x="205.0" y="426" text-anchor="middle" font-size="15" font-weight="700" fill="#0f172a">大语言模型</text>
+<text x="205.0" y="448" text-anchor="middle" font-size="12.5" fill="#334155">语义理解与措辞生成</text>
+<text x="205.0" y="465" text-anchor="middle" font-size="12.5" fill="#334155">(DeepSeek / OpenAI 兼容)</text>
+</g>
+<g id="node-workbench" class="node">
+<rect x="80" y="610" width="250" height="120" rx="9" fill="#f1f5f9" stroke="#64748b" stroke-width="1.6"/>
+<rect x="85" y="615" width="240" height="110" rx="6" fill="none" stroke="#64748b" stroke-width="1" stroke-dasharray="4 4"/>
+<text x="205.0" y="637" text-anchor="middle" font-size="15" font-weight="700" fill="#0f172a">客服工作台 / 管理设置</text>
+<text x="205.0" y="659" text-anchor="middle" font-size="12.5" fill="#334155">接管、交还 AI、人工消息</text>
+<text x="205.0" y="676" text-anchor="middle" font-size="12.5" fill="#334155">每轮任务数与回复长度参数</text>
+</g>
+<g id="node-memory" class="node">
+<path d="M 1260,414 A 140.0,12 0 0 1 1540,414 L 1540,540 A 140.0,12 0 0 1 1260,540 Z" fill="#f1f5f9" stroke="#64748b" stroke-width="1.6"/>
+<ellipse cx="1400.0" cy="414" rx="140.0" ry="12" fill="none" stroke="#64748b" stroke-width="1.6"/>
+<text x="1400.0" y="438" text-anchor="middle" font-size="15" font-weight="700" fill="#0f172a">会话记忆与任务账本</text>
+<text x="1400.0" y="460" text-anchor="middle" font-size="12.5" fill="#334155">消息、任务、槽位、摘要、审计</text>
+<text x="1400.0" y="477" text-anchor="middle" font-size="12.5" fill="#334155">(messages / tasks / pending / summaries)</text>
+</g>
+<path d="M 800 154 L 800 190" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#arrow)"/>
+<path d="M 800 280 L 800 296" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#arrow)"/>
+<path d="M 800 386 L 800 402" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#arrow)"/>
+<path d="M 800 498 L 800 514" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#arrow)"/>
+<path d="M 800 610 L 800 620" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#arrow)"/>
+<path d="M 800 750 L 800 763" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#arrow)"/>
+<path d="M 800 795 L 800 812" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#arrow)"/>
+<path d="M 800 896 L 800 918" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#arrow)"/>
+<path d="M 800 1002 L 800 1024" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#arrow)"/>
+<path d="M 800 1100 L 800 1120" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#arrow)"/>
+<g id="node-arrow-lookup-verify" class="node">
+<path d="M 690 693 L 715 693" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#arrow)"/>
+</g>
+<g id="node-arrow-verify-resolve" class="node">
+<path d="M 905 693 L 930 693" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#arrow)"/>
+</g>
+<path d="M 1025 734 L 1025 745 L 595 745 L 595 734" fill="none" stroke="#64748b" stroke-width="1.6" stroke-dasharray="6 5" marker-end="url(#arrow-dashed)"/>
+<path d="M 650 779 L 450 779 L 450 730 L 480 730" fill="none" stroke="#64748b" stroke-width="1.6" stroke-dasharray="6 5" marker-end="url(#arrow-dashed)"/>
+<text x="560" y="770" text-anchor="middle" font-size="12" fill="#475569">覆盖检查</text>
+<path d="M 650 960 L 610 960 L 610 854 L 650 854" fill="none" stroke="#64748b" stroke-width="1.6" stroke-dasharray="6 5" marker-end="url(#arrow-dashed)"/>
+<text x="550" y="910" text-anchor="middle" font-size="12" fill="#475569">校验失败：重试或降级</text>
+<path d="M 195 350 L 195 402" fill="none" stroke="#64748b" stroke-width="1.6" stroke-dasharray="6 5" marker-end="url(#arrow-dashed)"/>
+<text x="195.0" y="376.0" text-anchor="middle" font-size="12" fill="#475569">系统提示词约束</text>
+<path d="M 330 447 L 650 447" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#arrow)"/>
+<text x="490" y="437" text-anchor="middle" font-size="12" fill="#475569">语义理解</text>
+<path d="M 205 492 L 380 492 L 380 840 L 650 840" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#arrow)"/>
+<text x="430" y="700" text-anchor="middle" font-size="12" fill="#475569">措辞生成</text>
+<path d="M 330 660 L 400 660 L 400 562 L 650 562" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#arrow)"/>
+<text x="470" y="612" text-anchor="middle" font-size="12" fill="#475569">行为参数</text>
+<path d="M 205 730 L 205 1195 L 1400 1195 L 1400 552" fill="none" stroke="#64748b" stroke-width="1.6" stroke-dasharray="6 5" marker-start="url(#arrow-dashed)" marker-end="url(#arrow-dashed)"/>
+<text x="800" y="1185" text-anchor="middle" font-size="12" fill="#475569">人工接管 / 人工消息 / 交还 AI</text>
+<path d="M 1260 450 L 950 562" fill="none" stroke="#64748b" stroke-width="1.6" stroke-dasharray="6 5" marker-end="url(#arrow-dashed)"/>
+<text x="1100" y="485" text-anchor="middle" font-size="12" fill="#475569">任务 / 槽位 / 待确认</text>
+<path d="M 1260 500 L 1120 652" fill="none" stroke="#64748b" stroke-width="1.6" stroke-dasharray="6 5" marker-end="url(#arrow-dashed)"/>
+<text x="1200" y="565" text-anchor="middle" font-size="12" fill="#475569">事实 / 槽位</text>
+<path d="M 1260 470 L 1220 470 L 1220 854 L 950 854" fill="none" stroke="#64748b" stroke-width="1.6" stroke-dasharray="6 5" marker-end="url(#arrow-dashed)"/>
+<text x="1180" y="720" text-anchor="middle" font-size="12" fill="#475569">上下文数据</text>
+<path d="M 800 1170 L 40 1170 L 40 127 L 650 127" fill="none" stroke="#64748b" stroke-width="1.6" stroke-dasharray="6 5" marker-end="url(#arrow-dashed)"/>
+<text x="320" y="120" text-anchor="middle" font-size="12" fill="#475569">下一轮对话</text>
+<text x="620" y="235" text-anchor="end" font-size="13" fill="#64748b">1 输入</text>
+<text x="620" y="460" text-anchor="end" font-size="13" fill="#64748b">2 理解与编排</text>
+<text x="620" y="840" text-anchor="end" font-size="13" fill="#64748b">4 回复</text>
+</svg>

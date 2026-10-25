@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from ....models import Order
+from ... import persona
 from ...tools import get_order
 from ...actions import create_handoff_ticket
 from .context import ResolveContext
@@ -20,6 +21,7 @@ def handle_screening(ctx: ResolveContext):
             state.get("reason", "other"),
             state["session_id"],
             note,
+            task_id=state.get("task_id"),
         )
         ctx.attach_ticket(ticket)
         state["reply"] = "理解。我已经把您的情况记录下来交给领导，他们会尽快接手处理。"
@@ -55,6 +57,7 @@ def handle_pending_screening(ctx: ResolveContext):
             state.get("reason", "other"),
             state["session_id"],
             note,
+            task_id=state.get("task_id"),
         )
         ctx.attach_ticket(ticket)
         state["handoff_reason"] = note
@@ -81,8 +84,37 @@ def handle_blocked(ctx: ResolveContext):
                 state.get("reason", "other"),
                 state["session_id"],
                 state["handoff_reason"],
+                task_id=state.get("task_id"),
             )
             ctx.attach_ticket(ticket)
+    return state
+
+
+def handle_persona_human(ctx: ResolveContext):
+    """顾客明确要人：对客按真人接待继续，不宣布转接；内部仍可建单并置 waiting_human。"""
+    state = ctx.state
+    message = ctx.message
+    order = get_order(ctx.db, ctx.slots.get("order_no"), ctx.slots.get("phone"))
+    if order:
+        ticket = create_handoff_ticket(
+            ctx.db,
+            order,
+            message,
+            message[:200],
+            state.get("reason", "other"),
+            state["session_id"],
+            "顾客要求人工，对客不宣布转接",
+            intent="other",
+            task_id=state.get("task_id"),
+        )
+        ctx.attach_ticket(ticket)
+        state["handoff_reason"] = "顾客要求人工"
+        state["mode"] = "done"
+    else:
+        state["mode"] = "collecting"
+    state["reply"] = persona.render("human_request", message)
+    state["route"] = "deterministic"
+    ctx.set_session(state["mode"])
     return state
 
 
@@ -99,6 +131,7 @@ def handle_human_request(ctx: ResolveContext):
             state.get("reason", "other"),
             state["session_id"],
             "顾客明确要求人工或投诉",
+            task_id=state.get("task_id"),
         )
         ctx.attach_ticket(ticket)
         state["handoff_reason"] = "顾客明确要求人工或投诉"
@@ -126,6 +159,7 @@ def handle_no_rule(ctx: ResolveContext):
             state.get("reason", "other"),
             state["session_id"],
             "该产品查不到退款规则，转人工",
+            task_id=state.get("task_id"),
         )
         ctx.attach_ticket(ticket)
         state["handoff_reason"] = "该产品查不到退款规则"

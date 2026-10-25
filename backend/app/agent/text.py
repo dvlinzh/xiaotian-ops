@@ -113,6 +113,28 @@ AMBIGUOUS_HINTS = (
     "那个东西",
 )
 
+IDENTITY_HINTS = (
+    "你是真人",
+    "真人吗",
+    "是不是真人",
+    "是真人吗",
+    "你是机器人",
+    "是不是机器人",
+    "机器人吗",
+    "是机器人吗",
+    "跟机器人说",
+    "和机器人说",
+    "不想跟机器人",
+    "不想和机器人",
+    "你是ai",
+    "是ai吗",
+    "ai吗",
+    "人工智能吗",
+    "你是人工智能",
+    "你是chatbot",
+    "chatbot吗",
+)
+
 OFFTOPIC_HINTS = (
     "推荐",
     "好玩",
@@ -138,10 +160,11 @@ COMPLAINT_HINTS = (
     "太差",
     "垃圾",
     "负责人",
+    "找领导",
+    "要领导",
+    "你们领导",
     "说法",
     "你们这是",
-    "人工",
-    "领导",
 )
 
 NEGATIVE_CONFIRM = (
@@ -183,27 +206,61 @@ def normalize_text(message: str) -> str:
     return re.sub(r"(?<=\d)[ \-](?=\d)", "", text)
 
 
+PHONE_MASK_RE = re.compile(r"(?<!\d)(1[3-9]\d{9})(?!\d)")
+HUMAN_AGENT_PREFIX = "[人工客服] "
+
+
+def mask_phone(text: str) -> str:
+    """上下文包默认脱敏手机号，只保留后四位供核对。"""
+    return PHONE_MASK_RE.sub(
+        lambda match: f"{match.group(1)[:3]}****{match.group(1)[-4:]}", text or ""
+    )
+
+
+def model_role(role: str) -> str:
+    """把库里的消息角色映射成模型可接受的角色；客服消息按人工客服处理。"""
+    if role in ("agent", "bot"):
+        return "assistant"
+    if role in ("user", "assistant", "system"):
+        return role
+    return "user"
+
+
+def history_message(item: dict) -> dict:
+    role = item.get("role") or "user"
+    content = item.get("content") or ""
+    if role == "agent":
+        content = HUMAN_AGENT_PREFIX + content
+    return {"role": model_role(role), "content": content}
+
+
+TEXT_SIGNAL_RE = re.compile(r"[一-鿿A-Za-z0-9]")
+
+
+def has_text_signal(message: str) -> bool:
+    return bool(TEXT_SIGNAL_RE.search(normalize_text(message)))
+
+
 def fallback_understand(message: str) -> dict:
     text = normalize_text(message)
     phone_match = PHONE_RE.search(text)
     phone = phone_match.group(0) if phone_match else None
-    order_no = None
+    order_nos = [match.group(1) for match in ORDER_RE.finditer(text)]
     explicit_order = re.search(r"订单号?\s*[:：]?\s*(\d{4,8})", text)
     if explicit_order:
-        order_no = explicit_order.group(1)
-    else:
-        for match in ORDER_RE.finditer(text):
-            candidate = match.group(1)
-            order_no = candidate
-            break
+        order_nos = [explicit_order.group(1)] + [no for no in order_nos if no != explicit_order.group(1)]
+    order_nos = list(dict.fromkeys(order_nos))
+    order_no = order_nos[0] if order_nos else None
     intent = "refund" if any(k in text for k in ("退", "退款")) else "other"
     if any(k in text for k in ("改期", "改到", "换一天")):
         intent = "change"
     if any(k in text for k in ("查", "到哪", "进度")):
         intent = "query"
-    if any(k in text for k in ("投诉", "人工", "客服", "领导")):
+    if any(k in text for k in COMPLAINT_HINTS):
         intent = "complaint"
-    reason = "change_of_plan"
+    reason = "other"
+    if any(k in text for k in ("去不了", "去不成", "不想去", "不去", "临时有事", "行程有变")):
+        reason = "change_of_plan"
     if any(k in text for k in ("生病", "发烧", "医院", "病")):
         reason = "illness"
     elif any(k in text for k in ("雨", "天气", "台风", "下雪")):
@@ -214,9 +271,14 @@ def fallback_understand(message: str) -> dict:
         "intent": intent,
         "phone": phone,
         "order_no": order_no,
+        "order_nos": order_nos,
         "reason": reason,
-        "wants_human": any(k in text for k in ("人工", "领导", "投诉")),
+        "wants_human": any(
+            k in text
+            for k in ("人工", "领导", "投诉", "找真人", "要真人", "真人客服", "跟真人", "和真人")
+        ),
         "emotion": "angry" if any(k in text for k in ("投诉", "垃圾", "骗")) else "calm",
+        "confidence": 1.0,
     }
 
 
@@ -232,6 +294,13 @@ def is_greeting(message: str) -> bool:
 def apply_intent_guard(message: str, result: dict) -> dict:
     """模型可能把退款政策/金额/订单号里的话判成改期/查单，这里用确定性规则兜底。"""
     text = normalize_text(message)
+
+    if any(k in text.lower() for k in IDENTITY_HINTS):
+        # 「你是真人吗」是身份追问，不是要人工；交给对客接待分支如实回答。
+        result["intent"] = "other"
+        result["wants_human"] = False
+        result["emotion"] = "calm"
+        return result
 
     if is_greeting(text):
         result["intent"] = "other"
@@ -275,6 +344,9 @@ def apply_intent_guard(message: str, result: dict) -> dict:
     has_complaint = any(k in text for k in COMPLAINT_HINTS) and not any(
         k in text for k in ("不投诉", "别投诉")
     )
+    if result.get("wants_human") and not has_complaint and result.get("intent") == "complaint":
+        # 纯「转人工」不是投诉；保留 wants_human，交给对客接待分支。
+        result["intent"] = "other"
     has_reschedule = any(k in text for k in RESCHEDULE_HINTS)
     has_query = any(k in text for k in QUERY_HINTS)
     has_number = bool(PHONE_RE.search(text) or ORDER_RE.search(text))
@@ -340,6 +412,24 @@ def merge_slots(state: ChatState) -> None:
     for key in ("phone", "order_no", "reason"):
         if state.get(key):  # type: ignore[literal-required]
             slots[key] = state[key]  # type: ignore[literal-required]
+    travel = dict(slots.get("travel") or {})
+    updates = (state.get("slot_updates") or {}).get("travel") or {}
+    if isinstance(updates, dict):
+        for key, value in updates.items():
+            if value not in (None, "", []):
+                travel[key] = value
+    if travel:
+        slots["travel"] = travel
+    order_nos = list(dict.fromkeys((slots.get("order_nos") or []) + list(state.get("order_nos") or [])))
+    if state.get("order_no") and state["order_no"] not in order_nos:
+        order_nos.append(state["order_no"])
+    if order_nos:
+        slots["order_nos"] = order_nos
+        orders = [dict(item) for item in (slots.get("orders") or [])]
+        for order_no in order_nos:
+            if not any(item.get("order_no") == order_no for item in orders):
+                orders.append({"phone": state.get("phone"), "order_no": order_no})
+        slots["orders"] = orders
     session_state["slots"] = slots
     if state.get("intent") == "refund":
         session_state["flow"] = "refund"
@@ -347,6 +437,7 @@ def merge_slots(state: ChatState) -> None:
         session_state.get("flow") == "refund"
         and state.get("intent") in ("other",)
         and not state.get("wants_human")
+        and (state.get("phone") or state.get("order_no") or state.get("order_nos"))
     ):
         # 退款流程中的槽位补答通常不带退款关键词，继承会话里的退款意图。
         state["intent"] = "refund"

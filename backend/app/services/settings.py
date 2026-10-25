@@ -93,6 +93,37 @@ def mask_key(api_key: str) -> str:
     return api_key[-4:] if api_key else ""
 
 
+BEHAVIOR_DEFAULTS = {"max_tasks_per_turn": 2, "max_reply_chars": 300}
+MAX_TASKS_RANGE = (1, 3)
+MAX_REPLY_CHARS_RANGE = (40, 1000)
+
+
+def _bounded_int(db: Session, key: str, default: int, low: int, high: int) -> int:
+    raw = get_setting(db, key)
+    try:
+        value = int(raw) if raw not in (None, "") else default
+    except (TypeError, ValueError):
+        value = default
+    return max(low, min(high, value))
+
+
+def get_behavior_config(db: Session) -> dict:
+    return {
+        "max_tasks_per_turn": _bounded_int(
+            db, "max_tasks_per_turn", BEHAVIOR_DEFAULTS["max_tasks_per_turn"], *MAX_TASKS_RANGE
+        ),
+        "max_reply_chars": _bounded_int(
+            db, "max_reply_chars", BEHAVIOR_DEFAULTS["max_reply_chars"], *MAX_REPLY_CHARS_RANGE
+        ),
+    }
+
+
+def save_behavior_config(db: Session, payload, user: User) -> None:
+    set_setting(db, "max_tasks_per_turn", str(payload.max_tasks_per_turn), user)
+    set_setting(db, "max_reply_chars", str(payload.max_reply_chars), user)
+    db.commit()
+
+
 def save_model_config(db: Session, payload: ModelSettingsIn, user: User) -> None:
     set_setting(db, "llm_provider", payload.provider, user)
     set_setting(db, "llm_base_url", payload.base_url, user)

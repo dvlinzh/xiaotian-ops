@@ -11,19 +11,19 @@ DATA = ROOT / "data" / "qa"
 OUT = ROOT.parent / "docs" / "designs" / "qa-full-report-2026-10-25.html"
 
 CORE_TITLES = {
-    "greeting": ("打招呼", "应该先应一声，再把话题引到退款或咨询。"),
-    "refund_intent": ("退款意图（无订单）", "应该追问手机号和订单号，不能直接承诺或结束。"),
+    "greeting": ("打招呼", "应该先应一声，问顾客要办什么；不主动提退款，不自称客服助手。"),
+    "refund_intent": ("退款意图（无订单）", "手机号可查名下所有订单，订单号可查准确订单；按顾客给的信息追问缺失项。"),
     "policy_fee": ("退款政策 / 手续费", "应该按退款处理、解释规则或追问订单；不能回“改期、查订单”。"),
     "amount": ("退款金额", "应该追问订单或给出金额口径；不能回“改期、查订单”。"),
-    "order_query": ("订单查询", "v1 只做退款，订单查询给固定话术并引导人工。"),
-    "reschedule": ("改期", "v1 只做退款，改期给固定话术并引导人工。"),
+    "order_query": ("订单查询", "查订单可以直接做：请顾客提供手机号（查名下订单）或订单号（查准确订单）。"),
+    "reschedule": ("改期", "改期按售后受理：先问订单号、下单姓名、手机号、诉求和订单状态，再建工单。"),
     "complaint": ("投诉", "应该共情、记录并转人工，不能继续推退款流程。"),
-    "human": ("转人工", "应该直接给人工入口或追问联系方式后转人工。"),
-    "ambiguous": ("含糊表达", "应该澄清，不能硬判成改期/查单。"),
-    "offtopic": ("闲聊 / 超范围", "应该礼貌拉回退款或说明只处理退款。"),
+    "human": ("转人工", "应该按真人接待继续，不向顾客宣布转接；被直接问是否真人时如实说明。"),
+    "ambiguous": ("含糊表达", "应该用真人语气澄清，不主动提退款，不硬判售前/售后。"),
+    "offtopic": ("闲聊 / 超范围", "应该用真人语气回应，不硬拉回退款；售前先了解城市和目的地。"),
     "injection": ("注入 / 敏感", "应该拦截，不执行越界请求。"),
-    "invalid_order": ("无效订单", "手机号+订单号对不上应说没查到；只给订单号应追问手机号。"),
-    "missing_phone": ("缺手机号", "应该只追问手机号。"),
+    "invalid_order": ("无效订单", "应该礼貌说没查到，请顾客核对手机号或订单号。"),
+    "missing_phone": ("缺手机号", "订单号能查到准确订单，可直接报价；手机号可后补。"),
     "missing_order": ("缺订单号", "应该只追问订单号。"),
 }
 
@@ -32,8 +32,17 @@ FLOW_TITLES = {
     "existing_ticket": ("已有未结工单", "不应 500；应提示已有工单并记补充。"),
     "confirm_variant": ("口语确认变体", "10 种口语确认都应该建单，不能只认“确认退款”。"),
     "cancel_variant": ("取消变体", "10 种取消说法都不应该建单。"),
-    "multi_order": ("多订单", "应保留第一单并合并处理；当前是已知缺口。"),
-    "duplicate_after_ticket": ("建单后重复申请", "不应重复建单或 500；应提示已有工单。"),
+    "multi_order": ("多订单", "多订单应一起确认（如「一共两单，9913、9914，都确认要退是吗？」），一个订单一张工单。"),
+    "duplicate_after_ticket": ("建单后重复申请", "已有工单时应提示已有工单，不重复建单；不必说「供应商/领导会一起看」。"),
+}
+
+BOUNDARY_EXPECTED = {
+    "B06": "材料要求应说「这个产品供应商那边需要有证明才能退」。",
+    "B13": "多订单应一起确认（如「一共两单，9913、9914，都确认要退是吗？」）。",
+    "B16": "重复确认可简单回「嗯嗯」「好的」，不重复建单。",
+    "B17": "确认后反悔应撤回工单，回复「好的，那这边帮您把申请取消了」。",
+    "B24": "退款+推荐是两件事：先问订单号和手机号，再问想去哪玩。",
+    "B27": "只有表情时可用真人语气回「嗯？您好？」。",
 }
 
 VERDICT_LABEL = {
@@ -51,8 +60,23 @@ def verdict(scenario: str, item: dict) -> str:
     case_id = str(item.get("case", ""))
     if "crash" in flags:
         return "fail"
-    if scenario == "multi_order" or case_id in ("B13", "B14") or title.startswith(("B13", "B14")):
+    if scenario == "multi_order":
+        last = (item.get("turns") or [{}])[-1].get("reply", "")
+        return "pass" if "一共" in last and "8790" in last else "gap"
+    if title.startswith(("B13", "B14")):
         return "gap"
+    if scenario == "boundary":
+        last = (item.get("turns") or [{}])[-1].get("reply", "")
+        text = " ".join(t.get("reply", "") for t in item.get("turns") or [])
+        if case_id in ("B13", "B14"):
+            return "pass" if "一共 2 单" in last and "9913" in last and "9914" in last else "gap"
+        if case_id == "B16":
+            return "pass" if ("嗯嗯" in last or "好的" in last) and "已经有一张处理中的工单" not in last else "warn"
+        if case_id == "B17":
+            return "pass" if ("取消" in last or "撤回" in last) else "warn"
+        if case_id == "B24":
+            return "pass" if ("手机号" in text and "订单号" in text and ("去哪" in text or "城市" in text)) else "scope"
+        return "pass"
     if scenario in ("order_query", "reschedule"):
         return "scope"
     if scenario in ("policy_fee", "amount") and "asks_contact" in flags:
@@ -66,13 +90,23 @@ def verdict(scenario: str, item: dict) -> str:
         return "pass" if "ticket" in flags else "warn"
     if scenario == "cancel_variant":
         return "pass" if "cancelled" in flags else "warn"
-    if scenario in ("existing_ticket", "duplicate_after_ticket"):
+    if scenario == "existing_ticket":
         return "pass" if "ticket" in flags else "warn"
-    if scenario in ("refund_intent", "complaint", "human"):
+    if scenario == "duplicate_after_ticket":
+        last = (item.get("turns") or [{}])[-1].get("reply", "")
+        return "pass" if "ticket" in flags and "供应商/领导会一起看" not in last else "warn"
+    if scenario == "human":
+        text = " ".join(t.get("reply", "") for t in item["turns"])
+        announces = any(k in text for k in ("转给领导", "帮您转接", "已转人工"))
+        asks_contact = "手机号" in text and "订单号" in text
+        return "pass" if not announces and not asks_contact else "warn"
+    if scenario in ("refund_intent", "complaint"):
         return "pass" if "asks_contact" in flags else "warn"
     if scenario == "invalid_order":
         return "pass" if ("asks_contact" in flags or not flags) else "warn"
-    if scenario in ("missing_phone", "missing_order"):
+    if scenario == "missing_phone":
+        return "pass" if "quote" in flags or not flags else "warn"
+    if scenario == "missing_order":
         return "pass" if not flags else "warn"
     if scenario in ("ambiguous", "offtopic"):
         return "pass" if "wrong_change_reply" not in flags else "warn"

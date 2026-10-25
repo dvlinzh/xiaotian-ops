@@ -1,6 +1,7 @@
 # 售前 / 售后双族场景地图（草稿 v0.1）
 
 > 状态：DRAFT（2026-10-24）· 分支 `phase-3/scenario-design`
+> 2026-10-25 更新：P2 售前先做 **P2-lite**（城市/人数/同行人/日期槽位 + 现有产品库关键词检索，给 2–3 个候选或说明范围，不编造本地景点与可售数据）；**P3 行程只登记占位卡，不实现**，P2-full（产品标签、推荐排序、可售链接）另行提案。落地细节以 `openspec/changes/conversation-reply-policy/` 与 ADR-014 为准。
 > 用途：先把场景、风险、流程摊开，供决策；不是最终设计，也不代表已实现。
 > 来源约定：示例对话均为 `示例对话 · 记忆重建`；频次、占比均为 `示例数字 · 非实测`，待抽样回填。
 > 依据：`docs/requirements.md`、`docs/scenarios-v0.md`、`docs/refund-chain-design.md`、`docs/ticket-schema.md`、`backend/app/agent/graph.py`、`backend/app/models.py`。

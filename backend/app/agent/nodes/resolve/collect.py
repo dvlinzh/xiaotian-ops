@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from ... import persona
 from .context import ResolveContext
 
 
@@ -20,7 +21,7 @@ def handle_missing(ctx: ResolveContext):
 
 def handle_not_found(ctx: ResolveContext):
     state = ctx.state
-    state["reply"] = "没查到这个订单，麻烦核对一下手机号和订单号，或者告诉我订单号在哪看到的。"
+    state["reply"] = persona.render("invalid_order", ctx.message)
     state["mode"] = "collecting"
     state["route"] = "deterministic"
     ctx.set_session("collecting")

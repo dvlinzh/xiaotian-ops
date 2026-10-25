@@ -7,13 +7,13 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from .api import auth, chat, conversations, settings as settings_api, tickets
 from .config import settings
-from .db import Base, engine
+from .db import ensure_schema
 from .seed import seed_if_empty
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    Base.metadata.create_all(bind=engine)
+    ensure_schema()
     seed_if_empty()
     yield
 

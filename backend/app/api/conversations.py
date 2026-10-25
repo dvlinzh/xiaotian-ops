@@ -18,6 +18,7 @@ from ..schemas import (
 )
 from ..security import get_current_user, require_roles
 from ..services import conversations as svc
+from ..services import traces as trace_service
 
 router = APIRouter(prefix="/api/conversations", tags=["conversations"])
 agents_router = APIRouter(prefix="/api/agents", tags=["agents"])
@@ -53,6 +54,36 @@ def _commit(db: Session) -> None:
     except Exception:
         db.rollback()
         raise
+
+
+@router.get("/{session_id}/traces")
+def conversation_traces(
+    session_id: str,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_roles("agent", "supervisor")),
+):
+    session = _get_session(db, session_id)
+    _ensure_access(session, user)
+    return [
+        {
+            "id": trace.id,
+            "message_id": trace.message_id,
+            "task_id": trace.task_id,
+            "normalized_query": trace.normalized_query,
+            "rewrite_level": trace.rewrite_level,
+            "scenario": trace.scenario,
+            "confidence": trace.confidence,
+            "lookup_result": trace.lookup_result,
+            "verify_result": trace.verify_result,
+            "reply": trace.reply,
+            "reply_mode": trace.reply_mode,
+            "reply_meta": trace.reply_meta,
+            "model": trace.model,
+            "prompt_version": trace.prompt_version,
+            "created_at": trace.created_at,
+        }
+        for trace in trace_service.list_traces(db, session_id)
+    ]
 
 
 @router.get("/summary", response_model=ConversationSummaryOut)

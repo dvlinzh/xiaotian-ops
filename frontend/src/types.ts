@@ -277,3 +277,10 @@ export interface ModelSettingsIn {
   temperature: number;
 }
 
+export interface BehaviorSettings {
+  max_tasks_per_turn: number;
+  max_reply_chars: number;
+}
+
+export type BehaviorSettingsIn = BehaviorSettings;
+

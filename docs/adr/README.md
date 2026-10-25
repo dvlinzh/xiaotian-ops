@@ -14,6 +14,10 @@
 | [ADR-008](ADR-008-six-node-graph.md) | 恢复六节点 LangGraph 编排 | 被 ADR-010 取代 |
 | [ADR-009](ADR-009-eval-system-as-dev-tool.md) | 评测机独立为开发工具，不再作为产品页面 | 已接受 |
 | [ADR-010](ADR-010-seven-node-graph.md) | 七节点图，语言重写独立成节点 | 已接受 |
+| [ADR-011](ADR-011-customer-facing-human-persona.md) | 对客不主动挑明身份，被问是否真人时如实回答 | 已接受 |
+| [ADR-012](ADR-012-plan-node-and-task-ledger.md) | 八节点图、任务账本与审计 trace | 已接受 |
+| [ADR-013](ADR-013-model-first-fact-fixed-replies.md) | 回复策略反转为模型优先、事实固定 | 已接受 |
+| [ADR-014](ADR-014-multi-task-and-scenario-cards.md) | 多任务同轮处理与场景任务卡 | 已接受 |
 
 ## 写法
 

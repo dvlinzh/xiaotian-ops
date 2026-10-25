@@ -5,9 +5,21 @@ from sqlalchemy.orm import Session
 
 from ..db import get_db
 from ..models import User
-from ..schemas import ModelSettingsIn, ModelSettingsOut, ModelTestResponse
+from ..schemas import (
+    BehaviorSettingsIn,
+    BehaviorSettingsOut,
+    ModelSettingsIn,
+    ModelSettingsOut,
+    ModelTestResponse,
+)
 from ..security import require_roles
-from ..services.settings import save_model_config, settings_out, test_model
+from ..services.settings import (
+    get_behavior_config,
+    save_behavior_config,
+    save_model_config,
+    settings_out,
+    test_model,
+)
 
 router = APIRouter(prefix="/api/settings", tags=["settings"])
 
@@ -34,3 +46,20 @@ def test_model_settings(
     db: Session = Depends(get_db), user: User = Depends(require_roles("supervisor"))
 ):
     return ModelTestResponse(**test_model(db))
+
+
+@router.get("/behavior", response_model=BehaviorSettingsOut)
+def get_behavior_settings(
+    db: Session = Depends(get_db), user: User = Depends(require_roles("supervisor"))
+):
+    return BehaviorSettingsOut(**get_behavior_config(db))
+
+
+@router.put("/behavior", response_model=BehaviorSettingsOut)
+def put_behavior_settings(
+    payload: BehaviorSettingsIn,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_roles("supervisor")),
+):
+    save_behavior_config(db, payload, user)
+    return BehaviorSettingsOut(**get_behavior_config(db))

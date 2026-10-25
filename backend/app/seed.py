@@ -8,12 +8,14 @@ from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from .agent.tools import build_ticket_content, get_rule
-from .db import Base, SessionLocal, engine
+from .db import Base, SessionLocal, engine, ensure_schema
 from .models import (
     ConversationMessage,
     Order,
     Product,
+    ProductAvailability,
     RefundRule,
+    RescheduleRule,
     Ticket,
     User,
 )
@@ -123,6 +125,25 @@ def populate(
                 evidence_types=evidence_types,
             )
         )
+        # 示例改期规则与余位（示例数据，非真实库存）：出行前 24 小时可改一次。
+        db.add(
+            RescheduleRule(
+                product_id=product.id,
+                version="v2026-09",
+                policy_text="出行前 24 小时可改期一次，收取 10% 手续费。",
+                window_hours=24,
+                fee_rate=0.1,
+            )
+        )
+        today = datetime.now().date()
+        for offset in range(1, 15):
+            db.add(
+                ProductAvailability(
+                    product_id=product.id,
+                    slot_date=(today + timedelta(days=offset)).isoformat(),
+                    remaining=10,
+                )
+            )
         db.flush()
         products.append(product)
 
@@ -285,10 +306,10 @@ def populate(
 
 
 def seed_if_empty(force: bool = False) -> None:
-    Base.metadata.create_all(bind=engine)
+    ensure_schema()
     if force:
         Base.metadata.drop_all(bind=engine)
-        Base.metadata.create_all(bind=engine)
+        ensure_schema()
     db = SessionLocal()
     try:
         if db.query(User).count() and not force:

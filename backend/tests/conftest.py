@@ -8,7 +8,14 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from app.db import Base
-from app.models import Order, Product, RefundRule, User
+from app.models import (
+    Order,
+    Product,
+    ProductAvailability,
+    RefundRule,
+    RescheduleRule,
+    User,
+)
 from app.security import hash_password
 
 
@@ -97,6 +104,27 @@ def seeded(db):
         evidence_types=["就诊记录", "就医付款凭证"],
     )
     db.add_all([zoo_rule, museum_rule, hot_rule])
+    db.flush()
+
+    today = datetime.now().date()
+    for product in (zoo, museum, hot_spring):
+        db.add(
+            RescheduleRule(
+                product_id=product.id,
+                version="v2026-09",
+                policy_text="出行前 24 小时可改期一次，收取 10% 手续费。",
+                window_hours=24,
+                fee_rate=0.1,
+            )
+        )
+        for offset in range(1, 8):
+            db.add(
+                ProductAvailability(
+                    product_id=product.id,
+                    slot_date=(today + timedelta(days=offset)).isoformat(),
+                    remaining=10,
+                )
+            )
     db.flush()
 
     now = datetime.utcnow()

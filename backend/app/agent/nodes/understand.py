@@ -2,10 +2,32 @@ from __future__ import annotations
 
 from sqlalchemy.orm import Session
 
+from ...services import summaries
 from ..llm import chat_completion
 from ..prompts import UNDERSTAND_SYSTEM
+from ..scenarios.slots import extract_travel_slots
 from ..state import ChatState
-from ..text import apply_intent_guard, fallback_understand, merge_slots, parse_json
+from ..text import (
+    apply_intent_guard,
+    fallback_understand,
+    history_message,
+    mask_phone,
+    merge_slots,
+    parse_json,
+)
+
+
+def _travel_updates(state: ChatState, parsed: dict) -> dict:
+    """确定性抽取优先于模型提议，模型字段只作补充。"""
+    updates = dict(extract_travel_slots(state["message"]))
+    model_updates = parsed.get("slot_updates")
+    if isinstance(model_updates, dict):
+        model_travel = model_updates.get("travel")
+        if isinstance(model_travel, dict):
+            for key, value in model_travel.items():
+                if value not in (None, "", []) and key not in updates:
+                    updates[key] = value
+    return updates
 
 
 def understand_message(
@@ -17,8 +39,33 @@ def understand_message(
     message = state.get("normalized_query") or state["message"]
     history = state.get("history", [])
     messages = [{"role": "system", "content": UNDERSTAND_SYSTEM}]
+    pending = (state.get("session_state") or {}).get("pending_question") or {}
+    if pending.get("question"):
+        messages.append(
+            {
+                "role": "system",
+                "content": (
+                    "本轮正在等顾客回答："
+                    f"{pending.get('question')}"
+                    f"（槽位：{'、'.join(pending.get('slots') or [])}）"
+                ),
+            }
+        )
+    summary = summaries.latest_summary(db, state["session_id"], "session")
+    if summary is not None:
+        messages.append(
+            {
+                "role": "system",
+                "content": (
+                    f"会话摘要（消息 {summary.message_id_start}-{summary.message_id_end}）：\n"
+                    f"{mask_phone(summary.content)[:600]}"
+                ),
+            }
+        )
     for item in history[-10:]:
-        messages.append({"role": item["role"], "content": item["content"]})
+        mapped = history_message(item)
+        mapped["content"] = mask_phone(mapped["content"])
+        messages.append(mapped)
     messages.append({"role": "user", "content": message})
     fallback = fallback_understand(message)
     try:
@@ -30,17 +77,35 @@ def understand_message(
         parsed = fallback
     if not parsed:
         parsed = fallback
-    return apply_intent_guard(
+    order_nos = parsed.get("order_nos") or fallback["order_nos"]
+    if isinstance(order_nos, str):
+        order_nos = [order_nos]
+    session_slots = (state.get("session_state") or {}).get("slots") or {}
+    model_phone = str(parsed.get("phone")).strip() if parsed.get("phone") else ""
+    if "*" in model_phone:
+        # 历史里的手机号是脱敏的；模型可能把它当答案回填，不能落库。
+        model_phone = ""
+    phone = model_phone or fallback["phone"] or session_slots.get("phone")
+    travel = _travel_updates(state, parsed)
+    answered = sorted(set(pending.get("slots") or []) & set(travel))
+    result = apply_intent_guard(
         state["message"],
         {
             "intent": parsed.get("intent") or fallback["intent"],
-            "phone": (str(parsed.get("phone")).strip() if parsed.get("phone") else fallback["phone"]),
+            "phone": phone,
             "order_no": (str(parsed.get("order_no")).strip() if parsed.get("order_no") else fallback["order_no"]),
+            "order_nos": [str(item).strip() for item in order_nos if item],
             "reason": parsed.get("reason") or fallback["reason"],
             "wants_human": bool(parsed.get("wants_human", fallback["wants_human"])),
             "emotion": parsed.get("emotion") or fallback["emotion"],
+            "confidence": float(parsed.get("confidence") or 0.8),
+            "slot_updates": {"travel": travel} if travel else {},
+            "answers_pending": bool(answered),
+            "new_task": bool(parsed.get("new_task", False)),
+            "scenario_hint": str(parsed.get("scenario_hint") or ("P2" if travel else "")),
         },
     )
+    return result
 
 
 def understand_node(
@@ -53,13 +118,19 @@ def understand_node(
     session_state = dict(state.get("session_state") or {})
     mode = session_state.get("mode", "collecting")
     if mode in ("awaiting_confirmation", "awaiting_evidence"):
-        # 确认与材料阶段不调模型；只做关键词槽位抽取，支持中途改单。
+        # 确认与材料阶段不调模型；只做关键词槽位抽取，支持中途改单/加单。
         extracted = fallback_understand(state["message"])
         slots = dict(session_state.get("slots") or {})
         for key in ("phone", "order_no"):
             if extracted.get(key):
                 state[key] = extracted[key]  # type: ignore[literal-required]
                 slots[key] = extracted[key]
+        if extracted.get("order_nos"):
+            state["order_nos"] = extracted["order_nos"]
+            slots["order_nos"] = list(
+                dict.fromkeys((slots.get("order_nos") or []) + extracted["order_nos"])
+            )
+        state["confidence"] = 1.0
         session_state["slots"] = slots
         state["intent"] = session_state.get("flow", "refund")
         state["mode"] = mode

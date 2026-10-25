@@ -47,6 +47,8 @@ ALLOWED_TRANSITIONS = {
     # bot 建单走状态机（缺口 #9）：system 角色从 new 出发，不直写终态。
     "bot_escalate": {"new"},
     "bot_request_evidence": {"new"},
+    # 顾客在对话中明确撤回，且工单尚未被客服打开。
+    "bot_withdraw": {"new"},
     "approve": {"in_review", "escalated"},
     # refund_pending → rejected（缺口 #8）：执行失败或顾客撤回。
     "reject": {"in_review", "escalated", "refund_pending"},
@@ -332,6 +334,7 @@ def create_ticket(
     intent: str = "other",
     source: str = "other",
     handoff_summary: str = "",
+    task_id: int | None = None,
 ) -> Ticket:
     if evidence_status not in EVIDENCE_STATUSES:
         raise HTTPException(status_code=400, detail=f"未知材料状态：{evidence_status}")
@@ -348,6 +351,7 @@ def create_ticket(
     ticket = Ticket(
         order_id=order.id,
         session_id=session_id,
+        task_id=task_id,
         created_by=created_by,
         status=status,
         # 优先级风险规则（缺口 #7）；显式传入的 priority 仍被尊重（种子/特殊场景）。
@@ -448,7 +452,7 @@ def transition_ticket(
     if action in ("request_evidence", "evidence_provided", "escalate"):
         if role not in ("agent", "supervisor", "system"):
             raise HTTPException(status_code=403, detail="没有权限处理工单")
-    if action in ("bot_escalate", "bot_request_evidence") and role != "system":
+    if action in ("bot_escalate", "bot_request_evidence", "bot_withdraw") and role != "system":
         raise HTTPException(status_code=403, detail="bot 建单转换只允许系统执行")
     if action in ("open", "approve", "reject", "execute", "close"):
         if role not in ("agent", "supervisor"):
@@ -511,6 +515,12 @@ def transition_ticket(
         # bot 建单转待补材料（缺口 #9）：system 角色专用。
         ticket.status = "evidence_needed"
         ticket.evidence_status = "requested"
+    elif action == "bot_withdraw":
+        # 顾客明确撤回且工单仍为 new：系统代顾客关闭并留审计。
+        ticket.status = "closed"
+        ticket.close_reason = "customer_withdrew"
+        ticket.closed_at = datetime.utcnow()
+        ticket.close_note = note or "顾客在对话中撤回退款申请"
     elif action == "assign":
         if ticket.assignee_id is None:
             ticket.assignee_id = actor.id

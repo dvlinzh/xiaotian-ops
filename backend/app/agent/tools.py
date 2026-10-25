@@ -62,6 +62,7 @@ def handoff(
     *,
     intent: str = "complaint",
     evidence_status: str = "none",
+    task_id: int | None = None,
 ) -> Ticket:
     """把情况整理成转人工工单，走状态机 bot_escalate（缺口 #9/#18）。"""
     summary, facts, handoff_summary = build_ticket_content(
@@ -82,7 +83,11 @@ def handoff(
         status="new",
         intent=intent,
         handoff_summary=f"{note}\n{handoff_summary}" if note else handoff_summary,
+        task_id=task_id,
     )
+    if ticket.status == "escalated":
+        # 同一订单已有升级中的工单：create_ticket 已追加补充，不重复执行转人工。
+        return ticket
     return transition_ticket(db, ticket, "bot_escalate", None)
 
 

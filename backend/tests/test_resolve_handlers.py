@@ -25,7 +25,7 @@ def test_confirm_cancel_sets_done(db):
     assert "先不申请退款" in result["reply"]
 
 
-def test_confirm_changed_slots_falls_through(db):
+def test_confirm_new_order_falls_through_and_keeps_pending(db):
     state = {"session_id": "S-h", "message": "订单 9999", "order_no": "9999"}
     session_state = {
         "mode": "awaiting_confirmation",
@@ -35,7 +35,8 @@ def test_confirm_changed_slots_falls_through(db):
     result = confirm.handle_confirmation(_ctx(db, state, "订单 9999", session_state=session_state))
     assert result is None
     assert session_state["mode"] == "collecting"
-    assert "pending" not in session_state
+    # 确认前追加订单：已报价订单保留，交给 quote 合并成多订单。
+    assert session_state["pending"]["order_no"] == "8821"
 
 
 def test_collect_missing_phone(db):
@@ -51,6 +52,16 @@ def test_handoff_human_without_order_asks_for_contact(db):
     assert result["mode"] == "collecting"
     assert result.get("handoff") is not True
     assert "手机号和订单号" in result["reply"]
+
+
+def test_persona_human_without_order_does_not_announce_transfer(db):
+    state = {"session_id": "S-h", "wants_human": True}
+    result = handoff.handle_persona_human(_ctx(db, state, "转人工"))
+    assert result["mode"] == "collecting"
+    assert result.get("handoff") is not True
+    assert "转给领导" not in result["reply"]
+    assert "帮您转接" not in result["reply"]
+    assert "已转人工" not in result["reply"]
 
 
 def test_evidence_missing_ticket_resets_collecting(db):

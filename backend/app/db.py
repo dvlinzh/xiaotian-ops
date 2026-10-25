@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
 
 from .config import settings
@@ -12,6 +12,51 @@ SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
 
 class Base(DeclarativeBase):
     pass
+
+
+def ensure_schema() -> None:
+    """建新表，并给旧 SQLite 库补列；不做破坏性迁移。"""
+    Base.metadata.create_all(bind=engine)
+    inspector = inspect(engine)
+    if "tickets" not in inspector.get_table_names():
+        return
+    columns = {column["name"] for column in inspector.get_columns("tickets")}
+    if "task_id" not in columns:
+        try:
+            with engine.begin() as conn:
+                conn.execute(text("ALTER TABLE tickets ADD COLUMN task_id INTEGER"))
+        except Exception:  # noqa: BLE001 - 并发启动/重复迁移不阻断服务
+            pass
+    if "conversation_tasks" in inspector.get_table_names():
+        task_columns = {
+            column["name"] for column in inspector.get_columns("conversation_tasks")
+        }
+        if "pending_question" not in task_columns:
+            try:
+                with engine.begin() as conn:
+                    conn.execute(
+                        text(
+                            "ALTER TABLE conversation_tasks "
+                            "ADD COLUMN pending_question JSON"
+                        )
+                    )
+            except Exception:  # noqa: BLE001 - 并发启动/重复迁移不阻断服务
+                pass
+    if "agent_traces" in inspector.get_table_names():
+        trace_columns = {
+            column["name"] for column in inspector.get_columns("agent_traces")
+        }
+        for column_name, ddl in (
+            ("reply_mode", "ALTER TABLE agent_traces ADD COLUMN reply_mode VARCHAR(30) DEFAULT ''"),
+            ("reply_meta", "ALTER TABLE agent_traces ADD COLUMN reply_meta JSON"),
+        ):
+            if column_name in trace_columns:
+                continue
+            try:
+                with engine.begin() as conn:
+                    conn.execute(text(ddl))
+            except Exception:  # noqa: BLE001 - 并发启动/重复迁移不阻断服务
+                pass
 
 
 def get_db():

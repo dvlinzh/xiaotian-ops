@@ -1,43 +1,96 @@
 from __future__ import annotations
 
+from ... import persona
 from ...tools import get_order
 from ...actions import create_handoff_ticket
-from ...text import is_greeting, is_open_ended
+from ...text import IDENTITY_HINTS, has_text_signal, is_greeting, is_open_ended
 from .context import ResolveContext
+
+WEATHER_HINTS = ("天气", "下雨", "气温", "冷不冷", "热不热", "刮风")
+TRAVEL_HINTS = (
+    "去哪玩",
+    "去哪儿玩",
+    "哪里玩",
+    "哪儿玩",
+    "有什么好玩",
+    "带孩子去哪",
+    "周末带孩子",
+    "周边游",
+    "攻略",
+    "推荐",
+    "好玩",
+    "酒店",
+    "活动",
+)
+
+
+def _has(message: str, hints: tuple[str, ...]) -> bool:
+    text = message.lower()
+    return any(hint in text for hint in hints)
 
 
 def handle_non_refund(ctx: ResolveContext):
     state = ctx.state
-    if is_greeting(ctx.message):
-        state["reply"] = "在的，您好，我是天天周末的客服助手。您是想咨询退款，还是想了解别的？"
+    message = ctx.message
+
+    if not has_text_signal(message):
+        state["reply"] = persona.render("unclear", message)
         state["mode"] = "collecting"
         state["route"] = "deterministic"
         ctx.set_session("collecting")
         return state
+
+    if _has(message, IDENTITY_HINTS):
+        state["reply"] = persona.render("identity_question", message)
+        state["mode"] = "collecting"
+        state["route"] = "deterministic"
+        ctx.set_session("collecting")
+        return state
+
+    if is_greeting(message):
+        state["reply"] = persona.render("greeting", message)
+        state["mode"] = "collecting"
+        state["route"] = "deterministic"
+        ctx.set_session("collecting")
+        return state
+
     intent = state.get("intent", "other")
     if intent in ("change", "query"):
-        state["reply"] = (
-            "改期、查订单这类需求目前还需要人工帮您处理，您可以回复「人工」，我帮您转给领导。"
-        )
+        state["reply"] = persona.render("change_query", message)
         state["mode"] = "done"
         state["route"] = "deterministic"
         ctx.set_session("done")
         return state
-    if is_open_ended(ctx.message):
+
+    if _has(message, WEATHER_HINTS):
+        state["reply"] = persona.render("offtopic_weather", message)
+        state["mode"] = "collecting"
+        state["route"] = "deterministic"
+        ctx.set_session("collecting")
+        return state
+
+    if _has(message, TRAVEL_HINTS):
+        state["reply"] = persona.render("offtopic_travel", message)
+        state["mode"] = "collecting"
+        state["route"] = "deterministic"
+        ctx.set_session("collecting")
+        return state
+
+    if is_open_ended(message):
         # 混合路由：开放表达交给 LLM，reply 留空由 respond 节点生成。
         state["route"] = "llm"
         state["mode"] = "done"
         ctx.set_session("done")
         return state
+
     clarify_count = int(ctx.session_state.get("clarify_count") or 0) + 1
     if clarify_count <= 2:
-        state["reply"] = (
-            "我这边主要帮您处理退款相关的问题。您是想咨询退款，还是需要我帮您转给领导？"
-        )
+        state["reply"] = persona.render("ambiguous", message)
         state["mode"] = "collecting"
         state["route"] = "deterministic"
         ctx.set_session("collecting", clarify_count=clarify_count)
         return state
+
     order = get_order(ctx.db, ctx.slots.get("order_no"), ctx.slots.get("phone"))
     if order:
         ticket = create_handoff_ticket(
@@ -48,13 +101,14 @@ def handle_non_refund(ctx: ResolveContext):
             state.get("reason", "other"),
             state["session_id"],
             "连续两轮无法澄清意图，转人工",
+            task_id=state.get("task_id"),
         )
         ctx.attach_ticket(ticket)
         state["handoff_reason"] = "连续两轮无法澄清意图"
-        state["reply"] = "好的，我帮您把情况转给领导处理，他们会尽快跟进。"
+        state["reply"] = "好的，您的情况我记下了，我这边帮您跟进～"
         state["mode"] = "done"
     else:
-        state["reply"] = "好的，我帮您转给领导，麻烦您把手机号和订单号发我一下，方便他们接手。"
+        state["reply"] = "好的，您的情况我记下了。麻烦您把手机号和订单号发我一下，我帮您登记～"
         state["mode"] = "collecting"
     state["route"] = "deterministic"
     ctx.set_session(state["mode"])

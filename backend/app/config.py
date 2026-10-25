@@ -29,6 +29,10 @@ class Settings:
     llm_model: str = os.getenv("LLM_MODEL", "deepseek-chat")
     llm_api_key: str = os.getenv("LLM_API_KEY", os.getenv("DEEPSEEK_API_KEY", ""))
     llm_temperature: float = float(os.getenv("LLM_TEMPERATURE", "0.2"))
+    # 回复策略 v2：默认关闭；开启后 R2 任务推进由模型基于确定性草稿改写。
+    reply_policy_v2: bool = os.getenv("REPLY_POLICY_V2", "0") == "1"
+    # 影子模式：额外生成模型回复并写入 trace，但对客仍发送确定性回复。
+    reply_policy_shadow: bool = os.getenv("REPLY_POLICY_SHADOW", "0") == "1"
     # Jev 判断模型（ADR-003）：默认关闭，只做摘要复核，启用也不覆盖程序校验。
     # Jev 不是 OpenAI 兼容聊天接口，使用 TypeSafe SystemOne 的结构化判断 API。
     judge_enabled: bool = os.getenv("JUDGE_ENABLED", "0") == "1"

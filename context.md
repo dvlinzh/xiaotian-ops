@@ -64,17 +64,29 @@
 | 工单 | Ticket | 一张退款申请的工作单，记录诉求、订单、规则、核验、材料、处理与审计；创建者可以是 bot、人工或系统。每个订单号一张工单。 |
 | 一单一工单 | One Order, One Ticket | 每个订单号对应一张工单；多订单一起退时生成多张工单，由同一个任务串联，不做一张工单挂多个订单。 |
 | 任务 | Conversation Task | 顾客在一次会话里要办的一件事；一个任务可以关联多张工单（每个订单号一张），也可以没有工单。 |
-| 任务账本 | Task Ledger | 记录会话中所有任务的表（conversation_tasks），含场景、状态、槽位、优先级与关联工单；工作台与审计共用。 |
+| 任务账本 | Task Ledger | 记录会话中所有任务的表（conversation_tasks），含场景、状态、优先级、槽位、阶段与关联工单；工作台与审计共用。 |
+| 多任务同轮 | Multi-task Turn | 一条消息里识别多个诉求；每轮最多处理 `max_tasks_per_turn`（默认 2）个任务，先第一件实质诉求，其余按优先级或排队；次任务由 `secondary` 节点独立处理，回复以「另外，…」追加。 |
 | 排事节点 | Plan Node | 在理解之后决定继续旧任务、切换新任务、排队或关闭，并按优先级选出本轮先办的事；规则计算，不调模型。 |
+| 问题契约 | Pending Question | 任务级字段，记录 bot 正在等哪些槽位、缺失列表、问题文本与已问次数；同一槽位最多问两次，任务完成/关闭/转人工时清空，仅排队保留。 |
+| 场景卡 | Scenario Card | 每个任务组的声明式卡片：触发条件、必填/可选槽位、lookup/verify/resolve 三个适配器、转人工条件与实现状态；新增任务组只加卡与适配器。 |
+| 回复层级 | Reply Tier | R0 安全与合规、R1 事实使用确定性文案；R2 任务推进、R3 开放对话默认由模型生成，并受场景卡与事实白名单约束。 |
+| 上下文包 | Context Packet | 每轮带给模型的会话摘要、最近消息、当前消息、任务、槽位、待答问题、事实、场景卡与安检结果；关键状态不截断。 |
+| 输出守卫 | Output Guard | 发送前校验模型输出的事实白名单、承诺词、内部称谓、编造身份、长度与敏感内容；失败重试一次，仍失败回落确定性文案或安全澄清。 |
+| 影子模式 | Shadow Mode | 开启后额外生成模型回复并写入 trace，与确定性模板回复一起留存对比，但对客仍发送原回复；由 `REPLY_POLICY_SHADOW` 控制。 |
+| P2-lite | P2-lite | 售前的最小实现：收集城市、人数、日期、同行人与偏好，用现有产品库关键词检索给 2–3 个候选或说明范围，不编造本地景点、价格与余位。 |
+| 审计 trace | Agent Trace | 每轮 AI 回复一行的审计表（agent_traces），含消息 id、规范句、改写级别、场景、置信度、查询/核验结果、回复、模型与提示词版本。 |
+| 多订单 | Multi-order | 一个订单号一张工单，多张工单挂同一个任务；顾客确认一次，客服一张一张审批。 |
 | 对话摘要 | Conversation Summary | 长对话的压缩记忆，超过 10 条消息才写，之后每 5 条更新；带原话 id 范围，可回查。 |
 | 客服工作状态 | Agent Status | 在线（接新单）、忙碌（在线但不接新单）、离开/离线（不接新单），影响派单与提醒。 |
 | 自动分配 | Auto-assignment | 系统按在线客服当前未结工单最少 + 轮转分配新工单，不按处理速度派单；分配不改变工单状态。 |
 | 关闭原因 | Close Reason | 关闭工单时选择的简短原因，如已退款、已拒绝、顾客撤回、重复、无法联系。 |
 | 纯语言交互 | Text-only Conversation | 顾客侧只用文字消息，不使用按钮、卡片或弹层，兼容企业微信；证明材料由顾客主动发送图片。 |
+| 对客身份 | Customer-facing Persona | 顾客侧用客服口吻接待，不主动挑明是 chatbot；被直接问是否真人时如实说明不是真人。 |
+| 措辞层 | Wording Layer | 在不改订单号、金额、规则与确认选项的前提下，按顾客原话选择不同说法的回复层。 |
 | 评测机 | Evaluation System | 独立仓库 ttzmchatbot-eval，有自己的后端与前端，用于管理用例、跑批、评审与校准；不属于产品角色功能。 |
 | badcase | Bad Case | 评测或生产中发现的失败用例，可加入测试集防止回归。 |
 | FastAPI | FastAPI | Python Web 框架，提供后端 JSON API 与 OpenAPI 文档。 |
-| LangGraph | LangGraph | 用图编排对话状态与工具调用的 Agent 框架；v1 使用七节点图（screen → rewrite → understand → lookup → verify → resolve → respond）。 |
+| LangGraph | LangGraph | 用图编排对话状态与工具调用的 Agent 框架；当前为九节点图（screen → rewrite → understand → plan → lookup → verify → resolve → coverage → respond），coverage 在回复合成前核对任务覆盖。 |
 | JWT | JSON Web Token | 客服/主管登录令牌，带角色与过期时间。 |
 | 模型设置 | Model Settings | 主管配置 provider、Base URL、模型名与 API Key 的页面；Key 加密、脱敏。 |
 | 工单持久化 | Ticket Persistence | 工单、状态与审计事件写入 SQLite，刷新和重启不丢。 |

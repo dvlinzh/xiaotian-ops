@@ -320,8 +320,8 @@ export default function CustomerChat() {
         ) : null}
         {messages.length === 0 ? (
           <div className="chat-intro">
-            <p>您好，我是天天周末的客服助手。</p>
-            <p>请问有什么可以帮您？如果需要退款，直接把手机号和订单号发我就好。</p>
+            <p>您好，在的，有什么可以帮到您？</p>
+            <p>您把要办的事跟我说说，我这边帮您看。</p>
           </div>
         ) : null}
         {messages.map((message, index) => (

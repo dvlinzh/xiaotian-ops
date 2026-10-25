@@ -51,6 +51,33 @@ class RefundRule(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
+class RescheduleRule(Base):
+    """改期规则：与退款规则分开，避免把退款条款当改期条款。"""
+
+    __tablename__ = "reschedule_rules"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    product_id: Mapped[int] = mapped_column(ForeignKey("products.id"), index=True)
+    version: Mapped[str] = mapped_column(String(50), default="v2026-09")
+    policy_text: Mapped[str] = mapped_column(Text)
+    window_hours: Mapped[int] = mapped_column(Integer, default=24)
+    fee_rate: Mapped[float] = mapped_column(Float, default=0.0)
+    active: Mapped[bool] = mapped_column(default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class ProductAvailability(Base):
+    """按产品与日期记录余位；没有记录的日期视为缺数据，不编造余位。"""
+
+    __tablename__ = "product_availability"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    product_id: Mapped[int] = mapped_column(ForeignKey("products.id"), index=True)
+    slot_date: Mapped[str] = mapped_column(String(10), index=True)
+    remaining: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
 class Order(Base):
     __tablename__ = "orders"
 
@@ -76,6 +103,9 @@ class Ticket(Base):
     ticket_no: Mapped[str] = mapped_column(String(50), unique=True, index=True, default="")
     order_id: Mapped[int] = mapped_column(ForeignKey("orders.id"), index=True)
     session_id: Mapped[str | None] = mapped_column(String(100), nullable=True, index=True)
+    task_id: Mapped[int | None] = mapped_column(
+        ForeignKey("conversation_tasks.id"), nullable=True, index=True
+    )
     created_by: Mapped[str] = mapped_column(String(20), default="bot")
     # intent/source 为 docs/ticket-schema.md 必填字段（source 是入口渠道，创建者用 created_by）。
     intent: Mapped[str] = mapped_column(String(30), default="other")
@@ -253,3 +283,65 @@ class ScreeningEvent(Base):
     pattern_id: Mapped[str] = mapped_column(String(100), default="")
     message_hash: Mapped[str] = mapped_column(String(64), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class ConversationTask(Base):
+    """会话任务账本：一行一个任务，工单通过 Ticket.task_id 挂到任务。"""
+
+    __tablename__ = "conversation_tasks"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    session_id: Mapped[str] = mapped_column(String(100), index=True)
+    scenario: Mapped[str] = mapped_column(String(30), default="other")
+    status: Mapped[str] = mapped_column(String(20), default="active", index=True)
+    priority: Mapped[int] = mapped_column(Integer, default=60)
+    slots: Mapped[dict] = mapped_column(JSON, default=dict)
+    pending_question: Mapped[dict] = mapped_column(JSON, default=dict)
+    stage: Mapped[str] = mapped_column(String(30), default="collecting")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+
+class AgentTrace(Base):
+    """每轮 AI 回复的审计：规范句、改写级别、场景、查询/核验与回复。"""
+
+    __tablename__ = "agent_traces"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    session_id: Mapped[str] = mapped_column(String(100), index=True)
+    message_id: Mapped[int | None] = mapped_column(
+        ForeignKey("conversation_messages.id"), nullable=True, index=True
+    )
+    task_id: Mapped[int | None] = mapped_column(
+        ForeignKey("conversation_tasks.id"), nullable=True, index=True
+    )
+    normalized_query: Mapped[str] = mapped_column(Text, default="")
+    rewrite_level: Mapped[str] = mapped_column(String(20), default="")
+    scenario: Mapped[str] = mapped_column(String(30), default="")
+    confidence: Mapped[float | None] = mapped_column(Float, nullable=True)
+    lookup_result: Mapped[dict] = mapped_column(JSON, default=dict)
+    verify_result: Mapped[dict] = mapped_column(JSON, default=dict)
+    reply: Mapped[str] = mapped_column(Text, default="")
+    reply_mode: Mapped[str] = mapped_column(String(30), default="")
+    reply_meta: Mapped[dict] = mapped_column(JSON, default=dict)
+    model: Mapped[str] = mapped_column(String(100), default="")
+    prompt_version: Mapped[str] = mapped_column(String(50), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class ConversationSummary(Base):
+    """长对话摘要：会话一份 + 当前任务一份，带消息 id 范围。"""
+
+    __tablename__ = "conversation_summaries"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    session_id: Mapped[str] = mapped_column(String(100), index=True)
+    scope: Mapped[str] = mapped_column(String(20), default="session")
+    task_id: Mapped[int | None] = mapped_column(
+        ForeignKey("conversation_tasks.id"), nullable=True, index=True
+    )
+    content: Mapped[str] = mapped_column(Text, default="")
+    message_id_start: Mapped[int] = mapped_column(Integer, default=0)
+    message_id_end: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)

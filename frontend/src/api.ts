@@ -1,5 +1,7 @@
 import type {
   Agent,
+  BehaviorSettings,
+  BehaviorSettingsIn,
   ChatPoll,
   ChatResult,
   ConversationDetail,
@@ -240,5 +242,16 @@ export const api = {
 
   testModel(): Promise<{ ok: boolean; message: string }> {
     return request("/settings/model/test", { method: "POST" });
+  },
+
+  getBehaviorSettings(): Promise<BehaviorSettings> {
+    return request("/settings/behavior");
+  },
+
+  saveBehaviorSettings(payload: BehaviorSettingsIn): Promise<BehaviorSettings> {
+    return request("/settings/behavior", {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    });
   },
 };
