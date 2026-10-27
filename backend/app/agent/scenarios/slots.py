@@ -164,7 +164,7 @@ def extract_travel_slots(message: str) -> dict:
         travel["date"] = date
     days = _days(text)
     if days is not None:
-        travel["days"] = days
+        travel["duration"] = days
     budget = _budget(text)
     if budget is not None:
         travel["budget"] = budget

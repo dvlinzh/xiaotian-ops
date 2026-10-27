@@ -34,10 +34,50 @@ def handle_non_refund(ctx: ResolveContext):
     message = ctx.message
 
     if not has_text_signal(message):
-        state["reply"] = persona.render("unclear", message)
+        state["reply"] = persona.clarify_unclear()
         state["mode"] = "collecting"
         state["route"] = "deterministic"
         ctx.set_session("collecting")
+        return state
+
+    if state.get("unclear_input"):
+        clarify_count = int(ctx.session_state.get("clarify_count") or 0) + 1
+        if clarify_count < 3:
+            state["reply"] = persona.clarify_unclear()
+            state["mode"] = "collecting"
+            state["route"] = "deterministic"
+            ctx.set_session("collecting", clarify_count=clarify_count)
+            return state
+        # 三次仍看不懂：整理情况交人工，避免无限澄清。
+        order = get_order(ctx.db, ctx.slots.get("order_no"), ctx.slots.get("phone"))
+        if order:
+            ticket = create_handoff_ticket(
+                ctx.db,
+                order,
+                ctx.message,
+                ctx.message[:200],
+                state.get("reason", "other"),
+                state["session_id"],
+                "连续多次无法理解顾客意图，转人工",
+                task_id=state.get("task_id"),
+            )
+            ctx.attach_ticket(ticket)
+            state["handoff_reason"] = "连续多次无法理解顾客意图"
+            state["reply"] = persona.clarify_handoff()
+            state["mode"] = "done"
+        else:
+            state["reply"] = persona.clarify_handoff()
+            state["mode"] = "collecting"
+        state["route"] = "deterministic"
+        extra = {}
+        if not order:
+            extra["pending_human_request"] = {
+                "request": ctx.message,
+                "normalized": ctx.message[:200],
+                "reason": state.get("reason", "other"),
+                "note": "连续多次无法理解顾客意图，转人工",
+            }
+        ctx.set_session(state["mode"], **extra)
         return state
 
     if _has(message, IDENTITY_HINTS):
@@ -106,10 +146,10 @@ def handle_non_refund(ctx: ResolveContext):
         )
         ctx.attach_ticket(ticket)
         state["handoff_reason"] = "连续两轮无法澄清意图"
-        state["reply"] = "好的，您的情况我记下了，我这边帮您跟进～"
+        state["reply"] = persona.clarify_handoff()
         state["mode"] = "done"
     else:
-        state["reply"] = "好的，您的情况我记下了。麻烦您把手机号和订单号发我一下，我帮您登记～"
+        state["reply"] = persona.clarify_generic()
         state["mode"] = "collecting"
     state["route"] = "deterministic"
     extra = {}

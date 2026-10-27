@@ -82,6 +82,7 @@ export interface ConversationListItem {
   session_id: string;
   conversation_no: string;
   handling_mode: string;
+  bucket: string;
   owner: ConversationOwner | null;
   customer_name: string | null;
   product_name: string | null;
@@ -95,6 +96,9 @@ export interface ConversationListItem {
   unread: number;
   closed_at: string | null;
   close_reason: string | null;
+  silent_at: string | null;
+  reopened: boolean;
+  reassure_sent: boolean;
 }
 
 export interface ConversationDetail extends ConversationListItem {
@@ -114,9 +118,27 @@ export interface ConversationSummary {
   ai: number;
   waiting_human: number;
   human: number;
+  silent: number;
   closed: number;
   overdue: number;
   today_closed: number;
+}
+
+export interface ProductAvailabilitySlot {
+  date: string;
+  remaining: number;
+}
+
+export interface ProductDetail {
+  id: number;
+  name: string;
+  category: string;
+  category_label: string;
+  description: string;
+  reason: string;
+  price: number;
+  url: string;
+  available_dates: ProductAvailabilitySlot[];
 }
 
 export interface ConversationStep {

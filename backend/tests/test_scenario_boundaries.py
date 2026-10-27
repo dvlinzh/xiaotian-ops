@@ -9,6 +9,8 @@ from app.models import ChatSession, Ticket
 from app.services.rules import quote_refund
 from app.services.tickets import create_ticket, transition_ticket
 
+pytestmark = pytest.mark.usefixtures("deterministic_replies")
+
 
 @pytest.fixture()
 def no_model(monkeypatch):
@@ -177,7 +179,7 @@ def test_existing_ticket_does_not_crash(db, seeded):
 
     first = run_chat(db, None, "能退吗")
     second = run_chat(db, first["session_id"], f"{order.customer_phone}，订单 {order.order_no}")
-    assert "已经有一张处理中的工单" in second["reply"]
+    assert "已经有一张处理中的退款申请" in second["reply"]
 
 
 def test_fabrication_claim_escalates_immediately(db, seeded):
@@ -210,7 +212,7 @@ def test_repeat_confirm_after_ticket_does_not_requote(db, seeded, no_model):
     created = run_chat(db, sid, "确认退款")
     assert created["ticket_id"] is not None
     repeated = run_chat(db, sid, "确认退款")
-    assert "已经有一张处理中的工单" not in repeated["reply"]
+    assert "已经有一张处理中的退款申请" not in repeated["reply"]
     assert "嗯嗯" in repeated["reply"] or "好的" in repeated["reply"]
 
 

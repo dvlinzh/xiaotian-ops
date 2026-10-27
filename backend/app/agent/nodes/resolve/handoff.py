@@ -20,17 +20,6 @@ WITHDRAWAL_HINTS = (
 )
 
 
-def contact_prompt(slots: dict) -> str:
-    missing = [key for key in ("phone", "order_no") if not slots.get(key)]
-    if "phone" in missing and "order_no" in missing:
-        return "麻烦您把手机号和订单号发我一下，我帮您核实订单。"
-    if "phone" in missing:
-        return "还需要手机号哦，麻烦把下单手机号发我一下。"
-    if "order_no" in missing:
-        return "还需要订单号哦，您可以在「我的订单」里找到它。"
-    return "没查到这个手机号和订单号对应的订单，麻烦核对后再发我一次。"
-
-
 def handle_pending_human(ctx: ResolveContext):
     """上一轮要人工但缺订单信息：补齐后建单，顾客撤回或换话题则释放。"""
     state = ctx.state
@@ -41,7 +30,7 @@ def handle_pending_human(ctx: ResolveContext):
     if any(hint in ctx.message for hint in WITHDRAWAL_HINTS):
         session_state.pop("pending_human_request", None)
         state["pending_human_cleared"] = True
-        state["reply"] = "好的，已撤回人工请求。还需要我帮您处理退款吗？"
+        state["reply"] = persona.pending_human_cleared()
         state["mode"] = "done"
         state["route"] = "deterministic"
         ctx.set_session("done")
@@ -70,12 +59,12 @@ def handle_pending_human(ctx: ResolveContext):
         ctx.attach_ticket(ticket)
         state["handoff_reason"] = note
         state["pending_human_resolved"] = True
-        state["reply"] = "好的，我帮您把情况转给领导处理，他们会尽快跟进。"
+        state["reply"] = persona.handoff_pending()
         state["mode"] = "done"
         state["route"] = "deterministic"
         ctx.set_session("done")
         return state
-    state["reply"] = contact_prompt(ctx.slots)
+    state["reply"] = persona.contact_prompt(ctx.slots)
     state["mode"] = "collecting"
     state["route"] = "deterministic"
     ctx.set_session("collecting", pending_human_request=pending)
@@ -104,13 +93,11 @@ def handle_screening(ctx: ResolveContext):
             task_id=state.get("task_id"),
         )
         ctx.attach_ticket(ticket)
-        state["reply"] = "理解。我已经把您的情况记录下来交给领导，他们会尽快接手处理。"
+        state["reply"] = persona.handoff_screening(True)
         state["mode"] = "done"
         ctx.set_session("done")
     else:
-        state["reply"] = (
-            "理解。麻烦您把手机号和订单号发我一下，我帮您把情况整理清楚交给领导。"
-        )
+        state["reply"] = persona.handoff_screening(False)
         state["mode"] = "collecting"
         ctx.set_session(
             "collecting",
@@ -145,7 +132,7 @@ def handle_pending_screening(ctx: ResolveContext):
         )
         ctx.attach_ticket(ticket)
         state["handoff_reason"] = note
-        state["reply"] = "好的，我帮您把情况转给领导处理，他们会尽快跟进。"
+        state["reply"] = persona.handoff_pending()
         state["mode"] = "done"
         state["route"] = "deterministic"
         ctx.set_session("done")
@@ -179,7 +166,7 @@ def handle_persona_human(ctx: ResolveContext):
     state = ctx.state
     message = ctx.message
     if ctx.session_state.get("escalated_handback"):
-        state["reply"] = "这个会话已经转交过一次，不能重复转交；您直接说需求就行～"
+        state["reply"] = persona.handoff_repeated()
         state["mode"] = "collecting"
         state["route"] = "deterministic"
         state["handoff"] = False
@@ -234,11 +221,7 @@ def handle_human_request(ctx: ResolveContext):
         )
         ctx.attach_ticket(ticket)
         state["handoff_reason"] = "顾客明确要求人工或投诉"
-    state["reply"] = (
-        "理解您的心情。我已经把您的情况记录下来交给领导，他们会尽快接手处理。"
-        if order
-        else "理解您的心情。麻烦您把手机号和订单号发我一下，我帮您把情况整理清楚交给领导。"
-    )
+    state["reply"] = persona.handoff_complaint(bool(order))
     state["mode"] = "done" if order else "collecting"
     state["route"] = "deterministic"
     extra = {}
@@ -270,7 +253,7 @@ def handle_no_rule(ctx: ResolveContext):
         )
         ctx.attach_ticket(ticket)
         state["handoff_reason"] = "该产品查不到退款规则"
-    state["reply"] = "这个产品暂时查不到退款规则，我已经帮您转给领导确认，请稍等。"
+    state["reply"] = persona.no_rule()
     state["mode"] = "done"
     state["route"] = "deterministic"
     ctx.set_session("done")

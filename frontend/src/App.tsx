@@ -5,6 +5,7 @@ import { BrowserRouter, Link, Navigate, Route, Routes, useLocation, useNavigate 
 import { api, clearAuth, getToken, loadUser, saveAuth } from "./api";
 import CustomerChat from "./pages/CustomerChat";
 import Login from "./pages/Login";
+import ProductPage from "./pages/ProductPage";
 import Settings from "./pages/Settings";
 import type { Role } from "./types";
 
@@ -89,6 +90,7 @@ export default function App() {
     <BrowserRouter>
       <Routes>
         <Route path="/" element={<CustomerChat />} />
+        <Route path="/product/:id" element={<ProductPage />} />
         <Route path="/login" element={<Login />} />
         <Route
           path="/workbench"

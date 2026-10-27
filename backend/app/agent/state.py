@@ -25,6 +25,7 @@ class ChatState(TypedDict, total=False):
     screening_stop: bool
     screening_handoff: bool
     screening_flag: dict
+    unclear_input: bool
 
     # understand：意图、槽位提议与待答问题命中
     intent: str

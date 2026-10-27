@@ -130,12 +130,7 @@ def verify(turn: ScenarioTurn) -> None:
 
 
 def _missing_reply(state: dict) -> str:
-    missing = state.get("missing") or []
-    if "phone" in missing and "order_no" in missing:
-        return "麻烦您把手机号和订单号发我一下，我帮您看看能不能改期～"
-    if "order_no" in missing:
-        return "还需要订单号哦，您可以在「我的订单」里找到它。"
-    return "还需要下单手机号哦，麻烦发我一下～"
+    return persona.reschedule_missing(list(state.get("missing") or []))
 
 
 def _ask(
@@ -202,7 +197,7 @@ def resolve(turn: ScenarioTurn) -> None:
         _ask(
             turn,
             ["phone", "order_no"],
-            "麻烦您把手机号和订单号发我一下，我帮您看看能不能改期～",
+            persona.reschedule_missing(["phone", "order_no"]),
             "phone+order_no",
         )
         return
@@ -212,7 +207,7 @@ def resolve(turn: ScenarioTurn) -> None:
         _handoff(
             turn,
             "该产品查不到改期规则，转人工",
-            "这个产品的改期规则我这边暂时查不到，我先帮您登记，稍后请供应商/领导帮您确认～",
+            persona.reschedule_rule_unavailable(),
         )
         return
 
@@ -221,8 +216,7 @@ def resolve(turn: ScenarioTurn) -> None:
         _ask(
             turn,
             ["date"],
-            f"查到订单 {facts.get('order_no')}。改期规则：{rule['policy_text']}"
-            "您想改到哪天？告诉我日期，我帮您看看余位。",
+            persona.reschedule_ask_date(facts.get("order_no"), rule["policy_text"]),
             "date",
         )
         return
@@ -230,7 +224,7 @@ def resolve(turn: ScenarioTurn) -> None:
         _ask(
             turn,
             ["date"],
-            "麻烦告诉我具体想改到哪天，比如「11 月 2 日」或「下周六」。",
+            persona.reschedule_invalid_date(),
             "date",
         )
         return
@@ -238,29 +232,27 @@ def resolve(turn: ScenarioTurn) -> None:
         _handoff(
             turn,
             "目标日期余位查不到，需人工确认",
-            "目标日期的余位我这边查不到，我先帮您登记，稍后请供应商/领导帮您确认～",
+            persona.reschedule_availability_unavailable(),
         )
         return
     if not facts.get("within_window", True):
         _handoff(
             turn,
             f"按改期规则（{rule['version']}）已超过自助改期时限",
-            f"按这个产品的改期规则，现在已经不能直接改期了；我先帮您登记，稍后请供应商/领导帮您看能不能通融～",
+            persona.reschedule_window_closed(),
         )
         return
     if not facts.get("availability_ok"):
         _ask(
             turn,
             ["date"],
-            f"{facts.get('target_date')} 这天暂时没有余位了，您方便换个日期吗？我帮您再查查。",
+            persona.reschedule_no_slot(facts.get("target_date")),
             "date",
         )
         return
 
-    state["reply"] = (
-        f"查到订单 {facts.get('order_no')}。改期规则：{rule['policy_text']}"
-        f"{facts.get('target_date')} 还有余位，您可以在「我的订单」里提交改期，"
-        "也可以告诉我，我帮您登记后由供应商/领导确认～"
+    state["reply"] = persona.reschedule_ok(
+        facts.get("order_no"), rule["policy_text"], facts.get("target_date")
     )
     state["mode"] = "done"
     state["route"] = "deterministic"

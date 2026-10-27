@@ -7,7 +7,7 @@ import Rail from "./Rail";
 import SharedHeader from "./SharedHeader";
 import StatusBar from "./StatusBar";
 import TicketDrawer from "./TicketDrawer";
-import { CloseDialog, ReassignDialog } from "./WorkbenchDialogs";
+import { CloseDialog, HandbackDialog, ReassignDialog } from "./WorkbenchDialogs";
 import { matchesFilter, sortConversations, sortUnassigned, timeValue } from "./listUtils";
 import { useConversations } from "./useConversations";
 
@@ -45,6 +45,7 @@ export default function SupervisorLive({ user, onLogout, onStatus }: Props) {
   const [filter, setFilter] = useState("");
   const [ticketId, setTicketId] = useState<number | null>(null);
   const [closeOpen, setCloseOpen] = useState(false);
+  const [handbackOpen, setHandbackOpen] = useState(false);
   const [reassignOpen, setReassignOpen] = useState(false);
   const segmentRef = useRef(segment);
 
@@ -90,9 +91,14 @@ export default function SupervisorLive({ user, onLogout, onStatus }: Props) {
     }
   }, [items, visible, selectedId, segment, loading, select]);
 
-  const confirmClose = async (reason: string) => {
-    const ok = await close(reason);
+  const confirmClose = async (reason: string, conclusion: string) => {
+    const ok = await close(reason, conclusion);
     if (ok) setCloseOpen(false);
+  };
+
+  const confirmHandback = async (reason: string, commitments: string[]) => {
+    const ok = await handback(reason, commitments);
+    if (ok) setHandbackOpen(false);
   };
 
   const confirmReassign = async (ownerId: number) => {
@@ -142,7 +148,10 @@ export default function SupervisorLive({ user, onLogout, onStatus }: Props) {
             busy={busy}
             failed={failed}
             onTakeover={takeover}
-            onHandback={handback}
+            onHandback={() => {
+              clearError();
+              setHandbackOpen(true);
+            }}
             onSend={send}
             onRetry={retry}
           />
@@ -229,7 +238,14 @@ export default function SupervisorLive({ user, onLogout, onStatus }: Props) {
         busy={busy}
         error={error}
         onCancel={() => setCloseOpen(false)}
-        onConfirm={(reason) => void confirmClose(reason)}
+        onConfirm={(reason, conclusion) => void confirmClose(reason, conclusion)}
+      />
+      <HandbackDialog
+        open={handbackOpen}
+        busy={busy}
+        error={error}
+        onCancel={() => setHandbackOpen(false)}
+        onConfirm={(reason, commitments) => void confirmHandback(reason, commitments)}
       />
       <ReassignDialog
         open={reassignOpen}

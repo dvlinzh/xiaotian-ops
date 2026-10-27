@@ -4,12 +4,11 @@ from dataclasses import asdict
 
 from ....models import Order, RefundRule
 from ....services.rules import RefundQuote, quote_refund
+from ... import persona
 from ...actions import create_refund_ticket
 from ...text import confirmation_choice
-from ...tools import mark_reused_ticket, reused_ticket_reply
+from ...tools import mark_reused_ticket
 from .context import ResolveContext
-
-HANDOFF_TARGET = "供应商/领导"
 
 
 def _pending_orders(session_state: dict) -> list[dict]:
@@ -39,16 +38,14 @@ def handle_confirmation(ctx: ResolveContext):
     if not changed:
         choice = confirmation_choice(ctx.message)
         if choice == "cancel":
-            state["reply"] = "好的，这次先不申请退款。如果之后需要，随时告诉我。"
+            state["reply"] = persona.confirm_cancelled()
             state["mode"] = "done"
             state["route"] = "deterministic"
             ctx.set_session("done")
             return state
         if choice == "confirm":
             return _create_tickets(ctx, pending_orders)
-        state["reply"] = (
-            "您确认的话回复「确认退款」，我帮您生成退款申请；如果先不退，回复「先不退」。"
-        )
+        state["reply"] = persona.confirm_prompt()
         state["mode"] = "awaiting_confirmation"
         state["route"] = "deterministic"
         ctx.set_session(
@@ -98,7 +95,7 @@ def _create_tickets(ctx: ResolveContext, pending_orders: list[dict]):
         order = ctx.db.get(Order, item.get("order_id"))
         rule = ctx.db.get(RefundRule, item.get("rule_id"))
         if not order or not rule:
-            state["reply"] = "订单信息已失效，麻烦重新提供手机号和订单号，我再帮您查一次。"
+            state["reply"] = persona.order_invalid()
             state["mode"] = "collecting"
             ctx.set_session("collecting")
             return state
@@ -128,16 +125,15 @@ def _create_tickets(ctx: ResolveContext, pending_orders: list[dict]):
         fresh_items.append((fresh_item, order, rule, fresh_quote))
 
     if changed:
-        lines = "；".join(
-            f"订单 {item['order_no']} 最新可退 ¥{quote.refundable_amount:.2f}"
-            for item, _, _, quote in fresh_items
-        )
         reason_text = "；".join(
             quote.reason for _, _, _, quote in fresh_items if quote.reason
         )
-        state["reply"] = (
-            f"退款条件有变化：{reason_text or lines}。{lines}。"
-            "请重新回复「确认退款」；如果先不退，回复「先不退」。"
+        state["reply"] = persona.quote_changed(
+            reason_text,
+            [
+                (item["order_no"], float(quote.refundable_amount))
+                for item, _, _, quote in fresh_items
+            ],
         )
         state["mode"] = "awaiting_confirmation"
         state["route"] = "deterministic"
@@ -175,7 +171,7 @@ def _create_tickets(ctx: ResolveContext, pending_orders: list[dict]):
     )
     if reused is not None:
         mark_reused_ticket(state, reused[1])
-        state["reply"] = reused_ticket_reply(reused[1].status)
+        state["reply"] = persona.reused_ticket(reused[1].status)
         state["mode"] = "done"
         state["route"] = "deterministic"
         ctx.set_session("done")
@@ -191,20 +187,14 @@ def _create_tickets(ctx: ResolveContext, pending_orders: list[dict]):
     if evidence_items:
         rule = evidence_items[0][4]
         evidence_types = "、".join(rule.evidence_types or ["就诊记录", "就医付款凭证"])
-        state["reply"] = (
-            f"退款条件已重新确认。请提供证明材料，比如{evidence_types}，"
-            "我帮您一起交给领导。"
-        )
+        state["reply"] = persona.confirm_evidence_needed(evidence_types)
         state["handoff"] = True
         state["handoff_reason"] = evidence_items[0][3]
         state["mode"] = "awaiting_evidence"
         ctx.set_session("awaiting_evidence", ticket_id=state["ticket_id"])
         return state
     if escalated_items:
-        state["reply"] = (
-            f"最新结果：{escalated_items[0][3] or '规则判定不可退'}。"
-            "我已把情况转给领导人工判断，请稍等。"
-        )
+        state["reply"] = persona.confirm_escalated(escalated_items[0][3])
         state["handoff"] = True
         state["handoff_reason"] = escalated_items[0][3]
         state["mode"] = "done"
@@ -213,18 +203,10 @@ def _create_tickets(ctx: ResolveContext, pending_orders: list[dict]):
 
     if len(tickets) == 1:
         order, ticket, _, _, _ = tickets[0]
-        state["reply"] = (
-            f"好的，已经帮您把退款申请整理好交给{HANDOFF_TARGET}了。工单号 {ticket.ticket_no}，"
-            "稍后会有工作人员帮您处理。"
-        )
+        state["reply"] = persona.ticket_created(ticket.ticket_no)
     else:
-        lines = "；".join(
-            f"订单 {order.order_no} → 工单 {ticket.ticket_no}"
-            for order, ticket, _, _, _ in tickets
-        )
-        state["reply"] = (
-            f"好的，已经帮您把 {len(tickets)} 笔退款申请整理好了：{lines}。"
-            f"{HANDOFF_TARGET}会一张一张处理。"
+        state["reply"] = persona.tickets_created(
+            [(order.order_no, ticket.ticket_no) for order, ticket, _, _, _ in tickets]
         )
     state["mode"] = "done"
     ctx.set_session("done")

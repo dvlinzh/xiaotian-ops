@@ -134,7 +134,7 @@ def test_presale_answer_wins_over_model_query_label(db, seeded, flags, monkeypat
     assert second["scenario"] == "P2"
     assert third["scenario"] == "P2"
     assert second["task_id"] == first["task_id"]
-    assert "在售" in second["reply"]
+    assert "哪天" in second["reply"] or "一天还是两天" in second["reply"]
 
 
 def test_shadow_records_template_for_model_generated_reply(db, seeded, flags, monkeypatch):

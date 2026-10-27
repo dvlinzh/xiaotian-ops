@@ -138,6 +138,7 @@ class ConversationListItem(BaseModel):
     session_id: str
     conversation_no: str = ""
     handling_mode: str
+    bucket: str = "mine"
     owner: ConversationOwnerOut | None = None
     customer_name: str | None = None
     product_name: str | None = None
@@ -151,6 +152,9 @@ class ConversationListItem(BaseModel):
     unread: int = 0
     closed_at: datetime | None = None
     close_reason: str | None = None
+    silent_at: str | None = None
+    reopened: bool = False
+    reassure_sent: bool = False
 
 
 class ConversationStepOut(BaseModel):
@@ -177,6 +181,7 @@ class ConversationSummaryOut(BaseModel):
     ai: int
     waiting_human: int
     human: int
+    silent: int = 0
     closed: int
     overdue: int
     today_closed: int
@@ -189,6 +194,12 @@ class ConversationMessageIn(BaseModel):
 
 class ConversationCloseIn(BaseModel):
     reason: str
+    conclusion: str = ""
+
+
+class ConversationHandbackIn(BaseModel):
+    reason: str = ""
+    commitments: list[str] = []
 
 
 class ConversationReassignIn(BaseModel):

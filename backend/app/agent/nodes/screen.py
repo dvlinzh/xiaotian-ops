@@ -4,6 +4,7 @@ from sqlalchemy.orm import Session
 
 from .. import screening
 from ..state import ChatState
+from ..text import is_unclear_input
 
 
 def finish_screen_block(state: ChatState) -> None:
@@ -16,6 +17,7 @@ def finish_screen_block(state: ChatState) -> None:
 
 
 def screen_node(state: ChatState, db: Session) -> ChatState:
+    state["unclear_input"] = is_unclear_input(state["message"])
     # 词表筛查（第一层）：命中即拦，审计留痕，不调用模型。
     hits = screening.wordlist_screen(state["message"])
     for hit in hits:

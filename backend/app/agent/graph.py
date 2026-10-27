@@ -12,6 +12,7 @@ from ..services import conversations as conversation_service
 from ..services import summaries, tasks as task_service, traces
 from ..services.tickets import add_event
 from .llm import chat_completion
+from . import persona
 from .nodes.coverage import coverage_node, coverage_route
 from .nodes.lookup import lookup_node
 from .nodes.plan import plan_node
@@ -24,7 +25,6 @@ from .nodes.understand import understand_node
 from .nodes.verify import verify_node
 from .rewrite import LEVEL_SKIPPED
 from .state import ChatState
-from .tools import reused_ticket_reply
 
 
 def build_graph(db: Session):
@@ -60,8 +60,11 @@ def run_chat(db: Session, session_id: str | None, message: str) -> dict:
     session = db.get(ChatSession, session_id)
     if session is None:
         session = conversation_service.create_session(db, session_id)
-    elif session.handling_mode == "closed":
-        conversation_service.reopen(db, session)
+    else:
+        # 顾客回流前先结算静默，再决定是否重开。
+        conversation_service.mark_silent(db, [session])
+        if session.handling_mode in ("closed", "silent"):
+            conversation_service.reopen(db, session)
 
     history_rows = (
         db.query(ConversationMessage)
@@ -114,11 +117,11 @@ def run_chat(db: Session, session_id: str | None, message: str) -> dict:
         "session_state": session.state or {},
     }
     result = graph.invoke(initial)
-    reply = result.get("reply") or "抱歉，我这边没有理解，麻烦再说一遍。"
+    reply = result.get("reply") or persona.fallback_retry()
     if result.get("ticket_reused") and result.get("ticket_id"):
         reused = db.get(Ticket, result["ticket_id"])
         if reused is not None:
-            reply = reused_ticket_reply(reused.status)
+            reply = persona.reused_ticket(reused.status)
             result["reply"] = reply
     session = db.get(ChatSession, session_id)
 
@@ -132,6 +135,14 @@ def run_chat(db: Session, session_id: str | None, message: str) -> dict:
     if guard:
         previous_state = session.state or {}
         new_state = result.get("session_state") or {}
+        if previous_state.get("reopened"):
+            # set_session 每轮重建 state；重开标记保留到后续轮次，供上下文使用。
+            new_state["reopened"] = previous_state["reopened"]
+            new_state["reopened_at"] = previous_state.get("reopened_at")
+            if previous_state.get("reopened_notice_owner_id"):
+                new_state["reopened_notice_owner_id"] = previous_state[
+                    "reopened_notice_owner_id"
+                ]
         if previous_state.get("flow") and not new_state.get("flow"):
             new_state["flow"] = previous_state["flow"]
         if (
@@ -245,7 +256,9 @@ def run_chat(db: Session, session_id: str | None, message: str) -> dict:
         "blocked": bool(result.get("blocked")),
         "route": result.get("route"),
         "reply_mode": result.get("reply_mode"),
+        "reply_meta": result.get("reply_meta") or {},
         "handoff": handling_mode == "waiting_human",
+        "handoff_reason": result.get("handoff_reason"),
         "handling_mode": handling_mode,
         "task_id": result.get("task_id"),
         "active_task_id": result.get("active_task_id"),

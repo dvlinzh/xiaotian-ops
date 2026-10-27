@@ -1,6 +1,21 @@
-# 本地宝客服 Chatbot · 退款链路
+# 本地宝客服 Chatbot · 多场景客服 Agent
 
-真实全栈 demo：顾客用文字聊天，Agent 核验订单、金额与政策版本，生成退款工单；客服在工作台逐张核对、手动退款、留审计；主管处理 escalated 工单，并可在设置页配置模型。评测机独立为兄弟仓库 `../ttzmchatbot-eval`（ADR-009）。
+真实全栈 demo：顾客用自然语言咨询，Agent 负责理解、查后台、核验事实、组织回复，并在需要时把情况整理给人工。覆盖售前推荐、周末行程、查单、改期、退款申请与投诉转人工；退款是其中链路最完整的一条，但不是全部。
+
+评测机独立为兄弟仓库 `../ttzmchatbot-eval`（ADR-009）。
+
+## 能力矩阵
+
+| 场景 | 顾客诉求 | bot 做什么 | 何时转人工 |
+| --- | --- | --- | --- |
+| 售前 P2 | 哪里好玩、有什么推荐 | 确认城市、人数、日期、时长、预算、偏好；给 2–3 个候选、理由与产品链接 | 团队定制、明确要人 |
+| 行程 P3 | 周末怎么安排、路线规划 | 确认六项需求（另含天气/室内外）；给候选、一天时间轴、预算档与链接 | 团队定制、包车包场、供应商资源 |
+| 查单 A1/A2 | 订单状态、退款进度 | 核对订单与状态，说明下一步 | 信息不一致、查不到 |
+| 改期 A5 | 改到另一天 | 查改期规则与余位，给入口 | 规则外、日期无余位 |
+| 退款 A4 | 去不了、想退票 | 查订单与规则，报价、确认、生成退款申请、收材料 | 规则外、材料异常、争议 |
+| 投诉 A7 | 投诉、要求人工 | 共情、整理上下文、生成交接摘要 | 全部转人工 |
+
+退款不执行资金操作：bot 只生成申请工单，客服在工作台逐张确认后手动退款。
 
 ## 快速启动
 
@@ -31,8 +46,8 @@ npm run dev
 
 打开 `http://localhost:5173`。前端开发端口通过 Vite 代理把 `/api` 转发到后端 `8000`。
 
-- 顾客聊天：无需登录，直接进入；右上角「演示」按钮会自动播放一段能生成工单的退款对话。
-- 客服工作台：访问 `http://localhost:5173/login`（登录后进入 `/workbench`）；顾客页不提供后台入口。
+- 顾客聊天：无需登录，直接进入；右上角「演示」播放一段完整的退款申请对话。
+- 客服工作台：`http://localhost:5173/login`（登录后进入 `/workbench`）。
 - 客服账号：`agent@demo.local` / `demo1234`（第二客服 `agent2@demo.local`）
 - 主管：`supervisor@demo.local` / `demo1234`
 - 模型设置：主管登录后在「设置」页配置 provider、Base URL、模型名与 API Key，可点「测试连接」。
@@ -50,9 +65,9 @@ cd ../ttzmchatbot-eval
 python scripts/dev_eval.py
 ```
 
-脚本会自动选择解释器（优先评测机 `.venv`，其次产品 `.venv`），直接用系统 `python` 启动也不会缺依赖。评测机后端 `http://127.0.0.1:8010`，前端 `http://localhost:5175`；产品代码路径由 `PRODUCT_ROOT` 指定，默认指向本仓库 `backend/`。
+评测机后端 `http://127.0.0.1:8010`，前端 `http://localhost:5175`；产品代码路径由 `PRODUCT_ROOT` 指定，默认指向本仓库 `backend/`。
 
-默认模型是 DeepSeek（读取 `DEEPSEEK_API_KEY` 或 `LLM_API_KEY`，也可在设置页覆盖）。未配置 Key 时，确定性退款流程仍可运行，开放对话回落到固定话术。
+默认模型是 DeepSeek（读取 `DEEPSEEK_API_KEY` 或 `LLM_API_KEY`，也可在设置页覆盖）。未配置 Key 时，确定性流程仍可运行，正常回复回落到带事实的最小句。
 
 ### Jev 判断模型（可选，默认关闭）
 
@@ -66,7 +81,16 @@ JEV_PATH=/v1/systemone
 JEV_MODEL=jev-latest
 ```
 
-也可走 OpenRouter：`JEV_BASE_URL=https://openrouter.ai`、`JEV_PATH=/api/alpha/decisions`、`JEV_MODEL=typesafe/jev-1.13`。Jev 只写 `judge_status`，不覆盖程序校验、不阻止人工批准；不可用时标 `judge_unavailable`。Playground 每天有 6 次免费试用；API 输入按量计费（$0.042/百万 token，输出免费），请按需开启。
+也可走 OpenRouter：`JEV_BASE_URL=https://openrouter.ai`、`JEV_PATH=/api/alpha/decisions`、`JEV_MODEL=typesafe/jev-1.13`。Jev 只写 `judge_status`，不覆盖程序校验、不阻止人工批准；不可用时标 `judge_unavailable`。
+
+## 架构
+
+- **十节点流水线**：`screen → rewrite → understand → plan → lookup → verify → resolve → secondary → coverage → respond`。场景卡声明各自的槽位、查询、核验与处置；新增场景只加卡，不改主流程。
+- **模型优先、事实固定**：R1 事实、R2 任务、R3 开放对话由模型组织措辞；订单号、金额、规则原文、申请编号、产品与链接逐字来自系统。R0 红线固定文案，模型失败回落最小事实句。
+- **承诺账本**：任务上保存报价快照、待答问题、已确认事实、申请编号、交接状态、人工承诺与上一轮告知摘要。模型读顾客原话、最近 3 条 bot 原话、账本与中性摘要，不把 bot 历史当写作样例。
+- **发送前守卫**：硬失败覆盖编造事实、红线、明确承诺、内部称谓、复读、重复确认已确认槽位、替顾客补条件（如没说周末却写周末）；硬失败重试一次，仍失败发最小事实句。软提示只记 trace。
+- **会话生命周期**：`ai / waiting_human / human / silent / closed`。最后外发后 30 分钟无回复进入静默；顾客回流先回 AI 并接着上次进度；待接管与认领超时、交还承诺、关闭结论都有审计。
+- **人工边界**：bot 不执行资金动作；工单由客服确认后手动退款；投诉与团队定制直接整理上下文交人工。
 
 ## 验证
 
@@ -88,14 +112,13 @@ python scripts/eval_gate.py
 
 ## 目录
 
-- `backend/`：FastAPI、SQLAlchemy/SQLite、LangGraph Agent（七节点）、模型设置、pytest
-- `frontend/`：React + Vite + TypeScript（顾客聊天、工作台、设置）
+- `backend/`：FastAPI、SQLAlchemy/SQLite、LangGraph Agent（十节点）、模型设置、pytest
+- `frontend/`：React + Vite + TypeScript（顾客聊天、工作台、设置、产品页）
 - `../ttzmchatbot-eval/`：评测机（独立仓库：YAML 测试集、白盒跑批、规则 + Jev + 人工评审、校准、CLI 门禁）
 - `docs/refund-chain-design.md`：退款链路设计文档
+- `docs/runtime-execution-steps.md`：十节点运行时步骤
 - `docs/ticket-schema.md`：工单字段与状态机
 - `docs/eval-refund.md`：自动评测设计
-- `docs/designs/eval-separation-and-agent-capability-gaps.md`：v1.1 评测机独立与能力补齐设计
-- `docs/prototype-acceptance.md`：v1 验收记录
 - `docs/adr/`：架构决策记录
 - `docs/evidence/`：脱敏真实素材，不提交、不发布
 - `docs/designs/`：设计说明与最终视觉稿（`workbench-mockups/r-*.html`）
@@ -112,4 +135,4 @@ python scripts/eval_gate.py
 
 ## 状态
 
-v1 全栈 demo 已实现并通过验收（见 `docs/prototype-acceptance.md`）；v1.1 完成评测机独立、七节点改写、敏感筛查与 17 条规格缺口修复。数据库、材料目录、`.env` 不提交；交付物按 OpenSpec change 勾选。
+v1 退款链路已实现并验收（见 `docs/prototype-acceptance.md`）；v1.1 完成评测机独立、节点扩展与规格缺口修复。当前 phase 推进模型优先回复、承诺账本、售前/行程六项确认、会话生命周期与工作台分类。数据库、材料目录、`.env` 不提交；交付物按 OpenSpec change 勾选。

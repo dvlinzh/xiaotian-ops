@@ -7,7 +7,7 @@ import Rail from "./Rail";
 import SharedHeader from "./SharedHeader";
 import StatusBar from "./StatusBar";
 import TicketDrawer from "./TicketDrawer";
-import { CloseDialog } from "./WorkbenchDialogs";
+import { CloseDialog, HandbackDialog } from "./WorkbenchDialogs";
 import { matchesFilter, sortConversations } from "./listUtils";
 import { useConversations } from "./useConversations";
 
@@ -39,10 +39,11 @@ export default function AgentWorkbench({ user, onLogout, onStatus }: Props) {
     retry,
     close,
   } = useConversations("mine", false);
-  const [segment, setSegment] = useState("waiting_human");
+  const [segment, setSegment] = useState("pending_takeover");
   const [filter, setFilter] = useState("");
   const [ticketId, setTicketId] = useState<number | null>(null);
   const [closeOpen, setCloseOpen] = useState(false);
+  const [handbackOpen, setHandbackOpen] = useState(false);
   const segmentRef = useRef(segment);
 
   useEffect(() => {
@@ -51,9 +52,7 @@ export default function AgentWorkbench({ user, onLogout, onStatus }: Props) {
 
   const visible = useMemo(() => {
     const scoped = items
-      .filter((item) =>
-        segment === "closed" ? item.handling_mode === "closed" : item.handling_mode === segment,
-      )
+      .filter((item) => item.bucket === segment)
       .filter((item) => matchesFilter(item, filter));
     return sortConversations(scoped);
   }, [items, segment, filter]);
@@ -75,13 +74,20 @@ export default function AgentWorkbench({ user, onLogout, onStatus }: Props) {
     }
   }, [items, visible, selectedId, segment, loading, select]);
 
-  const confirmClose = async (reason: string) => {
-    const ok = await close(reason);
+  const confirmClose = async (reason: string, conclusion: string) => {
+    const ok = await close(reason, conclusion);
     if (ok) setCloseOpen(false);
   };
 
+  const confirmHandback = async (reason: string, commitments: string[]) => {
+    const ok = await handback(reason, commitments);
+    if (ok) setHandbackOpen(false);
+  };
+
   const statusMessage = connectionLost ? "连接中断，正在重试" : error;
-  const aiCount = items.filter((item) => item.handling_mode === "ai").length;
+  const aiCount = items.filter(
+    (item) => item.bucket === "mine" && item.handling_mode === "ai",
+  ).length;
 
   return (
     <div className="wb-app">
@@ -120,23 +126,26 @@ export default function AgentWorkbench({ user, onLogout, onStatus }: Props) {
             busy={busy}
             failed={failed}
             onTakeover={takeover}
-            onHandback={handback}
+            onHandback={() => {
+              clearError();
+              setHandbackOpen(true);
+            }}
             onSend={send}
             onRetry={retry}
           />
         ) : (
           <main className="wb-chat">
             <div className="wb-chat-empty">
-              {segment === "waiting_human" && aiCount > 0 ? (
+              {segment === "pending_takeover" && aiCount > 0 ? (
                 <>
                   <p>暂无待接管</p>
                   <p className="wb-empty-sub">AI 正在接待 {aiCount} 条会话</p>
                   <button
                     type="button"
                     className="wb-btn primary"
-                    onClick={() => setSegment("ai")}
+                    onClick={() => setSegment("mine")}
                   >
-                    查看 AI 会话
+                    查看我的会话
                   </button>
                 </>
               ) : (
@@ -194,7 +203,14 @@ export default function AgentWorkbench({ user, onLogout, onStatus }: Props) {
         busy={busy}
         error={error}
         onCancel={() => setCloseOpen(false)}
-        onConfirm={(reason) => void confirmClose(reason)}
+        onConfirm={(reason, conclusion) => void confirmClose(reason, conclusion)}
+      />
+      <HandbackDialog
+        open={handbackOpen}
+        busy={busy}
+        error={error}
+        onCancel={() => setHandbackOpen(false)}
+        onConfirm={(reason, commitments) => void confirmHandback(reason, commitments)}
       />
     </div>
   );

@@ -2,9 +2,10 @@ from __future__ import annotations
 
 from sqlalchemy.orm import Session
 
+from .. import persona
 from ..state import ChatState
 
-SAFETY_REPLY = "您这个事我这边还需要再确认一下，我先帮您登记，稍后请供应商/领导帮您看～"
+SAFETY_REPLY = persona.coverage_safety()
 
 
 def coverage_node(state: ChatState, db: Session) -> ChatState:

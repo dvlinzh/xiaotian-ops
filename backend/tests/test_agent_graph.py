@@ -10,6 +10,8 @@ from app.agent.prompts import FALLBACK_OPEN_REPLY
 from app.agent import judge as judge_module
 from app.agent.tools import get_order, get_refund_rule, handoff, judge_summary, verify_snapshot
 from app.models import ChatSession, Ticket, TicketSupplement
+
+pytestmark = pytest.mark.usefixtures("deterministic_replies")
 from app.services import conversations as conversation_service
 from app.services import tickets as ticket_service
 from app.services.rules import quote_refund
@@ -83,7 +85,7 @@ def test_open_ended_uses_llm_route(db, seeded, monkeypatch):
         system = messages[0]["content"]
         if "对话理解器" in system:
             return json.dumps({"intent": "other"}, ensure_ascii=False)
-        return "周末推荐去市动物园，适合带孩子，不过具体票价以页面为准哦。"
+        return "推荐去市动物园，适合带孩子，不过具体票价以页面为准哦。"
 
     monkeypatch.setattr("app.agent.graph.chat_completion", fake_chat_completion)
     result = run_chat(db, "S-open", "给我点建议吧")
@@ -138,7 +140,7 @@ def test_human_request_does_not_announce_transfer(db, seeded, no_model):
 
 def test_emoji_only_gets_human_ack(db, seeded, no_model):
     result = run_chat(db, "S-emoji", "😭😭")
-    assert "您好" in result["reply"] or "在的" in result["reply"]
+    assert "没太看明白" in result["reply"] or "在的" in result["reply"]
 
 
 def test_mid_conversation_order_change_rechecks(db, seeded, no_model):
@@ -428,7 +430,7 @@ def test_refund_flow_reuses_existing_evidence_ticket(db, seeded, no_model):
     assert result["ticket_id"] == ticket.id
     assert result["ticket_status"] == "evidence_needed"
     assert result["handling_mode"] == "waiting_human"
-    assert "已有待补材料的工单" in result["reply"]
+    assert "已有待补材料的退款申请" in result["reply"]
     assert (
         db.query(Ticket)
         .filter(Ticket.session_id == session.session_id)
@@ -465,7 +467,7 @@ def test_handoff_reuse_moves_in_review_ticket_session_to_waiting_human(
     assert ticket.status == "in_review"
     assert result["handling_mode"] == "waiting_human"
     assert result["handoff"] is True
-    assert "已有处理中的工单" in result["reply"]
+    assert "已有处理中的退款申请" in result["reply"]
     assert (
         db.query(TicketSupplement)
         .filter(TicketSupplement.ticket_id == ticket.id)

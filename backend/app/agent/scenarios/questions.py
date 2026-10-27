@@ -35,8 +35,10 @@ def ask(
 ) -> dict:
     """写入/更新待答问题；同一槽位复问时 ask_count 加一（上限 MAX_ASKS）。"""
     current = pending_for(task)
+    previous_missing = set(current.get("missing") or [])
     ask_count = 1
-    if asking_same(current, slots):
+    if asking_same(current, slots) and set(missing) == previous_missing:
+        # 只有缺失项没有减少时才算重复追问；顾客逐步回答时重新计数。
         ask_count = min(MAX_ASKS, int(current.get("ask_count") or 0) + 1)
     data = {
         "task_id": getattr(task, "id", None),

@@ -8,6 +8,111 @@ from .state import ChatState
 
 PHONE_RE = re.compile(r"1[3-9]\d{9}")
 ORDER_RE = re.compile(r"(?<!\d)(\d{4,8})(?!\d)")
+CJK_RE = re.compile(r"[一-鿿]")
+ASCII_RE = re.compile(r"^[\x00-\x7f]+$")
+
+
+def is_unclear_input(message: str) -> bool:
+    """纯 ASCII 短串、拼音或重复字符视为看不懂；中文、纯数字与订单号不算。"""
+    text = (message or "").strip()
+    if not text or CJK_RE.search(text):
+        return False
+    if not ASCII_RE.match(text):
+        return False
+    if re.fullmatch(r"[\d\s\-]+", text):
+        return False
+    if len(re.sub(r"\D", "", text)) >= 3:
+        return False
+    letters = re.sub(r"[^a-z]", "", text.lower())
+    if letters and len(letters) <= 12 and len(text) <= 16:
+        return True
+    return bool(re.search(r"(.)\1{3,}", text))
+
+
+ACK_HINTS = (
+    "谢谢",
+    "好的",
+    "好",
+    "收到",
+    "嗯",
+    "哦",
+    "行",
+    "可以",
+    "知道了",
+    "明白",
+    "没事",
+)
+
+REPEAT_REQUEST_HINTS = (
+    "再说一遍",
+    "重复",
+    "刚说",
+    "刚才说",
+    "不是说过了",
+    "多少钱",
+    "什么价",
+    "再讲",
+    "再说下",
+)
+
+
+def is_repeat_request(message: str) -> bool:
+    text = message or ""
+    return any(hint in text for hint in REPEAT_REQUEST_HINTS)
+
+
+COMMAND_HINTS = ("你查", "查吧", "你看着办", "都行", "随便", "你定", "听你的")
+
+
+def looks_like_question(text: str) -> bool:
+    value = (text or "").strip()
+    if not value:
+        return False
+    markers = (
+        "？",
+        "?",
+        "吗",
+        "呢",
+        "麻烦",
+        "方便",
+        "还需要",
+        "哪个",
+        "哪天",
+        "几个人",
+        "多少",
+        "要不要",
+        "想不想",
+    )
+    return any(marker in value for marker in markers)
+
+
+def needs_clarification(
+    message: str,
+    *,
+    intent: str = "other",
+    answers_pending: bool = False,
+    has_pending_question: bool = False,
+    bot_just_asked: bool = False,
+) -> bool:
+    """无法归类的中文含糊输入也需要澄清，不只乱码。"""
+    if answers_pending or has_pending_question or bot_just_asked:
+        return False
+    if is_unclear_input(message):
+        return True
+    if intent in ("refund", "change", "complaint"):
+        return False
+    text = (message or "").strip()
+    if not text:
+        return False
+    if is_greeting(text) or is_open_ended(text):
+        return False
+    if any(hint in text.lower() for hint in IDENTITY_HINTS):
+        return False
+    if text in ACK_HINTS or any(text.startswith(hint) for hint in ACK_HINTS):
+        return False
+    if any(hint in text for hint in COMMAND_HINTS):
+        return False
+    return True
 
 OPEN_ENDED_KEYWORDS = (
     "推荐",

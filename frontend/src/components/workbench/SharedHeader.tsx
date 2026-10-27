@@ -37,7 +37,7 @@ export default function SharedHeader({ detail, supervisor, items, agents, summar
           <>
             <span className="wb-metrics">
               AI <b>{summary?.ai ?? 0}</b> · 待接管 <b>{summary?.waiting_human ?? 0}</b> · 人工{" "}
-              <b>{summary?.human ?? 0}</b> · 超时{" "}
+              <b>{summary?.human ?? 0}</b> · 静默 <b>{summary?.silent ?? 0}</b> · 超时{" "}
               <b className={(summary?.overdue ?? 0) > 0 ? "bad" : ""}>{summary?.overdue ?? 0}</b>{" "}
               · 今日关闭 <b>{summary?.today_closed ?? 0}</b>
             </span>

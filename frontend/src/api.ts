@@ -11,6 +11,7 @@ import type {
   Message,
   ModelSettings,
   ModelSettingsIn,
+  ProductDetail,
   Ticket,
   User,
 } from "./types";
@@ -137,9 +138,14 @@ export const api = {
     });
   },
 
-  handback(sessionId: string): Promise<ConversationDetail> {
+  handback(
+    sessionId: string,
+    reason = "",
+    commitments: string[] = [],
+  ): Promise<ConversationDetail> {
     return request(`/conversations/${encodeURIComponent(sessionId)}/handback`, {
       method: "POST",
+      body: JSON.stringify({ reason, commitments }),
     });
   },
 
@@ -161,11 +167,19 @@ export const api = {
     });
   },
 
-  closeConversation(sessionId: string, reason: string): Promise<ConversationDetail> {
+  closeConversation(
+    sessionId: string,
+    reason: string,
+    conclusion = "",
+  ): Promise<ConversationDetail> {
     return request(`/conversations/${encodeURIComponent(sessionId)}/close`, {
       method: "POST",
-      body: JSON.stringify({ reason }),
+      body: JSON.stringify({ reason, conclusion }),
     });
+  },
+
+  product(productId: number): Promise<ProductDetail> {
+    return request(`/products/${productId}`);
   },
 
   conversationSummary(): Promise<ConversationSummary> {

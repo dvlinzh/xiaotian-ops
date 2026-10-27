@@ -20,6 +20,14 @@ from app.security import hash_password
 
 
 @pytest.fixture()
+def deterministic_replies(monkeypatch):
+    """状态机测试显式走确定性回退路径；模型优先由 reply_policy 专项测试覆盖。"""
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "reply_policy_v2", False)
+
+
+@pytest.fixture()
 def db(tmp_path):
     engine = create_engine(
         f"sqlite:///{(tmp_path / 'test.db').as_posix()}",
@@ -74,9 +82,9 @@ def seeded(db):
     db.add_all([agent, supervisor])
     db.flush()
 
-    zoo = Product(name="市动物园成人票")
-    museum = Product(name="博物馆特展票")
-    hot_spring = Product(name="温泉一日游")
+    zoo = Product(name="市动物园成人票", price=80.0)
+    museum = Product(name="博物馆特展票", price=60.0)
+    hot_spring = Product(name="温泉一日游", price=300.0)
     db.add_all([zoo, museum, hot_spring])
     db.flush()
 

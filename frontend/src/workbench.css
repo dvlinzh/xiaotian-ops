@@ -98,6 +98,7 @@
 .wb-state.human { color: var(--wb-ink); }
 .wb-state.bad { color: var(--wb-red); }
 .wb-state.unassigned { color: var(--wb-muted); }
+.wb-state.silent { color: var(--wb-muted); }
 .wb-sla { font-family: var(--wb-mono); font-size: 9.5px; flex: 0 0 auto; color: var(--wb-muted); }
 .wb-sla.warn { color: #9a5a20; }
 .wb-sla.bad { color: var(--wb-red); }

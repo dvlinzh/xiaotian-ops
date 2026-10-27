@@ -23,7 +23,20 @@ SUBSTANTIVE = {"complaint", "A4", "A5"}
 PRESALE_SCENARIOS = ("P2", "P3")
 OPEN_TASK_STATUSES = ("active", "queued", "waiting")
 
-P3_HINTS = ("行程", "路线", "规划", "怎么安排", "几天", "一日游", "两日游", "三日游")
+P3_HINTS = (
+    "行程",
+    "路线",
+    "规划",
+    "怎么安排",
+    "几天",
+    "一日游",
+    "两日游",
+    "三日游",
+    "团建",
+    "定制",
+    "包车",
+    "包场",
+)
 P2_HINTS = ("去哪", "好玩", "推荐", "酒店", "活动", "天气", "周末")
 # 多诉求识别用更窄的售前线索：避免「周末去不了了，能退吗」被当成售前。
 P2_MENTION_HINTS = ("去哪", "好玩", "推荐", "酒店", "活动", "天气", "旅游")
@@ -97,7 +110,10 @@ def scenario_for(
             return "A2"
         if any(k in text for k in ("能退", "可退", "扣多少", "手续费", "退款规则", "退款政策")):
             return "A3"
-        return "A1"
+        if "订单" in text or any(k in text for k in A1_MENTION_HINTS):
+            return "A1"
+        # 只是「想问问」但没有任何订单线索：交给含糊澄清，不新建查单任务。
+        return None
     if any(k in text for k in P3_HINTS):
         return "P3"
     if any(k in text for k in P2_HINTS):

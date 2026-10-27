@@ -112,8 +112,23 @@ def populate(
     db.flush()
 
     products: list[Product] = []
-    for name, category, description, policy, window, fee, evidence, evidence_types in PRODUCT_SPECS:
-        product = Product(name=name, category=category, description=description)
+    for index, (
+        name,
+        category,
+        description,
+        policy,
+        window,
+        fee,
+        evidence,
+        evidence_types,
+    ) in enumerate(PRODUCT_SPECS):
+        # 示例价格 · 非实测：仅用于预算档位与候选排序演示。
+        product = Product(
+            name=name,
+            category=category,
+            description=description,
+            price=40.0 + index * 15,
+        )
         db.add(product)
         db.flush()
         db.add(

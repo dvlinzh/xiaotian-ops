@@ -10,6 +10,8 @@ from sqlalchemy.orm import sessionmaker
 
 from app.agent.graph import run_chat
 from app.models import ChatSession, ConversationMessage, Order, Ticket, User
+
+pytestmark = pytest.mark.usefixtures("deterministic_replies")
 from app.security import hash_password
 from app.services import conversations as svc
 from app.services.rules import quote_refund
@@ -233,7 +235,7 @@ def test_close_and_reopen(client, db, seeded):
     closed = client.post(
         f"/api/conversations/{session.session_id}/close",
         headers=headers,
-        json={"reason": "resolved"},
+        json={"reason": "resolved", "conclusion": "已处理完毕"},
     )
     assert closed.status_code == 200, closed.text
     assert closed.json()["handling_mode"] == "closed"
@@ -265,7 +267,21 @@ def test_reopen_resets_all_persisted_graph_state(db, seeded):
 
     svc.reopen(db, session)
     db.commit()
-    assert session.state == {"mode": "collecting"}
+    assert session.state["mode"] == "collecting"
+    assert session.state["reopened"] is True
+    for key in (
+        "slots",
+        "flow",
+        "pending",
+        "pending_screening_handoff",
+        "screening_flag",
+        "handoff_reason",
+        "evidence_asked_once",
+        "clarify_count",
+        "screening_clarify_asked",
+        "ticket_id",
+    ):
+        assert key not in session.state
 
 
 def test_conversation_transitions_reject_stale_snapshots(db, seeded):
@@ -347,7 +363,7 @@ def test_handback_allows_escalated_ticket(client, db, seeded):
     later = run_chat(db, session.session_id, "我要人工")
     assert later["handling_mode"] == "ai"
     assert later["handoff"] is False
-    assert "不能重复转交" in later["reply"]
+    assert "记下" in later["reply"]
     db.expire_all()
     assert (
         db.query(Ticket)
@@ -398,7 +414,7 @@ def test_closed_conversation_is_read_only(client, db, seeded):
         client.post(
             f"/api/conversations/{session.session_id}/close",
             headers=agent_headers,
-            json={"reason": "resolved"},
+            json={"reason": "resolved", "conclusion": "已处理完毕"},
         ).status_code
         == 200
     )
@@ -843,7 +859,7 @@ def test_conversation_actions_are_mirrored_to_ticket_audit(client, db, seeded):
     assert client.post(
         f"/api/conversations/{session.session_id}/close",
         headers=supervisor_headers,
-        json={"reason": "resolved"},
+        json={"reason": "resolved", "conclusion": "已处理完毕"},
     ).status_code == 200
 
     svc.reopen(db, session)
@@ -1066,7 +1082,13 @@ def test_pending_human_request_releases_unrelated_turn(db, seeded):
     assert db.query(Ticket).filter(Ticket.session_id == session_id).count() == 0
 
 
-def test_repeated_ambiguity_keeps_pending_human_request(db, seeded):
+def test_repeated_ambiguity_keeps_pending_human_request(db, seeded, monkeypatch):
+    from app.agent.llm import ModelNotConfigured
+
+    def no_model(*args, **kwargs):
+        raise ModelNotConfigured("test")
+
+    monkeypatch.setattr("app.agent.graph.chat_completion", no_model)
     first = run_chat(db, None, "你好")
     session_id = first["session_id"]
     run_chat(db, session_id, "我想问问")

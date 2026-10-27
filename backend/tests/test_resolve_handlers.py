@@ -69,7 +69,7 @@ def test_evidence_missing_ticket_resets_collecting(db):
     session_state = {"mode": "awaiting_evidence", "ticket_id": 999}
     result = evidence.handle_evidence(_ctx(db, state, "发了", session_state=session_state))
     assert result["mode"] == "collecting"
-    assert "工单信息已失效" in result["reply"]
+    assert "退款申请信息已失效" in result["reply"]
 
 
 def test_quote_without_quote_returns_unchanged(db):

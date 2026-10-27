@@ -55,20 +55,11 @@ def verify(turn: ScenarioTurn) -> None:
     turn.state["card_facts"] = facts
 
 
-def _missing_reply(state: dict) -> str:
-    missing = state.get("missing") or []
-    if "phone" in missing and "order_no" in missing:
-        return "麻烦您把手机号和订单号发我一下，我帮您查查订单情况～"
-    if "order_no" in missing:
-        return "还需要订单号哦，您可以在「我的订单」里找到它。"
-    return "还需要下单手机号哦，麻烦发我一下～"
-
-
 def resolve(turn: ScenarioTurn) -> None:
     state = turn.state
     facts = state.get("card_facts") or {}
     if state.get("missing"):
-        state["reply"] = _missing_reply(state)
+        state["reply"] = persona.query_missing(list(state["missing"]))
         state["mode"] = "collecting"
         state["route"] = "deterministic"
         if turn.task is not None:
@@ -90,7 +81,7 @@ def resolve(turn: ScenarioTurn) -> None:
         set_session(turn, "collecting")
         return
     if not facts:
-        state["reply"] = "麻烦您把手机号和订单号发我一下，我帮您查查订单情况～"
+        state["reply"] = persona.query_missing(["phone", "order_no"])
         state["mode"] = "collecting"
         state["route"] = "deterministic"
         set_session(turn, "collecting")
@@ -105,15 +96,13 @@ def resolve(turn: ScenarioTurn) -> None:
             .first()
         )
         if ticket is None:
-            reply = f"查到订单 {order_no}，目前状态：{facts.get('status')}；这笔订单还没有退款申请记录，您是想申请退款吗？"
+            reply = persona.query_no_refund(order_no, facts.get("status"))
         else:
             label = TICKET_STATUS_LABELS.get(ticket.status, "处理中")
-            reply = f"查到订单 {order_no} 的退款申请，当前进展：{label}。有结果会及时同步给您～"
+            reply = persona.query_refund_progress(order_no, label)
     else:
-        reply = (
-            f"查到订单 {order_no}，目前状态：{facts.get('status')}"
-            + (f"，出行时间 {facts['travel_time']}" if facts.get("travel_time") else "")
-            + "。您还需要我帮您看什么？"
+        reply = persona.query_status(
+            order_no, facts.get("status"), facts.get("travel_time") or ""
         )
     state["reply"] = reply
     state["mode"] = "done"

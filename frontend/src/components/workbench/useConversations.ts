@@ -166,17 +166,20 @@ export function useConversations(scope: "mine" | "all", supervisor: boolean) {
     return runAction(() => api.takeover(id));
   }, [runAction]);
 
-  const handback = useCallback(async (): Promise<boolean> => {
-    const id = selectedRef.current;
-    if (!id) return false;
-    return runAction(() => api.handback(id));
-  }, [runAction]);
-
-  const close = useCallback(
-    async (reason: string): Promise<boolean> => {
+  const handback = useCallback(
+    async (reason: string, commitments: string[]): Promise<boolean> => {
       const id = selectedRef.current;
       if (!id) return false;
-      return runAction(() => api.closeConversation(id, reason));
+      return runAction(() => api.handback(id, reason, commitments));
+    },
+    [runAction],
+  );
+
+  const close = useCallback(
+    async (reason: string, conclusion: string): Promise<boolean> => {
+      const id = selectedRef.current;
+      if (!id) return false;
+      return runAction(() => api.closeConversation(id, reason, conclusion));
     },
     [runAction],
   );

@@ -2,10 +2,14 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from app.agent.graph import run_chat
 from app.agent.text import fallback_understand as _fallback_understand
 from app.agent.text import parse_json as _parse_json
 from app.models import ChatSession, ConversationMessage, Ticket
+
+pytestmark = pytest.mark.usefixtures("deterministic_replies")
 
 
 def test_fallback_extracts_phone_and_explicit_order():

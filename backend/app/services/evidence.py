@@ -7,6 +7,7 @@ from pathlib import Path
 
 from sqlalchemy.orm import Session
 
+from ..agent import persona
 from ..config import settings
 from ..models import Ticket
 
@@ -40,11 +41,13 @@ def save_evidence(
     mime = (content_type or "").lower()
     ext = ALLOWED_IMAGE_TYPES.get(mime)
     if ext is None:
-        raise EvidenceError("只支持 JPG / PNG / WebP / GIF 图片，麻烦换一张再发")
+        raise EvidenceError(persona.evidence_bad_type())
     if not data:
-        raise EvidenceError("图片是空的，麻烦重新发送")
+        raise EvidenceError(persona.evidence_empty())
     if len(data) > settings.evidence_max_bytes:
-        raise EvidenceError(f"图片太大了，请控制在 {settings.evidence_max_bytes // (1024 * 1024)}MB 以内")
+        raise EvidenceError(
+            persona.evidence_too_large(settings.evidence_max_bytes // (1024 * 1024))
+        )
 
     ticket_dir = Path(settings.evidence_dir) / ticket.ticket_no
     ticket_dir.mkdir(parents=True, exist_ok=True)

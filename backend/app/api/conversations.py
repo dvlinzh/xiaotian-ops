@@ -10,6 +10,7 @@ from ..schemas import (
     AgentOut,
     ConversationCloseIn,
     ConversationDetail,
+    ConversationHandbackIn,
     ConversationListItem,
     ConversationMessageIn,
     ConversationMessageOut,
@@ -164,12 +165,19 @@ def takeover(
 @router.post("/{session_id}/handback", response_model=ConversationDetail)
 def handback(
     session_id: str,
+    payload: ConversationHandbackIn | None = None,
     db: Session = Depends(get_db),
     user: User = Depends(require_roles("agent", "supervisor")),
 ):
     session = _get_session(db, session_id)
     _ensure_access(session, user)
-    svc.handback(db, session, user)
+    svc.handback(
+        db,
+        session,
+        user,
+        reason=payload.reason if payload else "",
+        commitments=payload.commitments if payload else [],
+    )
     _commit(db)
     return svc.conversation_detail(db, session)
 
@@ -229,6 +237,6 @@ def close(
 ):
     session = _get_session(db, session_id)
     _ensure_access(session, user)
-    svc.close(db, session, user, payload.reason)
+    svc.close(db, session, user, payload.reason, payload.conclusion)
     _commit(db)
     return svc.conversation_detail(db, session)

@@ -8,6 +8,7 @@ from ...models import Order, RefundRule
 from ...services.rules import RefundQuote, quote_refund
 from ...services.tickets import verify_snapshot
 from ...agent.tools import get_order, get_refund_rule
+from .. import persona
 from .base import ScenarioCard, ScenarioTurn
 
 
@@ -72,7 +73,7 @@ def verify(turn: ScenarioTurn) -> None:
         state["blocked"] = True
         notes = "；".join(verification.get("notes") or [])
         state["handoff_reason"] = f"三项核验不一致（{notes}）" if notes else "三项核验不一致"
-        state["reply"] = "这笔订单的核验信息对不上，我已经帮您转给领导人工确认，请稍等。"
+        state["reply"] = persona.verification_blocked()
         state["mode"] = "done"
 
 

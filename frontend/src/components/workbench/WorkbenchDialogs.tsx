@@ -26,14 +26,18 @@ interface CloseDialogProps {
   busy: boolean;
   error: string;
   onCancel: () => void;
-  onConfirm: (reason: string) => void;
+  onConfirm: (reason: string, conclusion: string) => void;
 }
 
 export function CloseDialog({ open, busy, error, onCancel, onConfirm }: CloseDialogProps) {
   const [reason, setReason] = useState("resolved");
+  const [conclusion, setConclusion] = useState("");
   useEscape(open, busy, onCancel);
   useEffect(() => {
-    if (open) setReason("resolved");
+    if (open) {
+      setReason("resolved");
+      setConclusion("");
+    }
   }, [open]);
   if (!open) return null;
   return (
@@ -59,6 +63,14 @@ export function CloseDialog({ open, busy, error, onCancel, onConfirm }: CloseDia
             </option>
           ))}
         </select>
+        <label htmlFor="wb-close-conclusion">处理结论（有未结申请时必填）</label>
+        <textarea
+          id="wb-close-conclusion"
+          value={conclusion}
+          onChange={(event) => setConclusion(event.target.value)}
+          rows={3}
+          placeholder="例如：已与顾客确认退款方案，等待供应商打款"
+        />
         <p className="wb-modal-note">关闭后顾客再发消息会重新开始 AI 接待；工单不会被自动关闭。</p>
         {error ? <p className="wb-error">{error}</p> : null}
         <div className="actions">
@@ -68,10 +80,88 @@ export function CloseDialog({ open, busy, error, onCancel, onConfirm }: CloseDia
           <button
             type="button"
             className="wb-btn primary"
-            onClick={() => onConfirm(reason)}
+            onClick={() => onConfirm(reason, conclusion)}
             disabled={busy}
           >
             {busy ? "关闭中…" : "确认关闭"}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+interface HandbackDialogProps {
+  open: boolean;
+  busy: boolean;
+  error: string;
+  onCancel: () => void;
+  onConfirm: (reason: string, commitments: string[]) => void;
+}
+
+export function HandbackDialog({
+  open,
+  busy,
+  error,
+  onCancel,
+  onConfirm,
+}: HandbackDialogProps) {
+  const [reason, setReason] = useState("");
+  const [commitments, setCommitments] = useState("");
+  useEscape(open, busy, onCancel);
+  useEffect(() => {
+    if (open) {
+      setReason("");
+      setCommitments("");
+    }
+  }, [open]);
+  if (!open) return null;
+  const items = commitments
+    .split("\n")
+    .map((item) => item.trim())
+    .filter(Boolean);
+  return (
+    <div
+      className="wb-overlay"
+      role="presentation"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget && !busy) onCancel();
+      }}
+    >
+      <div className="wb-modal" role="dialog" aria-modal="true" aria-label="交还 AI">
+        <h3>交还 AI</h3>
+        <label htmlFor="wb-handback-reason">交还原因</label>
+        <textarea
+          id="wb-handback-reason"
+          value={reason}
+          onChange={(event) => setReason(event.target.value)}
+          rows={2}
+          placeholder="例如：已核对订单，后续由 AI 跟进确认"
+          autoFocus
+        />
+        <label htmlFor="wb-handback-commitments">已承诺事项（每行一条）</label>
+        <textarea
+          id="wb-handback-commitments"
+          value={commitments}
+          onChange={(event) => setCommitments(event.target.value)}
+          rows={3}
+          placeholder="例如：明天下午给答复"
+        />
+        <p className="wb-modal-note">
+          承诺事项会写入账本，AI 恢复接待后按已发生事实处理，不会重新追问。
+        </p>
+        {error ? <p className="wb-error">{error}</p> : null}
+        <div className="actions">
+          <button type="button" className="wb-btn" onClick={onCancel} disabled={busy}>
+            取消
+          </button>
+          <button
+            type="button"
+            className="wb-btn primary"
+            onClick={() => onConfirm(reason.trim(), items)}
+            disabled={busy || !reason.trim()}
+          >
+            {busy ? "交还中…" : "确认交还"}
           </button>
         </div>
       </div>

@@ -29,10 +29,14 @@ class Settings:
     llm_model: str = os.getenv("LLM_MODEL", "deepseek-chat")
     llm_api_key: str = os.getenv("LLM_API_KEY", os.getenv("DEEPSEEK_API_KEY", ""))
     llm_temperature: float = float(os.getenv("LLM_TEMPERATURE", "0.2"))
-    # 回复策略 v2：默认关闭；开启后 R2 任务推进由模型基于确定性草稿改写。
-    reply_policy_v2: bool = os.getenv("REPLY_POLICY_V2", "0") == "1"
+    # 回复策略 v2：默认为模型优先；置 0 可回退到确定性模板。
+    reply_policy_v2: bool = os.getenv("REPLY_POLICY_V2", "1") == "1"
     # 影子模式：额外生成模型回复并写入 trace，但对客仍发送确定性回复。
     reply_policy_shadow: bool = os.getenv("REPLY_POLICY_SHADOW", "0") == "1"
+    # 模型上下文回显最近 bot 原话的条数；设 0 可回退到不加载 bot 原话。
+    context_recent_bot_messages: int = int(
+        os.getenv("CONTEXT_RECENT_BOT_MESSAGES", "3")
+    )
     # Jev 判断模型（ADR-003）：默认关闭，只做摘要复核，启用也不覆盖程序校验。
     # Jev 不是 OpenAI 兼容聊天接口，使用 TypeSafe SystemOne 的结构化判断 API。
     judge_enabled: bool = os.getenv("JUDGE_ENABLED", "0") == "1"
@@ -49,6 +53,17 @@ class Settings:
     # 会话等待接管超时（设计 §4）：waiting_human 超过该分钟数记为 overdue。
     conversation_wait_timeout_minutes: int = int(
         os.getenv("CONVERSATION_WAIT_TIMEOUT_MINUTES", "10")
+    )
+    # 最后一条外发消息后无顾客回复进入静默（ADR-017）。
+    conversation_silent_minutes: int = int(
+        os.getenv("CONVERSATION_SILENT_MINUTES", "30")
+    )
+    # 人工认领后未回复：10 分钟安抚顾客，30 分钟退回待接管。
+    conversation_human_reassure_minutes: int = int(
+        os.getenv("CONVERSATION_HUMAN_REASSURE_MINUTES", "10")
+    )
+    conversation_human_return_minutes: int = int(
+        os.getenv("CONVERSATION_HUMAN_RETURN_MINUTES", "30")
     )
 
 

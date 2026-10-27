@@ -91,16 +91,6 @@ def handoff(
     return transition_ticket(db, ticket, "bot_escalate", None)
 
 
-def reused_ticket_reply(status: str) -> str:
-    if status == "escalated":
-        return "这个订单已有升级工单在人工处理，本次补充已记录在原工单。"
-    if status == "evidence_needed":
-        return "这个订单已有待补材料的工单，本次补充已记录在原工单。"
-    if status == "refund_pending":
-        return "这个订单已进入退款处理，本次补充已记录在原工单。"
-    return "这个订单已有处理中的工单，本次补充已记录在原工单。"
-
-
 def mark_reused_ticket(state: dict, ticket: Ticket) -> bool:
     """create_ticket 复用了未结工单时，标记补充说明并调整转人工状态。"""
     if getattr(ticket, "_created_this_call", True):

@@ -7,7 +7,7 @@ from ....services.rules import RefundQuote
 from ....services.tickets import add_supplement, find_open_ticket, transition_ticket
 from ... import persona
 from ...text import confirmation_choice
-from ...tools import mark_reused_ticket, reason_label, reused_ticket_reply
+from ...tools import mark_reused_ticket, reason_label
 from ...actions import create_refund_ticket
 from .context import ResolveContext
 
@@ -44,7 +44,7 @@ def handle_quote(ctx: ResolveContext):
             state["pending_human_resolved"] = True
             state["handoff"] = True
             state["handoff_reason"] = "订单已有处理中的退款工单"
-            state["reply"] = reused_ticket_reply(existing.status)
+            state["reply"] = persona.reused_ticket(existing.status)
             state["mode"] = "done"
             state["route"] = "deterministic"
             ctx.set_session("done")
@@ -53,7 +53,7 @@ def handle_quote(ctx: ResolveContext):
         if choice == "confirm":
             state["ticket_id"] = existing.id
             state["ticket_status"] = existing.status
-            state["reply"] = "嗯嗯，好的～"
+            state["reply"] = persona.quote_confirmed()
             state["mode"] = "done"
             state["route"] = "deterministic"
             ctx.set_session("done")
@@ -67,7 +67,7 @@ def handle_quote(ctx: ResolveContext):
                     None,
                     note="顾客在对话中撤回退款申请",
                 )
-                state["reply"] = "好的，那这边帮您把申请取消了。"
+                state["reply"] = persona.quote_cancelled()
             else:
                 add_supplement(
                     ctx.db,
@@ -76,7 +76,7 @@ def handle_quote(ctx: ResolveContext):
                     source="customer",
                     session_id=state["session_id"],
                 )
-                state["reply"] = "这个工单已经交给供应商/领导处理了，我把您想撤回的情况记上去了。"
+                state["reply"] = persona.quote_withdraw_recorded()
             state["ticket_id"] = existing.id
             state["ticket_status"] = existing.status
             state["mode"] = "done"
@@ -93,10 +93,7 @@ def handle_quote(ctx: ResolveContext):
             )
         state["ticket_id"] = existing.id
         state["ticket_status"] = existing.status
-        state["reply"] = (
-            f"这个订单已经有一张处理中的工单 {existing.ticket_no}，"
-            "我把您这次补充的情况记上去了。"
-        )
+        state["reply"] = persona.quote_existing(existing.ticket_no)
         state["mode"] = "done"
         state["route"] = "deterministic"
         ctx.set_session("done")
@@ -126,7 +123,7 @@ def _request_evidence(ctx, order, rule, quote, reason, normalized):
         task_id=state.get("task_id"),
     )
     if mark_reused_ticket(state, ticket):
-        state["reply"] = reused_ticket_reply(ticket.status)
+        state["reply"] = persona.reused_ticket(ticket.status)
         state["mode"] = "done"
         state["route"] = "deterministic"
         ctx.set_session("done")
@@ -164,15 +161,12 @@ def _escalate_ineligible(ctx, order, rule, quote, reason, normalized):
         task_id=state.get("task_id"),
     )
     if mark_reused_ticket(state, ticket):
-        state["reply"] = reused_ticket_reply(ticket.status)
+        state["reply"] = persona.reused_ticket(ticket.status)
         state["mode"] = "done"
         state["route"] = "deterministic"
         ctx.set_session("done")
         return state
-    state["reply"] = (
-        f"查到了：{quote.reason}。这个金额我这边改不了，"
-        "但我可以把您的情况和诉求整理给领导，让他们帮您看看。"
-    )
+    state["reply"] = persona.quote_ineligible(quote.reason)
     state["ticket_id"] = ticket.id
     state["ticket_status"] = ticket.status
     state["mode"] = "done"
@@ -226,20 +220,19 @@ def _prepare_pending(ctx, order, rule, quote, reason, normalized):
     pending_orders.append(pending)
 
     if len(pending_orders) > 1:
-        lines = "；".join(
-            f"订单 {item['order_no']} 可退 ¥{item['quote']['refundable_amount']:.2f}"
-            for item in pending_orders
-        )
-        state["reply"] = (
-            f"好的，一共 {len(pending_orders)} 单：{lines}。"
-            "都确认要退的话，回复「确认退款」；如果先不退，回复「先不退」。"
+        state["reply"] = persona.quote_multi(
+            [
+                (item["order_no"], float(item["quote"]["refundable_amount"]))
+                for item in pending_orders
+            ]
         )
     else:
-        state["reply"] = (
-            f"查到了：订单 {order.order_no}，{order.product.name}，实付 ¥{order.paid_amount:.2f}。"
-            f"{quote.policy_text} 按规则可退 ¥{quote.refundable_amount:.2f}。"
-            "还有其他订单要一起退吗？如果就这些，回复「确认退款」，我帮您生成退款申请；"
-            "如果先不退，回复「先不退」。"
+        state["reply"] = persona.quote_ready(
+            order.order_no,
+            order.product.name,
+            float(order.paid_amount),
+            quote.policy_text,
+            float(quote.refundable_amount),
         )
     state["mode"] = "awaiting_confirmation"
     state["route"] = "deterministic"

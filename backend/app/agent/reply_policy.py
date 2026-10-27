@@ -30,6 +30,7 @@ class ReplyPlan:
     facts: dict = field(default_factory=dict)
     template_key: str | None = None
     constraints: dict = field(default_factory=dict)
+    temperature: float = 0.5
 
     @property
     def label(self) -> str:
@@ -72,31 +73,36 @@ def decide_reply_plan(
         return ReplyPlan(
             DETERMINISTIC_SAFETY, facts, "safety", {"guard": False, "retry": False}
         )
-    if _is_fact(state):
-        return ReplyPlan(
-            DETERMINISTIC_FACT, facts, "fact", {"guard": False, "retry": False}
-        )
-    if state.get("reply"):
-        # resolve 已经写好任务推进文案：v2 开启且有模型时由模型改写，否则直接用模板。
-        if v2_enabled is None:
-            v2_enabled = bool(getattr(settings, "reply_policy_v2", False))
-        if v2_enabled and model_available:
-            mode = LLM_TASK if state.get("task_id") else LLM_OPEN
+    if v2_enabled is None:
+        v2_enabled = bool(getattr(settings, "reply_policy_v2", True))
+    if not v2_enabled:
+        # 回退路径：保留旧行为，便于一键关闭模型优先。
+        if _is_fact(state):
             return ReplyPlan(
-                mode,
-                facts,
-                "task",
-                {"guard": True, "retry": True, "draft": state["reply"]},
+                DETERMINISTIC_FACT, facts, "fact", {"guard": False, "retry": False}
             )
-        return ReplyPlan(
-            DETERMINISTIC_TASK,
-            facts,
-            "task_template",
-            {"guard": False, "retry": False, "draft": state["reply"]},
-        )
+        if state.get("reply"):
+            return ReplyPlan(
+                DETERMINISTIC_TASK,
+                facts,
+                "task_template",
+                {"guard": False, "retry": False, "fallback_reply": state["reply"]},
+            )
+        if not model_available:
+            return ReplyPlan(
+                TEMPLATE_FALLBACK, facts, "no_model", {"guard": False, "retry": False}
+            )
+        mode = LLM_TASK if state.get("task_id") else LLM_OPEN
+        return ReplyPlan(mode, facts, "model", {"guard": True, "retry": True})
     if not model_available:
         return ReplyPlan(
             TEMPLATE_FALLBACK, facts, "no_model", {"guard": False, "retry": False}
         )
     mode = LLM_TASK if state.get("task_id") else LLM_OPEN
-    return ReplyPlan(mode, facts, "model", {"guard": True, "retry": True})
+    constraints = {"guard": True, "retry": True}
+    if state.get("reply"):
+        # handler 写的整句只做失败兜底，不再作为模型草稿。
+        constraints["fallback_reply"] = state["reply"]
+    # R1 事实轮次更稳，R2/R3 开放对话更多变化（设计 D8）。
+    temperature = 0.4 if _is_fact(state) else 0.7
+    return ReplyPlan(mode, facts, "model", constraints, temperature)

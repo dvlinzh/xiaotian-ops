@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 from ...services import tasks as task_service
 from ..scenarios import questions
 from ..state import ChatState
+from ..text import is_greeting, looks_like_question, needs_clarification
 
 
 def plan_node(state: ChatState, db: Session) -> ChatState:
@@ -37,6 +38,32 @@ def plan_node(state: ChatState, db: Session) -> ChatState:
         for item in selected
     ]
     if task is None:
+        last_bot = next(
+            (
+                item
+                for item in reversed(state.get("history") or [])
+                if item.get("role") in ("bot", "agent")
+            ),
+            None,
+        )
+        answers_pending = bool(state.get("answers_pending"))
+        has_pending = bool(
+            (state.get("session_state") or {}).get("pending_question")
+        )
+        bot_text = (last_bot or {}).get("content") or ""
+        # 招呼语也带问号，但它不是具体追问，不能据此压掉澄清。
+        bot_asked = looks_like_question(bot_text) and not is_greeting(bot_text)
+        if answers_pending or has_pending or bot_asked:
+            # 顾客在回答上一问：短回答、英文或乱码都不应按“看不懂”处理。
+            state["unclear_input"] = False
+        elif not state.get("unclear_input"):
+            state["unclear_input"] = needs_clarification(
+                state.get("message", ""),
+                intent=state.get("intent", "other"),
+                answers_pending=answers_pending,
+                has_pending_question=has_pending,
+                bot_just_asked=bot_asked,
+            )
         return state
 
     state["task_id"] = task.id

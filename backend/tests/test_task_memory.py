@@ -15,6 +15,8 @@ from app.models import (
 )
 from app.services import summaries
 
+pytestmark = pytest.mark.usefixtures("deterministic_replies")
+
 
 @pytest.fixture()
 def no_model(monkeypatch):

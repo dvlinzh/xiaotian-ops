@@ -15,11 +15,12 @@ from pathlib import Path
 import yaml
 
 from ..models import ScreeningEvent
+from .persona import screening_block, screening_clarify
 
 SCREENING_YAML = Path(__file__).parent / "screening.yaml"
 
-BLOCK_REPLY = "抱歉，这类内容我不能处理。如果您有退款问题，我可以帮您查订单。"
-CLARIFY_REPLY = "这句话我没太看明白，麻烦您换个说法再描述一下，好吗？"
+BLOCK_REPLY = screening_block()
+CLARIFY_REPLY = screening_clarify()
 HANDOFF_REASON = "screening_low_confidence"
 
 # LLM 语义高置信拦截阈值（Q20：0.8，可调）。

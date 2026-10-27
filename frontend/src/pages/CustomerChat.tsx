@@ -350,7 +350,7 @@ export default function CustomerChat() {
             imageUrl={message.imageUrl}
           />
         ))}
-        {busy ? <ChatMessage role="bot" content="正在查询…" pending /> : null}
+        {busy ? <ChatMessage role="bot" content="正在输入…" pending /> : null}
         {connectionLost ? <div className="chat-reconnect">网络不稳定，正在重连…</div> : null}
         {error ? <div className="inline-error">{error}</div> : null}
         <div ref={bottomRef} />

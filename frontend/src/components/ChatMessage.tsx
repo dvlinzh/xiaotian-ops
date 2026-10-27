@@ -1,3 +1,5 @@
+import LinkedText from "./LinkedText";
+
 interface Props {
   role: string;
   content: string;
@@ -18,7 +20,9 @@ export default function ChatMessage({ role, content, imageUrl, pending }: Props)
             <span>{content.replace(/^\[图片：?/, "").replace(/\]$/, "")}</span>
           </div>
         ) : (
-          <div className="chat-text">{content}</div>
+          <div className="chat-text">
+            <LinkedText text={content} />
+          </div>
         )}
       </div>
     </div>

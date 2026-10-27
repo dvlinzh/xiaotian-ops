@@ -43,6 +43,58 @@ def search_products(
     return [product for _, product in scored[:limit]]
 
 
+def recommend_products(
+    db: Session,
+    *,
+    companions=None,
+    preferences=None,
+    budget: float | None = None,
+    limit: int = 3,
+) -> list[Product]:
+    """先按偏好匹配，不足时用预算内低价产品补齐；预算过低时给最接近的低价候选。"""
+    results = list(
+        search_products(
+            db,
+            companions=companions,
+            preferences=preferences,
+            limit=limit,
+        )
+    )
+    if budget:
+        affordable = [
+            product
+            for product in results
+            if product.price and product.price <= float(budget)
+        ]
+        if affordable:
+            results = affordable
+        else:
+            # 匹配结果全超预算时，改用全库预算内候选，而不是继续推高价产品。
+            results = [
+                product
+                for product in db.query(Product).order_by(Product.id.asc()).all()
+                if product.price and product.price <= float(budget)
+            ]
+    if len(results) < limit:
+        seen = {product.id for product in results}
+        pool = db.query(Product).order_by(Product.id.asc()).all()
+        if budget:
+            affordable = [
+                product
+                for product in pool
+                if product.price and product.price <= float(budget)
+            ]
+            if affordable:
+                pool = affordable
+        pool = sorted(pool, key=lambda product: (product.price or 0, product.id))
+        for product in pool:
+            if product.id not in seen:
+                results.append(product)
+            if len(results) >= limit:
+                break
+    return results[:limit]
+
+
 def serialize(product: Product) -> dict:
     return {
         "id": product.id,
@@ -51,4 +103,6 @@ def serialize(product: Product) -> dict:
         "category_label": CATEGORY_LABELS.get(product.category or "", "产品"),
         "reason": product.description or "",
         "availability": "天天周末在售",
+        "price": round(float(product.price or 0), 2),
+        "url": f"/product/{product.id}",
     }

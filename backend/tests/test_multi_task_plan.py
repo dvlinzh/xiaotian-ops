@@ -5,6 +5,8 @@ import pytest
 from app.agent.graph import run_chat
 from app.services.tasks import scenario_candidates, task_for_scenario
 
+pytestmark = pytest.mark.usefixtures("deterministic_replies")
+
 
 @pytest.fixture()
 def no_model(monkeypatch):

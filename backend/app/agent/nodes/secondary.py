@@ -3,6 +3,7 @@ from __future__ import annotations
 from sqlalchemy.orm import Session
 
 from ...models import ConversationTask
+from .. import persona
 from ..scenarios.base import ScenarioTurn
 from ..scenarios.registry import card_for
 from ..state import ChatState
@@ -100,5 +101,5 @@ def secondary_node(state: ChatState, db: Session) -> ChatState:
         if context["reply"]:
             replies.append(context["reply"])
     if replies:
-        state["secondary_replies"] = [f"另外，{reply}" for reply in replies]
+        state["secondary_replies"] = [persona.secondary(reply) for reply in replies]
     return state

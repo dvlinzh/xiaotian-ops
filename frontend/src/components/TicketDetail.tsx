@@ -202,10 +202,10 @@ export default function TicketDetail({
             <dt>规则编号</dt>
             <dd className="mono">{ticket.rule_id ?? "—"}</dd>
             <dt>规则来源</dt>
-            <dd>{ticket.rule_source || "—"}</dd>
-            <dt>政策版本</dt>
-            <dd className="mono">{ticket.rule_version || "—"}</dd>
-            <dt>条款原文</dt>
+            <dd>{ticket.rule_source || "工单规则快照"}</dd>
+            <dt>快照时间</dt>
+            <dd>{formatTime(ticket.created_at)}</dd>
+            <dt>规则原文</dt>
             <dd>{ticket.policy_text || "—"}</dd>
             <dt>材料要求</dt>
             <dd>

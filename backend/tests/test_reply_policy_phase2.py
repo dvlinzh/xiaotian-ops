@@ -12,6 +12,7 @@ from app.agent.guard import validate_reply
 from app.agent.llm import ModelNotConfigured
 from app.agent.nodes.respond import respond_node
 from app.agent.prompts import (
+    FALLBACK_OPEN_REPLY,
     PERSONA_SYSTEM,
     PERSONA_VERSION,
     PROMPT_VERSION,
@@ -70,7 +71,27 @@ def _fake_chat(respond_text: str):
 # ---- 上下文包 -------------------------------------------------------------
 
 
-def test_context_packet_masks_phone_and_maps_agent_messages(db):
+def test_compose_system_injects_identity_only_when_asked():
+    default = compose_system()
+    assert "顾客本轮在问身份" not in default
+
+    asked = compose_system(identity_question=True)
+    assert "顾客本轮在问身份" in asked
+
+
+def test_compose_system_renders_do_not_repeat():
+    system = compose_system(
+        task_spec={
+            "goal": "推进售前",
+            "do_not_repeat": ["订单 8821 可退 128 元"],
+        }
+    )
+
+    assert "已说过" in system
+    assert "128" in system
+
+
+def test_context_packet_masks_phone_and_shows_agent_messages_as_history(db):
     history = [
         {"id": 1, "role": "user", "content": "我手机 13800008821"},
         {"id": 2, "role": "agent", "content": "我记下了 13800008821"},
@@ -86,12 +107,11 @@ def test_context_packet_masks_phone_and_maps_agent_messages(db):
     messages = packet.to_model_messages("SYS")
 
     assert messages[0] == {"role": "system", "content": "SYS"}
-    agents = [
-        item
+    assert all(item["role"] in ("system", "user") for item in messages)
+    assert any(
+        "你最近说过的话" in item["content"] and "我记下了" in item["content"]
         for item in messages
-        if item["role"] == "assistant" and item["content"].startswith("[人工客服]")
-    ]
-    assert agents and "138****8821" in agents[0]["content"]
+    )
     assert all("13800008821" not in item["content"] for item in messages)
     assert packet.message_ids == [1, 2, 3]
     prompt = packet.context_prompt()
@@ -172,7 +192,7 @@ def test_context_packet_contains_refund_facts(db, seeded):
     packet = build_context_packet(db, state)
     assert packet.facts["order_no"] == "8821"
     assert packet.facts["refundable_amount"] == 128.0
-    assert packet.facts["rule_version"] == "v2026-09"
+    assert packet.facts["policy_text"] == seeded.zoo_rule.policy_text
     sources = {item["source"] for item in packet.used_facts}
     assert "rules_engine.quote" in sources
     assert "13800008821" not in packet.context_prompt()
@@ -304,15 +324,26 @@ def test_reply_policy_modes():
         decide_reply_plan({"message": "你是真人吗", "reply": "x"}).mode
         == DETERMINISTIC_SAFETY
     )
-    assert decide_reply_plan({"quote": {"a": 1}, "reply": "x"}).mode == DETERMINISTIC_FACT
-    assert decide_reply_plan({"ticket_id": 3, "reply": "x"}).mode == DETERMINISTIC_FACT
-    assert decide_reply_plan({"reply": "x", "task_id": 1}).mode == DETERMINISTIC_TASK
+    # 回退路径：显式关闭 v2 时保留旧确定性行为。
     assert (
-        decide_reply_plan(
-            {"reply": "x", "task_id": 1}, v2_enabled=True, model_available=True
-        ).mode
+        decide_reply_plan({"quote": {"a": 1}, "reply": "x"}, v2_enabled=False).mode
+        == DETERMINISTIC_FACT
+    )
+    assert (
+        decide_reply_plan({"ticket_id": 3, "reply": "x"}, v2_enabled=False).mode
+        == DETERMINISTIC_FACT
+    )
+    assert (
+        decide_reply_plan({"reply": "x", "task_id": 1}, v2_enabled=False).mode
+        == DETERMINISTIC_TASK
+    )
+    # 默认模型优先：事实轮次也走模型。
+    assert decide_reply_plan({"quote": {"a": 1}, "reply": "x"}).mode == LLM_OPEN
+    assert (
+        decide_reply_plan({"quote": {"a": 1}, "task_id": 1, "reply": "x"}).mode
         == LLM_TASK
     )
+    assert decide_reply_plan({"reply": "x", "task_id": 1}).mode == LLM_TASK
     assert decide_reply_plan({"task_id": 1}).mode == LLM_TASK
     assert decide_reply_plan({}).mode == LLM_OPEN
     assert decide_reply_plan({}, model_available=False).mode == TEMPLATE_FALLBACK
@@ -321,7 +352,13 @@ def test_reply_policy_modes():
 def test_persona_prompt_is_versioned_and_constrained():
     assert PERSONA_VERSION
     assert PROMPT_VERSION
-    for phrase in ("不承诺退款", "内部称谓", "不编造订单号", "不要重复追问", "智能客服"):
+    for phrase in (
+        "这类承诺",
+        "内部称谓",
+        "不编造订单号",
+        "不重复问已知信息",
+        "不主动说明自己",
+    ):
         assert phrase in PERSONA_SYSTEM
     system = compose_system(
         scenario_card={
@@ -342,8 +379,8 @@ def test_persona_prompt_is_versioned_and_constrained():
 
 
 def test_guard_accepts_fact_reply_and_blocks_violations():
-    facts = {"order_no": "8821", "refundable_amount": 128.0, "rule_version": "v2026-09"}
-    assert validate_reply("查到订单 8821，可退 128 元，规则 v2026-09。", facts).ok
+    facts = {"order_no": "8821", "refundable_amount": 128.0}
+    assert validate_reply("查到订单 8821，可退 128 元。", facts).ok
 
     fabricated = validate_reply("查到订单 8821，可退 99 元。", facts)
     assert not fabricated.ok
@@ -352,7 +389,9 @@ def test_guard_accepts_fact_reply_and_blocks_violations():
     assert not validate_reply("我保证退款，肯定可以", facts).ok
     assert not validate_reply("这边帮您转人工处理", facts).ok
     assert not validate_reply("我是真人，我的工号 1234", facts).ok
-    assert not validate_reply("好的" * 100, facts, max_chars=50).ok
+    too_long = validate_reply("好的" * 100, facts, max_chars=50)
+    assert too_long.ok
+    assert any(reason.startswith("too_long") for reason in too_long.soft)
 
     sensitive = validate_reply("示例涉黄词一", facts)
     assert not sensitive.ok
@@ -398,7 +437,7 @@ def test_respond_guard_retries_once_then_accepts(db):
     assert result["reply_meta"]["validation"]["attempts"] == 2
 
 
-def test_respond_guard_failure_falls_back_to_original_draft(db, monkeypatch):
+def test_respond_guard_failure_falls_back_to_minimal_fact(db, monkeypatch):
     monkeypatch.setattr(reply_policy.settings, "reply_policy_v2", True)
     draft = "您大概几个人一起去？"
     state = _base_state(session_id="S-draft", reply=draft, task_id=1)
@@ -408,9 +447,11 @@ def test_respond_guard_failure_falls_back_to_original_draft(db, monkeypatch):
 
     result = respond_node(state, db, complete=bad)
     assert result["route"] == "template"
-    assert result["reply"] == draft
+    assert result["reply"] != draft
+    assert result["reply"] == FALLBACK_OPEN_REPLY
     assert result["reply_mode"] == TEMPLATE_FALLBACK
     assert result["reply_meta"]["validation"]["ok"] is False
+    assert result["reply_meta"]["validation"]["fallback"] is True
 
 
 def test_respond_model_failure_reuses_pending_question(db):

@@ -6,7 +6,9 @@ from dataclasses import dataclass, field
 
 from sqlalchemy.orm import Session
 
-from ..models import ConversationTask, Order, RefundRule, Ticket
+from ..config import settings
+from ..models import ConversationTask, Order, Ticket
+from ..services import ledger as ledger_service
 from ..services import summaries
 from ..services import tasks as task_service
 from .scenarios.registry import card_for
@@ -37,6 +39,10 @@ class ContextPacket:
     policy: dict
     safety: dict
     human: dict
+    ledger: dict = field(default_factory=dict)
+    reopened: bool = False
+    recent_bot_lines: list[str] = field(default_factory=list)
+    recent_bot_message_ids: list[int] = field(default_factory=list)
     used_facts: list[dict] = field(default_factory=list)
     message_ids: list[int] = field(default_factory=list)
     summary_range: tuple[int, int] | None = None
@@ -66,6 +72,8 @@ class ContextPacket:
                 f"正在等顾客回答：{pending['question']}"
                 f"（槽位：{'、'.join(pending.get('slots') or [])}）"
             )
+        if self.reopened:
+            lines.append("会话已重开：第一句接上上次进度，不要重新问候。")
         facts = {key: value for key, value in self.facts.items() if value not in (None, "", [], {})}
         if facts:
             lines.append("本轮事实（只能引用，不得改写或新增）：" + "；".join(f"{k}={v}" for k, v in facts.items()))
@@ -82,7 +90,10 @@ class ContextPacket:
             lines.append("本轮已被安全策略拦截：只使用固定安全文案。")
         lines.append(
             "回复要求：像真人客服简短口语；不承诺退款；不使用内部称谓；"
-            "不重复询问已知槽位；一次最多问两个问题。"
+            "不重复询问已知槽位；不替顾客补充没说的周末、日期、人数、预算或偏好；"
+            "本轮必须有新信息：不要复述最近说过的话，推动下一步或问一个必要问题；"
+            "如无必要，不复述老信息，只有顾客追问时才复述；"
+            "信息收集类问题可以一次问全缺失项，其他问题一次最多两个。"
         )
         return "\n".join(lines)
 
@@ -91,12 +102,33 @@ class ContextPacket:
         summary = self.conversation.get("summary")
         if summary:
             messages.append({"role": "system", "content": f"较早会话摘要：\n{summary}"})
-        for item in self.human.get("older_messages") or []:
-            messages.append({"role": "assistant", "content": item["model_content"]})
-        for item in self.conversation.get("recent_messages") or []:
+        ledger_lines = ledger_service.prompt_lines(self.ledger)
+        if ledger_lines:
             messages.append(
-                {"role": item["model_role"], "content": item["model_content"]}
+                {"role": "system", "content": "承诺账本：\n" + "\n".join(ledger_lines)}
             )
+        if self.recent_bot_lines:
+            messages.append(
+                {
+                    "role": "system",
+                    "content": (
+                        "你最近说过的话（用于接续和避免重复，不要照抄）：\n"
+                        + "\n".join(f"- {line}" for line in self.recent_bot_lines)
+                    ),
+                }
+            )
+        if self.reopened:
+            messages.append(
+                {
+                    "role": "system",
+                    "content": "会话已重开：第一句接上上次进度，不要重新问候。",
+                }
+            )
+        # 只加载顾客原话；bot / 人工客服原话只存档，不进入模型。
+        for item in self.conversation.get("recent_messages") or []:
+            if item.get("role") != "user":
+                continue
+            messages.append({"role": "user", "content": item["model_content"]})
         messages.append(
             {"role": "user", "content": mask_phone(self.conversation["current_message"])}
         )
@@ -106,6 +138,7 @@ class ContextPacket:
         return {
             "used_facts": list(self.used_facts),
             "context_message_ids": list(self.message_ids),
+            "recent_bot_message_ids": list(self.recent_bot_message_ids),
             "summary_range": list(self.summary_range) if self.summary_range else None,
         }
 
@@ -132,13 +165,14 @@ def _local_summary(older: list[dict], open_tasks: list) -> str:
                 f"{task.scenario} {task.status}/{task.stage}" for task in open_tasks
             )
         )
-    recent = older[-6:]
+    # 中性摘要只写顾客原话要点；bot / 客服措辞不进入摘要。
+    recent = [item for item in older if item.get("role") == "user"][-6:]
     parts = []
     for item in recent:
-        role = "顾客" if item.get("role") == "user" else "客服"
         content = mask_phone((item.get("content") or "").replace("\n", " "))
-        parts.append(f"{role}：{corpus_truncate(content, 60)}")
-    lines.append(" / ".join(parts))
+        parts.append(f"顾客：{corpus_truncate(content, 60)}")
+    if parts:
+        lines.append(" / ".join(parts))
     return "\n".join(lines)
 
 
@@ -149,10 +183,12 @@ def corpus_truncate(text: str, limit: int) -> str:
 def _trim_note(items: list[dict]) -> str:
     if not items:
         return ""
+    customer_items = [item for item in items if item.get("role") == "user"]
+    if not customer_items:
+        return f"另有 {len(items)} 条较早消息因长度省略"
     parts = [f"另有 {len(items)} 条较早消息因长度省略"]
-    for item in items[-4:]:
-        role = "顾客" if item.get("role") == "user" else "客服"
-        parts.append(f"{role}：{corpus_truncate(item['model_content'], 60)}")
+    for item in customer_items[-4:]:
+        parts.append(f"顾客：{corpus_truncate(item['model_content'], 60)}")
     return "\n".join(parts)
 
 
@@ -171,6 +207,7 @@ def _task_entries(db: Session, session_id: str, state: dict) -> tuple[dict, list
             "stage": task.stage,
             "slots": _mask_value(task.slots or {}),
             "pending_question": _mask_value(task.pending_question or {}),
+            "commitment_ledger": _mask_value(ledger_service.get(task)),
         }
 
     pending = {}
@@ -187,6 +224,7 @@ def _task_entries(db: Session, session_id: str, state: dict) -> tuple[dict, list
             "pending_question": pending,
         },
         open_tasks,
+        _mask_value(ledger_service.get(current)) if current is not None else {},
     )
 
 
@@ -226,12 +264,7 @@ def _collect_facts(db: Session, state: dict, slots: dict) -> tuple[dict, list[di
             round(float(quote.get("refundable_amount") or 0), 2),
             "rules_engine.quote",
         )
-        _add_fact(facts, used, "rule_version", quote.get("rule_version"), "refund_rules.version")
         _add_fact(facts, used, "policy_text", quote.get("policy_text"), "refund_rules.policy_text")
-    elif state.get("rule_id"):
-        rule = db.get(RefundRule, state["rule_id"])
-        if rule is not None:
-            _add_fact(facts, used, "rule_version", rule.version, "refund_rules.version")
 
     ticket = db.get(Ticket, state["ticket_id"]) if state.get("ticket_id") else None
     if ticket is not None:
@@ -242,7 +275,13 @@ def _collect_facts(db: Session, state: dict, slots: dict) -> tuple[dict, list[di
     products = card_facts.get("products") or []
     if products:
         fact_products = [
-            {"name": item.get("name"), "category": item.get("category_label")}
+            {
+                "id": item.get("id"),
+                "name": item.get("name"),
+                "category": item.get("category_label"),
+                "url": item.get("url"),
+                "reason": item.get("reason"),
+            }
             for item in products
         ]
         _add_fact(facts, used, "products", fact_products, "products.name")
@@ -252,6 +291,27 @@ def _collect_facts(db: Session, state: dict, slots: dict) -> tuple[dict, list[di
 def build_context_packet(db: Session, state: dict) -> ContextPacket:
     session_id = state.get("session_id") or ""
     history = list(state.get("history") or [])
+    bot_limit = int(getattr(settings, "context_recent_bot_messages", 3) or 0)
+    bot_items = (
+        [
+            item
+            for item in history
+            if item.get("role") in ("bot", "agent") and item.get("content")
+        ][-bot_limit:]
+        if bot_limit > 0
+        else []
+    )
+    recent_bot_lines = [
+        mask_phone(item.get("content") or "")
+        for item in bot_items
+        if not any(
+            marker in (item.get("content") or "")
+            for marker in ("智能客服", "不是真人")
+        )
+    ]
+    recent_bot_message_ids = [
+        item["id"] for item in bot_items if isinstance(item.get("id"), int)
+    ]
     rounds = sum(1 for item in history if item.get("role") == "user")
     if rounds > MAX_ROUNDS:
         recent_raw = history[-RECENT_MESSAGES:]
@@ -270,7 +330,6 @@ def build_context_packet(db: Session, state: dict) -> ContextPacket:
         if total <= TOKEN_CHAR_BUDGET:
             break
         trimmed.insert(0, recent.pop(0))
-    recent_ids = {item["id"] for item in recent}
 
     summary_text = ""
     summary_range = None
@@ -282,14 +341,7 @@ def build_context_packet(db: Session, state: dict) -> ContextPacket:
         else:
             summary_text = _local_summary(older_raw, [])
 
-    older_agents = [
-        _transcript_entry(item, index)
-        for index, item in enumerate(history)
-        if item.get("role") == "agent"
-        and item.get("id", index) not in recent_ids
-    ]
-
-    tasks, open_tasks = _task_entries(db, session_id, state)
+    tasks, open_tasks, ledger = _task_entries(db, session_id, state)
     if older_raw and not summary_text:
         summary_text = _local_summary(older_raw, open_tasks)
     if trimmed:
@@ -324,10 +376,9 @@ def build_context_packet(db: Session, state: dict) -> ContextPacket:
         "identity_question": any(hint in message.lower() for hint in IDENTITY_HINTS),
     }
     message_ids = [item["id"] for item in recent if isinstance(item["id"], int)]
-    message_ids.extend(
-        item["id"]
-        for item in older_agents
-        if isinstance(item["id"], int) and item["id"] not in message_ids
+    reopened = bool(
+        state.get("reopened")
+        or (state.get("session_state") or {}).get("reopened")
     )
     return ContextPacket(
         conversation={
@@ -340,7 +391,11 @@ def build_context_packet(db: Session, state: dict) -> ContextPacket:
         facts=facts,
         policy=policy,
         safety=safety,
-        human={"older_messages": older_agents},
+        human={"older_messages": []},
+        ledger=ledger,
+        reopened=reopened,
+        recent_bot_lines=recent_bot_lines,
+        recent_bot_message_ids=recent_bot_message_ids,
         used_facts=used,
         message_ids=message_ids,
         summary_range=summary_range,

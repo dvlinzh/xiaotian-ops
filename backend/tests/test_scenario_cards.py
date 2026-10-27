@@ -9,6 +9,8 @@ from app.agent.scenarios.base import ScenarioCard
 from app.agent.scenarios.registry import card_for, scenarios
 from app.models import ConversationTask, Ticket
 
+pytestmark = pytest.mark.usefixtures("deterministic_replies")
+
 
 @pytest.fixture()
 def no_model(monkeypatch):
@@ -28,7 +30,9 @@ def test_registry_covers_first_wave_cards():
     assert isinstance(card_for("A4"), ScenarioCard)
     assert card_for("A4").lookup is not None
     assert card_for("A4").verify is not None
-    assert card_for("P3").status == "placeholder"
+    assert card_for("P3").status == "implemented"
+    assert card_for("P3").lookup is not None
+    assert card_for("P3").verify is not None
     assert card_for("unknown") is None
     assert {card.id for card in scenarios()} >= {"A4", "P2", "P3"}
 

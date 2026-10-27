@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import type { ConversationDetail } from "../../types";
+import LinkedText from "../LinkedText";
 import { serverDate } from "./listUtils";
 import QuickReplyPicker from "./QuickReplyPicker";
 import type { FailedMessage } from "./useConversations";
@@ -11,7 +12,7 @@ interface Props {
   busy: boolean;
   failed: FailedMessage[];
   onTakeover: () => Promise<boolean>;
-  onHandback: () => Promise<boolean>;
+  onHandback: () => void;
   onSend: (content: string) => Promise<boolean>;
   onRetry: (failedId: number) => Promise<boolean>;
 }
@@ -118,7 +119,9 @@ export default function MessageStream({
                     ? `${message.actor_name ?? detail.owner?.name ?? "人工"} · 人工`
                     : "AI"}
               </div>
-              <div className="wb-bubble">{message.content}</div>
+              <div className="wb-bubble">
+                <LinkedText text={message.content} />
+              </div>
               <div className="wb-msg-time">{timeOf(message.created_at)}</div>
             </div>
           );
@@ -189,7 +192,7 @@ export default function MessageStream({
             </button>
           </div>
           <div className="wb-composer-row">
-            <button type="button" className="wb-link" onClick={() => void onHandback()}>
+            <button type="button" className="wb-link" onClick={onHandback}>
               交还 AI
             </button>
           </div>

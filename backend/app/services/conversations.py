@@ -1,7 +1,7 @@
 """会话归属、状态、接管与案卷数据（工作台 v1.1）。
 
 约定：
-- `handling_mode` 是会话归属状态（ai/waiting_human/human/closed）；
+- `handling_mode` 是会话归属状态（ai/waiting_human/human/silent/closed）；
   `ChatSession.state["mode"]` 是 agent 图的流程状态（collecting/…），两者不混用。
 - 案卷的 intent / request_summary / progress_summary 由规则与模板生成，不调用模型。
 - 普通未结工单跟随会话 owner；escalated/投诉工单保留主管。
@@ -10,7 +10,7 @@
 from __future__ import annotations
 
 import re
-from datetime import datetime, time
+from datetime import datetime, time, timedelta
 
 from fastapi import HTTPException
 from sqlalchemy import func, update
@@ -22,11 +22,13 @@ from ..models import (
     ChatSession,
     ConversationEvent,
     ConversationMessage,
+    ConversationTask,
     Order,
     Ticket,
     TicketSupplement,
     User,
 )
+from . import ledger as ledger_service
 from .tickets import OPEN_STATUSES, add_event as add_ticket_event
 
 CONVERSATION_CLOSE_REASONS = {
@@ -643,6 +645,8 @@ def takeover(db: Session, session: ChatSession, actor: User) -> None:
     before = session.handling_mode
     state = dict(session.state or {})
     state.pop("escalated_handback", None)
+    state.pop("reassure_sent", None)
+    state.pop("reassure_at", None)
     _conditional_session_update(
         db,
         session,
@@ -663,12 +667,19 @@ def takeover(db: Session, session: ChatSession, actor: User) -> None:
     refresh_session(db, session)
 
 
-def handback(db: Session, session: ChatSession, actor: User) -> None:
+def handback(
+    db: Session,
+    session: ChatSession,
+    actor: User,
+    reason: str = "",
+    commitments: list[str] | None = None,
+) -> None:
     if session.handling_mode != "human":
         raise HTTPException(status_code=409, detail="只有人工接待中的会话可以交还 AI")
     ticket = latest_open_ticket(db, session.session_id) or latest_ticket(db, session.session_id)
     if ticket and ticket.status in {"refund_pending", "refunded", "rejected", "closed"}:
         raise HTTPException(status_code=409, detail="工单已进入资金或关闭阶段，不能交还")
+    commitments = [str(item).strip() for item in (commitments or []) if str(item).strip()]
     state = dict(session.state or {})
     state["mode"] = "collecting"
     state.pop("pending", None)
@@ -676,6 +687,23 @@ def handback(db: Session, session: ChatSession, actor: User) -> None:
     state.pop("pending_human_request", None)
     state.pop("screening_stop", None)
     state["escalated_handback"] = bool(ticket and ticket.status == "escalated")
+    state["handback_reason"] = reason
+    state["human_commitments"] = commitments
+    for task in (
+        db.query(ConversationTask)
+        .filter(
+            ConversationTask.session_id == session.session_id,
+            ConversationTask.status.in_(("active", "queued", "waiting")),
+        )
+        .all()
+    ):
+        ledger_service.record_human_commitments(task, commitments)
+        ledger_service.merge(
+            task,
+            handoff_status="ai",
+            handoff_reason=reason or "客服交还 AI",
+            next_action="continue",
+        )
     _conditional_session_update(
         db,
         session,
@@ -687,7 +715,12 @@ def handback(db: Session, session: ChatSession, actor: User) -> None:
             "state": state,
         },
     )
-    add_event(db, session, actor, "handback", "human", "ai", f"{actor.name} 交还 AI")
+    note = f"{actor.name} 交还 AI"
+    if reason:
+        note += f"：{reason}"
+    if commitments:
+        note += f"；已承诺：{'；'.join(commitments)}"
+    add_event(db, session, actor, "handback", "human", "ai", note)
     refresh_session(db, session)
 
 
@@ -711,12 +744,19 @@ def reassign(db: Session, session: ChatSession, actor: User, target_id: int) -> 
     refresh_session(db, session)
 
 
-def close(db: Session, session: ChatSession, actor: User, reason: str) -> None:
+def close(
+    db: Session, session: ChatSession, actor: User, reason: str, conclusion: str = ""
+) -> None:
     if session.handling_mode == "closed":
         raise HTTPException(status_code=409, detail="会话已关闭")
     if reason not in CONVERSATION_CLOSE_REASONS:
         raise HTTPException(status_code=400, detail="未知的关闭原因")
+    if latest_open_ticket(db, session.session_id) is not None and not conclusion.strip():
+        raise HTTPException(status_code=400, detail="有未结申请，关闭前请填写处理结论")
     before = session.handling_mode
+    state = dict(session.state or {})
+    if conclusion.strip():
+        state["close_conclusion"] = conclusion.strip()
     _conditional_session_update(
         db,
         session,
@@ -729,16 +769,30 @@ def close(db: Session, session: ChatSession, actor: User, reason: str) -> None:
             "close_reason": reason,
             "waiting_since": None,
             "unread_for_agent": 0,
+            "state": state,
         },
     )
-    add_event(db, session, actor, "close", before, "closed", reason)
+    note = reason
+    if conclusion.strip():
+        note += f"；结论：{conclusion.strip()}"
+    add_event(db, session, actor, "close", before, "closed", note)
     refresh_session(db, session)
 
 
 def reopen(db: Session, session: ChatSession, reason: str = "new_customer_message") -> None:
-    if session.handling_mode != "closed":
+    if session.handling_mode not in ("closed", "silent"):
         return
-    session.state = {"mode": "collecting"}
+    before = session.handling_mode
+    previous_owner_id = session.owner_id
+    # 重置本轮图状态；账本与承诺在任务上，不随 state 清空。
+    state = {
+        "mode": "collecting",
+        "reopened": True,
+        "reopened_at": _now().isoformat(),
+    }
+    if previous_owner_id:
+        state["reopened_notice_owner_id"] = previous_owner_id
+    session.state = state
     session.handling_mode = "ai"
     session.closed_at = None
     session.close_reason = None
@@ -746,7 +800,7 @@ def reopen(db: Session, session: ChatSession, reason: str = "new_customer_messag
     # 重开按当前在线负载重新分配，不复用关闭前的 owner。
     session.owner_id = None
     session.assigned_at = None
-    add_event(db, session, None, "reopen", "closed", "ai", reason)
+    add_event(db, session, None, "reopen", before, "ai", reason)
     assign_owner(db, session)
     sync_ticket_assignee(db, session)
     refresh_session(db, session)
@@ -832,14 +886,126 @@ def _last_messages(db: Session, session_ids: list[str]) -> dict[str, Conversatio
     return {row.session_id: row for row in rows}
 
 
+def _last_role_at(
+    db: Session, session_ids: list[str], roles: tuple[str, ...]
+) -> dict[str, datetime]:
+    if not session_ids:
+        return {}
+    rows = (
+        db.query(
+            ConversationMessage.session_id,
+            func.max(ConversationMessage.created_at).label("last_at"),
+        )
+        .filter(
+            ConversationMessage.session_id.in_(session_ids),
+            ConversationMessage.role.in_(roles),
+        )
+        .group_by(ConversationMessage.session_id)
+        .all()
+    )
+    return {row.session_id: row.last_at for row in rows}
+
+
+def mark_silent(
+    db: Session, sessions: list[ChatSession], now: datetime | None = None
+) -> bool:
+    """读时把超时未回复的 ai 会话置为 silent；集中处理并写审计。"""
+    now = now or _now()
+    ids = [session.session_id for session in sessions]
+    outbound = _last_role_at(db, ids, ("bot", "agent"))
+    changed = False
+    for session in sessions:
+        if session.handling_mode != "ai":
+            continue
+        last_at = outbound.get(session.session_id)
+        if last_at is None:
+            continue
+        if session.last_message_at and session.last_message_at > last_at:
+            continue
+        if now - last_at < timedelta(minutes=settings.conversation_silent_minutes):
+            continue
+        state = dict(session.state or {})
+        state["silent_at"] = now.isoformat()
+        session.handling_mode = "silent"
+        session.state = state
+        session.waiting_since = None
+        add_event(
+            db,
+            session,
+            None,
+            "silent",
+            "ai",
+            "silent",
+            f"{settings.conversation_silent_minutes} 分钟无顾客回复",
+        )
+        changed = True
+    return changed
+
+
+def apply_human_timeouts(
+    db: Session, sessions: list[ChatSession], now: datetime | None = None
+) -> bool:
+    """人工认领后 10 分钟未回复安抚顾客，30 分钟未回复退回待接管。"""
+    now = now or _now()
+    ids = [session.session_id for session in sessions]
+    agent_turns = _last_role_at(db, ids, ("agent",))
+    changed = False
+    for session in sessions:
+        if session.handling_mode != "human" or session.assigned_at is None:
+            continue
+        last_agent = agent_turns.get(session.session_id)
+        if last_agent is not None and last_agent >= session.assigned_at:
+            continue
+        elapsed = now - session.assigned_at
+        if elapsed >= timedelta(minutes=settings.conversation_human_return_minutes):
+            session.handling_mode = "waiting_human"
+            session.waiting_since = now
+            session.owner_id = None
+            add_event(
+                db,
+                session,
+                None,
+                "timeout_return",
+                "human",
+                "waiting_human",
+                f"认领后 {settings.conversation_human_return_minutes} 分钟未回复",
+            )
+            changed = True
+            continue
+        state = dict(session.state or {})
+        if (
+            elapsed >= timedelta(minutes=settings.conversation_human_reassure_minutes)
+            and not state.get("reassure_sent")
+        ):
+            db.add(
+                ConversationMessage(
+                    session_id=session.session_id,
+                    role="bot",
+                    content="还在帮您处理，请稍等",
+                )
+            )
+            state["reassure_sent"] = True
+            state["reassure_at"] = now.isoformat()
+            session.state = state
+            add_event(
+                db,
+                session,
+                None,
+                "reassure",
+                "human",
+                "human",
+                "认领后 10 分钟未回复，已安抚顾客",
+            )
+            changed = True
+    return changed
+
+
 def list_conversations(
     db: Session, user: User, scope: str = "mine", status: str | None = None
 ) -> list[dict]:
     query = db.query(ChatSession)
     if user.role != "supervisor" or scope == "mine":
         query = query.filter(ChatSession.owner_id == user.id)
-    if status:
-        query = query.filter(ChatSession.handling_mode == status)
     sessions = (
         query.order_by(
             func.coalesce(ChatSession.last_message_at, ChatSession.created_at).desc()
@@ -847,6 +1013,12 @@ def list_conversations(
         .limit(200)
         .all()
     )
+    changed = mark_silent(db, sessions)
+    changed = apply_human_timeouts(db, sessions) or changed
+    if changed:
+        db.commit()
+    if status:
+        sessions = [session for session in sessions if session.handling_mode == status]
     ids = [s.session_id for s in sessions]
     last = _last_messages(db, ids)
     associations = ticket_associations(db, ids)
@@ -885,6 +1057,20 @@ def list_conversations(
     for session in sessions:
         ticket = selected.get(session.session_id)
         order = ticket.order if ticket else None
+        open_ticket = ticket is not None and ticket.status in OPEN_STATUSES
+        if session.handling_mode == "waiting_human":
+            bucket = "pending_takeover"
+        elif session.handling_mode == "silent":
+            bucket = "pending" if open_ticket else "history"
+        elif session.handling_mode == "closed":
+            bucket = "history"
+        elif session.owner_id == user.id:
+            bucket = "mine"
+        elif open_ticket:
+            bucket = "pending"
+        else:
+            bucket = "history"
+        state = session.state or {}
         waiting = 0
         if session.handling_mode == "waiting_human" and session.waiting_since:
             waiting = max(0, int((now - session.waiting_since).total_seconds()))
@@ -894,6 +1080,7 @@ def list_conversations(
                 "session_id": session.session_id,
                 "conversation_no": session.conversation_no or "",
                 "handling_mode": session.handling_mode,
+                "bucket": bucket,
                 "owner": {"id": owner.id, "name": owner.name} if owner else None,
                 "customer_name": order.customer_name if order else None,
                 "product_name": order.product.name if order else None,
@@ -907,12 +1094,17 @@ def list_conversations(
                 "unread": session.unread_for_agent,
                 "closed_at": session.closed_at,
                 "close_reason": session.close_reason,
+                "silent_at": state.get("silent_at") if session.handling_mode == "silent" else None,
+                "reopened": bool(state.get("reopened")),
+                "reassure_sent": bool(state.get("reassure_sent")),
             }
         )
     return items
 
 
 def conversation_detail(db: Session, session: ChatSession) -> dict:
+    if mark_silent(db, [session]):
+        db.commit()
     ticket = latest_open_ticket(db, session.session_id) or latest_ticket(db, session.session_id)
     messages = (
         db.query(ConversationMessage)
@@ -1016,6 +1208,11 @@ def summary(db: Session) -> dict:
     now = _now()
     today = datetime.combine(now.date(), time.min)
     timeout = settings.conversation_wait_timeout_minutes * 60
+    ai_sessions = (
+        db.query(ChatSession).filter(ChatSession.handling_mode == "ai").all()
+    )
+    if mark_silent(db, ai_sessions, now):
+        db.commit()
     counts = {
         mode: (
             db.query(func.count(ChatSession.session_id))
@@ -1023,7 +1220,7 @@ def summary(db: Session) -> dict:
             .scalar()
             or 0
         )
-        for mode in ("ai", "waiting_human", "human", "closed")
+        for mode in ("ai", "waiting_human", "human", "silent", "closed")
     }
     waiting = (
         db.query(ChatSession)
@@ -1045,6 +1242,7 @@ def summary(db: Session) -> dict:
         "ai": counts["ai"],
         "waiting_human": counts["waiting_human"],
         "human": counts["human"],
+        "silent": counts["silent"],
         "closed": counts["closed"],
         "overdue": overdue,
         "today_closed": int(today_closed),

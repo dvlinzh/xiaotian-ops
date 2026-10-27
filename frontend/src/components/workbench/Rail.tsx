@@ -5,10 +5,10 @@ import type { ConversationListItem, User } from "../../types";
 import { serverDate } from "./listUtils";
 
 const AGENT_SEGMENTS = [
-  { key: "waiting_human", label: "待接管" },
-  { key: "ai", label: "AI" },
-  { key: "human", label: "人工" },
-  { key: "closed", label: "历史" },
+  { key: "pending_takeover", label: "待接管" },
+  { key: "mine", label: "我的会话" },
+  { key: "pending", label: "待处理" },
+  { key: "history", label: "历史" },
 ];
 
 const SUP_SEGMENTS = [
@@ -23,6 +23,7 @@ const MODE_LABEL: Record<string, string> = {
   waiting_human: "待接管",
   ai: "AI 接待",
   human: "人工",
+  silent: "静默",
   closed: "已关闭",
 };
 
@@ -54,6 +55,7 @@ function stateLabel(item: ConversationListItem): { text: string; cls: string } {
   if (item.overdue) return { text: "超时", cls: "bad" };
   if (!item.owner && item.handling_mode !== "closed") return { text: "未分配", cls: "unassigned" };
   if (item.handling_mode === "waiting_human") return { text: "待接管", cls: "wait" };
+  if (item.handling_mode === "silent") return { text: "静默", cls: "silent" };
   if (item.handling_mode === "ai") return { text: "AI 接待", cls: "ai" };
   if (item.handling_mode === "human") return { text: "人工", cls: "human" };
   return { text: "已关闭", cls: "" };
@@ -68,6 +70,10 @@ const EMPTY_LABELS: Record<string, string> = {
   waiting: "暂无待接管",
   overdue: "暂无超时会话",
   unassigned: "暂无未分配",
+  pending_takeover: "暂无待接管",
+  mine: "暂无我的会话",
+  pending: "暂无待处理",
+  history: "暂无历史",
 };
 
 const CLOSE_REASON_LABELS: Record<string, string> = {
@@ -110,6 +116,36 @@ function groupRows(
       label: MODE_LABEL[mode] ?? mode,
       rows: groups.get(mode)!,
     }));
+}
+
+function historyGroup(iso: string | null): string {
+  const date = serverDate(iso);
+  if (!date) return "更早";
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const value = date.getTime();
+  if (value >= today) return "今天";
+  const weekday = (now.getDay() + 6) % 7;
+  const weekStart = today - weekday * 86400000;
+  if (value >= weekStart) return "本周";
+  const monthStart = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
+  if (value >= monthStart) return "本月";
+  return "更早";
+}
+
+function groupHistoryRows(
+  items: ConversationListItem[],
+): { key: string; label: string; rows: ConversationListItem[] }[] {
+  const order = ["今天", "本周", "本月", "更早"];
+  const groups = new Map<string, ConversationListItem[]>();
+  for (const item of items) {
+    const key = historyGroup(item.last_message_at);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key)!.push(item);
+  }
+  return order
+    .filter((key) => groups.has(key))
+    .map((key) => ({ key, label: key, rows: groups.get(key)! }));
 }
 
 interface RailProps {
@@ -160,12 +196,15 @@ export default function Rail({
         closed: items.filter((item) => item.handling_mode === "closed").length,
       }
     : {
-        waiting_human: items.filter((item) => item.handling_mode === "waiting_human").length,
-        ai: items.filter((item) => item.handling_mode === "ai").length,
-        human: items.filter((item) => item.handling_mode === "human").length,
-        closed: items.filter((item) => item.handling_mode === "closed").length,
+        pending_takeover: items.filter((item) => item.bucket === "pending_takeover").length,
+        mine: items.filter((item) => item.bucket === "mine").length,
+        pending: items.filter((item) => item.bucket === "pending").length,
+        history: items.filter((item) => item.bucket === "history").length,
       };
-  const groups = groupRows(visible, supervisor ? groupBy : "status");
+  const groups =
+    !supervisor && segment === "history"
+      ? groupHistoryRows(visible)
+      : groupRows(visible, supervisor ? groupBy : "status");
   const onListKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
     const ids = visible.map((item) => item.session_id);

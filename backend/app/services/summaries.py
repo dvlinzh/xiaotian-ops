@@ -114,6 +114,15 @@ def _session_content(db: Session, session_id: str, messages: list[ConversationMe
                 for task in open_tasks
             )
         )
+        for task in open_tasks:
+            last_turn = (task.commitment_ledger or {}).get("last_bot_turn_summary") or {}
+            if last_turn:
+                lines.append(
+                    "上一轮已告知："
+                    f"{last_turn.get('told') or '无'}；"
+                    f"正在等：{last_turn.get('waiting_for') or '无'}；"
+                    f"下一步：{last_turn.get('next_step') or '无'}"
+                )
     lines.append("最近对话：" + _recent(messages))
     return "\n".join(lines)
 
@@ -131,21 +140,29 @@ def _task_content(
     )
     ticket_text = "、".join(ticket.ticket_no for ticket in tickets) or "无"
     slots = task.slots or {}
-    return "\n".join(
-        [
-            f"任务摘要：{task.scenario} {task.status}/{task.stage}",
-            f"手机号：{slots.get('phone') or '-'}",
-            f"订单：{','.join(slots.get('order_nos') or []) or '-'}",
-            f"工单：{ticket_text}",
-            "最近对话：" + _recent(messages),
-        ]
-    )
+    lines = [
+        f"任务摘要：{task.scenario} {task.status}/{task.stage}",
+        f"手机号：{slots.get('phone') or '-'}",
+        f"订单：{','.join(slots.get('order_nos') or []) or '-'}",
+        f"工单：{ticket_text}",
+    ]
+    last_turn = (task.commitment_ledger or {}).get("last_bot_turn_summary") or {}
+    if last_turn:
+        lines.append(
+            "上一轮已告知："
+            f"{last_turn.get('told') or '无'}；"
+            f"正在等：{last_turn.get('waiting_for') or '无'}；"
+            f"下一步：{last_turn.get('next_step') or '无'}"
+        )
+    lines.append("最近对话：" + _recent(messages))
+    return "\n".join(lines)
 
 
 def _recent(messages: list[ConversationMessage], limit: int = 12) -> str:
+    # 中性摘要只写顾客原话要点；bot / 客服措辞不进入摘要。
+    customer_messages = [item for item in messages if item.role == "user"][-limit:]
     parts = []
-    for message in messages[-limit:]:
-        role = "顾客" if message.role == "user" else "客服"
+    for message in customer_messages:
         content = (message.content or "").replace("\n", " ")
-        parts.append(f"{role}：{content[:80]}")
+        parts.append(f"顾客：{content[:80]}")
     return " / ".join(parts)
