@@ -47,3 +47,6 @@ docs/archive/
 openspec/
 design.md
 docs/refund-chain-design.md
+
+# graphify 本地生成物
+graphify-out/
