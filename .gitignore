@@ -39,3 +39,11 @@ Thumbs.db
 
 # Node
 node_modules/
+
+# 设计文件只保留本地，不随仓库发布
+docs/designs/
+docs/adr/
+docs/archive/
+openspec/
+design.md
+docs/refund-chain-design.md

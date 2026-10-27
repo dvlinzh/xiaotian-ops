@@ -115,14 +115,12 @@ python scripts/eval_gate.py
 - `backend/`：FastAPI、SQLAlchemy/SQLite、LangGraph Agent（十节点）、模型设置、pytest
 - `frontend/`：React + Vite + TypeScript（顾客聊天、工作台、设置、产品页）
 - `../ttzmchatbot-eval/`：评测机（独立仓库：YAML 测试集、白盒跑批、规则 + Jev + 人工评审、校准、CLI 门禁）
-- `docs/refund-chain-design.md`：退款链路设计文档
 - `docs/runtime-execution-steps.md`：十节点运行时步骤
 - `docs/ticket-schema.md`：工单字段与状态机
 - `docs/eval-refund.md`：自动评测设计
-- `docs/adr/`：架构决策记录
+- `docs/prototype-acceptance.md`：v1 验收记录
 - `docs/evidence/`：脱敏真实素材，不提交、不发布
-- `docs/designs/`：设计说明与最终视觉稿（`workbench-mockups/r-*.html`）
-- `openspec/`：OpenSpec change 与规格
+- 设计文档、ADR、OpenSpec 与视觉稿保留在本地，不随仓库发布。
 - `scripts/`：启动脚本与场景 xlsx 构建脚本
 
 ## 数据与安全
