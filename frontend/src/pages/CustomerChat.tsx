@@ -1,21 +1,17 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { api, ApiError } from "../api";
 import ChatInput from "../components/ChatInput";
 import ChatMessage from "../components/ChatMessage";
-import type { Message } from "../types";
+import type { DemoScenario, DemoState, DemoStepResult, Message } from "../types";
+import "./demo.css";
 
 const SESSION_KEY = "ttzm_chat_session";
 const POLL_MS = 2000;
 
-// 演示脚本：三条消息依次发出，完整触发「查订单 → 报价 → 确认 → 生成工单」。
-const DEMO_LINES = [
-  "明天去不了了，能退吗",
-  "13500008802，订单 8802",
-  "确认退款",
-];
-
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const DEMO_CATEGORY_ORDER = ["after_sales", "presales", "non_sales", "dialogue"];
 
 interface LocalMessage {
   id?: number;
@@ -41,19 +37,70 @@ function maxId(rows: { id?: number }[]): number {
   );
 }
 
+function emptyDemoResult(state: DemoState): DemoStepResult {
+  return {
+    ...state,
+    index: -1,
+    message: "",
+    reply: "",
+    handoff: false,
+    checks: [],
+    ok: true,
+    done: false,
+    turn: { message: "", expect_tools: [], workbench_events: [] },
+  };
+}
+
 export default function CustomerChat() {
   const [sessionId, setSessionId] = useState<string | null>(() => sessionStorage.getItem(SESSION_KEY));
   const [messages, setMessages] = useState<LocalMessage[]>([]);
   const [handlingMode, setHandlingMode] = useState("ai");
   const [busy, setBusy] = useState(false);
-  const [demoRunning, setDemoRunning] = useState(false);
   const [error, setError] = useState("");
   const [connectionLost, setConnectionLost] = useState(false);
+
+  const [demoScenarios, setDemoScenarios] = useState<DemoScenario[]>([]);
+  const [demoPickerOpen, setDemoPickerOpen] = useState(false);
+  const [demoScenario, setDemoScenario] = useState<DemoScenario | null>(null);
+  const [demoSessionId, setDemoSessionId] = useState<string | null>(null);
+  const [demoIndex, setDemoIndex] = useState(0);
+  const [demoResult, setDemoResult] = useState<DemoStepResult | null>(null);
+  const [demoBusy, setDemoBusy] = useState(false);
+  const [demoPanelOpen, setDemoPanelOpen] = useState(false);
+
   const bottomRef = useRef<HTMLDivElement>(null);
   const lastIdRef = useRef(0);
   const tempIdRef = useRef(-1);
   const pollFailsRef = useRef(0);
   const previewsRef = useRef(new Map<string, string>());
+
+  const demoMode = demoSessionId !== null;
+  const demoChecks = demoResult?.checks ?? [];
+  const demoChecksOk = demoChecks.every((check) => check.ok);
+  const demoFailed = demoChecks.filter((check) => !check.ok);
+  const demoDone = demoResult?.done ?? false;
+  const demoStopped = demoResult !== null && !demoResult.ok;
+  const demoMessages: LocalMessage[] = (demoResult?.messages ?? []).map((row) => ({
+    id: row.id,
+    role: row.role,
+    content: row.content,
+    created_at: "",
+  }));
+  const renderedMessages = demoMode ? demoMessages : messages;
+  const effectiveHandlingMode = demoMode
+    ? demoResult?.handling_mode || "ai"
+    : handlingMode;
+
+  const demoGroups = useMemo(() => {
+    const groups: { category: string; label: string; items: DemoScenario[] }[] = [];
+    for (const category of DEMO_CATEGORY_ORDER) {
+      const items = demoScenarios.filter((item) => item.category === category);
+      if (items.length) {
+        groups.push({ category, label: items[0].category_label, items });
+      }
+    }
+    return groups;
+  }, [demoScenarios]);
 
   const nextTempId = () => {
     const id = tempIdRef.current;
@@ -136,7 +183,7 @@ export default function CustomerChat() {
   }, []);
 
   useEffect(() => {
-    if (!sessionId) return;
+    if (!sessionId || demoMode) return;
     let cancelled = false;
     const tick = async () => {
       if (document.hidden) return;
@@ -166,11 +213,11 @@ export default function CustomerChat() {
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [sessionId]);
+  }, [sessionId, demoMode]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-  }, [messages, busy]);
+  }, [messages, busy, demoResult, demoBusy]);
 
   const push = (message: Omit<LocalMessage, "created_at"> & { created_at?: string }) => {
     setMessages((prev) => [
@@ -231,36 +278,86 @@ export default function CustomerChat() {
     }
   };
 
-  const runDemo = async () => {
-    if (busy || demoRunning) return;
-    setDemoRunning(true);
+  const openDemoPicker = async () => {
     setError("");
-    sessionStorage.removeItem(SESSION_KEY);
-    setSessionId(null);
-    setMessages([]);
-    lastIdRef.current = 0;
-    setHandlingMode("ai");
-    setConnectionLost(false);
-    let sid: string | null = null;
+    setDemoPickerOpen(true);
+    if (demoScenarios.length) return;
     try {
-      for (const line of DEMO_LINES) {
-        const tempId = nextTempId();
-        push({ id: tempId, role: "user", content: line });
-        setBusy(true);
-        const result = await api.chat(sid, line);
-        sid = result.session_id;
-        rememberSession(sid);
-        applyChatResult(result, tempId);
-        setBusy(false);
-        await wait(1100);
+      const data = await api.demoScenarios();
+      setDemoScenarios(data.scenarios);
+    } catch {
+      setError("演示场景加载失败，请稍后再试");
+    }
+  };
+
+  const startDemo = async (scenario: DemoScenario) => {
+    setDemoPickerOpen(false);
+    setDemoBusy(true);
+    setError("");
+    try {
+      const run = await api.resetDemoScenario(scenario.id);
+      const state = await api.demoState(scenario.id, run.session_id);
+      setDemoScenario(scenario);
+      setDemoSessionId(run.session_id);
+      setDemoIndex(0);
+      setDemoResult(emptyDemoResult(state));
+      setDemoPanelOpen(false);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "演示启动失败，请稍后再试");
+    } finally {
+      setDemoBusy(false);
+    }
+  };
+
+  const runDemoStep = async () => {
+    if (!demoScenario || !demoSessionId || demoBusy || demoStopped || demoDone) return;
+    setDemoBusy(true);
+    setError("");
+    try {
+      const data = await api.runDemoStep(demoScenario.id, demoSessionId, demoIndex);
+      setDemoResult(data);
+      if (data.ok && !data.done) setDemoIndex(demoIndex + 1);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "演示执行失败，请稍后再试");
+    } finally {
+      setDemoBusy(false);
+    }
+  };
+
+  const playDemo = async () => {
+    if (!demoScenario || !demoSessionId || demoBusy) return;
+    setDemoBusy(true);
+    setError("");
+    let index = demoIndex;
+    try {
+      while (index < demoScenario.turns.length) {
+        const data = await api.runDemoStep(demoScenario.id, demoSessionId, index);
+        setDemoResult(data);
+        if (!data.ok) break;
+        index += 1;
+        setDemoIndex(index);
+        if (data.done) break;
+        await wait(900);
       }
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "演示暂时不可用，请稍后再试");
-      push({ role: "bot", content: "抱歉，演示暂时中断了，请稍后再试一次。" });
+      setError(err instanceof ApiError ? err.message : "演示执行失败，请稍后再试");
     } finally {
-      setBusy(false);
-      setDemoRunning(false);
+      setDemoBusy(false);
     }
+  };
+
+  const resetDemo = async () => {
+    if (demoScenario) await startDemo(demoScenario);
+  };
+
+  const exitDemo = () => {
+    setDemoSessionId(null);
+    setDemoScenario(null);
+    setDemoResult(null);
+    setDemoIndex(0);
+    setDemoPanelOpen(false);
+    setDemoPickerOpen(false);
+    setError("");
   };
 
   const pickImage = async (file: File) => {
@@ -315,34 +412,52 @@ export default function CustomerChat() {
       <header className="customer-head">
         <div>
           <strong>天天周末客服</strong>
-          <span className="muted small">在线 · 退款咨询</span>
+          <span className="muted small">
+            {demoMode && demoScenario ? demoScenario.title : "在线 · 退款咨询"}
+          </span>
         </div>
-        <button
-          type="button"
-          className="ghost-button demo-button"
-          onClick={() => void runDemo()}
-          disabled={busy || demoRunning}
-        >
-          {demoRunning ? "演示中…" : "演示"}
-        </button>
+        {demoMode ? (
+          <button type="button" className="ghost-button demo-button" onClick={exitDemo}>
+            退出演示
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="ghost-button demo-button"
+            onClick={() => void openDemoPicker()}
+            disabled={busy}
+          >
+            演示
+          </button>
+        )}
       </header>
       <div className="customer-stream">
-        <div className="chat-day">示例对话 · 记忆重建</div>
-        {handlingMode === "human" || handlingMode === "waiting_human" ? (
+        <div className="chat-day">
+          {demoMode && demoScenario
+            ? `演示场景 · ${demoScenario.category_label} · ${demoScenario.goal}`
+            : "示例对话 · 记忆重建"}
+        </div>
+        {effectiveHandlingMode === "human" || effectiveHandlingMode === "waiting_human" ? (
           <div className="chat-mode-note">人工接待中，请稍等。</div>
         ) : null}
-        {handlingMode === "closed" ? (
+        {effectiveHandlingMode === "closed" ? (
           <div className="chat-mode-note closed">
             本次对话已结束，发送文字消息可继续咨询并重新开启会话；开启后才能发送图片。
           </div>
         ) : null}
-        {messages.length === 0 ? (
+        {renderedMessages.length === 0 && !demoMode ? (
           <div className="chat-intro">
             <p>您好，在的，有什么可以帮到您？</p>
             <p>您把要办的事跟我说说，我这边帮您看。</p>
           </div>
         ) : null}
-        {messages.map((message, index) => (
+        {demoMode && renderedMessages.length === 0 ? (
+          <div className="chat-intro">
+            <p>演示已就绪，点击「下一句」开始。</p>
+            <p className="muted small">场景：{demoScenario?.goal}</p>
+          </div>
+        ) : null}
+        {renderedMessages.map((message, index) => (
           <ChatMessage
             key={message.id != null ? `id-${message.id}` : `idx-${index}`}
             role={message.role}
@@ -350,20 +465,169 @@ export default function CustomerChat() {
             imageUrl={message.imageUrl}
           />
         ))}
-        {busy ? <ChatMessage role="bot" content="正在输入…" pending /> : null}
+        {busy || demoBusy ? <ChatMessage role="bot" content="正在输入…" pending /> : null}
         {connectionLost ? <div className="chat-reconnect">网络不稳定，正在重连…</div> : null}
         {error ? <div className="inline-error">{error}</div> : null}
+        {demoStopped ? (
+          <div className="inline-error">
+            断言未通过：{demoFailed.map((check) => check.name).join("、") || "请查看演示状态"}。
+            可点「重置」重新运行。
+          </div>
+        ) : null}
+        {demoDone ? <div className="demo-success">全部步骤通过，演示完成。</div> : null}
         <div ref={bottomRef} />
       </div>
-      <footer className="customer-footer">
-        <ChatInput
-          onSend={send}
-          onPickImage={pickImage}
-          disabled={busy || demoRunning}
-          imageDisabled={handlingMode === "closed"}
-        />
-        <p className="muted small">退款以工作人员核对结果为准，请不要发送与退款无关的个人信息。</p>
-      </footer>
+
+      {demoMode && demoPanelOpen && demoResult ? (
+        <aside className="customer-demo-panel">
+          <h3>演示状态</h3>
+          <section>
+            <h4>任务</h4>
+            <p>
+              阶段：{String(demoResult.task?.stage || "无")} · 状态：
+              {String(demoResult.task?.status || "无")} · SOP：
+              {String(demoResult.task?.sop || demoResult.task?.scenario || "无")}
+            </p>
+            <p>
+              待答：
+              {String(
+                (demoResult.workbench?.pending_question || {}).question || "无",
+              )}
+            </p>
+          </section>
+          <section>
+            <h4>事实本</h4>
+            {demoResult.facts.length === 0 ? (
+              <p className="demo-muted">暂无事实</p>
+            ) : (
+              <ul className="demo-facts">
+                {demoResult.facts.map((fact) => (
+                  <li key={fact.key}>
+                    <code>{fact.key}</code>
+                    <span>{String(fact.value)}</span>
+                    <small>{fact.source_type}</small>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+          <section>
+            <h4>工作台审计</h4>
+            <ol className="demo-events">
+              {demoResult.events.slice(-12).map((event) => (
+                <li key={event.id}>
+                  <span className="demo-event-type">{event.type}</span>
+                  <span>{event.summary || event.after}</span>
+                </li>
+              ))}
+            </ol>
+          </section>
+          <section>
+            <h4>本步断言</h4>
+            <ul className="demo-checks">
+              {demoChecks.map((check, index) => (
+                <li key={`${check.name}-${index}`} className={check.ok ? "ok" : "fail"}>
+                  <span className="demo-check-mark">{check.ok ? "通过" : "未通过"}</span>
+                  <span className="demo-check-name">{check.name}</span>
+                  <span className="demo-check-detail">{check.detail}</span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        </aside>
+      ) : null}
+
+      {demoMode ? (
+        <footer className="customer-footer customer-demo-bar">
+          <div className="customer-demo-info">
+            <strong>{demoScenario?.title}</strong>
+            <span>
+              第{" "}
+              {demoDone
+                ? demoScenario?.turns.length ?? 0
+                : Math.min(demoIndex + 1, demoScenario?.turns.length ?? 0)}
+              /{demoScenario?.turns.length ?? 0} 步
+            </span>
+            {demoChecks.length ? (
+              <span className={demoChecksOk ? "demo-pass" : "demo-fail"}>
+                {demoChecksOk
+                  ? "断言通过"
+                  : `未通过：${demoFailed.map((check) => check.name).join("、")}`}
+              </span>
+            ) : null}
+          </div>
+          <div className="customer-demo-actions">
+            <button
+              type="button"
+              className="ghost-button"
+              onClick={() => void runDemoStep()}
+              disabled={demoBusy || demoDone || demoStopped}
+            >
+              下一句
+            </button>
+            <button
+              type="button"
+              className="ghost-button"
+              onClick={() => void playDemo()}
+              disabled={demoBusy || demoDone || demoStopped}
+            >
+              播放
+            </button>
+            <button type="button" className="ghost-button" onClick={() => void resetDemo()} disabled={demoBusy}>
+              重置
+            </button>
+            <button type="button" className="ghost-button" onClick={() => setDemoPanelOpen((open) => !open)}>
+              {demoPanelOpen ? "收起状态" : "查看状态"}
+            </button>
+          </div>
+        </footer>
+      ) : (
+        <footer className="customer-footer">
+          <ChatInput
+            onSend={send}
+            onPickImage={pickImage}
+            disabled={busy}
+            imageDisabled={handlingMode === "closed"}
+          />
+          <p className="muted small">退款以工作人员核对结果为准，请不要发送与退款无关的个人信息。</p>
+        </footer>
+      )}
+
+      {demoPickerOpen ? (
+        <div className="demo-picker-overlay" onClick={() => setDemoPickerOpen(false)}>
+          <div className="demo-picker" onClick={(event) => event.stopPropagation()}>
+            <header>
+              <h3>选择演示场景</h3>
+              <button type="button" className="ghost-button" onClick={() => setDemoPickerOpen(false)}>
+                关闭
+              </button>
+            </header>
+            {demoGroups.length === 0 ? (
+              <p className="demo-muted">加载场景中…</p>
+            ) : (
+              demoGroups.map((group) => (
+                <section key={group.category}>
+                  <h4>{group.label}</h4>
+                  <div className="demo-picker-grid">
+                    {group.items.map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        className="demo-picker-item"
+                        onClick={() => void startDemo(item)}
+                      >
+                        <strong>{item.title}</strong>
+                        <span>{item.goal}</span>
+                        <small>{item.turns.length} 步</small>
+                      </button>
+                    ))}
+                  </div>
+                </section>
+              ))
+            )}
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

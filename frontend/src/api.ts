@@ -7,6 +7,9 @@ import type {
   ConversationDetail,
   ConversationListItem,
   ConversationSummary,
+  DemoScenario,
+  DemoState,
+  DemoStepResult,
   EvidenceUploadResult,
   Message,
   ModelSettings,
@@ -278,5 +281,34 @@ export const api = {
       method: "PUT",
       body: JSON.stringify(payload),
     });
+  },
+
+  demoScenarios(): Promise<{ scenarios: DemoScenario[] }> {
+    return request("/demo/scenarios");
+  },
+
+  resetDemoScenario(
+    scenarioId: string,
+  ): Promise<{ session_id: string; scenario: DemoScenario }> {
+    return request(`/demo/scenarios/${encodeURIComponent(scenarioId)}/reset`, {
+      method: "POST",
+    });
+  },
+
+  runDemoStep(
+    scenarioId: string,
+    sessionId: string,
+    index: number,
+  ): Promise<DemoStepResult> {
+    return request(`/demo/scenarios/${encodeURIComponent(scenarioId)}/step`, {
+      method: "POST",
+      body: JSON.stringify({ session_id: sessionId, index }),
+    });
+  },
+
+  demoState(scenarioId: string, sessionId: string): Promise<DemoState> {
+    return request(
+      `/demo/scenarios/${encodeURIComponent(scenarioId)}/state?session_id=${encodeURIComponent(sessionId)}`,
+    );
   },
 };

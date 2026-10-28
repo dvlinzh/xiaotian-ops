@@ -39,6 +39,22 @@ const EVENT_ACTIONS: Record<string, string> = {
   message: "人工回复",
 };
 
+const AGENT_EVENT_LABELS: Record<string, string> = {
+  planner_decision: "计划",
+  tool_call: "调用工具",
+  tool_result: "工具结果",
+  verify: "核对",
+  respond: "生成回复",
+  output_guard: "输出筛查",
+  fact_correction: "事实更正",
+  ticket_invalidated: "工单失效",
+  ticket_needs_review: "工单复核",
+  pending_question_set: "追问",
+  pending_question_answered: "顾客回答",
+  pending_question_reasked: "再次追问",
+  handoff: "转人工",
+};
+
 function formatDate(iso: string | null | undefined): string {
   const date = serverDate(iso);
   if (!date) return "";
@@ -227,6 +243,29 @@ export default function CasePanel({ detail, onOpenTicket, actions, showTicketLin
                       </span>
                     ) : null}
                     {event.note ? <span className="wb-event-note">{event.note}</span> : null}
+                  </span>
+                </div>
+              ))
+            )}
+          </details>
+          <details>
+            <summary>AI 审计事件 {detail.agent_events.length} 条</summary>
+            {detail.agent_events.length === 0 ? (
+              <p className="wb-empty" style={{ paddingLeft: 16 }}>
+                暂无 AI 事件
+              </p>
+            ) : (
+              detail.agent_events.map((event) => (
+                <div className="wb-event-row" key={`agent-${event.id}`}>
+                  <span className="wb-event-time">{formatDate(event.created_at)}</span>
+                  <span className="wb-event-main">
+                    <b>{AGENT_EVENT_LABELS[event.type] ?? event.type}</b>{" "}
+                    {event.after ? (
+                      <span className="mono wb-muted">{event.after}</span>
+                    ) : null}
+                    {event.summary ? (
+                      <span className="wb-event-note">{event.summary}</span>
+                    ) : null}
                   </span>
                 </div>
               ))
