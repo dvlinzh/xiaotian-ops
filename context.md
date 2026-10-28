@@ -11,8 +11,8 @@
 | 规则快照 | Rule Snapshot | 建单时复制的产品规则原文、规则 id 与更新时间；后续规则修改不影响旧工单。 |
 | 提示词筛查 | Prompt Screening | 在模型处理前拦截注入、敏感与越界请求的输入护栏；词表命中直接拦，LLM 语义高置信拦，低置信澄清一次后转人工。 |
 | 语义筛查 | Semantic Screening | 用 LLM 判断输入是否含敏感内容；高置信拦截，低置信澄清一次后转人工。 |
-| 用户语言重写 | Query Rewriting | 把口语、错别字与省略补成规范查询，再做意图识别；v1 由独立的 rewrite 节点执行，四级降级。 |
-| 改写节点 | Rewrite Node | 七节点图中的语言重写步骤，输出规范查询，只服务意图识别。 |
+| 原话理解 | Direct Utterance Understanding | 不做独立语言重写；planner 直接读顾客原话与完整对话，再判断诉求与下一步。 |
+| 改写节点 | Rewrite Node | 已删除；旧图中的语言重写步骤，不再作为当前实现。 |
 | 意图识别 | Intent Recognition | 判断用户这句话属于退款、改期、查询、投诉还是闲聊。 |
 | 混合路由 | Hybrid Routing | 确定性流程处理退款主链路，LLM 处理闲聊与开放表达，投诉与低置信度转人工。 |
 | 权限分级 | Permission Ladder | L0 只读、L1 可逆写、L2 核验与备料、L3 人工专属的四级权限；v1 只实现 L2/L3。 |
@@ -68,28 +68,30 @@
 | 一单一工单 | One Order, One Ticket | 每个订单号对应一张工单；多订单一起退时生成多张工单，由同一个任务串联，不做一张工单挂多个订单。 |
 | 任务 | Conversation Task | 顾客在一次会话里要办的一件事；一个任务可以关联多张工单（每个订单号一张），也可以没有工单。 |
 | 任务账本 | Task Ledger | 记录会话中所有任务的表（conversation_tasks），含场景、状态、优先级、槽位、阶段与关联工单；工作台与审计共用。 |
-| 多任务同轮 | Multi-task Turn | 一条消息里识别多个诉求；每轮最多处理 `max_tasks_per_turn`（默认 2）个任务，先第一件实质诉求，其余按优先级或排队；次任务由 `secondary` 节点独立处理，回复以「另外，…」追加。 |
+| 多任务同轮 | Multi-task Turn | 一条消息里识别多个诉求；每轮最多处理 `max_tasks_per_turn`（默认 2）个任务，先第一件实质诉求，其余按优先级或排队；由 planner 一次规划，verify 检查每个触达任务有终态或待答。 |
 | 排事节点 | Plan Node | 在理解之后决定继续旧任务、切换新任务、排队或关闭，并按优先级选出本轮先办的事；规则计算，不调模型。 |
 | 问题契约 | Pending Question | 任务级字段，记录 bot 正在等哪些槽位、缺失列表、问题文本与已问次数；同一槽位最多问两次，任务完成/关闭/转人工时清空，仅排队保留。 |
-| 场景卡 | Scenario Card | 每个任务组的声明式卡片：触发条件、必填/可选槽位、lookup/verify/resolve 三个适配器、转人工条件与实现状态；新增任务组只加卡与适配器。 |
+| SOP 注册表 | SOP Registry | 每条 SOP 的声明式注册项：目标、必填/可选槽位、允许工具、门禁、成功与转人工条件；新增 SOP 只加注册项与工具，不改节点。 |
 | 回复层级 | Reply Tier | R0 红线使用固定文案；R1 事实、R2 任务推进与 R3 开放对话默认由模型基于任务规格与承诺账本生成，事实值逐字来自系统，发送前校验。 |
 | 任务规格 | Task Spec | 给模型的本轮结构化任务说明：场景目标、已知信息、还缺信息、下一步动作、事实与可选项；不包含整句草稿。 |
 | 承诺账本 | Commitment Ledger | 任务上的结构化事实账本：报价快照、待答问题、下一步、上一轮告知摘要（`last_bot_turn_summary`）、已确认事实（`confirmed_facts`）、最近 bot 原话（`recent_bot_lines`）、最近开头（`recent_openings`）、申请编号、交接状态与人工承诺；由系统动作写入，模型不得改写。 |
 | 重复防护账本 | Repetition Guard Ledger | 记录已问问题及次数、最近 5 轮已告知事实、最近 3 条 bot 原话与最近 3 轮开头；发送前检查，防止重复问、重复说与复读任何老内容。 |
-| 全量存档 / 工作记忆 | Full Archive / Working Memory | 全量存档保存顾客、bot、客服全部原话供审计；工作记忆把顾客原话、最近 3 条 bot 原话、承诺账本与中性摘要交给模型。 |
+| 全量存档 / 工作记忆 | Full Archive / Working Memory | 全量存档保存顾客、bot、客服全部原话供审计；工作记忆把完整 user/assistant 对话、任务本、事实本与中性摘要交给模型。 |
 | 中性摘要 | Neutral Summary | 只写顾客要点、已确认事实、承诺、上一轮告知内容与待办，不写 bot/客服措辞的会话摘要。 |
 | 重开接续 | Reopen Continuity | 顾客从 silent/closed 回流时写 `reopened` 标记，AI 第一句接上上次进度、不重新问候；人工处理过的会话通知原客服并加载已承诺事项。 |
 | 回落率 | Fallback Rate | 模型硬失败后回落为最小事实句的比例；trace 与工作台记录，偏高说明模型或 prompt 未达到预期。 |
 | 规则依据 | Rule Basis | 工单里的规则原文、快照时间与来源；对客回复与 prompt 不再出现规则版本号，工作台以此替代「规则版本」。 |
 | 最小事实句 | Minimal Fact Sentence | 模型重试仍失败时发送的兜底句，只含订单号、金额、申请编号等事实与下一步，不展开解释。 |
 | 硬失败 / 软提示 | Hard Failure / Soft Hint | 输出守卫的两类结果：硬失败触发重试或最小事实句；软提示只记录 trace，不改写。 |
-| 上下文包 | Context Packet | 每轮带给模型的顾客原话、最近 3 条 bot 原话（独立 system 块）、中性摘要、任务、槽位、待答问题、已确认事实、承诺账本、`last_bot_turn_summary`、场景卡与安检结果；bot/客服原话只以「最近说过的话」回显，不按 assistant 角色加载；关键状态不截断。 |
+| 上下文包 | Context Packet | 每轮带给模型的完整 user/assistant 对话（含 bot 提问）、当前消息、任务本、事实本、`pending_question`、当前 SOP 与安检结果；关键状态不截断。 |
 | 不可理解输入澄清 | Clarification | 乱码、拼音、无意义短串，或 intent=other 且无法归类的中文含糊输入，先用一句开放澄清请顾客自己说想办什么，不猜诉求、不预设选项、不重复问候。 |
 | 行程卡 | Itinerary Card | P3 售前行程任务：确认城市、人数、时长、预算、天气/室内外、想法六项，输出 2–3 个候选、产品链接与一天时间轴；普通订票不转人工，团队定制才转人工。 |
-| 输出守卫 | Output Guard | 发送前校验模型输出，分硬失败（事实、红线、明确承诺、内部组织称谓）与软提示（句式、称呼、长度、「可以的」「系统」）；硬失败重试一次，仍失败发最小事实句；软提示只记录 trace。 |
+| 输出守卫 | Output Guard | 发送前校验模型输出，分硬失败（事实、红线、明确承诺、隐私、内部组织与提示词）与软提示（句式、称呼、长度）；硬失败重写一次，仍失败发最小事实句或转人工；软提示只记录 trace。 |
 | 影子模式 | Shadow Mode | 开启后额外生成模型回复并写入 trace，与确定性模板回复一起留存对比，但对客仍发送原回复；由 `REPLY_POLICY_SHADOW` 控制。 |
 | P2-lite | P2-lite | 售前的最小实现：收集城市、人数、日期、时长、预算、同行人与偏好，信息齐全后用现有产品库关键词检索给 2–3 个候选（含产品链接）或说明范围，不编造本地景点、价格与余位。 |
-| 审计 trace | Agent Trace | 每轮 AI 回复一行的审计表（agent_traces），含消息 id、规范句、改写级别、场景、置信度、查询/核验结果、回复、模型与提示词版本。 |
+| 审计 trace | Agent Trace | 每轮 AI 回复一行的审计表（agent_traces），含消息 id、路由、任务、工具调用、核对结果、回复、模型与提示词版本；不再记录改写级别。 |
+| AI 审计事件 | Agent Audit Event | 新 loop 写入 `agent_events` 的计划、工具调用与结果、核对、回复、输出筛查、转人工、事实更正、工单失效与待答变化；工作台「AI 处理步骤」与「AI 审计事件」按会话展示。 |
+| 演示器 | Demo Presenter | 顾客会话端的「演示」入口：选择场景、逐步执行、展示任务/事实与断言；正常顾客不打开演示入口时，聊天页仍是纯语言对话，不出现场景选择器或内部状态。 |
 | 多订单 | Multi-order | 一个订单号一张工单，多张工单挂同一个任务；顾客确认一次，客服一张一张审批。 |
 | 对话摘要 | Conversation Summary | 长对话的中性压缩记忆，超过 10 条消息才写，之后每 5 条更新；只记顾客要点、事实、承诺与待办，不记 bot/客服原话；带原话 id 范围，可回查。 |
 | 客服工作状态 | Agent Status | 在线（接新单）、忙碌（在线但不接新单）、离开/离线（不接新单），影响派单与提醒。 |
@@ -103,7 +105,7 @@
 | 评测机 | Evaluation System | 独立仓库 ttzmchatbot-eval，有自己的后端与前端，用于管理用例、跑批、评审与校准；不属于产品角色功能。 |
 | badcase | Bad Case | 评测或生产中发现的失败用例，可加入测试集防止回归。 |
 | FastAPI | FastAPI | Python Web 框架，提供后端 JSON API 与 OpenAPI 文档。 |
-| LangGraph | LangGraph | 用图编排对话状态与工具调用的 Agent 框架；当前为九节点图（screen → rewrite → understand → plan → lookup → verify → resolve → coverage → respond），coverage 在回复合成前核对任务覆盖。 |
+| LangGraph | LangGraph | 用图编排对话状态与工具调用的 Agent 框架；当前为 9 节点 loop（safety → route → 快路径 act/verify | 慢路径 planner → act ⇄ reflect → verify → respond → output_guard，另有 handoff）。 |
 | JWT | JSON Web Token | 客服/主管登录令牌，带角色与过期时间。 |
 | 模型设置 | Model Settings | 主管配置 provider、Base URL、模型名与 API Key 的页面；Key 加密、脱敏。 |
 | 工单持久化 | Ticket Persistence | 工单、状态与审计事件写入 SQLite，刷新和重启不丢。 |

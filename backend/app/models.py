@@ -32,6 +32,8 @@ class Product(Base):
     category: Mapped[str] = mapped_column(String(100), default="ticket")
     description: Mapped[str] = mapped_column(Text, default="")
     price: Mapped[float] = mapped_column(Float, default=0.0)
+    scenic_area_id: Mapped[str] = mapped_column(String(100), default="", index=True)
+    customer_page_url: Mapped[str] = mapped_column(String(500), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
@@ -293,21 +295,80 @@ class ScreeningEvent(Base):
 
 
 class ConversationTask(Base):
-    """会话任务账本：一行一个任务，工单通过 Ticket.task_id 挂到任务。"""
+    """会话任务账本（任务本）：一行一个任务，工单通过 Ticket.task_id 挂到任务。"""
 
     __tablename__ = "conversation_tasks"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     session_id: Mapped[str] = mapped_column(String(100), index=True)
+    # scenario 是旧图场景卡 id（A4/P2…），sop 是新 loop 的 SOP id（refund_apply…）；
+    # 迁移期两者并存，新 loop 只读写 sop。
     scenario: Mapped[str] = mapped_column(String(30), default="other")
+    sop: Mapped[str] = mapped_column(String(40), default="", index=True)
+    goal: Mapped[str] = mapped_column(Text, default="")
     status: Mapped[str] = mapped_column(String(20), default="active", index=True)
     priority: Mapped[int] = mapped_column(Integer, default=60)
     slots: Mapped[dict] = mapped_column(JSON, default=dict)
     pending_question: Mapped[dict] = mapped_column(JSON, default=dict)
+    plan: Mapped[list] = mapped_column(JSON, default=list)
+    next_step: Mapped[str] = mapped_column(String(200), default="")
+    ticket_ids: Mapped[list] = mapped_column(JSON, default=list)
+    eta: Mapped[str] = mapped_column(String(100), default="")
+    # 状态原因：顾客拒绝、转人工等非正常结束的说明，供审计与工作台展示。
+    status_reason: Mapped[str] = mapped_column(Text, default="")
     commitment_ledger: Mapped[dict] = mapped_column(JSON, default=dict)
     stage: Mapped[str] = mapped_column(String(30), default="collecting")
+    last_touched_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+
+class ConversationFact(Base):
+    """事实本：一行一个事实，只追加；更正写新行并把旧行标记 superseded。"""
+
+    __tablename__ = "conversation_facts"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    session_id: Mapped[str] = mapped_column(String(100), index=True)
+    task_id: Mapped[int | None] = mapped_column(
+        ForeignKey("conversation_tasks.id"), nullable=True, index=True
+    )
+    key: Mapped[str] = mapped_column(String(100), index=True)
+    value: Mapped[object] = mapped_column(JSON, nullable=True)
+    # 来源：tool / customer / document / rule / ticket / system；无来源的事实不得写入。
+    source_type: Mapped[str] = mapped_column(String(30))
+    source_ref: Mapped[str] = mapped_column(String(300), default="")
+    quote: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(String(20), default="active", index=True)
+    supersedes_id: Mapped[int | None] = mapped_column(
+        ForeignKey("conversation_facts.id"), nullable=True
+    )
+    superseded_by_id: Mapped[int | None] = mapped_column(
+        ForeignKey("conversation_facts.id"), nullable=True
+    )
+    correction_reason: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+
+
+class AgentEvent(Base):
+    """新 loop 的审计事件：与旧 conversation_events / ticket_events 并存。"""
+
+    __tablename__ = "agent_events"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    session_id: Mapped[str] = mapped_column(String(100), index=True)
+    task_id: Mapped[int | None] = mapped_column(
+        ForeignKey("conversation_tasks.id"), nullable=True, index=True
+    )
+    ticket_id: Mapped[int | None] = mapped_column(
+        ForeignKey("tickets.id"), nullable=True, index=True
+    )
+    type: Mapped[str] = mapped_column(String(50), index=True)
+    before: Mapped[str] = mapped_column(String(200), default="")
+    after: Mapped[str] = mapped_column(String(200), default="")
+    summary: Mapped[str] = mapped_column(Text, default="")
+    payload: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
 
 
 class AgentTrace(Base):

@@ -1314,3 +1314,46 @@ def test_agent_message_retry_is_idempotent(client, db, seeded):
         },
     )
     assert conflict.status_code == 409
+
+
+def test_conversation_detail_exposes_agent_events_and_steps(db, seeded):
+    from app.models import AgentEvent
+
+    session = svc.create_session(db, "S-agent-events")
+    db.add_all(
+        [
+            AgentEvent(
+                session_id="S-agent-events",
+                type="planner_decision",
+                task_id=None,
+                after="new_request",
+                summary="计划退款",
+                payload={"sop": "refund_apply"},
+            ),
+            AgentEvent(
+                session_id="S-agent-events",
+                type="tool_call",
+                after="get_order",
+                summary="调用工具",
+                payload={"tool": "get_order"},
+            ),
+            AgentEvent(
+                session_id="S-agent-events",
+                type="fact_correction",
+                after="8712",
+                summary="顾客更正订单号",
+                payload={"old_value": "8821", "new_value": "8712"},
+            ),
+        ]
+    )
+    db.commit()
+
+    detail = svc.conversation_detail(db, session)
+    assert [event["type"] for event in detail["agent_events"]] == [
+        "planner_decision",
+        "tool_call",
+        "fact_correction",
+    ]
+    labels = [step["label"] for step in detail["steps"]]
+    assert labels[:3] == ["计划", "调用工具", "事实更正"]
+    assert "get_order" in detail["steps"][1]["detail"]

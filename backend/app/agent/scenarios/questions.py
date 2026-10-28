@@ -1,26 +1,29 @@
-"""任务级 pending_question 的读写、追问上限与清空规则。"""
+"""任务级 pending_question 的读写、追问上限与清空规则。
+
+实现已收敛到 ``services.conversation_state``；这里保留旧图使用的函数名，
+行为不变，避免新旧两套追问计数各写一份。
+"""
 
 from __future__ import annotations
 
 from datetime import datetime
 
-MAX_ASKS = 2
+from ...services import conversation_state
+
+MAX_ASKS = conversation_state.MAX_ASKS
 
 
 def pending_for(task) -> dict:
-    if task is None:
-        return {}
-    data = getattr(task, "pending_question", None) or {}
-    return dict(data) if isinstance(data, dict) else {}
+    return conversation_state.pending_for(task)
 
 
 def asking_same(pending: dict, slots: list[str] | tuple[str, ...]) -> bool:
-    return bool(set(pending.get("slots") or []) & set(slots or []))
+    return conversation_state.asking_same(pending, slots)
 
 
 def asked_twice(pending: dict, slots: list[str] | tuple[str, ...]) -> bool:
     """同一槽位已经问满两次：下一次必须停止追问。"""
-    return asking_same(pending, slots) and int(pending.get("ask_count") or 0) >= MAX_ASKS
+    return conversation_state.asked_twice(pending, slots)
 
 
 def ask(
@@ -34,36 +37,20 @@ def ask(
     now: datetime | None = None,
 ) -> dict:
     """写入/更新待答问题；同一槽位复问时 ask_count 加一（上限 MAX_ASKS）。"""
-    current = pending_for(task)
-    previous_missing = set(current.get("missing") or [])
-    ask_count = 1
-    if asking_same(current, slots) and set(missing) == previous_missing:
-        # 只有缺失项没有减少时才算重复追问；顾客逐步回答时重新计数。
-        ask_count = min(MAX_ASKS, int(current.get("ask_count") or 0) + 1)
-    data = {
-        "task_id": getattr(task, "id", None),
-        "scenario": scenario,
-        "slots": list(slots),
-        "missing": list(missing),
-        "question": question,
-        "answer_type": answer_type,
-        "asked_at": (now or datetime.utcnow()).isoformat() + "Z",
-        "ask_count": ask_count,
-    }
-    if task is not None:
-        task.pending_question = data
-    return data
+    return conversation_state.ask_pending_question(
+        task,
+        scenario=scenario,
+        slots=slots,
+        missing=missing,
+        question=question,
+        answer_type=answer_type,
+        now=now,
+    )
 
 
 def clear(task) -> None:
-    if task is not None:
-        task.pending_question = {}
+    conversation_state.clear_pending_question(task)
 
 
 def sync_session(session_state: dict, task) -> dict:
-    pending = pending_for(task)
-    if pending.get("slots"):
-        session_state["pending_question"] = pending
-    else:
-        session_state.pop("pending_question", None)
-    return session_state
+    return conversation_state.sync_session_pending(session_state, task)

@@ -55,7 +55,13 @@ def build_graph(db: Session):
     return graph.compile()
 
 
-def run_chat(db: Session, session_id: str | None, message: str) -> dict:
+def run_chat(
+    db: Session,
+    session_id: str | None,
+    message: str,
+    *,
+    force_loop: bool = False,
+) -> dict:
     session_id = session_id or f"S-{uuid.uuid4().hex[:10]}"
     session = db.get(ChatSession, session_id)
     if session is None:
@@ -108,6 +114,15 @@ def run_chat(db: Session, session_id: str | None, message: str) -> dict:
 
     # 先把顾客消息提交，模型生成期间客服可以接管；接管后本轮 bot 消息丢弃。
     db.commit()
+
+    from ..config import settings
+
+    if settings.agent_loop_v2 or force_loop:
+        from .loop.graph import run_loop_chat
+
+        return run_loop_chat(
+            db, session_id, message, history, user_message_id
+        )
 
     graph = build_graph(db)
     initial: ChatState = {

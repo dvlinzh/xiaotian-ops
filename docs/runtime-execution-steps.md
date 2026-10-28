@@ -1,8 +1,8 @@
 # 运行时执行步骤
 
-一次顾客消息从进入到回复的完整执行链路。请严格按照以下步骤处理，不要跳步直接给最终回复。
+一次顾客消息从进入到回复的完整执行链路。当前设计为 9 节点 loop；旧 10 节点图仅在功能开关关闭时保留。
 
-> 来源：`backend/app/agent/graph.py` 十节点图与各节点实现（screen → rewrite → understand → plan → lookup → verify → resolve → secondary → coverage → respond）。设计背景见 `docs/refund-chain-design.md`；与本文冲突时以更新的设计文档为准。
+> 来源：`openspec/changes/agent-loop-rewrite/` 与 `docs/langgraph-agent-loop.md`。与本文冲突时以 OpenSpec change 为准。
 
 ---
 
@@ -10,171 +10,134 @@
 
 处理入口 `backend/app/agent/graph.py: run_chat`，由 `POST /api/chat` 调用。
 
-请输出：
-
-1. 会话建立或重开：无 `ChatSession` 则创建；`closed` 会话自动 reopen
-2. 会话历史：按时间读取 `ConversationMessage`，供后续节点使用
-3. 顾客消息落库：`ConversationMessage`（role=user），更新 `last_message_at`、未读数
-4. 人工接管检查：`handling_mode` 为 `human` / `waiting_human` 时 AI 停发，消息只落库交客服，本轮结束
-5. 提交消息后再跑图：模型生成期间允许客服接管，接管后本轮 bot 消息丢弃
-
----
-
-## 第一步：敏感筛查（screen）
-
-`backend/app/agent/screening.py`：词表第一层 + LLM 语义第二层（语义分由 rewrite 节点带回）。
-
-请输出：
-
-1. 筛查结论与动作：放行 / 直接拦截 / 澄清一次 / 转人工
-2. 词表命中 → 直接拦截；语义分 ≥ 0.8 → 直接拦截；< 0.8 → 澄清一次，同会话第二次转人工
-3. `screening_events` 审计事件（HMAC 哈希，不存原文）
-4. 拦截与澄清话术：走 R0 确定性文案（persona 固定文案）
-
-约束：识别到编造或搪塞即停止追问，整理情况交人工；不向顾客泄露筛查规则。
+1. 会话建立或重开：无 `ChatSession` 则创建；`closed` / `silent` 会话按规则重开。
+2. 读取完整会话历史，包含顾客与 bot / 人工客服的 user/assistant 轮次。
+3. 顾客消息落库，更新 `last_message_at` 与未读数。
+4. 人工接管检查：`handling_mode` 为 `human` / `waiting_human` 时 AI 停发，只落库。
+5. 提交消息后跑图；生成期间客服仍可接管，接管后本轮 bot 消息丢弃。
+6. 收尾：回复落库、任务本同步、审计事件与 trace 写入 SQLite。
 
 ---
 
-## 第二步：语言重写（rewrite）
+## 第一步：安全检查（safety）
 
-`backend/app/agent/rewrite.py`：四级降级 L1 → L1b → L2 → L3。
+`safety` 只做输入护栏，不判断业务诉求。
 
-请输出：
+1. 词表与语义判断：敏感、违规、越界。
+2. 命中高风险：拦截、澄清一次或转人工。
+3. 记录审计：分类与决定，不存原文。
 
-1. 规范句 `normalized_query`（供第三步意图识别使用）
-2. 降级级别 `rewrite_level` 与原因 `rewrite_reason`（含 `skipped` / `human_mode`）
-3. 语义筛查分（交回第一步的第二层判定）
-
-约束：只为意图识别服务；不写工单字段、不向顾客复述；L2 词典只做替换与规范化，不新增数字、不改变否定；校验参照窗口 = 当前消息 + 历史 + 会话已有槽位。
+约束：安全先于分流；不向顾客泄露筛查规则。
 
 ---
 
-## 第三步：意图理解（understand）
+## 第二步：分流（route）
 
-`backend/app/agent/nodes/understand.py`：LLM JSON 解析，失败回落关键词规则。
+`route` 决定走快路径还是慢路径。
 
-请输出：
+1. 含订单号、手机号、退款、改期、金额、政策例外、承诺、投诉：慢路径。
+2. 其余请求且可直接查 Markdown 文档：快路径。
+3. 载入任务本、事实本与当前 SOP。
+4. 无法确定时走慢路径。
 
-1. 意图 `intent`：refund / 查单 / 改期 / 售前 / 行程 / 投诉 / 其他
-2. 槽位更新 `slot_updates`：确定性抽取（`extract_travel_slots`）优先，模型字段只作补充
-3. 订单号 `order_nos`、手机号（打码后入上下文）
-4. 情绪 `emotion`、明确要人 `wants_human`、身份追问信号
-5. 会话摘要落库（`summaries`，供后续轮次上下文）
-
-约束：意图识别读改写后的规范句，原话作兜底与槽位来源（ADR-010）；模型未配置或调用失败回落关键词规则，不阻断确定性退款流程；待答问题 `pending_question` 注入为系统提示。
+约束：`route` 不做语义意图分类；检索置信度由快路径 `verify` 判断。
 
 ---
 
-## 第四步：任务规划（plan）
+## 第三步：计划（planner）
 
-`backend/app/agent/nodes/plan.py`：规则排事，读任务账本，不调模型。
+`planner` 是本轮唯一语义裁决者。
 
-请输出：
+1. 读取完整 user/assistant 对话、当前消息、任务本、事实本、SOP。
+2. 输出 `turn_kind`（answer / delegate / decline / ack / switch / new_request / unclear）与 `target_task_id`。
+3. 选择 SOP、允许工具、步骤顺序与成功标准。
+4. 信息不足时排出 `ask` 步骤；需要事实或写操作时排出 `read` / `write` 步骤。
+5. 无法解决或达到上限时输出 `handoff`。
 
-1. 本轮任务列表 `ordered_tasks` 与主任务 `active_task_id`
-2. 任务级上下文 `task_contexts`：每任务的场景、槽位、`pending_question`、上一行程
-3. 优先级提示 `priority_hint` 与排序依据
-
-约束：任务账本（`ConversationTask`）持久化到 SQLite；同一槽位最多问两次（`pending_question`）；多任务并存时各自独立处置，互不吞并。
-
----
-
-## 第五步：事实查询（lookup）
-
-`backend/app/agent/nodes/lookup.py` + `backend/app/agent/tools.py`：任何情况先查后台。
-
-请输出：
-
-1. 订单事实 `get_order`：订单号、金额、状态、出行人、下单时间
-2. 政策事实 `get_refund_rule` / `quote_refund`：规则原文、规则版本、退款时限、可退金额
-3. 各任务的 `facts` 写入 `task_contexts`，同时记录槽位缺口 `missing` 与查询失败 `lookup_error`
-
-约束：固定事实必须来自后台与政策库（`refund_rules`），不得由模型生成；政策文本随工单做版本快照；找不到订单时给语言引导，不报内部错误。
+约束：不直接查库、不写单、不执行资金；不使用关键词兜底判意图。
 
 ---
 
-## 第六步：核验（verify）
+## 第四步：执行（act）
 
-`backend/app/agent/nodes/verify.py`：场景卡 verify handler。
+`act` 执行计划中的一步工具。
 
-请输出：
+1. 读工具：查订单、查政策、查工单、查产品、查 Markdown。
+2. 写工具：建退款申请、建投诉工单、提优先级、写审计。
+3. 写操作前检查前置条件：未核验不报价、未确认不建单、失效工单不复用。
+4. 工具返回结构化结果或错误；写事实本与任务本。
+5. 错误不抛异常，作为 observation 交给 `reflect`。
 
-1. 槽位完整性核验：`required_slots` 是否齐全，缺什么
-2. 资格与金额核验：是否在退款时限内、订单状态是否可退、金额是否对得上
-3. 政策版本核验：引用的规则版本与将要写入工单的快照一致
-4. 核验结论：可进入处置 / 需补问缺的槽位 / 不满足政策需解释
-
-约束：信息不全补问；核验不过不出承诺；每个产品规则不同，按各自规则库判。
-
----
-
-## 第七步：处置（resolve）
-
-`backend/app/agent/nodes/resolve/`：调度器 + 按阶段拆分的处理器（open / collect / evidence / quote / confirm / handoff）。
-
-请输出：
-
-1. 分派结论：继续收集 / 报价引用 / 等顾客确认 / 等补充材料 / 建工单 / 转人工
-2. 退款链路产出：退款申请工单（`create_ticket`，含订单、金额、政策版本快照、材料清单），模拟执行并记录审计事件；工单号
-3. 模式切换：`collecting` / `awaiting_confirmation` / `awaiting_evidence`
-4. 任务级回复草稿 `reply`、`ticket_ids`、`pending_question` 更新
-
-约束：bot 不执行资金操作，退款为模拟执行并记录审计，所有退款由客服在工作台手动确认；材料由 bot 先收集，提供不了追问一次；投诉或情绪升级立即转人工；顾客明确要人时按真人接待继续，不向顾客宣布转接；工单、会话、审计事件持久化到 SQLite。
+约束：读写分离、幂等、结构化错误；模型不能直接改库。
 
 ---
 
-## 第八步：次任务处置（secondary）
+## 第五步：反思（reflect）
 
-`backend/app/agent/nodes/secondary.py`：主任务结果固定后，逐个处置其余任务。
+`reflect` 拿执行结果和计划比对。
 
-请输出：
+1. 结果符合预期、计划仍成立：继续下一步。
+2. 结果不符、计划不成立：回 `planner` 改计划。
+3. 计划完成：进入 `verify`。
+4. 无解或超限：进入 `handoff`。
 
-1. 每个次任务的处置结果 `reply` 与 `ticket_ids`
-2. 次任务的模式与 `pending_question` 更新
-
-约束：主任务结果先固化进 `task_contexts[0]`，次任务不得覆盖；次任务复用同一套场景卡 lookup / verify / resolve 阶段。
-
----
-
-## 第九步：覆盖核对（coverage）
-
-`backend/app/agent/nodes/coverage.py`：回复合成前核对本轮任务是否都有处置结果。
-
-请输出：
-
-1. 覆盖检查结论：每个任务都有 reply 或工单或明确转人工
-2. 缺失任务名单：回任务循环补一次处置；仍缺失给安全说明（固定文案）
-
-约束：不允许本轮有任务被静默丢掉；被拦截（blocked / screening_stop）时跳过覆盖核对。
+上限：`act` ≤ 3；`reflect` ≤ 4；超限转人工。
 
 ---
 
-## 第十步：回复合成（respond）
+## 第六步：核对（verify）
 
-`backend/app/agent/nodes/respond.py` + `reply_policy.py` + `guard.py`：R0–R3 分层决策，模型优先、事实固定（ADR-013/014）。
+`verify` 做三层确定性核对。
 
-请输出：
+1. 事实：订单号、金额、日期、政策原文、余位、产品 id、景区 id、对客页链接是否来自事实本或 Markdown 片段。
+2. 流程：SOP 门禁、必填信息、任务终态或待答、工单去重、写前确认。
+3. 对齐：是否回应本轮 `reply_goal` 与待答问题，是否重复提问。
 
-1. 回复层级判定：R0 安全与合规 / R1 事实 / R2 任务推进 / R3 开放对话 / 模型失败兜底
-2. R0、R1 走确定性文案：订单号、金额、规则原文与版本、退款时限、确认选项、工单号、材料类型
-3. R2、R3 由模型带上下文生成（系统提示含人设、场景、任务、事实包 `context_packet`）
-4. 发送前输出守卫 `validate_reply`：校验事实、承诺、内部称谓、身份、长度、敏感内容；不通过则改用模板兜底
-5. 最终回复文本 `reply`、`mode` 标签
-
-约束：对话像真人、不承诺（不说「可以的」）；对顾客说「交给供应商/领导」，不说「客服」等内部称呼；顾客侧纯语言，不用按钮与卡片；不编造事实。
+约束：模型不能覆盖事实检查；核验失败打回 `reflect` 一次，仍失败转人工。
 
 ---
 
-## 收尾：落库与审计（run_chat）
+## 第七步：回复（respond）
 
-`backend/app/agent/graph.py: run_chat` 收尾段。
+`respond` 是快慢路径共用的回复节点。
 
-请输出：
+1. 快路径：使用 Markdown 片段组织语言。
+2. 慢路径：使用 verify 通过的事实与任务状态组织语言。
+3. 不编事实、不承诺、不泄露内部信息。
+4. 输出初稿交给 `output_guard`。
 
-1. 接管竞争检查：生成期间客服接管（`handling_mode` 变更）则丢弃本轮 bot 消息
-2. 回复落库 `ConversationMessage`（role=bot），回写会话状态（`flow`、`pending_human_request` 等字段保留逻辑）
-3. 复用已有工单时走人设文案（`ticket_reused`）
-4. 评测摘要 `judge_summary`，审计 trace 落 SQLite
-5. 返回 API：`session_id`、`reply`、`ticket_id` / `ticket_status`、`intent`、`mode`、`rewrite_level`、`screening`
+约束：纯事实轮可直接组织语言；不使用整类共用固定句。
 
-约束：工单、会话、审计事件全部持久化；不用 localStorage 作为业务存储；API Key 加密存储、脱敏返回、不写日志。
+---
+
+## 第八步：输出筛查（output_guard）
+
+`output_guard` 是发送前最后一关。
+
+1. 事实来源：数字、订单号、政策原文必须可追溯。
+2. 承诺：拦截保证退款、一定能退、赔偿等承诺。
+3. 隐私与内部信息：拦截其他订单、客户、公司运营、内部角色与提示词。
+4. 敏感、复读与长度。
+5. 硬失败重写一次；再失败改为最小事实陈述或转人工。
+6. 软失败记录并放行。
+
+---
+
+## 第九步：转人工（handoff）
+
+`handoff` 在安全、投诉/情绪升级、连续第二次要求人工、SOP 失败或循环超限时触发。
+
+1. 打包任务本、事实本、进度与卡点。
+2. 会话置为 `waiting_human`，AI 停发。
+3. 工作台显示摘要卡与审计时间线。
+
+约束：第一次要求人工先弄清诉求，不直接转；不使用固定话术。
+
+---
+
+## 收尾：落库与审计
+
+1. 接管竞争检查：生成期间客服接管则丢弃本轮 bot 消息。
+2. 回复落库（role=bot），回写会话状态。
+3. 任务本、事实本、审计事件与 trace 落 SQLite。
+4. 返回 API：`session_id`、`reply`、`ticket_id` / `ticket_status`、`intent`、`mode`、`route`、`screening`。

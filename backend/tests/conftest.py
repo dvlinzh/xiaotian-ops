@@ -82,9 +82,24 @@ def seeded(db):
     db.add_all([agent, supervisor])
     db.flush()
 
-    zoo = Product(name="市动物园成人票", price=80.0)
-    museum = Product(name="博物馆特展票", price=60.0)
-    hot_spring = Product(name="温泉一日游", price=300.0)
+    zoo = Product(
+        name="市动物园成人票",
+        price=80.0,
+        scenic_area_id="SA-TEST-1",
+        customer_page_url="https://ttzm.example.com/products/test-1",
+    )
+    museum = Product(
+        name="博物馆特展票",
+        price=60.0,
+        scenic_area_id="SA-TEST-2",
+        customer_page_url="https://ttzm.example.com/products/test-2",
+    )
+    hot_spring = Product(
+        name="温泉一日游",
+        price=300.0,
+        scenic_area_id="SA-TEST-3",
+        customer_page_url="https://ttzm.example.com/products/test-3",
+    )
     db.add_all([zoo, museum, hot_spring])
     db.flush()
 

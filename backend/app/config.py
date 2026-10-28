@@ -33,6 +33,13 @@ class Settings:
     reply_policy_v2: bool = os.getenv("REPLY_POLICY_V2", "1") == "1"
     # 影子模式：额外生成模型回复并写入 trace，但对客仍发送确定性回复。
     reply_policy_shadow: bool = os.getenv("REPLY_POLICY_SHADOW", "0") == "1"
+    # 知识源：markdown（默认）或 obsidian；两者实现同一接口。
+    knowledge_source: str = os.getenv("KNOWLEDGE_SOURCE", "markdown")
+    knowledge_dir: Path = Path(
+        os.getenv("KNOWLEDGE_DIR", str(BASE_DIR.parent / "knowledge"))
+    )
+    # 新 9 节点 loop 的功能开关；默认关闭，迁移期旧图保持默认。
+    agent_loop_v2: bool = os.getenv("AGENT_LOOP_V2", "0") == "1"
     # 模型上下文回显最近 bot 原话的条数；设 0 可回退到不加载 bot 原话。
     context_recent_bot_messages: int = int(
         os.getenv("CONTEXT_RECENT_BOT_MESSAGES", "3")

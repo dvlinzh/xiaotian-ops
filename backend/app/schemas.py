@@ -164,6 +164,18 @@ class ConversationStepOut(BaseModel):
     detail: str = ""
 
 
+class AgentEventOut(BaseModel):
+    id: int
+    type: str
+    task_id: int | None = None
+    ticket_id: int | None = None
+    before: str = ""
+    after: str = ""
+    summary: str = ""
+    payload: dict = {}
+    created_at: datetime
+
+
 class ConversationDetail(ConversationListItem):
     request_summary: str = ""
     progress_summary: str = ""
@@ -175,6 +187,7 @@ class ConversationDetail(ConversationListItem):
     events: list[ConversationEventOut] = []
     messages: list[ConversationMessageOut] = []
     steps: list[ConversationStepOut] = []
+    agent_events: list[AgentEventOut] = []
 
 
 class ConversationSummaryOut(BaseModel):

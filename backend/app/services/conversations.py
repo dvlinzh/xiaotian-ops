@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from ..config import settings
 from ..models import (
+    AgentEvent,
     ChatSession,
     ConversationEvent,
     ConversationMessage,
@@ -483,8 +484,57 @@ def key_facts_for(ticket: Ticket | None) -> list[dict]:
     ]
 
 
-def steps_for(session: ChatSession, ticket: Ticket | None) -> list[dict]:
-    """模板化 AI 处理步骤；不调用模型，只描述已发生的可核对动作。"""
+AGENT_EVENT_LABELS = {
+    "planner_decision": "计划",
+    "tool_call": "调用工具",
+    "tool_result": "工具结果",
+    "verify": "核对",
+    "respond": "生成回复",
+    "output_guard": "输出筛查",
+    "fact_correction": "事实更正",
+    "ticket_invalidated": "工单失效",
+    "ticket_needs_review": "工单复核",
+    "pending_question_set": "追问",
+    "pending_question_answered": "顾客回答",
+    "pending_question_reasked": "再次追问",
+    "handoff": "转人工",
+}
+
+
+def steps_for(
+    session: ChatSession,
+    ticket: Ticket | None,
+    agent_events: list[AgentEvent] | None = None,
+) -> list[dict]:
+    """AI 处理步骤：优先用新 loop 的审计事件，旧会话回退到模板。"""
+    events = agent_events or []
+    if events:
+        steps: list[dict] = []
+        for event in events[-20:]:
+            state = "done"
+            if event.type == "tool_result" and event.after == "error":
+                state = "failed"
+            elif event.type == "verify" and event.after == "failed":
+                state = "failed"
+            elif event.type == "output_guard" and event.after == "handoff":
+                state = "failed"
+            elif event.type == "handoff":
+                state = "waiting"
+            detail = event.summary or event.after or ""
+            if event.type in ("tool_call", "tool_result"):
+                tool = (event.payload or {}).get("tool")
+                if tool:
+                    detail = f"{tool}：{detail}" if detail else str(tool)
+            steps.append(
+                {
+                    "key": f"agent-{event.id}",
+                    "label": AGENT_EVENT_LABELS.get(event.type, event.type),
+                    "state": state,
+                    "detail": detail[:160],
+                }
+            )
+        return steps
+
     mode = session.handling_mode
     if ticket is None:
         steps = [
@@ -1118,6 +1168,12 @@ def conversation_detail(db: Session, session: ChatSession) -> dict:
         .order_by(ConversationEvent.created_at.asc(), ConversationEvent.id.asc())
         .all()
     )
+    agent_events = (
+        db.query(AgentEvent)
+        .filter(AgentEvent.session_id == session.session_id)
+        .order_by(AgentEvent.id.asc())
+        .all()
+    )
     tickets = sorted(
         tickets_for_session(db, session.session_id),
         key=lambda ticket: (
@@ -1200,7 +1256,21 @@ def conversation_detail(db: Session, session: ChatSession) -> dict:
             }
             for message in messages
         ],
-        "steps": steps_for(session, ticket),
+        "steps": steps_for(session, ticket, agent_events),
+        "agent_events": [
+            {
+                "id": event.id,
+                "type": event.type,
+                "task_id": event.task_id,
+                "ticket_id": event.ticket_id,
+                "before": event.before,
+                "after": event.after,
+                "summary": event.summary,
+                "payload": event.payload or {},
+                "created_at": event.created_at,
+            }
+            for event in agent_events
+        ],
     }
 
 

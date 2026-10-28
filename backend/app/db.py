@@ -18,6 +18,27 @@ def ensure_schema() -> None:
     """建新表，并给旧 SQLite 库补列；不做破坏性迁移。"""
     Base.metadata.create_all(bind=engine)
     inspector = inspect(engine)
+    if "products" in inspector.get_table_names():
+        product_columns = {
+            column["name"] for column in inspector.get_columns("products")
+        }
+        for column_name, ddl in (
+            (
+                "scenic_area_id",
+                "ALTER TABLE products ADD COLUMN scenic_area_id VARCHAR(100) DEFAULT ''",
+            ),
+            (
+                "customer_page_url",
+                "ALTER TABLE products ADD COLUMN customer_page_url VARCHAR(500) DEFAULT ''",
+            ),
+        ):
+            if column_name in product_columns:
+                continue
+            try:
+                with engine.begin() as conn:
+                    conn.execute(text(ddl))
+            except Exception:  # noqa: BLE001 - 并发启动/重复迁移不阻断服务
+                pass
     if "tickets" not in inspector.get_table_names():
         return
     columns = {column["name"] for column in inspector.get_columns("tickets")}
@@ -31,15 +52,49 @@ def ensure_schema() -> None:
         task_columns = {
             column["name"] for column in inspector.get_columns("conversation_tasks")
         }
-        if "pending_question" not in task_columns:
+        for column_name, ddl in (
+            (
+                "pending_question",
+                "ALTER TABLE conversation_tasks ADD COLUMN pending_question JSON",
+            ),
+            (
+                "sop",
+                "ALTER TABLE conversation_tasks ADD COLUMN sop VARCHAR(40) DEFAULT ''",
+            ),
+            (
+                "goal",
+                "ALTER TABLE conversation_tasks ADD COLUMN goal TEXT DEFAULT ''",
+            ),
+            (
+                "plan",
+                "ALTER TABLE conversation_tasks ADD COLUMN plan JSON",
+            ),
+            (
+                "next_step",
+                "ALTER TABLE conversation_tasks ADD COLUMN next_step VARCHAR(200) DEFAULT ''",
+            ),
+            (
+                "ticket_ids",
+                "ALTER TABLE conversation_tasks ADD COLUMN ticket_ids JSON",
+            ),
+            (
+                "eta",
+                "ALTER TABLE conversation_tasks ADD COLUMN eta VARCHAR(100) DEFAULT ''",
+            ),
+            (
+                "status_reason",
+                "ALTER TABLE conversation_tasks ADD COLUMN status_reason TEXT DEFAULT ''",
+            ),
+            (
+                "last_touched_at",
+                "ALTER TABLE conversation_tasks ADD COLUMN last_touched_at DATETIME",
+            ),
+        ):
+            if column_name in task_columns:
+                continue
             try:
                 with engine.begin() as conn:
-                    conn.execute(
-                        text(
-                            "ALTER TABLE conversation_tasks "
-                            "ADD COLUMN pending_question JSON"
-                        )
-                    )
+                    conn.execute(text(ddl))
             except Exception:  # noqa: BLE001 - 并发启动/重复迁移不阻断服务
                 pass
     if "agent_traces" in inspector.get_table_names():

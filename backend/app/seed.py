@@ -128,6 +128,8 @@ def populate(
             category=category,
             description=description,
             price=40.0 + index * 15,
+            scenic_area_id=f"SA-{index + 1:03d}",
+            customer_page_url=f"https://ttzm.example.com/products/{index + 1:03d}",
         )
         db.add(product)
         db.flush()

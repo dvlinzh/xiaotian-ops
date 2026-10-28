@@ -44,7 +44,7 @@ def _amount_values(value) -> set[float]:
 
 def _allowed_amounts(facts: dict) -> set[float]:
     allowed: set[float] = set()
-    for key in ("refundable_amount", "paid_amount"):
+    for key in ("refundable_amount", "paid_amount", "fee_amount"):
         allowed |= _amount_values(facts.get(key))
     fee_rate = facts.get("fee_rate")
     if fee_rate is not None:
@@ -96,7 +96,11 @@ def _check_facts(text: str, facts: dict, reasons: list[str]) -> None:
 
 
 def _check_links(text: str, facts: dict, reasons: list[str]) -> None:
-    if EXTERNAL_URL_RE.search(text) or BARE_DOMAIN_RE.search(text):
+    # 文档片段里明确给出的链接与联系方式允许发送；其他外部链接仍拦截。
+    allowed_blob = json.dumps(facts or {}, ensure_ascii=False)
+    for match in EXTERNAL_URL_RE.finditer(text):
+        if match.group(0) in allowed_blob:
+            continue
         reasons.append("external_url")
     allowed_ids = {
         str(item.get("id"))
@@ -106,6 +110,10 @@ def _check_links(text: str, facts: dict, reasons: list[str]) -> None:
     for match in PRODUCT_LINK_RE.finditer(text):
         if match.group(1) not in allowed_ids:
             reasons.append(f"fabricated_product_link:{match.group(0)}")
+    for match in BARE_DOMAIN_RE.finditer(text):
+        if match.group(0) in allowed_blob:
+            continue
+        reasons.append("external_url")
 
 
 def _check_sensitive(text: str, reasons: list[str]) -> None:
@@ -192,8 +200,15 @@ def _check_invented_conditions(
             reasons.append(f"invented_condition:budget:{match.group(1)}")
     compact_allowed = re.sub(r"\s", "", allowed_blob)
     for match in DATE_MENTION_RE.finditer(text):
-        if re.sub(r"\s", "", match.group(0)) not in compact_allowed:
-            reasons.append(f"invented_condition:date:{match.group(0)}")
+        raw = re.sub(r"\s", "", match.group(0))
+        if raw in compact_allowed:
+            continue
+        month_day = re.match(r"(\d{1,2})月(\d{1,2})", raw)
+        if month_day:
+            month, day = (int(part) for part in month_day.groups())
+            if re.search(rf"-{month:02d}-{day:02d}", compact_allowed):
+                continue
+        reasons.append(f"invented_condition:date:{match.group(0)}")
 
 
 def _longest_common_substring(left: str, right: str) -> int:
