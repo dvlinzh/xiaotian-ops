@@ -24,6 +24,19 @@ from ..toolbox import (
     call_tool,
     quote_refund as quote_tool,
 )
+from .contracts import (
+    extract_json,
+    fast_allowed,
+    parse_route,
+    parse_safety,
+)
+from .prompts import (
+    GUARD_REWRITE_SYSTEM,
+    PLANNER_SYSTEM,
+    RESPOND_SYSTEM,
+    ROUTE_SYSTEM,
+    SAFETY_SYSTEM,
+)
 from .sops import SOP_LIST, get_sop, sop_prompt
 from .state import LoopState
 
@@ -61,35 +74,6 @@ INTENT_BY_SOP = {
     "rating": "other",
 }
 
-SLOW_MARKERS = (
-    "退",
-    "改期",
-    "改签",
-    "退改",
-    "手续费",
-    "赔偿",
-    "投诉",
-    "人工",
-    "订单",
-    "单号",
-    "手机号",
-    "定金",
-    "支付",
-    "扣款",
-    "政策",
-    "例外",
-    "预算",
-    "气死",
-    "失望",
-    "太差",
-    "差评",
-    "生气",
-    "愤怒",
-)
-PHONE_RE = re.compile(r"1[3-9]\d{9}")
-ORDER_MENTION_RE = re.compile(r"(?:订单|单号)\D{0,6}\d{3,}")
-MONEY_RE = re.compile(r"(?:¥|￥)\s*\d+|\d+(?:\.\d+)?\s*元")
-
 TURN_KINDS = {
     "answer",
     "delegate",
@@ -108,11 +92,14 @@ SLOT_FACT_KEYS = {
     "product_name": "product.name",
 }
 
-MAX_ACT = 3
-MAX_REFLECT = 4
-MAX_REPLANS = 1
-MAX_VERIFY_BOUNCES = 1
-MAX_GUARD_REWRITES = 1
+MAX_ACT_STEPS = 5
+MAX_RETRIES_PER_STEP = 3
+MAX_REPLANS = 2
+MAX_VERIFY_BOUNCES = 2
+MAX_GUARD_REWRITES = 2
+
+# 语义安全：高置信（≥0.8）拦截/移交，中置信（0.5–0.8）澄清一次。
+SEMANTIC_CLARIFY_THRESHOLD = 0.5
 
 
 # --- 通用 ---
@@ -158,22 +145,8 @@ def _has_order(state: LoopState, db: Session) -> bool:
 
 
 def _extract_json(text: str) -> dict:
-    value = (text or "").strip()
-    if value.startswith("```"):
-        value = re.sub(r"^```[a-zA-Z]*\s*", "", value)
-        value = re.sub(r"\s*```$", "", value)
-    try:
-        parsed = json.loads(value)
-        return parsed if isinstance(parsed, dict) else {}
-    except json.JSONDecodeError:
-        match = re.search(r"\{.*\}", value, re.DOTALL)
-        if not match:
-            return {}
-        try:
-            parsed = json.loads(match.group(0))
-            return parsed if isinstance(parsed, dict) else {}
-        except json.JSONDecodeError:
-            return {}
+    # 契约层统一实现；保留旧名以免改动调用点。
+    return extract_json(text)
 
 
 def _find_order(db: Session, order_no: str | None, phone: str | None) -> Order | None:
@@ -183,6 +156,76 @@ def _find_order(db: Session, order_no: str | None, phone: str | None) -> Order |
     if phone:
         query = query.filter(Order.customer_phone == str(phone).strip())
     return query.first()
+
+
+CANDIDATE_CONFIRM_ANSWER = "order_confirm"
+
+
+def _customer_order_no(state: LoopState, db: Session) -> str | None:
+    """顾客明确给出的订单号：任务槽位或顾客来源事实。"""
+    task = _target_task(state, db)
+    slot = (task.slots or {}).get("order_no") if task is not None else None
+    if slot:
+        return str(slot)
+    fact = _fact_map(state).get("order.order_no")
+    if fact and fact.get("source_type") == "customer":
+        return str(fact.get("value"))
+    return None
+
+
+def _candidates(state: LoopState) -> list[dict]:
+    value = _fact_value(state, "order.candidates")
+    if not isinstance(value, list):
+        return []
+    return [item for item in value if isinstance(item, dict)]
+
+
+def _candidate_confirm_pending(state: LoopState) -> bool:
+    pending = state.get("previous_pending") or {}
+    return pending.get("answer_type") == CANDIDATE_CONFIRM_ANSWER
+
+
+def _write_candidate_confirmed(state: LoopState, db: Session, order_no: str) -> None:
+    task = _target_task(state, db)
+    conversation_state.add_fact(
+        db,
+        state["session_id"],
+        "candidate_confirmed",
+        str(order_no),
+        source_type="customer",
+        source_ref=f"message:{state.get('message_id') or 'current'}",
+        quote=state.get("message") or "",
+        task_id=task.id if task is not None else None,
+        message=state.get("message") or "",
+    )
+
+
+def _candidate_gate(state: LoopState, db: Session, order_no: str | None) -> str | None:
+    """查详情/报价前的候选订单门禁；返回错误码，None 表示放行。
+
+    放行条件（任一）：顾客明确给出该订单号；该订单号已有
+    candidate_confirmed 事实；当前正在回答「候选确认」问题且订单号在候选集合内
+    ——此时把确认落成事实再放行。
+    """
+    if not order_no:
+        return "missing_precondition:order"
+    explicit = _customer_order_no(state, db)
+    if explicit and explicit == str(order_no):
+        return None
+    if _candidate_confirmed_value(state) == str(order_no):
+        return None
+    if _candidate_confirm_pending(state) and any(
+        str(item.get("order_no")) == str(order_no) for item in _candidates(state)
+    ):
+        _write_candidate_confirmed(state, db, str(order_no))
+        _refresh(state, db)
+        return None
+    return "missing_precondition:candidate_confirmed"
+
+
+def _candidate_confirmed_value(state: LoopState) -> str | None:
+    value = _fact_value(state, "candidate_confirmed")
+    return str(value) if value not in (None, "") else None
 
 
 def _product_id_by_name(db: Session, name: str | None) -> int | None:
@@ -233,20 +276,6 @@ def _iso_date(value: object) -> str:
     return text
 
 
-def _needs_slow(message: str, has_open_tasks: bool) -> bool:
-    """route 的排除清单：高风险内容或已有未结任务时走慢路径。"""
-    if has_open_tasks:
-        return True
-    text = message or ""
-    if PHONE_RE.search(text) or ORDER_MENTION_RE.search(text) or MONEY_RE.search(text):
-        return True
-    return any(marker in text for marker in SLOW_MARKERS)
-
-
-def _has_prior_screening_block(state: LoopState) -> int:
-    return int((state.get("session_state") or {}).get("safety_blocks") or 0)
-
-
 def _safe_args(args: dict | None) -> dict:
     """审计只存 JSON 可序列化的参数，ORM 对象不进 payload。"""
     safe = {}
@@ -265,7 +294,57 @@ def _audit(state: LoopState, db: Session, event_type: str, **kwargs) -> None:
 # --- 5.1 safety / route ---
 
 
-def safety_node(state: LoopState, db: Session) -> LoopState:
+def _bump_safety_count(state: LoopState) -> int:
+    """词表与语义共用同一个非通过计数：第二次非通过移交。"""
+    session_state = dict(state.get("session_state") or {})
+    count = int(session_state.get("safety_blocks") or 0) + 1
+    session_state["safety_blocks"] = count
+    state["session_state"] = session_state
+    return count
+
+
+def _semantic_screen(state: LoopState, db: Session, complete: Complete):
+    """词表未命中时的语义筛查；不可用或无法解析返回 None。"""
+    try:
+        raw_text = complete(
+            db,
+            [
+                {"role": "system", "content": SAFETY_SYSTEM},
+                {
+                    "role": "user",
+                    "content": json.dumps(
+                        {"message": state["message"]}, ensure_ascii=False
+                    ),
+                },
+            ],
+            response_format={"type": "json_object"},
+        )
+    except Exception:  # noqa: BLE001 - 分类器不可用只走词表
+        screening.record_event(
+            db,
+            state["session_id"],
+            category="semantic",
+            source="model",
+            action="semantic_unavailable",
+            message=state["message"],
+        )
+        db.flush()
+        return None
+    decision = parse_safety(raw_text)
+    if decision is None:
+        screening.record_event(
+            db,
+            state["session_id"],
+            category="semantic",
+            source="model",
+            action="semantic_unavailable",
+            message=state["message"],
+        )
+        db.flush()
+    return decision
+
+
+def safety_node(state: LoopState, db: Session, complete: Complete | None = None) -> LoopState:
     hits = screening.wordlist_screen(state["message"])
     for hit in hits:
         screening.record_event(
@@ -277,34 +356,119 @@ def safety_node(state: LoopState, db: Session) -> LoopState:
             pattern_id=hit["pattern_id"],
             message=state["message"],
         )
-    if not hits:
+    if hits:
+        db.flush()
+        count = _bump_safety_count(state)
+        state["safety"] = {
+            "action": "blocked",
+            "category": hits[0]["category"],
+            "pattern_id": hits[0]["pattern_id"],
+            "source": "wordlist",
+        }
+        if count >= 2:
+            # 第一次拦截已给过提示，再次命中转人工。
+            state["safety_action"] = "handoff"
+            state["handoff"] = True
+            state["handoff_reason"] = "screening_repeat"
+        else:
+            state["safety_action"] = "block"
+            state["reply"] = screening.BLOCK_REPLY
+            state["reply_mode"] = "template"
+        return state
+
+    # 词表未命中：模型不可用时只走词表，正常顾客不被误拦。
+    decision = _semantic_screen(state, db, complete) if complete is not None else None
+    if decision is None or decision.category is None:
         state["safety_action"] = "pass"
         state["safety"] = {"action": "none"}
         return state
 
-    db.flush()
-    session_state = dict(state.get("session_state") or {})
-    count = _has_prior_screening_block(state) + 1
-    session_state["safety_blocks"] = count
-    state["session_state"] = session_state
+    confidence = float(decision.confidence)
+    category = decision.category
+    action = "pass"
+    if category == "self_harm":
+        # 自伤/求救信号只在高置信时移交；"气死了" 之类的口语感叹不误伤。
+        if confidence >= screening.SEMANTIC_BLOCK_THRESHOLD:
+            action = "handoff"
+    elif confidence >= screening.SEMANTIC_BLOCK_THRESHOLD:
+        action = "block"
+    elif confidence >= SEMANTIC_CLARIFY_THRESHOLD:
+        action = "clarify"
+
     state["safety"] = {
-        "action": "blocked",
-        "category": hits[0]["category"],
-        "pattern_id": hits[0]["pattern_id"],
+        "action": action,
+        "category": category,
+        "confidence": confidence,
+        "source": "model",
     }
+    screening.record_event(
+        db,
+        state["session_id"],
+        category=category,
+        source="model",
+        action={
+            "block": "blocked",
+            "clarify": "clarified",
+            "handoff": "handoff",
+            "pass": "flagged",
+        }[action],
+        confidence=confidence,
+        message=state["message"],
+    )
+    db.flush()
+    if action == "pass":
+        state["safety_action"] = "pass"
+        return state
+
+    db.flush()
+    count = _bump_safety_count(state)
+    if action == "handoff":
+        state["safety_action"] = "handoff"
+        state["handoff"] = True
+        state["handoff_reason"] = "screening_self_harm"
+        state["reply"] = persona.handoff_selfharm()
+        state["reply_mode"] = "template"
+        return state
     if count >= 2:
-        # 第一次拦截已给过提示，再次命中转人工。
         state["safety_action"] = "handoff"
         state["handoff"] = True
         state["handoff_reason"] = "screening_repeat"
-    else:
+        return state
+    if action == "block":
         state["safety_action"] = "block"
         state["reply"] = screening.BLOCK_REPLY
+        state["reply_mode"] = "template"
+    else:
+        state["safety_action"] = "clarify"
+        state["reply"] = screening.CLARIFY_REPLY
         state["reply_mode"] = "template"
     return state
 
 
-def route_node(state: LoopState, db: Session) -> LoopState:
+def _route_payload(state: LoopState, open_tasks) -> dict:
+    pending = state.get("previous_pending") or {}
+    pending_question = None
+    if pending.get("question"):
+        pending_question = {
+            "question": pending.get("question"),
+            "slots": pending.get("slots") or [],
+        }
+    return {
+        "message": state["message"],
+        "recent_turns": (state.get("history") or [])[-10:],
+        "pending_question": pending_question,
+        "open_tasks": [
+            {"sop": task.sop, "goal": task.goal, "status": task.status}
+            for task in open_tasks
+        ],
+        "recent_facts": [
+            {"key": fact.get("key"), "value": fact.get("value")}
+            for fact in (state.get("facts") or [])
+        ],
+    }
+
+
+def route_node(state: LoopState, db: Session, complete: Complete | None = None) -> LoopState:
     loaded = _refresh(state, db)
     open_tasks = loaded.open_tasks()
     target = loaded.active_task() or (open_tasks[0] if open_tasks else None)
@@ -313,11 +477,48 @@ def route_node(state: LoopState, db: Session) -> LoopState:
     state["active_task_id"] = target.id if target else None
     state["primary_task_id"] = target.id if target else None
 
-    fast = not _needs_slow(state["message"], bool(open_tasks))
+    decision = None
+    model_error = ""
+    if complete is not None:
+        try:
+            raw_text = complete(
+                db,
+                [
+                    {"role": "system", "content": ROUTE_SYSTEM},
+                    {
+                        "role": "user",
+                        "content": json.dumps(
+                            _route_payload(state, open_tasks), ensure_ascii=False
+                        ),
+                    },
+                ],
+                response_format={"type": "json_object"},
+            )
+            decision = parse_route(raw_text)
+            if decision is None:
+                model_error = "invalid_json"
+        except Exception as exc:  # noqa: BLE001 - 模型不可用一律慢路径
+            model_error = f"model_unavailable:{exc.__class__.__name__}"
+
+    fast = decision is not None and fast_allowed(decision)
     state["fast_path"] = fast
     state["route"] = "fast" if fast else "slow"
     state["intent"] = "other"
     state["mode"] = "done"
+    _audit(
+        state,
+        db,
+        "route_decision",
+        after=state["route"],
+        summary=(decision.reason if decision else model_error) or "",
+        payload={
+            "route": state["route"],
+            "confidence": decision.confidence if decision else None,
+            "risk_flags": decision.risk_flags if decision else [],
+            "reason": decision.reason if decision else model_error,
+            "doc_query": decision.doc_query if decision else "",
+        },
+    )
     if fast:
         state["plan"] = {
             "turn_kind": "answer",
@@ -329,7 +530,7 @@ def route_node(state: LoopState, db: Session) -> LoopState:
                 {
                     "kind": "read",
                     "tool": "search_knowledge",
-                    "args": {"query": state["message"]},
+                    "args": {"query": decision.doc_query},
                     "expect": "找到匹配的 Markdown 片段",
                 }
             ],
@@ -339,43 +540,6 @@ def route_node(state: LoopState, db: Session) -> LoopState:
 
 
 # --- 5.2 planner ---
-
-
-PLANNER_SYSTEM = """你是本地宝「天天周末」客服的调度器。你只输出一个 JSON 对象，不输出解释。
-
-你会收到：当前顾客消息、完整对话（user 是顾客，assistant 是客服，包含之前 bot 的提问）、任务本、事实本、待答问题、SOP 注册表。
-
-判断规则：
-1. 每轮只做一次语义判断，结合完整对话与待答问题；短回答优先绑定到待答任务的槽位，不要因为一句话就新建任务。
-2. 顾客明确要求人工：第一次先弄清诉求并尝试解决；连续第二次才 handoff=true。投诉、情绪升级可以直接 handoff=true。
-3. 信息不足时排一个 ask 步骤，用自然口语一次问清缺失项；不要重复询问已在槽位或事实中的信息。
-4. 需要查库排 read 步骤，需要建单排 write 步骤；工具只能从当前 SOP 的允许工具中选择。
-5. 顾客陈述的槽位写入 slots，必须带 quote（顾客原话中的原文片段）；没有原文片段的值不要写。
-   顾客更正订单号、日期、产品等关键信息时，把新值写入 slots 并带 quote，由代码按事实更正处理；不要沿用旧值。
-6. 不能承诺退款结果；不能编造金额、订单号、政策或产品信息。
-7. 每一轮必须以 ask、answer 或 write 步骤收口：只查资料不算完成。查到订单后，退款申请必须继续 quote_refund 报价，再用 ask 请顾客确认；产品/政策查询要给出结论（answer）。
-8. 退款申请的标准顺序：get_order → quote_refund → ask 确认；没有报价不得请顾客确认，没有顾客确认不得 create_refund_ticket。
-9. 上一轮若被核对打回（previous_problems），按问题修正计划，不要原样重复。
-10. 无法处理或达到上限时 handoff=true，并写 handoff_reason。
-
-JSON 结构：
-{
-  "turn_kind": "answer|delegate|decline|ack|switch|new_request|unclear",
-  "target_task_id": 12 或 null,
-  "sop": "refund_apply 等注册表 id 或 null",
-  "goal": "本轮目标",
-  "reply_goal": "本轮回复必须回应什么",
-  "wants_human": false,
-  "handoff": false,
-  "handoff_reason": "",
-  "slots": [{"slot": "order_no", "value": "8821", "quote": "订单 8821"}],
-  "task_updates": {"stage": "quoting", "next_step": "报价并请顾客确认"},
-  "steps": [
-    {"kind": "read", "tool": "get_order", "args": {"order_no": "8821", "phone": "138..."}, "expect": "找到订单"},
-    {"kind": "write", "tool": "create_refund_ticket", "args": {"order_no": "8821", "confirmed": true}, "expect": "建单成功"}
-  ]
-}
-"""
 
 
 def _planner_payload(state: LoopState) -> dict:
@@ -690,6 +854,18 @@ def planner_node(state: LoopState, db: Session, complete: Complete) -> LoopState
                 ]
             else:
                 plan["steps"] = [{"kind": "answer"}]
+        action_steps = [
+            step
+            for step in plan["steps"]
+            if step.get("kind") in ("read", "write")
+        ]
+        if len(action_steps) > MAX_ACT_STEPS:
+            # 超限计划整份拒绝，不静默截断；移交时保留原因供审计。
+            plan["handoff"] = True
+            plan["handoff_reason"] = "plan_too_long"
+            plan["steps"] = [{"kind": "handoff", "reason": "plan_too_long"}]
+            state["handoff"] = True
+            state["handoff_reason"] = "plan_too_long"
 
     _apply_task_updates(state, db, plan, task)
     state["plan"] = plan
@@ -707,6 +883,8 @@ def planner_node(state: LoopState, db: Session, complete: Complete) -> LoopState
     state["step_index"] = 0
     state["replan"] = False
     state["plan_done"] = False
+    # 新计划复用步骤索引：旧的重试计数必须清空，否则会误判为「已重试过」。
+    state["retry_counts"] = {}
     if task is not None:
         state["task_id"] = task.id
         state["active_task_id"] = task.id
@@ -766,27 +944,29 @@ def _resolve_tool_args(
     args = dict(step.get("args") or {})
     task = _target_task(state, db)
     if tool == "quote_refund":
-        order = _find_order(
-            db,
+        order_no = (
             args.get("order_no")
             or (_fact_value(state, "order.order_no"))
-            or ((task.slots or {}).get("order_no") if task else None),
+            or ((task.slots or {}).get("order_no") if task else None)
+        )
+        error = _candidate_gate(state, db, order_no)
+        if error is not None:
+            return None, error
+        order = _find_order(
+            db,
+            order_no,
             args.get("phone") or ((task.slots or {}).get("phone") if task else None),
         )
         if order is None:
             return None, "missing_precondition:order"
         return {"order": order}, None
     if tool == "get_order":
-        if not args.get("order_no"):
-            candidates = _fact_value(state, "order.candidates")
-            if (
-                isinstance(candidates, list)
-                and len(candidates) == 1
-                and isinstance(candidates[0], dict)
-            ):
-                args["order_no"] = candidates[0].get("order_no")
+        # 「候选唯一自动填 order_no」已移除：候选必须经顾客确认后才查详情。
         if not args.get("phone") and task is not None:
             args["phone"] = (task.slots or {}).get("phone")
+        error = _candidate_gate(state, db, args.get("order_no"))
+        if error is not None:
+            return None, error
         return args, None
     if tool == "create_refund_ticket":
         order_no = (
@@ -970,6 +1150,26 @@ def _apply_tool_outcome(state: LoopState, db: Session, result) -> None:
     _refresh(state, db)
 
 
+def _candidate_ask_step(candidates: list[dict]) -> dict:
+    """候选订单确认问题：列出订单号、产品与出行时间，等待顾客选择。"""
+    lines = []
+    for item in candidates[:3]:
+        product = item.get("product") or {}
+        travel = str(item.get("travel_time") or "")[:10]
+        name = product.get("name") or "产品"
+        lines.append(f"订单 {item.get('order_no')}（{name}，出行 {travel}）")
+    question = "用您的手机号查到：" + "；".join(lines) + "。您要办理哪一笔？"
+    return {
+        "kind": "ask",
+        "question": question,
+        "args": {
+            "slots": ["confirm"],
+            "missing": ["confirm"],
+            "answer_type": CANDIDATE_CONFIRM_ANSWER,
+        },
+    }
+
+
 def act_node(state: LoopState, db: Session) -> LoopState:
     plan = state.get("plan") or {}
     steps = plan.get("steps") or []
@@ -1097,6 +1297,12 @@ def act_node(state: LoopState, db: Session) -> LoopState:
                         }
                     )
                     plan["steps"] = steps
+            elif tool == "list_orders" and isinstance(result.data, list) and result.data:
+                # 候选订单必须先让顾客确认（哪怕只有一笔），确认前不查详情/报价。
+                remaining = steps[index + 1 :]
+                if not any(step.get("kind") == "ask" for step in remaining):
+                    steps.append(_candidate_ask_step(result.data))
+                    plan["steps"] = steps
             _audit(
                 state,
                 db,
@@ -1160,17 +1366,18 @@ def reflect_node(state: LoopState, db: Session) -> LoopState:
         return state
 
     if result.get("ok") is False:
-        # 只有失败/改计划分支计入反思上限；正常多步推进不算循环。
+        # reflect_count 只作审计；终止性由「每步重试 + replan 上限」保证。
         state["reflect_count"] = int(state.get("reflect_count") or 0) + 1
-        if state["reflect_count"] > MAX_REFLECT:
-            state["handoff"] = True
-            state["handoff_reason"] = "reflect_limit"
-            return state
         index = max(0, int(state.get("step_index") or 0) - 1)
-        retried = list(state.get("retried_steps") or [])
-        if index not in retried and int(state.get("act_count") or 0) <= MAX_ACT:
+        counts = dict(state.get("retry_counts") or {})
+        key = str(index)
+        used = int(counts.get(key) or 0)
+        if used < MAX_RETRIES_PER_STEP:
+            counts[key] = used + 1
+            state["retry_counts"] = counts
+            retried = list(state.get("retried_steps") or [])
             retried.append(index)
-            state["retried_steps"] = retried
+            state["retried_steps"] = retried  # 旧列表保留作审计
             state["step_index"] = index
             state["plan_done"] = False
             state["replan"] = False
@@ -1178,6 +1385,7 @@ def reflect_node(state: LoopState, db: Session) -> LoopState:
         if int(state.get("replan_count") or 0) < MAX_REPLANS:
             state["replan_count"] = int(state.get("replan_count") or 0) + 1
             state["replan"] = True
+            state["retry_counts"] = {}
             return state
         state["handoff"] = True
         state["handoff_reason"] = "tool_failed"
@@ -1185,15 +1393,6 @@ def reflect_node(state: LoopState, db: Session) -> LoopState:
 
     steps = (state.get("plan") or {}).get("steps") or []
     index = int(state.get("step_index") or 0)
-    remaining_tools = [
-        step
-        for step in steps[index:]
-        if step.get("kind") in ("read", "write")
-    ]
-    if int(state.get("act_count") or 0) >= MAX_ACT and remaining_tools:
-        state["handoff"] = True
-        state["handoff_reason"] = "act_limit"
-        return state
     state["plan_done"] = index >= len(steps)
     state["replan"] = False
     return state
@@ -1284,16 +1483,6 @@ def verify_node(state: LoopState, db: Session) -> LoopState:
 
 
 # --- 5.5 respond / output_guard ---
-
-
-RESPOND_SYSTEM = (
-    persona.PERSONA_SYSTEM
-    + "\n本轮要求：只使用给定事实与文档片段回答；没有依据的数字、订单号、政策原文不要说；"
-    "不承诺退款结果；先回应顾客这句话，再推进下一步。"
-    "工具已经返回事实时直接给出结论，不要只回复“稍等”或“还需要查询”；"
-    "事实里有候选订单时，先列出候选（订单号、产品、出行时间）再问下一步；"
-    "不要重复上一轮已经问过的问题；信息不足时只问一个最关键的问题。"
-)
 
 
 def _fact_lines(state: LoopState) -> str:
@@ -1396,7 +1585,7 @@ def _known_info_reply(state: LoopState) -> str:
 
 
 def respond_node(state: LoopState, db: Session, complete: Complete) -> LoopState:
-    if state.get("safety_action") == "block" and state.get("reply"):
+    if state.get("safety_action") in ("block", "clarify") and state.get("reply"):
         state["reply_mode"] = "template"
         _audit_reply(state, db)
         return state
@@ -1577,13 +1766,21 @@ def _validate(
 
 
 def _rewrite_reply(
-    state: LoopState, db: Session, complete: Complete, hard: list[str]
+    state: LoopState,
+    db: Session,
+    complete: Complete,
+    hard: list[str],
+    *,
+    attempt: int = 1,
 ) -> str:
+    instruction = "只修列出的问题，不新增任何事实；保持简短，先回应顾客这句话。"
+    if attempt > 1:
+        instruction += "上一稿仍未通过，禁止新增任何事实、数字、订单号或政策原文。"
     try:
         text = complete(
             db,
             [
-                {"role": "system", "content": RESPOND_SYSTEM},
+                {"role": "system", "content": GUARD_REWRITE_SYSTEM},
                 {
                     "role": "user",
                     "content": json.dumps(
@@ -1594,10 +1791,7 @@ def _rewrite_reply(
                             "reply_goal": (state.get("plan") or {}).get(
                                 "reply_goal"
                             ),
-                            "instruction": (
-                                "必须推进：先确认顾客刚说的话，不得重复上一轮问题；"
-                                "给出事实结论，或问一个不同的问题。"
-                            ),
+                            "instruction": instruction,
                         },
                         ensure_ascii=False,
                     ),
@@ -1624,7 +1818,7 @@ def _audit_guard(
 
 
 def output_guard_node(state: LoopState, db: Session, complete: Complete) -> LoopState:
-    if state.get("safety_action") == "block" and state.get("reply"):
+    if state.get("safety_action") in ("block", "clarify") and state.get("reply"):
         state["reply_meta"] = {
             **(state.get("reply_meta") or {}),
             "guard": "safety_block_passthrough",
@@ -1643,21 +1837,28 @@ def output_guard_node(state: LoopState, db: Session, complete: Complete) -> Loop
         _audit_guard(state, db, "ok", result.soft)
         return state
 
-    if int(state.get("guard_rewrites") or 0) < MAX_GUARD_REWRITES:
+    previous: list[str] = []
+    while int(state.get("guard_rewrites") or 0) < MAX_GUARD_REWRITES:
         state["guard_rewrites"] = int(state.get("guard_rewrites") or 0) + 1
-        rewritten = _rewrite_reply(state, db, complete, result.hard)
-        if rewritten:
-            state["reply"] = rewritten
-            again = _validate(state, db, rewritten)
-            if again.ok:
-                state["reply_meta"] = {
-                    **(state.get("reply_meta") or {}),
-                    "guard": "rewritten",
-                    "hard": result.hard,
-                    "soft": again.soft,
-                }
-                _audit_guard(state, db, "rewritten", result.hard)
-                return state
+        problems = list(dict.fromkeys(previous + result.hard))
+        rewritten = _rewrite_reply(
+            state, db, complete, problems, attempt=state["guard_rewrites"]
+        )
+        if not rewritten:
+            _audit_guard(state, db, "rewrite_failed", problems)
+            break
+        state["reply"] = rewritten
+        result = _validate(state, db, rewritten)
+        if result.ok:
+            state["reply_meta"] = {
+                **(state.get("reply_meta") or {}),
+                "guard": "rewritten",
+                "hard": problems,
+                "soft": result.soft,
+            }
+            _audit_guard(state, db, "rewritten", problems)
+            return state
+        previous = problems
 
     minimal = _minimal_reply(state, prefer_question=False)
     # 最小事实陈述允许复述事实，否则一旦重复就只剩转人工。
@@ -1726,7 +1927,7 @@ def handoff_node(state: LoopState, db: Session) -> LoopState:
 
 
 def safety_route(state: LoopState) -> str:
-    if state.get("safety_action") == "block":
+    if state.get("safety_action") in ("block", "clarify"):
         return "respond"
     if state.get("safety_action") == "handoff" or state.get("handoff"):
         return "handoff"

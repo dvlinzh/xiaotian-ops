@@ -40,6 +40,7 @@ class LoopState(TypedDict, total=False):
     reflect_count: int
     replan_count: int
     retried_steps: list[int]
+    retry_counts: dict[str, int]
     touched_task_ids: list[int]
     replan: bool
     plan_done: bool

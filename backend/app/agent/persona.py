@@ -394,6 +394,14 @@ def handoff_screening(has_order: bool) -> str:
     return "理解。麻烦您把手机号和订单号发我一下，我帮您把情况整理清楚交给供应商/领导。"
 
 
+def handoff_selfharm() -> str:
+    """自伤/求救信号：直接移交人工并给关怀话术，不走安全拦截文案。"""
+    return (
+        "听到您这么说我很担心。这件事需要有专人来跟进，"
+        "我马上把您的情况转给同事，会有人尽快联系您。"
+    )
+
+
 def handoff_fabrication() -> str:
     return "好的，我不再追问材料了。已经把您的情况写清楚交给供应商/领导，他们会根据实际情况处理。"
 

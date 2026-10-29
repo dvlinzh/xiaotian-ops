@@ -15,18 +15,23 @@ def chat_completion(
     *,
     temperature: float | None = None,
     response_format: dict | None = None,
+    max_tokens: int | None = None,
+    timeout: float | None = None,
+    model: str | None = None,
 ) -> str:
     cfg = get_model_config(db)
     if not cfg["api_key"]:
         raise ModelNotConfigured("请先在设置中配置模型 API Key")
     from openai import OpenAI
 
-    client = OpenAI(api_key=cfg["api_key"], base_url=cfg["base_url"], timeout=30)
+    client = OpenAI(
+        api_key=cfg["api_key"], base_url=cfg["base_url"], timeout=timeout or 30
+    )
     kwargs = {
-        "model": cfg["model"],
+        "model": model or cfg["model"],
         "messages": messages,
         "temperature": cfg["temperature"] if temperature is None else temperature,
-        "max_tokens": 800,
+        "max_tokens": 800 if max_tokens is None else max_tokens,
     }
     if response_format:
         kwargs["response_format"] = response_format

@@ -18,6 +18,25 @@ class FakeModel:
         return self.responses.pop(0)
 
 
+SAFETY_PASS = json.dumps({"category": None, "confidence": 0, "reason": ""})
+ROUTE_SLOW = json.dumps(
+    {
+        "route": "slow",
+        "confidence": 0.95,
+        "reason": "订单与退款",
+        "risk_flags": ["order", "refund"],
+        "doc_query": "",
+    }
+)
+
+
+def _patch_model(monkeypatch, fake):
+    from app.agent.loop import llm_config as loop_llm_config
+
+    # 图按节点调用 complete_for → llm_config.chat_completion；替换即作用于全部节点。
+    monkeypatch.setattr(loop_llm_config, "chat_completion", fake)
+
+
 def _quote_plan():
     return json.dumps(
         {
@@ -110,32 +129,42 @@ def _status_plan(task_id: int):
 
 
 def test_demo_refund_main_runs_and_resets(db, seeded, monkeypatch):
-    from app.agent.loop import graph as loop_graph
-
     fake = FakeModel()
-    monkeypatch.setattr(loop_graph, "chat_completion", fake)
+    _patch_model(monkeypatch, fake)
 
     reset = runner.reset_run(db, "refund-main")
     session_id = reset["session_id"]
     assert session_id.startswith("S-demo-run-refund-main-")
 
-    fake.responses.append(_quote_plan())
+    fake.responses.extend([SAFETY_PASS, ROUTE_SLOW, _quote_plan()])
     first = runner.run_step(db, "refund-main", session_id, 0)
     assert first["ok"] is True, [c for c in first["checks"] if not c["ok"]]
     assert first["reply"]
     task_id = first["task"]["id"]
     assert first["task"]["pending_question"]["slots"] == ["confirm"]
 
-    fake.responses.append(_create_plan(task_id))
-    fake.responses.append("好的，已经为您提交退款申请，后续会有同事跟进处理。")
+    fake.responses.extend(
+        [
+            SAFETY_PASS,
+            ROUTE_SLOW,
+            _create_plan(task_id),
+            "好的，已经为您提交退款申请，后续会有同事跟进处理。",
+        ]
+    )
     second = runner.run_step(db, "refund-main", session_id, 1)
     assert second["ok"] is True, [c for c in second["checks"] if not c["ok"]]
     assert second["tickets"]
     assert second["task"]["status"] == "waiting"
     ticket_id = second["tickets"][0]["id"]
 
-    fake.responses.append(_status_plan(task_id))
-    fake.responses.append("您的退款申请目前在待处理状态，工作人员会尽快跟进。")
+    fake.responses.extend(
+        [
+            SAFETY_PASS,
+            ROUTE_SLOW,
+            _status_plan(task_id),
+            "您的退款申请目前在待处理状态，工作人员会尽快跟进。",
+        ]
+    )
     third = runner.run_step(db, "refund-main", session_id, 2)
     assert third["ok"] is True, [c for c in third["checks"] if not c["ok"]]
     assert third["done"] is True
@@ -149,22 +178,24 @@ def test_demo_refund_main_runs_and_resets(db, seeded, monkeypatch):
 
 
 def test_demo_step_reports_failed_assertion(db, seeded, monkeypatch):
-    from app.agent.loop import graph as loop_graph
-
     fake = FakeModel()
-    monkeypatch.setattr(loop_graph, "chat_completion", fake)
+    _patch_model(monkeypatch, fake)
     reset = runner.reset_run(db, "order-query")
-    fake.responses.append(
-        json.dumps(
-            {
-                "turn_kind": "answer",
-                "target_task_id": None,
-                "sop": "order_query",
-                "reply_goal": "说明订单状态",
-                "steps": [],
-            },
-            ensure_ascii=False,
-        )
+    fake.responses.extend(
+        [
+            SAFETY_PASS,
+            ROUTE_SLOW,
+            json.dumps(
+                {
+                    "turn_kind": "answer",
+                    "target_task_id": None,
+                    "sop": "order_query",
+                    "reply_goal": "说明订单状态",
+                    "steps": [],
+                },
+                ensure_ascii=False,
+            ),
+        ]
     )
     result = runner.run_step(db, "order-query", reset["session_id"], 0)
     assert result["ok"] is False

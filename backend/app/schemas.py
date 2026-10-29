@@ -351,6 +351,27 @@ class BehaviorSettingsIn(BaseModel):
     max_reply_chars: int = Field(default=300, ge=40, le=1000)
 
 
+class LLMNodeConfigIn(BaseModel):
+    """按节点覆盖值；未提供的字段保持原值。"""
+
+    model: str | None = None
+    temperature: float | None = Field(default=None, ge=0, le=2)
+    max_tokens: int | None = Field(default=None, ge=64, le=8192)
+    timeout_s: int | None = Field(default=None, ge=5, le=300)
+    enabled: bool | None = None
+
+
+class LLMNodeConfigOut(BaseModel):
+    node_id: str
+    model: str | None = None
+    temperature: float
+    max_tokens: int
+    timeout_s: int
+    enabled: bool
+    defaults: dict
+    global_model: str = ""
+
+
 class BehaviorSettingsOut(BaseModel):
     max_tasks_per_turn: int
     max_reply_chars: int

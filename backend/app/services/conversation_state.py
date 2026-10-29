@@ -47,6 +47,7 @@ STAGE_REVERIFY = "reverify"
 # 新 loop 的审计事件类型；旧 conversation_events / ticket_events 继续保留。
 AUDIT_EVENT_TYPES = frozenset(
     {
+        "route_decision",
         "planner_decision",
         "tool_call",
         "tool_result",

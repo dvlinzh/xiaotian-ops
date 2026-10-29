@@ -79,9 +79,10 @@ def test_get_order_locates_by_order_no_and_phone(db, seeded):
     assert wrong_phone.ok is False
     assert wrong_phone.error.code == "not_found"
 
-    missing_phone = toolbox.get_order(db, "8821", "")
-    assert missing_phone.ok is False
-    assert missing_phone.error.code == "invalid_input"
+    # 顾客明确给出订单号时手机号可选：只凭订单号也能核验。
+    without_phone = toolbox.get_order(db, "8821", "")
+    assert without_phone.ok is True
+    assert without_phone.data["order_no"] == "8821"
 
 
 # --- 4.2 get_product / search_knowledge / check_availability ---

@@ -188,24 +188,23 @@ def list_orders(db: Session, phone: str, date_hint: str | None = None) -> ToolRe
     return _ok("list_orders", [_order_data(order) for order in orders])
 
 
-def get_order(db: Session, order_no: str, phone: str) -> ToolResult:
-    """按订单号 + 手机号定位唯一订单，并返回可写入事实本的事实。"""
+def get_order(db: Session, order_no: str, phone: str = "") -> ToolResult:
+    """按订单号定位订单；手机号可选，提供则一并校验（不一致按核验失败）。"""
     order_no = (order_no or "").strip()
     phone = (phone or "").strip()
-    if not order_no or not phone:
-        return _fail("get_order", "invalid_input", "需要同时提供订单号与手机号")
-    order = (
-        db.query(Order)
-        .filter(Order.order_no == order_no, Order.customer_phone == phone)
-        .first()
-    )
+    if not order_no:
+        return _fail("get_order", "invalid_input", "需要提供订单号")
+    query = db.query(Order).filter(Order.order_no == order_no)
+    if phone:
+        query = query.filter(Order.customer_phone == phone)
+    order = query.first()
     if order is None:
-        return _fail(
-            "get_order",
-            "not_found",
-            "没有找到同时匹配该订单号与手机号的订单",
-            order_no=order_no,
+        message = (
+            "没有找到同时匹配该订单号与手机号的订单"
+            if phone
+            else "没有找到该订单号"
         )
+        return _fail("get_order", "not_found", message, order_no=order_no)
     return _ok("get_order", _order_data(order), _order_facts(order))
 
 

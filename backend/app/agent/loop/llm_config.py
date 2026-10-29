@@ -1,0 +1,134 @@
+"""按节点 LLM 参数：默认值在代码，覆盖值在 llm_node_configs，变更写审计。
+
+同一全局模型与 API Key；节点只覆盖 model / temperature / max_tokens /
+timeout_s / enabled。``complete_for`` 是节点拿到模型的唯一入口。
+"""
+
+from __future__ import annotations
+
+from sqlalchemy.orm import Session
+
+from ..llm import chat_completion
+
+NODE_DEFAULTS: dict[str, dict] = {
+    "safety": {"temperature": 0.0, "max_tokens": 800, "timeout_s": 30},
+    "route": {"temperature": 0.0, "max_tokens": 800, "timeout_s": 30},
+    "planner": {"temperature": 0.2, "max_tokens": 3000, "timeout_s": 90},
+    "respond": {"temperature": 0.4, "max_tokens": 2000, "timeout_s": 90},
+    "output_guard": {"temperature": 0.2, "max_tokens": 2000, "timeout_s": 90},
+}
+
+NODE_IDS: tuple[str, ...] = tuple(NODE_DEFAULTS)
+
+FIELD_RANGES: dict[str, tuple[float, float]] = {
+    "temperature": (0.0, 2.0),
+    "max_tokens": (64, 8192),
+    "timeout_s": (5, 300),
+}
+
+
+class NodeDisabled(RuntimeError):
+    """节点被主管停用；各节点走自己的确定性回退。"""
+
+
+def get_node_config(db: Session, node_id: str) -> dict:
+    """返回节点的生效参数（默认值 + 表内覆盖值）。"""
+    from ...models import LLMNodeConfig
+
+    if node_id not in NODE_DEFAULTS:
+        raise KeyError(node_id)
+    default = NODE_DEFAULTS[node_id]
+    row = db.get(LLMNodeConfig, node_id)
+    config = {"node_id": node_id, "model": None, "enabled": True, **default}
+    if row is not None:
+        if row.model:
+            config["model"] = row.model
+        for field in ("temperature", "max_tokens", "timeout_s"):
+            value = getattr(row, field)
+            if value is not None:
+                config[field] = value
+        if row.enabled is not None:
+            config["enabled"] = bool(row.enabled)
+    return config
+
+
+def list_node_configs(db: Session) -> list[dict]:
+    items = []
+    for node_id in NODE_IDS:
+        config = get_node_config(db, node_id)
+        items.append({**config, "defaults": dict(NODE_DEFAULTS[node_id])})
+    return items
+
+
+def validate_node_values(node_id: str, values: dict) -> dict:
+    """校验并清洗写入值；非法值抛 ValueError，未知节点抛 KeyError。"""
+    if node_id not in NODE_DEFAULTS:
+        raise KeyError(node_id)
+    cleaned: dict = {}
+    for field in ("temperature", "max_tokens", "timeout_s"):
+        value = values.get(field)
+        if value is None:
+            continue
+        try:
+            number = float(value)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"{field} 必须是数字") from exc
+        low, high = FIELD_RANGES[field]
+        if not low <= number <= high:
+            raise ValueError(f"{field} 必须在 {low} 到 {high} 之间")
+        cleaned[field] = number if field == "temperature" else int(number)
+    if "enabled" in values and values["enabled"] is not None:
+        if not isinstance(values["enabled"], bool):
+            raise ValueError("enabled 必须是布尔值")
+        cleaned["enabled"] = values["enabled"]
+    if "model" in values:
+        model = (values.get("model") or "").strip()
+        if len(model) > 100:
+            raise ValueError("model 不能超过 100 个字符")
+        cleaned["model"] = model or None
+    return cleaned
+
+
+def save_node_config(
+    db: Session, node_id: str, values: dict, user=None
+) -> dict:
+    """保存覆盖值并写 before/after 审计；返回保存后的生效参数。"""
+    from ...models import LLMNodeConfig, LLMNodeConfigEvent
+
+    cleaned = validate_node_values(node_id, values)
+    before = get_node_config(db, node_id)
+    row = db.get(LLMNodeConfig, node_id)
+    if row is None:
+        row = LLMNodeConfig(node_id=node_id)
+        db.add(row)
+    for field, value in cleaned.items():
+        setattr(row, field, value)
+    row.updated_by_id = getattr(user, "id", None)
+    db.flush()
+    after = get_node_config(db, node_id)
+    db.add(
+        LLMNodeConfigEvent(
+            node_id=node_id,
+            actor_id=getattr(user, "id", None),
+            before=before,
+            after=after,
+        )
+    )
+    db.flush()
+    return {**after, "defaults": dict(NODE_DEFAULTS[node_id])}
+
+
+def complete_for(db: Session, messages: list[dict], *, node_id: str, **kwargs):
+    """节点级模型入口：读配置并调用 chat_completion；停用节点抛 NodeDisabled。"""
+    config = get_node_config(db, node_id)
+    if not config["enabled"]:
+        raise NodeDisabled(f"节点 {node_id} 已停用")
+    kwargs.setdefault("temperature", config["temperature"])
+    return chat_completion(
+        db,
+        messages,
+        max_tokens=config["max_tokens"],
+        timeout=config["timeout_s"],
+        model=config["model"],
+        **kwargs,
+    )

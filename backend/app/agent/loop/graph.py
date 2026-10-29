@@ -12,23 +12,41 @@ from ...models import ChatSession, ConversationMessage
 from ...services import conversations as conversation_service
 from ...services import summaries, traces
 from .. import persona
-from ..llm import chat_completion
 from . import nodes
+from .llm_config import NODE_IDS, complete_for
 from .state import LoopState
 
 
+def _node_completes(complete):
+    """测试注入的 complete 原样传给所有节点；否则按节点读取配置。"""
+    if complete is not None:
+        return {node_id: complete for node_id in NODE_IDS}
+    return {
+        node_id: partial(complete_for, node_id=node_id) for node_id in NODE_IDS
+    }
+
+
 def build_loop_graph(db: Session, complete=None):
-    complete = complete or chat_completion
+    completes = _node_completes(complete)
     graph = StateGraph(LoopState)
-    graph.add_node("safety", partial(nodes.safety_node, db=db))
-    graph.add_node("route", partial(nodes.route_node, db=db))
-    graph.add_node("planner", partial(nodes.planner_node, db=db, complete=complete))
+    graph.add_node(
+        "safety", partial(nodes.safety_node, db=db, complete=completes["safety"])
+    )
+    graph.add_node(
+        "route", partial(nodes.route_node, db=db, complete=completes["route"])
+    )
+    graph.add_node(
+        "planner", partial(nodes.planner_node, db=db, complete=completes["planner"])
+    )
     graph.add_node("act", partial(nodes.act_node, db=db))
     graph.add_node("reflect", partial(nodes.reflect_node, db=db))
     graph.add_node("verify", partial(nodes.verify_node, db=db))
-    graph.add_node("respond", partial(nodes.respond_node, db=db, complete=complete))
     graph.add_node(
-        "output_guard", partial(nodes.output_guard_node, db=db, complete=complete)
+        "respond", partial(nodes.respond_node, db=db, complete=completes["respond"])
+    )
+    graph.add_node(
+        "output_guard",
+        partial(nodes.output_guard_node, db=db, complete=completes["output_guard"]),
     )
     graph.add_node("handoff", partial(nodes.handoff_node, db=db))
 
@@ -77,7 +95,6 @@ def run_loop_chat(
     complete=None,
 ) -> dict:
     """执行一轮 9 节点 loop，并复用旧入口的落库、接管竞争与审计收尾。"""
-    complete = complete or chat_completion
     session = db.get(ChatSession, session_id)
     initial: LoopState = {
         "session_id": session_id,
@@ -94,6 +111,7 @@ def run_loop_chat(
         "guard_rewrites": 0,
         "touched_task_ids": [],
         "retried_steps": [],
+        "retry_counts": {},
     }
     result = build_loop_graph(db, complete=complete).invoke(initial)
     reply = result.get("reply") or persona.fallback_retry()
