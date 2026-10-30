@@ -4,7 +4,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from ..models import ConversationMessage, ConversationSummary, ConversationTask, Ticket
-from . import tasks as task_service
+from .conversation_state import load_state
 
 SUMMARY_THRESHOLD = 10
 SUMMARY_STEP = 5
@@ -104,25 +104,19 @@ def _upsert(
 
 def _session_content(db: Session, session_id: str, messages: list[ConversationMessage]) -> str:
     lines = ["会话摘要"]
-    open_tasks = task_service.list_open_tasks(db, session_id)
+    open_tasks = load_state(db, session_id).open_tasks()
     if open_tasks:
         lines.append(
             "任务："
             + "；".join(
-                f"{task.scenario} {task.status}/{task.stage} "
-                f"订单 {','.join((task.slots or {}).get('order_nos') or []) or '-'}"
+                f"{task.sop or task.scenario} {task.status}/{task.stage} "
+                f"订单 {(task.slots or {}).get('order_no') or '-'}"
                 for task in open_tasks
             )
         )
         for task in open_tasks:
-            last_turn = (task.commitment_ledger or {}).get("last_bot_turn_summary") or {}
-            if last_turn:
-                lines.append(
-                    "上一轮已告知："
-                    f"{last_turn.get('told') or '无'}；"
-                    f"正在等：{last_turn.get('waiting_for') or '无'}；"
-                    f"下一步：{last_turn.get('next_step') or '无'}"
-                )
+            if task.next_step:
+                lines.append(f"下一步：{task.next_step}")
     lines.append("最近对话：" + _recent(messages))
     return "\n".join(lines)
 
@@ -141,19 +135,13 @@ def _task_content(
     ticket_text = "、".join(ticket.ticket_no for ticket in tickets) or "无"
     slots = task.slots or {}
     lines = [
-        f"任务摘要：{task.scenario} {task.status}/{task.stage}",
+        f"任务摘要：{task.sop or task.scenario} {task.status}/{task.stage}",
         f"手机号：{slots.get('phone') or '-'}",
-        f"订单：{','.join(slots.get('order_nos') or []) or '-'}",
+        f"订单：{slots.get('order_no') or '-'}",
         f"工单：{ticket_text}",
     ]
-    last_turn = (task.commitment_ledger or {}).get("last_bot_turn_summary") or {}
-    if last_turn:
-        lines.append(
-            "上一轮已告知："
-            f"{last_turn.get('told') or '无'}；"
-            f"正在等：{last_turn.get('waiting_for') or '无'}；"
-            f"下一步：{last_turn.get('next_step') or '无'}"
-        )
+    if task.next_step:
+        lines.append(f"下一步：{task.next_step}")
     lines.append("最近对话：" + _recent(messages))
     return "\n".join(lines)
 

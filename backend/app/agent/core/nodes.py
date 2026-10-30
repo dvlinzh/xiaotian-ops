@@ -1,0 +1,1332 @@
+"""新主链节点：safety / route / think / act / verify / respond / handoff。
+
+职责边界（设计 03）：
+- think 是唯一语义裁决者，只产出 plan / ask_intent / reply_intent / handoff；
+- act 只执行工具、写事实本，不生成话术；
+- verify 是纯代码事实核对，不调模型、不读对话；
+- respond 只把 material_pack / ask_intent 组织成话，不读事实本；
+- handoff 只打包任务本、事实本与卡点。
+"""
+
+from __future__ import annotations
+
+import json
+import re
+
+from sqlalchemy.orm import Session
+
+from ...models import ConversationTask
+from ...services import conversation_state as cs
+from .. import screening
+from ..toolbox import ORDER_ANOMALY_CODES, call_tool
+from . import contracts, prompts
+from .llm_config import NodeDisabled
+from .sops import DISPLAY_FACT_KEYS, SOPS, get_sop, reply_fields_for, sop_prompt_lines
+from .state import AgentState, THINK_ACTIONS
+
+# 一轮内工具调用与 verify 打回上限（设计 03）。
+MAX_ACT_CALLS = 5
+MAX_VERIFY_BOUNCES = 2
+
+# 订单号形状（进程内校验用）：字母数字与连字符，2-50 位。
+ORDER_NO_RE = re.compile(r"[A-Za-z0-9-]{2,50}")
+# 候选确认的确定性门禁：先看否定，再看肯定；判断对象只有本轮顾客消息。
+CANDIDATE_NEGATIVE_WORDS = (
+    "都不是",
+    "不是这个",
+    "不是",
+    "不对",
+    "不要",
+    "不好",
+    "换一个",
+    "换一批",
+    "没有",
+    "不记得",
+    "取消",
+)
+CANDIDATE_POSITIVE_WORDS = (
+    "对",
+    "是",
+    "嗯",
+    "好",
+    "就这个",
+    "就它",
+    "就要",
+    "没错",
+    "确认",
+    "第一",
+    "第二",
+    "第三",
+    "第一个",
+    "第二个",
+    "第三个",
+)
+
+
+# --- 公共小工具 ---
+
+
+def _audit(db: Session, state: AgentState, event_type: str, **kwargs) -> None:
+    cs.record_event(
+        db,
+        session_id=state["session_id"],
+        task_id=kwargs.pop("task_id", None) or state.get("task_id"),
+        type=event_type,
+        **kwargs,
+    )
+
+
+def _messages(system: str, payload: dict) -> list[dict]:
+    return [
+        {"role": "system", "content": system},
+        {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
+    ]
+
+
+def _load(db: Session, state: AgentState) -> cs.ConversationState:
+    return cs.load_state(db, state["session_id"])
+
+
+def _serialized_facts(loaded: cs.ConversationState) -> list[dict]:
+    return [
+        {
+            "key": fact.key,
+            "value": fact.value,
+            "source_type": fact.source_type,
+            "source_ref": fact.source_ref,
+        }
+        for fact in loaded.facts
+    ]
+
+
+def _fact_map(loaded: cs.ConversationState) -> dict:
+    return {fact.key: fact.value for fact in loaded.facts}
+
+
+def _task_by_id(db: Session, task_id: int | None) -> ConversationTask | None:
+    return db.get(ConversationTask, task_id) if task_id else None
+
+
+def _select_task(state: AgentState, loaded: cs.ConversationState) -> ConversationTask | None:
+    """选中本轮要推进的任务：已选任务 → 带待答问题 → 最近的 active。"""
+    current = state.get("task_id")
+    if current:
+        task = next((item for item in loaded.tasks if item.id == current), None)
+        if task is not None:
+            return task
+    open_tasks = loaded.open_tasks()
+    with_pending = [task for task in open_tasks if cs.pending_for(task)]
+    if with_pending:
+        return with_pending[-1]
+    active = [task for task in open_tasks if task.status == "active"]
+    if active:
+        return active[-1]
+    return open_tasks[-1] if open_tasks else None
+
+
+def _recent_turns(state: AgentState, limit: int = 10) -> list[dict]:
+    rows = state.get("history") or []
+    return [
+        {"role": str(row.get("role") or ""), "content": str(row.get("content") or "")}
+        for row in rows[-limit:]
+    ]
+
+
+def _quote_in_dialogue(state: AgentState, quote: str) -> bool:
+    """slot quote 必须出现在顾客原话或最近对话里。"""
+    quote = (quote or "").strip()
+    if not quote:
+        return False
+    if quote in str(state.get("message") or ""):
+        return True
+    return any(
+        quote in str(row.get("content") or "")
+        for row in (state.get("history") or [])[-8:]
+    )
+
+
+def _digits(value: object) -> str:
+    return "".join(ch for ch in str(value or "") if ch.isdigit())
+
+
+def _value_in_quote(value: object, quote: str) -> bool:
+    text = str(value or "").strip()
+    if not text:
+        return False
+    if text in quote:
+        return True
+    digits = _digits(text)
+    return bool(digits) and digits in _digits(quote)
+
+
+def _candidates(facts: dict) -> list[dict]:
+    data = facts.get("order.candidates")
+    return [item for item in data if isinstance(item, dict)] if isinstance(data, list) else []
+
+
+def _is_candidate_value(facts: dict, value: object) -> bool:
+    text = str(value or "").strip()
+    return any(str(item.get("order_no")) == text for item in _candidates(facts))
+
+
+def _session_state(state: AgentState, task: ConversationTask | None) -> dict:
+    data = dict(state.get("session_state") or {})
+    if task is not None:
+        data["task_id"] = task.id
+        data["mode"] = task.stage
+    elif state.get("mode"):
+        data["mode"] = state["mode"]
+    return data
+
+
+def _result(
+    state: AgentState,
+    task: ConversationTask | None,
+    **updates,
+) -> AgentState:
+    merged: AgentState = {
+        **state,
+        "task_id": task.id if task is not None else state.get("task_id"),
+        "active_task_id": task.id if task is not None else state.get("active_task_id"),
+        "session_state": _session_state(state, task),
+        "mode": task.stage if task is not None else state.get("mode"),
+        "handoff": False,
+    }
+    merged.update(updates)
+    if merged["handoff"]:
+        merged["mode"] = merged.get("mode") or "handoff"
+    return merged
+
+
+def _think_handoff(
+    state: AgentState,
+    db: Session,
+    task: ConversationTask | None,
+    reason: str,
+    detail: str = "",
+) -> AgentState:
+    if task is not None and task.status in cs.OPEN_TASK_STATUSES:
+        cs.finish_task(db, task, status="closed", reason=reason)
+    _audit(
+        db,
+        state,
+        "think_decision",
+        task_id=task.id if task is not None else None,
+        payload={
+            "action": "handoff",
+            "reason": reason,
+            "detail": detail,
+            "validated": False,
+        },
+    )
+    return _result(
+        state,
+        task,
+        think_decision="handoff",
+        handoff=True,
+        handoff_reason=reason,
+        reply_mode="handoff",
+    )
+
+
+# --- safety ---
+
+
+def safety_node(state: AgentState, db: Session, complete) -> AgentState:
+    """词表优先，语义补漏；只判 prohibited。"""
+    message = str(state.get("message") or "")
+    session_id = state["session_id"]
+    hits = screening.wordlist_screen(message)
+    if hits:
+        hit = hits[0]
+        screening.record_event(
+            db,
+            session_id,
+            category=hit["category"],
+            source="wordlist",
+            action=screening.ACTION_BLOCKED,
+            pattern_id=hit["pattern_id"],
+            message=message,
+        )
+        assessment = {
+            "safety_category": "prohibited",
+            "safety_confidence": None,
+            "reason": "",
+            "source": "wordlist",
+            "pattern_id": hit["pattern_id"],
+        }
+        return _result(
+            state,
+            _task_by_id(db, state.get("task_id")),
+            safety_action="block",
+            safety_assessment=assessment,
+            safety={"action": "block", "category": hit["category"], **assessment},
+        )
+
+    payload = {
+        "message": message,
+        "recent_turns": _recent_turns(state, limit=4),
+    }
+    attempt_errors: list[str] = []
+    decision = None
+    for _attempt in (1, 2):
+        try:
+            text = complete(db, _messages(prompts.SAFETY_SYSTEM, payload))
+            decision = contracts.parse_safety(text)
+            if decision is not None:
+                break
+            attempt_errors.append("invalid_output")
+        except NodeDisabled:
+            screening.record_event(
+                db,
+                session_id,
+                category="",
+                source="model",
+                action=screening.ACTION_SEMANTIC_DISABLED,
+                message=message,
+            )
+            return _result(
+                state,
+                None,
+                safety_action="pass",
+                safety_assessment={},
+                safety={"action": "pass", "source": "disabled"},
+            )
+        except Exception as exc:  # noqa: BLE001 - 统一重试一次后再降级
+            attempt_errors.append(type(exc).__name__)
+            decision = None
+    if decision is None:
+        # 仅两次都失败才写 unavailable 审计；重试成功不写（含尝试次数与错误类型）。
+        error_type = attempt_errors[-1] if attempt_errors else "unknown"
+        screening.record_event(
+            db,
+            session_id,
+            category=error_type[:30],
+            source="model",
+            action=screening.ACTION_SEMANTIC_UNAVAILABLE,
+            message=message,
+        )
+        _audit(
+            db,
+            state,
+            "screening",
+            payload={
+                "action": screening.ACTION_SEMANTIC_UNAVAILABLE,
+                "source": "model",
+                "attempts": len(attempt_errors),
+                "error_type": error_type,
+            },
+        )
+        return _result(
+            state,
+            _task_by_id(db, state.get("task_id")),
+            safety_action="error",
+            safety_assessment={},
+            safety={"action": "error", "source": "model"},
+            handoff=True,
+            handoff_reason=prompts.REASON_SEMANTIC_UNAVAILABLE,
+        )
+
+    assessment = {
+        "safety_category": decision.category,
+        "safety_confidence": decision.confidence,
+        "reason": decision.reason,
+        "source": "model",
+    }
+    if decision.category == "prohibited" and decision.confidence >= contracts.SAFETY_BLOCK_THRESHOLD:
+        screening.record_event(
+            db,
+            session_id,
+            category="prohibited",
+            source="model",
+            action=screening.ACTION_BLOCKED,
+            confidence=decision.confidence,
+            message=message,
+        )
+        return _result(
+            state,
+            _task_by_id(db, state.get("task_id")),
+            safety_action="block",
+            safety_assessment=assessment,
+            safety={"action": "block", **assessment},
+        )
+    return _result(
+        state,
+        _task_by_id(db, state.get("task_id")),
+        safety_action="pass",
+        safety_assessment=assessment,
+        safety={"action": "pass", **assessment},
+    )
+
+
+# --- route ---
+
+
+def route_node(state: AgentState, db: Session, complete) -> AgentState:
+    """按能力分流；本变更一律强制 slow，fast 记审计后降级。"""
+    session_id = state["session_id"]
+    loaded = _load(db, state)
+    open_tasks = [
+        {
+            "sop": task.sop,
+            "goal": task.goal,
+            "status": task.status,
+            "pending_question": cs.pending_for(task) or None,
+        }
+        for task in loaded.open_tasks()
+    ]
+    finished = cs.load_state(db, session_id, include_finished=True).tasks
+    closed_tasks = [
+        {"sop": task.sop, "goal": task.goal, "status": task.status}
+        for task in finished
+        if task.status in ("done", "closed")
+    ][-3:]
+    payload = {
+        "message": str(state.get("message") or ""),
+        "recent_turns": _recent_turns(state, limit=10),
+        "open_tasks": open_tasks,
+        "closed_tasks": closed_tasks,
+        "kb_topics": [],
+    }
+    model_route: str | None = None
+    confidence: float | None = None
+    reason = ""
+    risk_flags: list[str] = []
+    doc_query = ""
+    try:
+        text = complete(db, _messages(prompts.ROUTE_SYSTEM, payload))
+        decision = contracts.parse_route(text)
+        if decision is not None:
+            model_route = decision.route
+            confidence = decision.confidence
+            reason = decision.reason
+            risk_flags = decision.risk_flags
+            doc_query = decision.doc_query
+        else:
+            reason = "invalid_output"
+    except NodeDisabled:
+        reason = "route_disabled"
+    except Exception as exc:  # noqa: BLE001 - 快路径是可选优化，失败按 slow
+        reason = f"route_error:{type(exc).__name__}"
+
+    assessment = {
+        "route": "slow",
+        "model_route": model_route,
+        "confidence": confidence,
+        "reason": reason,
+        "risk_flags": risk_flags,
+        "doc_query": doc_query,
+        # 本变更未接线 fast 文档路径：模型给 fast 也一律降级为 slow。
+        "downgraded": model_route == "fast",
+    }
+    cs.record_event(
+        db,
+        session_id=session_id,
+        task_id=state.get("task_id"),
+        type="route_decision",
+        summary=f"route=slow（模型：{model_route or 'unavailable'}）",
+        payload=assessment,
+    )
+    return _result(state, _task_by_id(db, state.get("task_id")), route="slow", route_assessment=assessment)
+
+
+# --- think ---
+
+
+def _resolve_tool_args(
+    tool: str, raw_args: object, task: ConversationTask | None, facts: dict
+) -> dict:
+    args = {
+        str(key): value
+        for key, value in (raw_args or {}).items()
+        if isinstance(key, str) and value not in (None, "")
+    } if isinstance(raw_args, dict) else {}
+    slots = dict(task.slots or {}) if task is not None else {}
+    if tool == "get_order":
+        order_no = args.get("order_no") or slots.get("order_no")
+        if not order_no:
+            return {}
+        resolved = {"order_no": str(order_no)}
+        phone = args.get("phone")
+        if phone:
+            resolved["phone"] = str(phone)
+        return resolved
+    if tool == "list_orders":
+        phone = args.get("phone") or slots.get("phone")
+        if not phone:
+            return {}
+        return {"phone": str(phone)}
+    return {}
+
+
+def _answers_pending(pending: dict, slot: str) -> bool:
+    """顾客这轮给的槽位是否答上了 pending_question。"""
+    if not pending:
+        return False
+    if pending.get("slot") == slot:
+        return True
+    # 候选确认问的是 candidate，顾客确认后落到的是 order_no。
+    return pending.get("type") == "confirm_candidate" and slot == "order_no"
+
+
+def _candidate_reply_kind(state: AgentState, facts: dict) -> str | None:
+    """本轮消息对候选的确定性判定：reject / confirm / None。
+
+    只做「肯定选择 / 否定」门禁，不替模型选候选；含否定词一律不确认。
+    """
+    message = str(state.get("message") or "")
+    if any(word in message for word in CANDIDATE_NEGATIVE_WORDS):
+        return "reject"
+    if message.strip().isdigit():
+        return "confirm"
+    for item in _candidates(facts):
+        order_no = str(item.get("order_no") or "")
+        if order_no and order_no in message:
+            return "confirm"
+    if any(word in message for word in CANDIDATE_POSITIVE_WORDS):
+        return "confirm"
+    return None
+
+
+def _candidate_batch(facts: dict, cursor: int, limit: int) -> tuple[list[dict], int]:
+    """按总展示上限截取候选批次：cursor 记录已展示到第几笔。"""
+    candidates = _candidates(facts)
+    start = max(0, int(cursor or 0))
+    stop = min(len(candidates), max(0, int(limit)))
+    batch = candidates[start:stop] if start < stop else []
+    return batch, start + len(batch)
+
+
+def think_node(state: AgentState, db: Session, complete) -> AgentState:
+    session_id = state["session_id"]
+    loaded = _load(db, state)
+    facts = _fact_map(loaded)
+    task = _select_task(state, loaded)
+    pending = cs.pending_for(task)
+    tasks_payload = [cs.serialize_task(item) for item in loaded.open_tasks()]
+    base = _result(
+        state,
+        task,
+        tasks=tasks_payload,
+        facts=_serialized_facts(loaded),
+        pending_question=pending,
+    )
+    base["handoff"] = False
+    payload = {
+        "message": str(state.get("message") or ""),
+        "history": _recent_turns(state, limit=20),
+        "tasks": tasks_payload,
+        "selected_task_id": task.id if task is not None else None,
+        "facts": [{"key": key, "value": value} for key, value in facts.items()],
+        "pending_question": pending or None,
+        "last_tool_result": state.get("tool_result") or None,
+        "previous_problems": state.get("problems") or [],
+        "sops": [
+            {
+                "id": sop.id,
+                "goal": sop.goal,
+                "tools": list(sop.tools),
+                "display_fields": list(sop.allowed_fields),
+                "status_fields": list(sop.status_fields),
+                "max_candidates": sop.max_candidates,
+            }
+            for sop in SOPS.values()
+        ],
+        "sop_notes": sop_prompt_lines(),
+    }
+    try:
+        text = complete(
+            db,
+            _messages(prompts.THINK_SYSTEM, payload),
+            response_format={"type": "json_object"},
+        )
+    except NodeDisabled:
+        return _think_handoff(
+            base, db, task, prompts.REASON_MODEL_UNAVAILABLE, "think 节点已停用"
+        )
+    except Exception as exc:  # noqa: BLE001 - think 失败直接转人工
+        return _think_handoff(
+            base,
+            db,
+            task,
+            prompts.REASON_MODEL_UNAVAILABLE,
+            f"think 调用失败：{type(exc).__name__}",
+        )
+    raw = contracts.parse_think(text)
+    if not raw:
+        return _think_handoff(
+            base, db, task, prompts.REASON_INVALID_THINK, "think 输出不是合法 JSON"
+        )
+    return _apply_think(base, db, raw, task, pending, facts)
+
+
+def _apply_think(
+    state: AgentState,
+    db: Session,
+    raw: dict,
+    task: ConversationTask | None,
+    pending: dict,
+    facts: dict,
+) -> AgentState:
+    session_id = state["session_id"]
+    action = str(raw.get("action") or "").strip().lower()
+    if action not in THINK_ACTIONS:
+        return _think_handoff(
+            state, db, task, prompts.REASON_INVALID_THINK, f"非法 action：{action!r}"
+        )
+    sop_id = str(raw.get("sop") or "").strip()
+    if sop_id and sop_id not in SOPS:
+        return _think_handoff(
+            state, db, task, prompts.REASON_UNSUPPORTED_SOP, f"未注册 SOP：{sop_id}"
+        )
+    plan_raw = raw.get("plan") if isinstance(raw.get("plan"), dict) else {}
+    tool = str(plan_raw.get("tool") or "").strip()
+    if not sop_id and tool and any(tool in sop.tools for sop in SOPS.values()):
+        sop_id = "order_query"
+    sop = get_sop(sop_id) or (get_sop(task.sop) if task is not None else None)
+
+    # action=tool 只允许当前 SOP 的工具；具体参数在槽位落库后再解析。
+    if action == "tool" and (sop is None or tool not in sop.tools):
+        return _think_handoff(
+            state,
+            db,
+            task,
+            prompts.REASON_INVALID_THINK,
+            f"越权工具：{tool!r}（sop={sop_id or 'none'}）",
+        )
+
+    # slot 校验：quote 必须来自对话；候选确认必须是本轮的肯定选择。
+    candidate_kind = (
+        _candidate_reply_kind(state, facts)
+        if pending.get("type") == "confirm_candidate"
+        else None
+    )
+    validated: list[dict] = []
+    dropped: list[dict] = []
+    for item in raw.get("slots") or []:
+        if not isinstance(item, dict):
+            continue
+        slot = str(item.get("slot") or "").strip()
+        value = item.get("value")
+        quote = str(item.get("quote") or "").strip()
+        if slot not in ("order_no", "phone") or value in (None, "") or isinstance(value, (dict, list)):
+            dropped.append({"slot": slot, "reason": "bad_slot"})
+            continue
+        if not _quote_in_dialogue(state, quote):
+            dropped.append({"slot": slot, "reason": "quote_not_found", "quote": quote})
+            continue
+        if (
+            slot == "order_no"
+            and pending.get("type") == "confirm_candidate"
+            and _is_candidate_value(facts, value)
+        ):
+            # 候选确认门禁：否定 / 不明确都不算确认，不得回详情。
+            if candidate_kind == "confirm":
+                source = "candidate"
+            else:
+                dropped.append(
+                    {
+                        "slot": slot,
+                        "reason": (
+                            "candidate_rejected"
+                            if candidate_kind == "reject"
+                            else "candidate_not_confirmed"
+                        ),
+                    }
+                )
+                continue
+        elif not _value_in_quote(value, quote):
+            dropped.append(
+                {"slot": slot, "reason": "value_not_in_quote", "value": value}
+            )
+            continue
+        else:
+            source = "customer"
+        validated.append({"slot": slot, "value": str(value), "quote": quote, "source": source})
+
+    # 需要订单能力的动作必须落到 order_query 任务上。
+    if (
+        task is None
+        and action in ("tool", "ask", "reply")
+        and (sop is not None or validated)
+    ):
+        goal = str(raw.get("goal") or (sop.goal if sop is not None else ""))
+        task = cs.create_task(
+            db,
+            session_id,
+            (sop.id if sop is not None else "order_query"),
+            scenario=(sop.id if sop is not None else "order_query"),
+            goal=goal,
+            stage="collecting",
+        )
+    if task is None and action == "ask":
+        # 没有任何任务时也可以先追问订单标识（只注册了订单查询）。
+        task = cs.create_task(
+            db,
+            session_id,
+            "order_query",
+            scenario="order_query",
+            goal=str(raw.get("goal") or "查询订单"),
+            stage="collecting",
+        )
+
+    answered_slot: str | None = None
+    if task is not None:
+        for item in validated:
+            cs.bind_slot(
+                task,
+                slot=item["slot"],
+                value=item["value"],
+                quote=item["quote"],
+                source=item["source"],
+            )
+            if _answers_pending(pending, item["slot"]):
+                answered_slot = item["slot"]
+        if answered_slot is not None:
+            answered = next(item for item in validated if item["slot"] == answered_slot)
+            cs.mark_pending_answered(
+                db,
+                task,
+                slot=answered_slot,
+                value=answered["value"],
+                quote=answered["quote"],
+            )
+            pending = {}
+
+    updates = raw.get("task_updates") if isinstance(raw.get("task_updates"), dict) else {}
+    stage = str(updates.get("stage") or "").strip()
+    next_step = str(updates.get("next_step") or "").strip()
+
+    # 顾客否定当前候选：清掉待确认，退回重列候选 / 追问订单号，不回详情。
+    rejected_candidate = (
+        candidate_kind == "reject"
+        and pending.get("type") == "confirm_candidate"
+        and pending.get("slot") == "candidate"
+    )
+    if rejected_candidate and task is not None:
+        # 清掉库里的待确认，但保留本轮 pending 的 cursor 供下一批候选接续。
+        cs.clear_pending_question(task)
+    if rejected_candidate and action in ("tool", "reply"):
+        action = "ask"
+        tool = ""
+        plan_raw = {}
+        raw = {
+            **raw,
+            "action": "ask",
+            "ask_intent": {"type": "confirm_candidate", "slot": "candidate"},
+        }
+
+    resolved_args: dict = {}
+    if action == "tool":
+        resolved_args = _resolve_tool_args(tool, plan_raw.get("args"), task, facts)
+        if not resolved_args:
+            return _think_handoff(
+                state, db, task, prompts.REASON_INVALID_THINK, f"工具参数不足：{tool}"
+            )
+
+    decision: AgentState = {}
+    if action == "tool":
+        if int(state.get("act_count") or 0) >= MAX_ACT_CALLS:
+            return _think_handoff(
+                state, db, task, prompts.REASON_TOOL_LOOP_LIMIT, "工具调用已达上限"
+            )
+        assert task is not None
+        cs.touch_task(
+            task,
+            stage=stage or "looking_up",
+            next_step=next_step or f"调用 {tool}",
+            status="active",
+        )
+        decision = {
+            "think_decision": "tool",
+            "plan": {"tool": tool, "args": resolved_args},
+        }
+    elif action == "ask":
+        ask = raw.get("ask_intent") if isinstance(raw.get("ask_intent"), dict) else {}
+        ask_type = str(ask.get("type") or "").strip()
+        ask_slot = str(ask.get("slot") or "").strip()
+        if ask_type not in cs.PENDING_TYPES or ask_slot not in cs.PENDING_SLOTS or task is None:
+            return _think_handoff(
+                state,
+                db,
+                task,
+                prompts.REASON_INVALID_THINK,
+                f"非法追问：{ask_type}/{ask_slot}",
+            )
+        question_hint = str(ask.get("question_hint") or "").strip()
+        cursor = 0
+        if pending and pending.get("type") == ask_type and pending.get("slot") == ask_slot:
+            cursor = int(pending.get("cursor") or 0)
+        options: list[dict] = []
+        fixed_reply = ""
+        if ask_type == "confirm_candidate":
+            limit = sop.max_candidates if sop is not None else 15
+            options, cursor = _candidate_batch(facts, cursor, limit)
+            if not options:
+                # 候选展示量到上限或已翻完：改为引导顾客直接给订单号（固定提示，不交模型）。
+                ask_type, ask_slot = "ask_identifier", "order_no"
+                cursor = 0
+                if len(_candidates(facts)) >= limit:
+                    fixed_reply = prompts.CANDIDATE_LIMIT_REPLY
+        cs.set_pending_question(db, task, type=ask_type, slot=ask_slot, cursor=cursor)
+        cs.touch_task(
+            task,
+            stage=stage or "collecting",
+            next_step=next_step or f"等待顾客回答 {ask_slot}",
+            status="active",
+        )
+        decision = {
+            "think_decision": "ask",
+            "ask_intent": {
+                "type": ask_type,
+                "slot": ask_slot,
+                "question_hint": fixed_reply or question_hint,
+                "options": options,
+                "fixed_reply": fixed_reply or None,
+            },
+        }
+    elif action == "reply":
+        # reply_intent 契约：dict；要么是异常码回复（无详情），要么带合法订单号与非空字段。
+        reply_raw = raw.get("reply_intent")
+        if not isinstance(reply_raw, dict):
+            return _think_handoff(
+                state, db, task, prompts.REASON_INVALID_THINK, "缺少 reply_intent"
+            )
+        fields = [
+            str(field)
+            for field in (reply_raw.get("fields") or [])
+            if isinstance(field, str) and str(field).strip()
+        ]
+        anomaly = str(reply_raw.get("anomaly") or "").strip() or None
+        order_no = str(reply_raw.get("order_no") or "").strip() or None
+        if anomaly is not None:
+            if anomaly not in ORDER_ANOMALY_CODES:
+                return _think_handoff(
+                    state, db, task, prompts.REASON_INVALID_THINK, f"非法异常码：{anomaly}"
+                )
+            if fields or order_no:
+                return _think_handoff(
+                    state,
+                    db,
+                    task,
+                    prompts.REASON_INVALID_THINK,
+                    "异常码回复不得带订单详情",
+                )
+        else:
+            if not fields:
+                return _think_handoff(
+                    state,
+                    db,
+                    task,
+                    prompts.REASON_INVALID_THINK,
+                    "reply_intent.fields 为空",
+                )
+            if not order_no:
+                return _think_handoff(
+                    state,
+                    db,
+                    task,
+                    prompts.REASON_INVALID_THINK,
+                    "reply_intent.order_no 缺失",
+                )
+            if not ORDER_NO_RE.fullmatch(order_no):
+                return _think_handoff(
+                    state,
+                    db,
+                    task,
+                    prompts.REASON_INVALID_THINK,
+                    f"订单号形状非法：{order_no}",
+                )
+        reply_intent = {
+            "order_no": order_no,
+            "fields": fields,
+            "anomaly": anomaly,
+        }
+        if task is not None:
+            cs.clear_pending_question(task)
+            cs.touch_task(
+                task,
+                stage=stage or "replying",
+                next_step=next_step or "等待事实核对",
+            )
+        decision = {"think_decision": "reply", "reply_intent": reply_intent}
+    else:  # handoff
+        reason = str(raw.get("handoff_reason") or prompts.REASON_UNSUPPORTED_SOP).strip()
+        if task is not None:
+            cs.finish_task(db, task, status="closed", reason=reason)
+        decision = {
+            "think_decision": "handoff",
+            "handoff": True,
+            "handoff_reason": reason,
+            "reply_mode": "handoff",
+        }
+
+    _audit(
+        db,
+        state,
+        "think_decision",
+        task_id=task.id if task is not None else None,
+        payload={
+            "action": action,
+            "sop": sop.id if sop is not None else None,
+            "slots": {item["slot"]: item["value"] for item in validated},
+            "dropped_slots": dropped,
+            "plan_tool": tool or None,
+            "ask_type": decision.get("ask_intent", {}).get("type"),
+            "reply_fields": decision.get("reply_intent", {}).get("fields"),
+            "handoff_reason": decision.get("handoff_reason"),
+            "validated": action != "handoff",
+        },
+    )
+    return _result(state, task, **decision)
+
+
+# --- act ---
+
+
+def act_node(state: AgentState, db: Session) -> AgentState:
+    plan = state.get("plan") or {}
+    tool = str(plan.get("tool") or "")
+    args = dict(plan.get("args") or {})
+    session_id = state["session_id"]
+    task = _task_by_id(db, state.get("task_id"))
+    act_count = int(state.get("act_count") or 0) + 1
+    _audit(
+        db,
+        state,
+        "tool_call",
+        task_id=task.id if task is not None else None,
+        payload={"tool": tool, "args": args, "act_count": act_count},
+    )
+    try:
+        result = call_tool(db, tool, task=task, session_id=session_id, **args)
+    except Exception as exc:  # noqa: BLE001 - 工具异常一律转结构化 tool_error，不抛给图
+        from ..toolbox import ToolError, ToolResult
+
+        result = ToolResult(
+            tool=tool,
+            ok=False,
+            error=ToolError(code="tool_error", message=f"工具异常：{type(exc).__name__}"),
+        )
+    facts_written: list[str] = []
+    if result.ok:
+        if tool == "list_orders":
+            value = list(result.data or [])
+            cs.upsert_fact(
+                db,
+                session_id,
+                "order.candidates",
+                value,
+                source_type="tool",
+                source_ref=f"tool:list_orders:{args.get('phone') or ''}",
+                task_id=task.id if task is not None else None,
+            )
+            facts_written.append("order.candidates")
+        else:
+            for fact in result.facts:
+                cs.upsert_fact(
+                    db,
+                    session_id,
+                    fact["key"],
+                    fact["value"],
+                    source_type=fact.get("source_type") or "tool",
+                    source_ref=fact.get("source_ref") or f"tool:{tool}",
+                    quote=fact.get("quote") or "",
+                    task_id=task.id if task is not None else None,
+                )
+                facts_written.append(fact["key"])
+        data = result.data
+        summary = (
+            {"order_no": data.get("order_no")}
+            if isinstance(data, dict) and tool == "get_order"
+            else {"candidate_count": len(data or [])}
+            if tool == "list_orders"
+            else {}
+        )
+        tool_result = {
+            "tool": tool,
+            "ok": True,
+            "error": None,
+            "anomaly": None,
+            "data": summary,
+            "facts": facts_written,
+            "act_count": act_count,
+        }
+    else:
+        error = result.error
+        code = error.code if error is not None else "tool_error"
+        anomaly = code if code in ORDER_ANOMALY_CODES else "tool_error"
+        tool_result = {
+            "tool": tool,
+            "ok": False,
+            "error": {"code": code, "message": error.message if error else ""},
+            "anomaly": anomaly,
+            "data": {},
+            "facts": [],
+            "act_count": act_count,
+        }
+    _audit(
+        db,
+        state,
+        "tool_result",
+        task_id=task.id if task is not None else None,
+        before=str(args.get("order_no") or args.get("phone") or ""),
+        summary=f"{tool}：{'成功' if tool_result['ok'] else tool_result['error']['code']}",
+        payload={
+            "tool": tool,
+            "ok": tool_result["ok"],
+            "error": tool_result["error"],
+            "anomaly": tool_result["anomaly"],
+            "facts": facts_written,
+        },
+    )
+    return _result(
+        state,
+        task,
+        tool_result=tool_result,
+        act_count=act_count,
+    )
+
+
+# --- verify ---
+
+# SOP 注册项声明的命名核对项；新增 SOP 只声明 checks，不改 verify 代码。
+def _check_whitelist(ctx: dict) -> list[dict]:
+    return [
+        {"code": "field_not_allowed", "detail": field}
+        for field in ctx["fields"]
+        if field not in ctx["allowed"]
+    ]
+
+
+def _check_fact_backed(ctx: dict) -> list[dict]:
+    problems = []
+    for field in ctx["fields"]:
+        if field not in ctx["allowed"]:
+            continue  # 白名单已由 whitelist 检查报错
+        key = DISPLAY_FACT_KEYS.get(field)
+        if key is None or key not in ctx["facts"]:
+            problems.append({"code": "fact_missing", "detail": field})
+    return problems
+
+
+def _check_order_identity(ctx: dict) -> list[dict]:
+    if not (ctx["fields"] or ctx["order_no"]):
+        return []
+    order_no = ctx["order_no"]
+    if not order_no:
+        return [{"code": "order_no_missing", "detail": "回复引用了订单事实但没有订单号"}]
+    slot_order_no = str(ctx["slots"].get("order_no") or "")
+    if slot_order_no != order_no:
+        return [
+            {
+                "code": "order_no_not_confirmed",
+                "detail": f"slots={slot_order_no or '无'}，回复={order_no}",
+            }
+        ]
+    fact_order_no = str(ctx["facts"].get("order.order_no") or "")
+    if fact_order_no != order_no:
+        return [
+            {
+                "code": "order_no_mismatch",
+                "detail": f"事实本={fact_order_no or '无'}",
+            }
+        ]
+    return []
+
+
+def _check_customer_source(ctx: dict) -> list[dict]:
+    if not ctx["order_no"]:
+        return []
+    if ctx["evidence"].get("source") not in ("customer", "candidate"):
+        return [{"code": "order_no_no_source", "detail": "订单号没有顾客来源"}]
+    return []
+
+
+VERIFY_CHECKS = {
+    "whitelist": _check_whitelist,
+    "fact_backed": _check_fact_backed,
+    "order_identity": _check_order_identity,
+    "customer_source": _check_customer_source,
+}
+
+
+def verify_node(state: AgentState, db: Session) -> AgentState:
+    """纯代码核对；不调模型、不读对话；按 SOP 注册项的 checks 逐个执行。"""
+    task = _task_by_id(db, state.get("task_id"))
+    facts = _fact_map(_load(db, state))
+    sop = get_sop(task.sop if task is not None else "order_query") or get_sop("order_query")
+    allowed = set(reply_fields_for(sop)) if sop is not None else set()
+    intent = state.get("reply_intent") or {}
+    order_no = str(intent.get("order_no") or "").strip()
+    anomaly = str(intent.get("anomaly") or "").strip() or None
+    fields = [str(field) for field in (intent.get("fields") or [])]
+    slots = dict(task.slots or {}) if task is not None else {}
+    evidence = cs.slot_evidence_for(task, "order_no")
+    problems: list[dict] = []
+
+    context = {
+        "fields": fields,
+        "order_no": order_no,
+        "anomaly": anomaly,
+        "facts": facts,
+        "slots": slots,
+        "evidence": evidence,
+        "allowed": allowed,
+    }
+    for check_name in (sop.checks if sop is not None else ()):
+        handler = VERIFY_CHECKS.get(check_name)
+        if handler is None:
+            problems.append({"code": "unknown_check", "detail": check_name})
+            continue
+        problems.extend(handler(context))
+
+    if anomaly is not None and anomaly not in ORDER_ANOMALY_CODES:
+        problems.append({"code": "bad_anomaly", "detail": anomaly})
+    if anomaly is not None and (fields or order_no):
+        problems.append({"code": "anomaly_with_detail", "detail": "异常状态不返回订单详情"})
+
+    referenced = {
+        field: facts[DISPLAY_FACT_KEYS[field]]
+        for field in fields
+        if field in allowed
+        and DISPLAY_FACT_KEYS.get(field) in facts
+    }
+    passed = not problems
+    verify_result = {"passed": passed, "problems": problems}
+    if passed:
+        material_pack = {
+            "reply_intent": {
+                "order_no": order_no or None,
+                "fields": fields,
+                "anomaly": anomaly,
+            },
+            "facts": referenced,
+            "anomaly": anomaly,
+            "task": (
+                {"id": task.id, "sop": task.sop, "stage": task.stage, "goal": task.goal}
+                if task is not None
+                else None
+            ),
+            "allowed_fields": sorted(allowed),
+        }
+    else:
+        material_pack = {}
+    bounces = int(state.get("verify_bounces") or 0) + 1 if not passed else 0
+    _audit(
+        db,
+        state,
+        "verify",
+        task_id=task.id if task is not None else None,
+        summary="通过" if passed else "打回：" + "、".join(item["code"] for item in problems),
+        payload=verify_result,
+    )
+    updates: dict = {
+        "verify_result": verify_result,
+        "verify_passed": passed,
+        "problems": problems,
+        "material_pack": material_pack,
+        "verify_bounces": bounces,
+    }
+    if not passed and bounces >= MAX_VERIFY_BOUNCES:
+        updates = {
+            **updates,
+            "handoff": True,
+            "handoff_reason": prompts.REASON_VERIFY_BOUNCE_LIMIT,
+        }
+    return _result(state, task, **updates)
+
+
+# --- respond ---
+
+
+def _fallback_ask_reply(ask_intent: dict) -> str:
+    slot = str(ask_intent.get("slot") or "")
+    return prompts.ASK_FALLBACKS.get(slot) or prompts.FALLBACK_REPLY
+
+
+def _format_candidates(ask_intent: dict) -> str:
+    options = ask_intent.get("options") or []
+    hint = str(ask_intent.get("question_hint") or "").strip() or "您要查的是哪一笔？"
+    lines = [hint]
+    for index, item in enumerate(options, start=1):
+        parts = [f"{index}. 订单 {item.get('order_no') or '未知'}"]
+        if item.get("product_name"):
+            parts.append(str(item["product_name"]))
+        if item.get("status"):
+            parts.append(str(item["status"]))
+        lines.append("｜".join(parts))
+    return "\n".join(lines)
+
+
+def _fallback_reply(material_pack: dict) -> str:
+    anomaly = material_pack.get("anomaly")
+    if anomaly:
+        return prompts.ANOMALY_REPLIES.get(anomaly) or prompts.FALLBACK_REPLY
+    facts = material_pack.get("facts") or {}
+    intent = material_pack.get("reply_intent") or {}
+    order_no = intent.get("order_no")
+    parts: list[str] = []
+    if order_no:
+        parts.append(f"查到订单 {order_no}")
+    if facts.get("status"):
+        parts.append(f"当前状态是{facts['status']}")
+    if facts.get("product_name"):
+        parts.append(f"产品是{facts['product_name']}")
+    if facts.get("travel_time"):
+        parts.append(f"出行时间是{facts['travel_time']}")
+    if facts.get("booking_date"):
+        parts.append(f"预定日期是{facts['booking_date']}")
+    if facts.get("amount") is not None:
+        parts.append(f"金额是{facts['amount']}元")
+    if not parts:
+        return prompts.FALLBACK_REPLY
+    return "，".join(parts) + "。"
+
+
+def _ask_reply(state: AgentState, db: Session, complete) -> str:
+    ask_intent = state.get("ask_intent") or {}
+    fixed = str(ask_intent.get("fixed_reply") or "").strip()
+    if fixed:
+        # 候选展示量到上限等固定引导：代码直接给，不交模型编。
+        return fixed
+    if ask_intent.get("options"):
+        # 候选列表是工具给的标识与白名单字段；固定格式渲染，模型不改写。
+        return _format_candidates(ask_intent)
+    task = _task_by_id(db, state.get("task_id"))
+    payload = {
+        "ask_intent": {
+            "type": ask_intent.get("type"),
+            "slot": ask_intent.get("slot"),
+            "question_hint": ask_intent.get("question_hint"),
+        },
+        "known_slots": dict(task.slots or {}) if task is not None else {},
+    }
+    try:
+        text = complete(db, _messages(prompts.ASK_SYSTEM, payload))
+        reply = str(text or "").strip()
+        if reply:
+            return reply
+    except NodeDisabled:
+        pass
+    except Exception:  # noqa: BLE001 - 追问降级为固定句
+        pass
+    return _fallback_ask_reply(ask_intent)
+
+
+def _material_reply(state: AgentState, db: Session, complete) -> str:
+    material_pack = state.get("material_pack") or {}
+    payload = {"material_pack": material_pack}
+    try:
+        text = complete(
+            db,
+            _messages(prompts.RESPOND_SYSTEM, payload),
+        )
+        reply = str(text or "").strip()
+        if reply:
+            return reply
+    except NodeDisabled:
+        pass
+    except Exception:  # noqa: BLE001 - 模型失败降级为最小事实句
+        pass
+    return _fallback_reply(material_pack)
+
+
+def respond_node(state: AgentState, db: Session, complete) -> AgentState:
+    task = _task_by_id(db, state.get("task_id"))
+    if state.get("safety_action") == "block":
+        reply, mode = prompts.BLOCK_REPLY, "block"
+    elif state.get("think_decision") == "ask":
+        reply, mode = _ask_reply(state, db, complete), "ask"
+    else:
+        reply, mode = _material_reply(state, db, complete), "reply"
+    if (
+        mode == "reply"
+        and task is not None
+        and task.status in cs.OPEN_TASK_STATUSES
+    ):
+        # 只有 verify 通过、最终回复发出后任务才收口；verify 打回时任务保持未结，
+        # 后续 think 还能读到 slots / slot_evidence。
+        cs.finish_task(db, task, status="done", reason="已回复")
+    _audit(
+        db,
+        state,
+        "respond",
+        task_id=task.id if task is not None else None,
+        summary=f"回复模式：{mode}",
+        payload={"mode": mode},
+    )
+    return _result(state, task, reply=reply, reply_mode=mode)
+
+
+# --- handoff ---
+
+
+def handoff_node(state: AgentState, db: Session) -> AgentState:
+    session_id = state["session_id"]
+    reason = str(state.get("handoff_reason") or "unsupported").strip()
+    task = _task_by_id(db, state.get("task_id"))
+    if task is not None and task.status in cs.OPEN_TASK_STATUSES:
+        cs.finish_task(db, task, status="closed", reason=reason)
+    all_tasks = cs.load_state(db, session_id, include_finished=True)
+    packet = {
+        "reason": reason,
+        "blocker": reason,
+        "task": cs.serialize_task(task) if task is not None else None,
+        "tasks": [cs.serialize_task(item) for item in all_tasks.tasks],
+        "facts": {fact.key: fact.value for fact in all_tasks.facts},
+    }
+    cs.record_event(
+        db,
+        session_id=session_id,
+        task_id=task.id if task is not None else None,
+        type="handoff",
+        before="ai",
+        after="waiting_human",
+        summary=reason,
+        payload=packet,
+    )
+    reply = (
+        prompts.SAFETY_ERROR_REPLY
+        if reason == prompts.REASON_SEMANTIC_UNAVAILABLE
+        else prompts.HANDOFF_REPLY
+    )
+    return _result(
+        state,
+        task,
+        handoff=True,
+        handoff_packet=packet,
+        reply=reply,
+        reply_mode="handoff",
+    )
+
+
+# --- 条件边 ---
+
+
+def safety_route(state: AgentState) -> str:
+    action = state.get("safety_action")
+    if action == "block":
+        return "respond"
+    if action == "error":
+        return "handoff"
+    return "route"
+
+
+def think_route(state: AgentState) -> str:
+    decision = state.get("think_decision")
+    if decision == "tool":
+        return "act"
+    if decision == "ask":
+        return "respond"
+    if decision == "reply":
+        return "verify"
+    return "handoff"
+
+
+def verify_route(state: AgentState) -> str:
+    if state.get("verify_passed"):
+        return "respond"
+    if int(state.get("verify_bounces") or 0) >= MAX_VERIFY_BOUNCES:
+        return "handoff"
+    return "think"

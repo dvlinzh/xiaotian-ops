@@ -3,7 +3,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
-from ..agent.loop import llm_config
+from ..agent.core import llm_config
 from ..db import get_db
 from ..models import User
 from ..schemas import (

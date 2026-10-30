@@ -108,13 +108,6 @@ def mark_reused_ticket(state: dict, ticket: Ticket) -> bool:
     return True
 
 
-def judge_summary(db: Session, ticket: Ticket) -> str:
-    """Jev 判断模型接口（默认关闭）；只复核摘要忠实度，不覆盖程序校验。"""
-    from .judge import judge_summary as _judge_summary
-
-    return _judge_summary(db, ticket)
-
-
 def build_ticket_content(
     order: Order,
     quote: RefundQuote | None,

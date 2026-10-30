@@ -38,8 +38,6 @@ class Settings:
     knowledge_dir: Path = Path(
         os.getenv("KNOWLEDGE_DIR", str(BASE_DIR.parent / "knowledge"))
     )
-    # 新 9 节点 loop 的功能开关；默认关闭，迁移期旧图保持默认。
-    agent_loop_v2: bool = os.getenv("AGENT_LOOP_V2", "0") == "1"
     # 模型上下文回显最近 bot 原话的条数；设 0 可回退到不加载 bot 原话。
     context_recent_bot_messages: int = int(
         os.getenv("CONTEXT_RECENT_BOT_MESSAGES", "3")

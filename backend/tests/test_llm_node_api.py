@@ -1,6 +1,8 @@
-"""任务组 8：主管节点配置 API。"""
+"""主管节点配置 API：新主链只有 safety/route/think/respond 四个节点。"""
 
 from __future__ import annotations
+
+import json
 
 import pytest
 from fastapi.testclient import TestClient
@@ -39,21 +41,20 @@ def test_supervisor_reads_node_configs(client, seeded):
     assert {item["node_id"] for item in body} == {
         "safety",
         "route",
-        "planner",
+        "think",
         "respond",
-        "output_guard",
     }
-    planner = next(item for item in body if item["node_id"] == "planner")
-    assert planner["max_tokens"] == 3000
-    assert planner["defaults"]["timeout_s"] == 90
-    assert planner["enabled"] is True
-    assert "api_key" not in json_dump(body)
+    think = next(item for item in body if item["node_id"] == "think")
+    assert think["max_tokens"] == 3000
+    assert think["timeout_s"] == 90
+    assert think["enabled"] is True
+    assert "api_key" not in json.dumps(body, ensure_ascii=False)
 
 
 def test_supervisor_updates_node_config_with_audit(client, db, seeded):
     headers = _auth(client, "supervisor@test.local")
     response = client.put(
-        "/api/settings/llm-nodes/planner",
+        "/api/settings/llm-nodes/think",
         json={"temperature": 0.5, "max_tokens": 4096},
         headers=headers,
     )
@@ -65,7 +66,7 @@ def test_supervisor_updates_node_config_with_audit(client, db, seeded):
 
     events = db.query(LLMNodeConfigEvent).all()
     assert len(events) == 1
-    assert events[0].node_id == "planner"
+    assert events[0].node_id == "think"
     assert events[0].before["max_tokens"] == 3000
     assert events[0].after["max_tokens"] == 4096
 
@@ -93,14 +94,16 @@ def test_invalid_node_values_rejected(client, seeded):
         ).status_code
         == 422
     )
-    assert (
-        client.put(
-            "/api/settings/llm-nodes/unknown",
-            json={"temperature": 0.5},
-            headers=headers,
-        ).status_code
-        == 404
-    )
+    # 旧 planner/output_guard 配置行不再被识别
+    for node_id in ("planner", "output_guard", "unknown"):
+        assert (
+            client.put(
+                f"/api/settings/llm-nodes/{node_id}",
+                json={"temperature": 0.5},
+                headers=headers,
+            ).status_code
+            == 404
+        )
 
 
 def test_agent_cannot_access_node_configs(client, seeded):
@@ -108,15 +111,9 @@ def test_agent_cannot_access_node_configs(client, seeded):
     assert client.get("/api/settings/llm-nodes", headers=headers).status_code == 403
     assert (
         client.put(
-            "/api/settings/llm-nodes/planner",
+            "/api/settings/llm-nodes/think",
             json={"temperature": 0.5},
             headers=headers,
         ).status_code
         == 403
     )
-
-
-def json_dump(body) -> str:
-    import json
-
-    return json.dumps(body, ensure_ascii=False)

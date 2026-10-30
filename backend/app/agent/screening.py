@@ -1,7 +1,8 @@
-"""敏感内容筛查：词表（第一层）+ LLM 语义（第二层，结果由 rewrite 节点带回）。
+"""敏感内容筛查：词表（第一层）+ LLM 语义（第二层，由 core/nodes.py:safety 调用）。
 
-设计 §7：词表命中直接拦；语义 ≥0.8 直接拦；<0.8 澄清一次，同会话第二次转人工；
-全部动作写 screening_events 审计（HMAC 哈希，不存原文）。
+设计 01：词表只看当前消息，命中直接 block、不调模型；语义结合最近 4 条对话，
+prohibited 且置信度 ≥0.8 才 block；两次失败转 error；停用按 pass。
+全部动作写 screening_events 审计（HMAC 哈希，不存原文）；词表加载失败在启动时报错。
 """
 
 from __future__ import annotations
@@ -23,8 +24,13 @@ BLOCK_REPLY = screening_block()
 CLARIFY_REPLY = screening_clarify()
 HANDOFF_REASON = "screening_low_confidence"
 
-# LLM 语义高置信拦截阈值（Q20：0.8，可调）。
+# LLM 语义高置信拦截阈值（设计 01：0.8，可调）。
 SEMANTIC_BLOCK_THRESHOLD = 0.8
+
+# screening_events.action 的固定取值。
+ACTION_BLOCKED = "blocked"
+ACTION_SEMANTIC_UNAVAILABLE = "semantic_unavailable"
+ACTION_SEMANTIC_DISABLED = "semantic_disabled"
 
 
 def _load() -> dict[str, list[tuple[str, re.Pattern[str]]]]:
@@ -82,4 +88,5 @@ def record_event(
         message_hash=hash_message(message) if message else "",
     )
     db.add(event)
+    db.flush()
     return event

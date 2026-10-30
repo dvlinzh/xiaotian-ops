@@ -1,5 +1,7 @@
 # Agent Loop 节点与工具定义清单（待评审 v0.1）
 
+> **历史文档**：当前实现为 `agent-rebuild-order-query` 的新主链（见 `docs/runtime-execution-steps.md`）；本文定义的 9 节点 loop 已下线，仅作设计过程记录。
+
 > 用途：把每个节点、每个工具、每个门禁、每个状态字段需要定义的东西写清楚，供你逐条评审。
 > 评审方式：每个卡片都有「状态」列；标「待确认」的，请你改成「同意」或写出修改意见。全部确认后，再改 OpenSpec、代码与测试。
 > 依据：`docs/refund-chain-design.md`、`openspec/specs/agent-loop/spec.md`、`docs/runtime-execution-steps.md`、当前 `backend/app/agent/loop/` 实现。

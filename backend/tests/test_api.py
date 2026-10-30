@@ -38,17 +38,63 @@ def test_health(client):
 
 
 def test_chat_exposes_task_and_traces(client, seeded, monkeypatch):
-    from app.agent.llm import ModelNotConfigured
+    import json
 
-    def raise_not_configured(*args, **kwargs):
-        raise ModelNotConfigured("no key")
+    from app.agent.core import graph as core_graph
 
-    monkeypatch.setattr("app.agent.graph.chat_completion", raise_not_configured)
+    calls = {"think": 0}
 
-    chat = client.post("/api/chat", json={"message": "明天去不了了，能退吗"})
+    def fake_complete(db, messages, node_id=None, **kwargs):
+        if node_id == "safety":
+            return json.dumps({"category": "pass", "confidence": 0.9, "reason": ""})
+        if node_id == "route":
+            return json.dumps(
+                {
+                    "route": "slow",
+                    "confidence": 0.9,
+                    "reason": "订单查询",
+                    "risk_flags": ["order"],
+                    "doc_query": "",
+                }
+            )
+        if node_id == "think":
+            calls["think"] += 1
+            if calls["think"] == 1:
+                return json.dumps(
+                    {
+                        "action": "tool",
+                        "sop": "order_query",
+                        "goal": "查订单",
+                        "slots": [
+                            {"slot": "order_no", "value": "8821", "quote": "订单 8821"}
+                        ],
+                        "plan": {
+                            "tool": "get_order",
+                            "args": {"order_no": "8821"},
+                        },
+                    }
+                )
+            return json.dumps(
+                {
+                    "action": "reply",
+                    "sop": "order_query",
+                    "goal": "告知状态",
+                    "reply_intent": {
+                        "order_no": "8821",
+                        "fields": ["status", "travel_time"],
+                    },
+                }
+            )
+        if node_id == "respond":
+            return "订单 8821 当前的订单状态是待出行。"
+        return "{}"
+
+    monkeypatch.setattr(core_graph, "complete_for", fake_complete)
+
+    chat = client.post("/api/chat", json={"message": "帮我查一下订单 8821"})
     assert chat.status_code == 200, chat.text
     data = chat.json()
-    assert data["scenario"] == "A4"
+    assert data["scenario"] == "order_query"
     assert data["task_id"] is not None
 
     headers = _auth(client, "agent@test.local")

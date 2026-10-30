@@ -1,5 +1,7 @@
 # LLM 节点设置与操作台设计（v0.1）
 
+> **历史文档**：当前 LLM 节点为 `safety / route / think / respond` 四个（见 `docs/runtime-execution-steps.md`）；旧的 planner / output_guard 节点已下线，本文的节点清单与图示仅作设计过程记录。
+
 > 结论先说：**按节点配置已实现（配置表 + 默认值 + 主管 API），操作台 UI 尚未实现。** 全局模型设置仍负责 provider / base URL / 模型名 / API Key；5 个 LLM 节点各自可覆盖 temperature / max_tokens / timeout / enabled，变更写审计、下一轮生效。左侧 DAG、右侧配置面板的操作台 UI 另立变更，基于已实现的 API 迭代。
 
 ## 1. 现状（基于代码）

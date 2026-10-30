@@ -1,4 +1,4 @@
-"""演示器运行器：创建/重置演示会话、逐步执行场景与断言。"""
+"""演示器运行器：创建/重置演示会话、逐步执行订单查询场景与断言。"""
 
 from __future__ import annotations
 
@@ -85,7 +85,7 @@ def _cleanup_sessions(db: Session, sessions: list[str]) -> None:
 
 
 def reset_run(db: Session, scenario_id: str) -> dict:
-    """清理该场景此前的演示数据，创建新的演示会话。"""
+    """清理该场景此前的演示数据，创建新的隔离演示会话。"""
     scenario = _scenario(scenario_id)
     prefix = _prefix(scenario_id)
     sessions = [
@@ -121,30 +121,6 @@ def _latest_task(db: Session, session_id: str, result: dict) -> ConversationTask
     )
 
 
-def _session_tickets(
-    db: Session, session_id: str, task: ConversationTask | None
-) -> list[Ticket]:
-    ticket_ids = [int(item) for item in ((task.ticket_ids if task else []) or [])]
-    if ticket_ids:
-        query = db.query(Ticket).filter(
-            or_(Ticket.session_id == session_id, Ticket.id.in_(ticket_ids))
-        )
-    else:
-        query = db.query(Ticket).filter(Ticket.session_id == session_id)
-    return query.order_by(Ticket.created_at.desc(), Ticket.id.desc()).all()
-
-
-def _latest_ticket(db: Session, session_id: str, result: dict) -> Ticket | None:
-    ticket_id = result.get("ticket_id")
-    if ticket_id:
-        ticket = db.get(Ticket, ticket_id)
-        if ticket is not None:
-            return ticket
-    task = _latest_task(db, session_id, result)
-    tickets = _session_tickets(db, session_id, task)
-    return tickets[0] if tickets else None
-
-
 def _event_since(db: Session, session_id: str, since_id: int) -> list[AgentEvent]:
     return (
         db.query(AgentEvent)
@@ -160,21 +136,22 @@ def _task_data(task: ConversationTask | None) -> dict:
     return conversation_state.serialize_task(task)
 
 
-def _ticket_data(ticket: Ticket | None) -> dict:
-    if ticket is None:
-        return {}
-    from ..agent.toolbox import STATUS_LABELS
-
-    return {
-        "id": ticket.id,
-        "ticket_no": ticket.ticket_no,
-        "status": ticket.status,
-        "status_label": STATUS_LABELS.get(ticket.status, ticket.status),
-        "priority": ticket.priority,
-        "execution_status": ticket.execution_status,
-        "refundable_amount": round(float(ticket.refundable_amount or 0), 2),
-        "task_id": ticket.task_id,
-    }
+def _facts(db: Session, session_id: str) -> list[dict]:
+    rows = (
+        db.query(ConversationFact)
+        .filter(ConversationFact.session_id == session_id)
+        .order_by(ConversationFact.id.asc())
+        .all()
+    )
+    return [
+        {
+            "key": row.key,
+            "value": row.value,
+            "source_type": row.source_type,
+            "source_ref": row.source_ref,
+        }
+        for row in rows
+    ]
 
 
 def _event_data(event: AgentEvent) -> dict:
@@ -216,32 +193,24 @@ def _evaluate(
             not missing,
             f"缺少工具：{'、'.join(missing)}" if missing else "、".join(tool_calls),
         )
-    for group in turn.expect_tool_groups:
-        hit = [tool for tool in group if tool in tool_calls]
-        check(
-            "expected_tool_group",
-            bool(hit),
-            f"{'、'.join(group)} 至少一个" + (f"；命中：{'、'.join(hit)}" if hit else ""),
-        )
 
     task = _latest_task(db, session_id, result)
-    task_data = _task_data(task)
-    if turn.expect_task_status:
+    pending = dict(task.pending_question or {}) if task else {}
+    if turn.expect_pending_type:
         check(
-            "task_status",
-            task is not None and task.status == turn.expect_task_status,
-            f"期望 {turn.expect_task_status}，实际 {task.status if task else '无任务'}",
+            "pending_question_type",
+            pending.get("type") == turn.expect_pending_type,
+            f"期望 {turn.expect_pending_type}，实际 {pending or '无'}",
         )
     if turn.expect_pending_slot:
-        slots = list((task.pending_question or {}).get("slots") or []) if task else []
         check(
-            "pending_question",
-            turn.expect_pending_slot in slots,
-            f"待答槽位：{'、'.join(slots) or '无'}",
+            "pending_question_slot",
+            pending.get("slot") == turn.expect_pending_slot,
+            f"期望 {turn.expect_pending_slot}，实际 {pending or '无'}",
         )
 
-    state = conversation_state.load_state(db, session_id)
-    fact_keys = {fact["key"] for fact in state.to_dict()["facts"]}
+    facts = _facts(db, session_id)
+    fact_keys = {fact["key"] for fact in facts}
     missing_facts = [key for key in turn.expect_facts if key not in fact_keys]
     if turn.expect_facts:
         check(
@@ -250,12 +219,15 @@ def _evaluate(
             f"缺少事实：{'、'.join(missing_facts)}" if missing_facts else "事实齐全",
         )
 
-    ticket = _latest_ticket(db, session_id, result)
-    if turn.expect_ticket is not None:
+    if turn.expect_tool_anomaly:
+        tool_results = [event for event in events if event.type == "tool_result"]
+        anomalies = [
+            str((event.payload or {}).get("anomaly") or "") for event in tool_results
+        ]
         check(
-            "ticket",
-            (ticket is not None) == turn.expect_ticket,
-            f"工单：{ticket.ticket_no if ticket else '无'}",
+            "tool_anomaly",
+            turn.expect_tool_anomaly in anomalies,
+            f"期望 {turn.expect_tool_anomaly}，实际 {anomalies or '无工具结果'}",
         )
 
     if turn.expect_handoff is not None:
@@ -266,8 +238,6 @@ def _evaluate(
         )
 
     reply = result.get("reply") or ""
-    for text in turn.reply_contains:
-        check("reply_contains", text in reply, f"回复应包含「{text}」")
     if turn.reply_contains_any:
         check(
             "reply_contains_any",
@@ -325,39 +295,40 @@ def run_step(
 
     turn = scenario.turns[index]
     try:
-        result = run_chat(db, session_id, turn.message, force_loop=True)
+        result = run_chat(db, session_id, turn.message)
     except Exception as exc:  # noqa: BLE001 - 演示器把失败展示在当前步骤
         db.rollback()
-        return {
-            "scenario_id": scenario_id,
-            "session_id": session_id,
-            "index": index,
-            "message": turn.message,
-            "reply": "",
-            "error": str(exc),
-            "checks": [{"name": "run", "ok": False, "detail": str(exc)}],
-            "ok": False,
-            "done": False,
-        }
+        snapshot = demo_state(db, scenario_id, session_id)
+        snapshot.update(
+            {
+                "index": index,
+                "message": turn.message,
+                "reply": "",
+                "error": str(exc),
+                "checks": [{"name": "run", "ok": False, "detail": str(exc)}],
+                "ok": False,
+                "done": False,
+                "handoff": False,
+                "turn": _turn_data(turn),
+            }
+        )
+        return snapshot
 
     checks = _evaluate(db, session_id, turn, result, since)
     ok = all(check["ok"] for check in checks)
     done = index + 1 >= len(scenario.turns)
     if done:
         session = db.get(ChatSession, session_id)
-        task = _latest_task(db, session_id, result)
-        tickets = _session_tickets(db, session_id, task)
-        no_execution = all(
-            ticket.execution_status != "executed" for ticket in tickets
+        tickets = (
+            db.query(Ticket).filter(Ticket.session_id == session_id).count()
         )
         checks.append(
             {
                 "name": "bot_no_money_operation",
-                "ok": no_execution,
+                "ok": tickets == 0,
                 "detail": "bot 未执行资金操作",
             }
         )
-        ok = all(check["ok"] for check in checks)
         if ok:
             checks.append(
                 {
@@ -367,6 +338,7 @@ def run_step(
                 }
             )
 
+    ok = all(check["ok"] for check in checks)
     snapshot = demo_state(db, scenario_id, session_id)
     snapshot.update(
         {
@@ -378,11 +350,7 @@ def run_step(
             "checks": checks,
             "ok": ok,
             "done": done,
-            "turn": {
-                "message": turn.message,
-                "expect_tools": list(turn.expect_tools),
-                "workbench_events": list(turn.workbench_events),
-            },
+            "turn": _turn_data(turn),
         }
     )
     return snapshot
@@ -401,9 +369,6 @@ def demo_state(db: Session, scenario_id: str, session_id: str) -> dict:
         .order_by(ConversationTask.created_at.desc(), ConversationTask.id.desc())
         .first()
     )
-    tickets = _session_tickets(db, session_id, task)
-    ticket = tickets[0] if tickets else None
-    state = conversation_state.load_state(db, session_id)
     events = (
         db.query(AgentEvent)
         .filter(AgentEvent.session_id == session_id)
@@ -425,15 +390,24 @@ def demo_state(db: Session, scenario_id: str, session_id: str) -> dict:
             for row in messages
         ],
         "task": _task_data(task),
-        "facts": state.to_dict()["facts"],
-        "tickets": [_ticket_data(ticket)] if ticket else [],
+        "facts": _facts(db, session_id),
         "events": [_event_data(event) for event in events],
         "workbench": {
             "stage": task.stage if task else "",
             "status": task.status if task else "",
-            "pending_question": (task.pending_question or {}) if task else {},
-            "ticket_status": ticket.status if ticket else "",
+            "pending_question": dict(task.pending_question or {}) if task else {},
         },
+    }
+
+
+def _turn_data(turn: Turn) -> dict:
+    return {
+        "message": turn.message,
+        "expect_tools": list(turn.expect_tools),
+        "expect_handoff": turn.expect_handoff,
+        "expect_tool_anomaly": turn.expect_tool_anomaly,
+        "expect_pending_type": turn.expect_pending_type,
+        "workbench_events": list(turn.workbench_events),
     }
 
 
@@ -449,12 +423,13 @@ def serialize_scenario(scenario: Scenario) -> dict:
             {
                 "message": turn.message,
                 "expect_tools": list(turn.expect_tools),
-                "expect_tool_groups": [list(group) for group in turn.expect_tool_groups],
-                "expect_ticket": turn.expect_ticket,
                 "expect_handoff": turn.expect_handoff,
-                "expect_task_status": turn.expect_task_status,
                 "expect_facts": list(turn.expect_facts),
+                "expect_tool_anomaly": turn.expect_tool_anomaly,
                 "expect_pending_slot": turn.expect_pending_slot,
+                "expect_pending_type": turn.expect_pending_type,
+                "reply_contains_any": list(turn.reply_contains_any),
+                "reply_excludes": list(turn.reply_excludes),
                 "workbench_events": list(turn.workbench_events),
             }
             for turn in scenario.turns

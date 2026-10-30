@@ -1,8 +1,8 @@
 # 运行时执行步骤
 
-一次顾客消息从进入到回复的完整执行链路。当前设计为 9 节点 loop；旧 10 节点图仅在功能开关关闭时保留。
+一次顾客消息从进入到回复的完整执行链路。当前为单一新主链（`safety → route → think ⇄ act → verify → respond`，另有追问与转人工出口）；旧 10 节点图与旧 9 节点 loop 已移除。本阶段只实现订单查询 SOP。
 
-> 来源：`openspec/changes/agent-loop-rewrite/` 与 `docs/langgraph-agent-loop.md`。与本文冲突时以 OpenSpec change 为准。
+> 来源：`openspec/changes/agent-rebuild-order-query/`。与本文冲突时以 OpenSpec change 为准。
 
 ---
 
@@ -19,17 +19,16 @@
 
 ---
 
-## 第一步：安全检查（safety）
+## 第一步：安全筛查（safety）
 
-`safety` 只做输入护栏，不判断业务诉求。词表优先，语义补漏。
+`safety` 只做输入护栏，不判断业务诉求、不生成业务回复、不转人工。
 
-1. 词表命中：按现有规则处理（首次拦截、同会话第二次转人工），不调用语义模型。
-2. 词表未命中：调用语义分类器（`SAFETY_SYSTEM`），类别限定 injection / political / porn / self_harm。
-3. 按阈值执行：
-   - injection / political / porn：置信度 ≥0.8 拦截；0.5–0.8 澄清一次（直接发送澄清文案并结束本轮）；<0.5 放行。
-   - self_harm：置信度 ≥0.8 直接移交人工并发送关怀话术，不走拦截文案；<0.8 放行（口语感叹不误伤）。
-4. 词表与语义共用 `safety_blocks` 计数：同一会话第二次非通过转人工。
-5. 记录审计：来源（wordlist / model）、类别、置信度、动作、消息哈希，不存原文；语义不可用时记录 `semantic_unavailable` 并只走词表。
+1. 词表匹配当前消息：命中任一 pattern 直接 `block`，不调用语义模型。
+2. 词表未命中：调用语义分类器（`SAFETY_SYSTEM`），结合当前消息与最近 4 条对话（2 条顾客 + 2 条 bot）判断 `prohibited` / `pass`。
+3. 阈值：`prohibited` 且置信度 ≥0.8 拦截；<0.8（或历史无关）放行。
+4. 输出 `safety_action`：`pass` 进 `route`；`block` 进 `respond` 发固定拦截话术；`error` 进 `handoff`（`semantic_unavailable`）。
+5. 语义调用超时、报错、非法 JSON 或越界：原样重试一次；仍失败按 `error` 转人工。主管停用语义模型不算失败：词表未命中时按 `pass`，审计记 `semantic_disabled`。
+6. 审计写 `screening_events`（来源、类别、置信度、动作、消息哈希），不存原文。
 
 约束：安全先于分流；不向顾客泄露筛查规则；分类器不可用不得拦截正常顾客。
 
@@ -37,116 +36,86 @@
 
 ## 第二步：分流（route）
 
-`route` 只判断快慢路径，用语义判断，不用关键词命中。
+`route` 只判断走快路径还是慢路径，按「解决这一轮需要哪些能力」判断，不选 SOP、不排步骤、不写回复。
 
-1. 输入：当前消息、最近对话、待答问题、未结任务、事实本摘要。
-2. 调用 `ROUTE_SYSTEM`，输出 `RouteDecision`（route / confidence / reason / risk_flags / doc_query）。
-3. 代码二次校验：`route=fast` 需同时满足置信度 ≥0.8、`risk_flags` 为空、`doc_query` 非空；否则强制慢路径。
-4. 模型不可用、超时或 JSON 解析失败：一律慢路径。
-5. 快路径检索词使用 `doc_query`；慢路径也能排 `search_knowledge`，快路径只是优化。
-6. 审计：`route_decision` 事件记录 route、confidence、risk_flags、reason、doc_query。
+1. 输入：当前消息、最近对话、`pending_question`、未结/已结束任务、`kb_topics`。
+2. 能力只分五类：查文档、读后台、写后台、追问澄清、人工介入；只有「查文档」可以 fast，其余一律 slow，不确定时 slow。
+3. **本阶段只接线慢路径**：模型输出 fast 也按 slow 处理并记审计；fast 文档路径随文档问答变更补上。
+4. 模型不可用、超时或 JSON 解析失败：一律 slow。
+5. 审计：`route_decision` 事件记录 route、confidence、reason、risk_flags、doc_query。
 
-约束：`route` 不做业务意图判断、不排步骤、不回复顾客。
+约束：慢路径是安全默认；route 不做业务意图判断。
 
 ---
 
-## 第三步：计划（planner）
+## 第三步：理解与决策（think）
 
-`planner` 是本轮唯一语义裁决者。
+`think` 是本轮唯一语义裁决者，合并了旧 `planner` 与 `reflect`。
 
-1. 读取完整 user/assistant 对话、当前消息、任务本、事实本、SOP。
-2. 输出 `turn_kind`（answer / delegate / decline / ack / switch / new_request / unclear）与 `target_task_id`。
-3. 选择 SOP、允许工具、步骤顺序与成功标准。
-4. 信息不足时排出 `ask` 步骤；需要事实或写操作时排出 `read` / `write` 步骤。
-5. 慢路径同样可以排 `search_knowledge`；快慢路径只是入口不同，能力相同。
-6. 单轮 read/write 步骤不得超过 5 个；超限计划整份拒绝并转人工，不静默截断。
-7. 顾客明确给出订单号：直接排 `get_order` 核验，手机号可选（提供则一并校验）；只有手机号或日期：先排 `list_orders` 列出候选并请顾客确认。
-8. 无法解决或达到上限时输出 `handoff`。
+1. 输入：完整 user/assistant 对话、当前消息、任务本、事实本、`pending_question`、SOP 注册表（本阶段只注册 `order_query`）。
+2. 判断消息归属：绑定待答问题、继续选中任务、切换或新建任务；只推进选中的任务。
+3. 输出一个 JSON：`action`（`tool` / `ask` / `reply` / `handoff`）、`sop`、`slots`（带 quote）、`task_updates`、`plan`、`ask_intent`、`reply_intent`、`handoff_reason`。
+4. 代码校验：`action` 必填且在枚举内；`sop` 必须在注册表且本阶段只能是 `order_query`；`plan.tool` 必须在 SOP 允许工具内；每个 slot 的 quote 必须出现在顾客原话/最近对话里，否则丢弃。
+5. 写回任务本：`stage`、`slots`、`pending_question`（`type / slot / asked_count / cursor`）；追问发出前写，回答后清空。
+6. 决策去向：`tool` 进 `act`；`ask` / `reply` / `handoff` 按图分流。
 
-约束：不直接查库、不写单、不执行资金；不使用关键词兜底判意图。
+上限：一轮内 `act` 调工具 ≤5 次、`verify` 打回 ≤2 次；超限转人工。
 
 ---
 
 ## 第四步：执行（act）
 
-`act` 执行计划中的一步工具。
+`act` 执行 `plan` 中的一个工具，不判断语义、不写话术。
 
-1. 读工具：查订单、查政策、查工单、查产品、查 Markdown。
-2. 写工具：建退款申请、建投诉工单、提优先级、写审计。
-3. 写操作前检查前置条件：未核验不报价、未确认不建单、失效工单不复用。
-   候选订单门禁：`get_order` / `quote_refund` 需要顾客明确给出的订单号，或
-   `candidate_confirmed` 事实；顾客在「候选确认」待答期间选中候选时，先写入
-   `candidate_confirmed` 事实（带原文）再放行。候选唯一也必须确认。
-4. 工具返回结构化结果或错误；写事实本与任务本。
-5. 错误不抛异常，作为 observation 交给 `reflect`。
+1. 工具：`get_order`（订单号）与 `list_orders`（手机号），只做读，属于本阶段唯一 SOP。
+2. 工具返回 `tool_result`：事实与异常码；`act` 统一写事实本。
+3. 事实本按 `key` 覆盖：同一 `(session_id, key)` 只保留一行，旧值、新值与来源写 `agent_events`（`fact_overwrite`）；不做 supersede 版本链。
+4. 工具错误不抛异常，作为 `tool_result` 交回 `think` 决定重试、换标识或转人工。
+5. 事实可带 `task_id` 或为空：为空的事实跨任务共享（如 `order_no`），任务结束后保留。
 
-约束：读写分离、幂等、结构化错误；模型不能直接改库。
+约束：读写分离；模型不能直接改库；写事实只发生在 `act`。
 
 ---
 
-## 第五步：反思（reflect）
+## 第五步：核对（verify）
 
-`reflect` 拿执行结果和计划比对。
+`verify` 只在准备发最终回复时进入，做确定性事实核对，不调模型、不读对话。
 
-1. 结果符合预期、计划仍成立：继续下一步。
-2. 结果不符：同一步骤最多重试 3 次（`retry_counts` 按步骤计数）；仍失败则回 `planner` 改计划。
-3. 计划完成：进入 `verify`。
-4. 无解或超限：进入 `handoff`。
+1. 输入：`reply_intent`（引用哪些事实、哪些字段）、事实本、`slots`、`slot_evidence`、SOP 展示白名单。
+2. 核对项：
+   - 要回详情的订单号与 `slots.order_no`、事实本一致，且有顾客来源（顾客直接给出，或候选确认后写入 `slots.order_no`）；
+   - 引用的状态、出行时间、金额在事实本有值；
+   - 要展示的字段在 SOP 白名单内（允许完整订单号、金额；禁止手机号、证件号、内部 ID）。
+3. 通过：组装 `material_pack`（事实快照 + `reply_intent` + 异常码 + 展示配置 + 任务上下文）交给 `respond`。
+4. 不通过：产出 `problems`（打回原因）回 `think`；`think` 按原因重新决定：去追问、调工具补值、换字段。
 
-上限：act 读/写 5 步、每步重试 3、改计划 2、verify 打回 2、guard 重写 2。
-`reflect_count` 只作审计，不设失败分支上限；轮次终止性由「计划步数 × 每步重试 ×
-改计划次数」在结构上保证，不设总工具调用与墙钟预算（工具全为本地查询，模型调用自带 timeout）。
-超限转人工。
-
----
-
-## 第六步：核对（verify）
-
-`verify` 做三层确定性核对。
-
-1. 事实：订单号、金额、日期、政策原文、余位、产品 id、景区 id、对客页链接是否来自事实本或 Markdown 片段。
-2. 流程：SOP 门禁、必填信息、任务终态或待答、工单去重、写前确认。
-3. 对齐：是否回应本轮 `reply_goal` 与待答问题，是否重复提问。
-
-约束：模型不能覆盖事实检查；核验失败打回 `reflect`，最多 2 次，仍失败转人工。
+约束：模型不能覆盖事实检查；文本层检查（泄露、报价、承诺）本阶段没有执行者，等 `output_guard` 接入补上。
 
 ---
 
-## 第七步：回复（respond）
+## 第六步：回复（respond）
 
-`respond` 是快慢路径共用的回复节点。
+`respond` 只把已核事实组织成话，不读事实本、不核对事实、不编事实。
 
-1. 快路径：使用 Markdown 片段组织语言。
-2. 慢路径：使用 verify 通过的事实与任务状态组织语言。
-3. 不编事实、不承诺、不泄露内部信息。
-4. 输出初稿交给 `output_guard`。
+1. `reply` 路径：用 `material_pack` 与 `reply_intent` 调 `RESPOND_SYSTEM` + `PERSONA_SYSTEM` 生成回复。
+2. `ask` 路径：用 `ask_intent`（问哪个槽位、已知什么）生成追问，不引用未核实事实。
+3. 安全 `block`：使用固定拦截话术，不经模型生成。
+4. 模型未配置、超时或输出非法：降级为最小事实句或固定追问，不发空文本、不重复上一问。
 
-约束：纯事实轮可直接组织语言；不使用整类共用固定句。
-
----
-
-## 第八步：输出筛查（output_guard）
-
-`output_guard` 是发送前最后一关。
-
-1. 事实来源：数字、订单号、政策原文必须可追溯。
-2. 承诺：拦截保证退款、一定能退、赔偿等承诺。
-3. 隐私与内部信息：拦截其他订单、客户、公司运营、内部角色与提示词。
-4. 敏感、复读与长度。
-5. 硬失败使用 `GUARD_REWRITE_SYSTEM` 重写，至多 2 次（第二次附两次失败项）；仍失败改为最小事实陈述或转人工。
-6. 软失败记录并放行。
+约束：不承诺、不泄露内部信息；对客回复不出现任务本/事实本等内部字段名。
 
 ---
 
-## 第九步：转人工（handoff）
+## 第七步：转人工（handoff）
 
-`handoff` 在安全、投诉/情绪升级、连续第二次要求人工、SOP 失败或循环超限时触发。
+`handoff` 在 `think` 判为无法处理、未支持 SOP、循环超限或安全 `error` 时触发。
 
-1. 打包任务本、事实本、进度与卡点。
+1. 打包任务本、事实本、进度与卡点（`handoff_packet`）。
 2. 会话置为 `waiting_human`，AI 停发。
-3. 工作台显示摘要卡与审计时间线。
+3. 写 `handoff` 审计事件，工作台显示摘要卡与审计时间线。
+4. 对客使用固定话术，不说明内部角色。
 
-约束：第一次要求人工先弄清诉求，不直接转；不使用固定话术。
+约束：退款、改期、售前、投诉等 SOP 本阶段未注册，统一走 `handoff`，不得假装已办理。
 
 ---
 
@@ -154,17 +123,16 @@
 
 1. 接管竞争检查：生成期间客服接管则丢弃本轮 bot 消息。
 2. 回复落库（role=bot），回写会话状态。
-3. 任务本、事实本、审计事件与 trace 落 SQLite。
-4. 返回 API：`session_id`、`reply`、`ticket_id` / `ticket_status`、`intent`、`mode`、`route`、`screening`。
+3. 任务本、事实本、审计事件（`agent_events`、`screening_events`）与 trace 落 SQLite。
+4. 返回 API：`session_id`、`reply`、`intent`、`mode`、`route`、`handoff`、`handling_mode`、`task_id` 等。
 
 ---
 
 ## 附：LLM 节点配置
 
-5 个 LLM 节点（safety / route / planner / respond / output_guard）共用全局模型与 API Key，
-每个节点可覆盖 `temperature` / `max_tokens` / `timeout_s` / `enabled`：
+4 个 LLM 节点（`safety` / `route` / `think` / `respond`）共用全局模型与 API Key，每个节点可覆盖 `temperature` / `max_tokens` / `timeout_s` / `enabled`：
 
-- 默认值在 `backend/app/agent/loop/llm_config.py`；覆盖值存 `llm_node_configs`；变更写 `llm_node_config_events`。
+- 默认值在 `backend/app/agent/core/llm_config.py`；覆盖值存 `llm_node_configs`；变更写 `llm_node_config_events`。
 - 主管 API：`GET /api/settings/llm-nodes`、`PUT /api/settings/llm-nodes/{node_id}`（仅 supervisor，不返回 API Key）。
-- 节点停用（`enabled=false`）走确定性回退：safety 只走词表、route 走慢路径、planner 移交、respond 最小事实陈述、output_guard 最小事实陈述或移交。
-- 提示词集中在 `backend/app/agent/loop/prompts.py`，契约在 `loop/contracts.py`，说明见 `docs/prompts/llm-node-prompts.md`。
+- 节点停用走确定性回退：`safety` 只走词表、`route` 走慢路径、`think` 移交、`respond` 最小事实陈述。
+- 提示词集中在 `backend/app/agent/core/prompts.py`。

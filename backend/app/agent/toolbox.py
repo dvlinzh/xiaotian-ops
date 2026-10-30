@@ -1,4 +1,4 @@
-"""新 9 节点 loop 的工具层。
+"""新主链（agent/core）的工具层。
 
 每个工具返回 ``ToolResult``：成功带数据与可写入事实本的候选事实，失败带
 ``ToolError``（code/message/details），节点不解析自由文本。工具不直接写事实本，
@@ -105,75 +105,112 @@ def _product_data(product: Product | None) -> dict:
     }
 
 
-def _order_data(order: Order) -> dict:
+# --- 4.1 订单查询（order_query SOP 唯一能力） ---
+
+# 异常码：工具失败只有这四种，不由自由文本表达。
+ORDER_ANOMALY_CODES = frozenset(
+    {"not_found", "data_inconsistent", "payment_anomaly", "tool_error"}
+)
+PAID_UNUSED_STATUSES = ("已支付未使用", "已支付", "待出行")
+# 状态事实（设计 07 §2.4）：每种状态只返回对应可读事实，异常状态只返回异常码。
+STATUS_FACT_FIELDS = {
+    "待支付": ("pay_entry",),
+    "已完成": ("after_sale_entry",),
+    "已取消": (),
+    "退款中": ("refund_status",),
+    "已退款": ("refund_status",),
+}
+STATUS_ENTRY_TEXT = {
+    "pay_entry": "订单详情页可继续支付",
+    "after_sale_entry": "可通过订单详情发起售后",
+}
+
+
+def _booking_date(order: Order) -> str:
+    moment = order.created_at or order.travel_time
+    return moment.date().isoformat() if moment else ""
+
+
+def _order_display(order: Order) -> dict:
+    """候选与订单数据：只放展示白名单字段（数量缺失时省略，不编造）。"""
+    product = order.product
     return {
         "order_no": order.order_no,
+        "product_name": product.name if product is not None else "",
+        "booking_date": _booking_date(order),
         "status": order.status,
-        "travel_time": order.travel_time.isoformat(),
-        "paid_amount": round(float(order.paid_amount or 0), 2),
         "customer_name": order.customer_name,
+        "amount": round(float(order.paid_amount or 0), 2),
+    }
+
+
+def _order_data(order: Order) -> dict:
+    return {
+        **_order_display(order),
+        "travel_time": order.travel_time.isoformat() if order.travel_time else "",
+        "refund_status": (
+            "退款处理中" if order.status == "退款中"
+            else "已退款" if order.status == "已退款"
+            else ""
+        ),
         "product": _product_data(order.product),
     }
 
 
+def _status_fields(order: Order) -> tuple[str, ...]:
+    if order.status in PAID_UNUSED_STATUSES:
+        return ("travel_time", "product_name")
+    return STATUS_FACT_FIELDS.get(order.status, ())
+
+
 def _order_facts(order: Order) -> list[dict]:
+    """写事实本：恒写标识 + 白名单内的基础字段，再追加该状态的可读事实。
+
+    ``quantity`` 在订单表没有字段，无法给出真实值时从事实里省略（不固定假 1）。
+    """
     ref = f"order:{order.order_no}"
+    product = order.product
     facts = [
         _fact("order.order_no", order.order_no, ref, order.order_no),
         _fact("order.status", order.status, ref),
-        _fact("order.travel_time", order.travel_time.isoformat(), ref),
-        _fact("order.paid_amount", round(float(order.paid_amount or 0), 2), ref),
-        _fact("order.product_id", order.product_id, ref),
+        _fact("order.amount", round(float(order.paid_amount or 0), 2), ref),
+        _fact("order.booking_date", _booking_date(order), ref),
+        _fact("order.customer_name", order.customer_name, ref),
     ]
-    product = order.product
-    if product is not None:
-        product_ref = f"product:{product.id}"
-        facts.extend(
-            [
-                _fact("product.id", product.id, product_ref),
-                _fact("product.name", product.name, product_ref),
-                _fact(
-                    "product.scenic_area_id", product.scenic_area_id or "", product_ref
-                ),
-                _fact(
-                    "product.customer_page_url",
-                    product.customer_page_url or "",
-                    product_ref,
-                ),
-            ]
-        )
+    for field in _status_fields(order):
+        if field == "travel_time":
+            facts.append(
+                _fact("order.travel_time", order.travel_time.isoformat(), ref)
+            )
+        elif field == "product_name":
+            name = product.name if product is not None else ""
+            facts.append(_fact("order.product_name", name, ref))
+        elif field in STATUS_ENTRY_TEXT:
+            facts.append(_fact(f"order.{field}", STATUS_ENTRY_TEXT[field], ref))
+        elif field == "refund_status":
+            value = "退款处理中" if order.status == "退款中" else "已退款"
+            facts.append(_fact("order.refund_status", value, ref))
     return facts
 
 
-def _matches_date_hint(travel_time: datetime, hint: str) -> bool:
-    text = (hint or "").strip()
-    if not text:
-        return True
-    trip = travel_time.date()
-    today = datetime.utcnow().date()
-    relative = {
-        "今天": today,
-        "明天": today + timedelta(days=1),
-        "后天": today + timedelta(days=2),
-    }
-    if text in relative:
-        return trip == relative[text]
-    full = re.fullmatch(r"(\d{4})-(\d{1,2})-(\d{1,2})", text)
-    if full:
-        year, month, day = (int(part) for part in full.groups())
-        return trip == datetime(year, month, day).date()
-    month_day = re.fullmatch(r"(\d{1,2})[-/月](\d{1,2})日?", text)
-    if month_day:
-        month, day = (int(part) for part in month_day.groups())
-        return (trip.month, trip.day) == (month, day)
-    return False
+def _order_anomaly(order: Order) -> str | None:
+    """异常状态只返回异常码：产品表不一致、支付状态缺失 / 金额矛盾。"""
+    product = order.product
+    if product is None or product.id != order.product_id:
+        return "data_inconsistent"
+    status = (order.status or "").strip()
+    paid = float(order.paid_amount or 0)
+    if not status:
+        return "payment_anomaly"
+    if status == "待支付" and paid > 0:
+        return "payment_anomaly"
+    if status in PAID_UNUSED_STATUSES and paid <= 0:
+        return "payment_anomaly"
+    return None
 
 
-# --- 4.1 订单查询 ---
-
-
-def list_orders(db: Session, phone: str, date_hint: str | None = None) -> ToolResult:
-    """按手机号列候选订单；date_hint 支持 ISO 日期、月-日、今天/明天/后天。"""
+def list_orders(db: Session, phone: str) -> ToolResult:
+    """按手机号列候选订单；只返回展示白名单字段与标识，不做身份校验。"""
     phone = (phone or "").strip()
     if not phone:
         return _fail("list_orders", "invalid_input", "缺少手机号")
@@ -183,13 +220,11 @@ def list_orders(db: Session, phone: str, date_hint: str | None = None) -> ToolRe
         .order_by(Order.travel_time.asc(), Order.id.asc())
         .all()
     )
-    if date_hint:
-        orders = [order for order in orders if _matches_date_hint(order.travel_time, date_hint)]
-    return _ok("list_orders", [_order_data(order) for order in orders])
+    return _ok("list_orders", [_order_display(order) for order in orders])
 
 
 def get_order(db: Session, order_no: str, phone: str = "") -> ToolResult:
-    """按订单号定位订单；手机号可选，提供则一并校验（不一致按核验失败）。"""
+    """按订单号定位订单；订单号视为持有凭证，手机号可选但提供则必须匹配。"""
     order_no = (order_no or "").strip()
     phone = (phone or "").strip()
     if not order_no:
@@ -197,14 +232,24 @@ def get_order(db: Session, order_no: str, phone: str = "") -> ToolResult:
     query = db.query(Order).filter(Order.order_no == order_no)
     if phone:
         query = query.filter(Order.customer_phone == phone)
-    order = query.first()
-    if order is None:
+    orders = query.all()
+    if not orders:
         message = (
             "没有找到同时匹配该订单号与手机号的订单"
             if phone
             else "没有找到该订单号"
         )
         return _fail("get_order", "not_found", message, order_no=order_no)
+    if len(orders) > 1:
+        return _fail(
+            "get_order", "data_inconsistent", "同一订单号存在多条记录", order_no=order_no
+        )
+    order = orders[0]
+    anomaly = _order_anomaly(order)
+    if anomaly is not None:
+        return _fail(
+            "get_order", anomaly, "该订单当前无法展示详情", order_no=order_no
+        )
     return _ok("get_order", _order_data(order), _order_facts(order))
 
 

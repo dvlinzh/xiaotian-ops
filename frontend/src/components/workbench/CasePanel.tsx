@@ -40,19 +40,24 @@ const EVENT_ACTIONS: Record<string, string> = {
 };
 
 const AGENT_EVENT_LABELS: Record<string, string> = {
-  planner_decision: "计划",
+  route_decision: "分流",
+  think_decision: "决策",
   tool_call: "调用工具",
   tool_result: "工具结果",
   verify: "核对",
   respond: "生成回复",
+  fact_overwrite: "事实覆盖",
+  screening: "安全筛查",
+  handoff: "转人工",
+  pending_question_set: "追问",
+  pending_question_answered: "顾客回答",
+  pending_question_reasked: "再次追问",
+  // 旧图事件保留映射，历史会话仍可读
+  planner_decision: "计划",
   output_guard: "输出筛查",
   fact_correction: "事实更正",
   ticket_invalidated: "工单失效",
   ticket_needs_review: "工单复核",
-  pending_question_set: "追问",
-  pending_question_answered: "顾客回答",
-  pending_question_reasked: "再次追问",
-  handoff: "转人工",
 };
 
 function formatDate(iso: string | null | undefined): string {

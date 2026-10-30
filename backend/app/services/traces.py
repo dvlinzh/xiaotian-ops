@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from sqlalchemy.orm import Session
 
-from ..agent.prompts import PROMPT_VERSION
 from ..config import settings
 from ..models import AgentTrace
 
@@ -23,6 +22,7 @@ def record_trace(
     reply_mode: str = "",
     reply_meta: dict | None = None,
     model: str | None = None,
+    prompt_version: str = "",
 ) -> AgentTrace:
     trace = AgentTrace(
         session_id=session_id,
@@ -38,7 +38,7 @@ def record_trace(
         reply_mode=reply_mode or "",
         reply_meta=reply_meta or {},
         model=model or settings.llm_model,
-        prompt_version=PROMPT_VERSION,
+        prompt_version=prompt_version,
     )
     db.add(trace)
     return trace

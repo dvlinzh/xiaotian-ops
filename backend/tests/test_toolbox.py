@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
+import pytest
+
 from app.agent import toolbox
 from app.models import Order
 
@@ -33,21 +35,17 @@ def _add_order(
 # --- 4.1 list_orders / get_order ---
 
 
-def test_list_orders_by_phone_and_date_hint(db, seeded):
+def test_list_orders_returns_whitelisted_candidates(db, seeded):
     _add_order(db, seeded, "9914")
 
     result = toolbox.list_orders(db, "13800008821")
     assert result.ok is True
     assert {item["order_no"] for item in result.data} == {"8821", "9914"}
     candidate = next(item for item in result.data if item["order_no"] == "8821")
-    assert candidate["product"]["name"] == "市动物园成人票"
-    assert candidate["product"]["scenic_area_id"] == "SA-TEST-1"
-    assert candidate["product"]["customer_page_url"].startswith("https://")
-
-    day = seeded.order_full.travel_time.date().isoformat()
-    filtered = toolbox.list_orders(db, "13800008821", date_hint=day)
-    assert filtered.ok is True
-    assert [item["order_no"] for item in filtered.data] == ["8821"]
+    assert candidate["product_name"] == "市动物园成人票"
+    assert candidate["status"]
+    assert "phone" not in candidate
+    assert "paid_amount" not in candidate
 
     # 该手机号没有订单：返回空列表，不是错误
     empty = toolbox.list_orders(db, "13100000000")
@@ -66,14 +64,13 @@ def test_get_order_locates_by_order_no_and_phone(db, seeded):
     result = toolbox.get_order(db, "8821", "13800008821")
     assert result.ok is True
     assert result.data["order_no"] == "8821"
-    assert result.data["paid_amount"] == 128.0
+    assert result.data["amount"] == 128.0
     assert result.data["product"]["scenic_area_id"] == "SA-TEST-1"
-    assert result.data["product"]["customer_page_url"].startswith("https://")
     facts = {fact["key"]: fact for fact in result.facts}
     assert facts["order.order_no"]["value"] == "8821"
     assert facts["order.order_no"]["source_type"] == "tool"
     assert facts["order.order_no"]["source_ref"] == "order:8821"
-    assert facts["order.paid_amount"]["value"] == 128.0
+    assert facts["order.amount"]["value"] == 128.0
 
     wrong_phone = toolbox.get_order(db, "8821", "13900000000")
     assert wrong_phone.ok is False

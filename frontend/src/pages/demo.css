@@ -301,13 +301,17 @@
 
 /* 顾客会话端演示控制条与场景选择器 */
 
-.customer-demo-bar {
+.customer-demo-strip {
   display: flex;
-  flex-direction: column;
-  gap: 8px;
-  border-top: 1px solid var(--border);
-  background: var(--surface);
-  padding: 12px 16px;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  width: 100%;
+  max-width: 760px;
+  margin-bottom: 6px;
+  padding-bottom: 8px;
+  border-bottom: 1px dashed var(--border);
 }
 
 .customer-demo-info {
@@ -368,50 +372,64 @@
   font-size: 13px;
 }
 
+/* 演示模式下台词由脚本填入，只读但可发送 */
+.chat-input textarea[readonly] {
+  background: var(--surface-2);
+  color: var(--text);
+  cursor: default;
+}
+
+/* 左侧浮层：固定定位覆盖在对话区之上，不参与 customer-page 布局 */
 .demo-picker-overlay {
   position: fixed;
   inset: 0;
   background: rgba(16, 24, 40, 0.35);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 24px;
   z-index: 50;
 }
 
 .demo-picker {
-  width: min(760px, 100%);
-  max-height: 82vh;
+  position: fixed;
+  top: 76px;
+  bottom: 128px;
+  left: 16px;
+  width: 280px;
+  max-width: calc(100vw - 32px);
   overflow-y: auto;
   background: var(--surface);
   border-radius: 14px;
   box-shadow: 0 20px 60px rgba(16, 24, 40, 0.28);
-  padding: 18px 20px 22px;
+  padding: 16px;
+  z-index: 51;
 }
 
 .demo-picker header {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 8px;
   margin-bottom: 12px;
 }
 
 .demo-picker h3 {
   margin: 0;
-  font-size: 17px;
+  font-size: 16px;
 }
 
 .demo-picker h4 {
-  margin: 14px 0 8px;
+  margin: 10px 0 8px;
   font-size: 12px;
   color: var(--muted);
   letter-spacing: 0.06em;
 }
 
-.demo-picker-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-  gap: 10px;
+.demo-picker-empty {
+  margin: 4px 0;
+}
+
+.demo-picker-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
 
 .demo-picker-item {

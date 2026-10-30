@@ -1,58 +1,24 @@
+"""聊天入口：单一路径走新主链（``agent/core``），并负责落库与响应映射。
+
+- 图：``safety → route → think ⇄ act → verify → respond``，另有追问与 ``handoff`` 出口；
+- 本文件保留原 ``run_chat`` 入口与既有落库逻辑（消息、接管竞争、审计、摘要）；
+- ``force_loop`` 仅保留形参兼容（演示器仍会传），不再切换旧 loop。
+"""
+
 from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from functools import partial
 
-from langgraph.graph import END, START, StateGraph
 from sqlalchemy.orm import Session
 
-from ..models import ChatSession, ConversationMessage, ConversationTask, Ticket
+from ..models import ChatSession, ConversationMessage, ConversationTask
 from ..services import conversations as conversation_service
-from ..services import summaries, tasks as task_service, traces
-from ..services.tickets import add_event
-from .llm import chat_completion
+from ..services import summaries, traces
 from . import persona
-from .nodes.coverage import coverage_node, coverage_route
-from .nodes.lookup import lookup_node
-from .nodes.plan import plan_node
-from .nodes.resolve import resolve_node
-from .nodes.respond import respond_node
-from .nodes.rewrite import rewrite_node
-from .nodes.screen import screen_node
-from .nodes.secondary import secondary_node
-from .nodes.understand import understand_node
-from .nodes.verify import verify_node
-from .rewrite import LEVEL_SKIPPED
-from .state import ChatState
-
-
-def build_graph(db: Session):
-    graph = StateGraph(ChatState)
-    graph.add_node("screen", partial(screen_node, db=db))
-    graph.add_node("rewrite", partial(rewrite_node, db=db, complete=chat_completion))
-    graph.add_node("understand", partial(understand_node, db=db, complete=chat_completion))
-    graph.add_node("plan", partial(plan_node, db=db))
-    graph.add_node("lookup", partial(lookup_node, db=db))
-    graph.add_node("verify", partial(verify_node, db=db))
-    graph.add_node("resolve", partial(resolve_node, db=db))
-    graph.add_node("secondary", partial(secondary_node, db=db))
-    graph.add_node("coverage", partial(coverage_node, db=db))
-    graph.add_node("respond", partial(respond_node, db=db, complete=chat_completion))
-    graph.add_edge(START, "screen")
-    graph.add_edge("screen", "rewrite")
-    graph.add_edge("rewrite", "understand")
-    graph.add_edge("understand", "plan")
-    graph.add_edge("plan", "lookup")
-    graph.add_edge("lookup", "verify")
-    graph.add_edge("verify", "resolve")
-    graph.add_edge("resolve", "secondary")
-    graph.add_edge("secondary", "coverage")
-    graph.add_conditional_edges(
-        "coverage", coverage_route, {"resolve": "resolve", "respond": "respond"}
-    )
-    graph.add_edge("respond", END)
-    return graph.compile()
+from .core import prompts as core_prompts
+from .core.graph import run_core
+from .core.state import AgentState
 
 
 def run_chat(
@@ -61,7 +27,10 @@ def run_chat(
     message: str,
     *,
     force_loop: bool = False,
+    complete=None,
 ) -> dict:
+    """执行一轮对话；``complete`` 用于测试 / 演示注入假模型。"""
+    del force_loop  # 保留形参兼容（demo/runner 仍会传），新链单一路径。
     session_id = session_id or f"S-{uuid.uuid4().hex[:10]}"
     session = db.get(ChatSession, session_id)
     if session is None:
@@ -82,7 +51,9 @@ def run_chat(
         {"id": row.id, "role": row.role, "content": row.content} for row in history_rows
     ]
 
-    user_message = ConversationMessage(session_id=session_id, role="user", content=message)
+    user_message = ConversationMessage(
+        session_id=session_id, role="user", content=message
+    )
     db.add(user_message)
     db.flush()
     user_message_id = user_message.id
@@ -97,84 +68,63 @@ def run_chat(
             "session_id": session_id,
             "reply": "",
             "ticket_id": None,
+            "ticket_ids": [],
             "ticket_status": None,
             "intent": session.intent,
             "mode": (session.state or {}).get("mode"),
             "blocked": False,
             "route": "human",
+            "reply_mode": None,
             "handoff": session.handling_mode == "waiting_human",
             "handling_mode": session.handling_mode,
             "message_id": user_message_id,
             "reply_message_id": None,
-            "rewrite_level": LEVEL_SKIPPED,
+            "rewrite_level": "skipped",
             "rewrite_reason": "human_mode",
             "rewrite_text": message,
             "screening": {"action": "none"},
+            "verify_result": {},
         }
 
     # 先把顾客消息提交，模型生成期间客服可以接管；接管后本轮 bot 消息丢弃。
     db.commit()
 
-    from ..config import settings
-
-    if settings.agent_loop_v2 or force_loop:
-        from .loop.graph import run_loop_chat
-
-        return run_loop_chat(
-            db, session_id, message, history, user_message_id
-        )
-
-    graph = build_graph(db)
-    initial: ChatState = {
+    previous_state = dict(session.state or {})
+    initial: AgentState = {
         "session_id": session_id,
         "message": message,
+        "message_id": user_message_id,
         "history": history,
-        "session_state": session.state or {},
+        "session_state": previous_state,
+        "task_id": previous_state.get("task_id"),
+        "act_count": 0,
+        "verify_bounces": 0,
     }
-    result = graph.invoke(initial)
+    result = run_core(db, initial, complete=complete)
     reply = result.get("reply") or persona.fallback_retry()
-    if result.get("ticket_reused") and result.get("ticket_id"):
-        reused = db.get(Ticket, result["ticket_id"])
-        if reused is not None:
-            reply = persona.reused_ticket(reused.status)
-            result["reply"] = reply
-    session = db.get(ChatSession, session_id)
 
+    session = db.get(ChatSession, session_id)
     guard = (
         db.query(ChatSession)
-        .filter(ChatSession.session_id == session_id, ChatSession.handling_mode == "ai")
-        .update({ChatSession.last_message_at: datetime.utcnow()}, synchronize_session=False)
+        .filter(
+            ChatSession.session_id == session_id,
+            ChatSession.handling_mode == "ai",
+        )
+        .update(
+            {ChatSession.last_message_at: datetime.utcnow()},
+            synchronize_session=False,
+        )
     )
     reply_message_id = None
     handling_mode = session.handling_mode
     if guard:
-        previous_state = session.state or {}
-        new_state = result.get("session_state") or {}
-        if previous_state.get("reopened"):
-            # set_session 每轮重建 state；重开标记保留到后续轮次，供上下文使用。
-            new_state["reopened"] = previous_state["reopened"]
-            new_state["reopened_at"] = previous_state.get("reopened_at")
-            if previous_state.get("reopened_notice_owner_id"):
-                new_state["reopened_notice_owner_id"] = previous_state[
-                    "reopened_notice_owner_id"
-                ]
-        if previous_state.get("flow") and not new_state.get("flow"):
-            new_state["flow"] = previous_state["flow"]
-        if (
-            previous_state.get("pending_human_request")
-            and not result.get("pending_human_resolved")
-            and not result.get("pending_human_cleared")
-            and not new_state.get("pending_human_request")
-        ):
-            new_state["pending_human_request"] = previous_state["pending_human_request"]
-        if (
-            result.get("intent") == "refund"
-            and new_state.get("mode") in ("collecting", "awaiting_confirmation", "awaiting_evidence")
-            and not new_state.get("flow")
-        ):
-            new_state["flow"] = "refund"
+        new_state = dict(result.get("session_state") or {})
+        new_state["mode"] = result.get("mode") or new_state.get("mode")
+        for key in ("reopened", "reopened_at", "reopened_notice_owner_id"):
+            if previous_state.get(key) is not None and key not in new_state:
+                new_state[key] = previous_state[key]
         session.state = new_state
-        if result.get("handoff") or result.get("ticket_status") == "escalated":
+        if result.get("handoff"):
             session.handling_mode = "waiting_human"
             session.waiting_since = datetime.utcnow()
             conversation_service.add_event(
@@ -186,69 +136,47 @@ def run_chat(
                 "waiting_human",
                 result.get("handoff_reason") or "AI 转人工",
             )
-            ticket = db.get(Ticket, result["ticket_id"]) if result.get("ticket_id") else None
-            if ticket is not None:
-                add_event(
-                    db,
-                    ticket,
-                    None,
-                    "conversation_handoff",
-                    ticket.status,
-                    ticket.status,
-                    result.get("handoff_reason") or "AI 转人工",
-                )
-        bot_message = ConversationMessage(session_id=session_id, role="bot", content=reply)
+        bot_message = ConversationMessage(
+            session_id=session_id, role="bot", content=reply
+        )
         db.add(bot_message)
         db.flush()
         reply_message_id = bot_message.id
         handling_mode = session.handling_mode
 
-        task_id = result.get("task_id") or new_state.get("task_id")
-        task = db.get(ConversationTask, task_id) if task_id else None
-        if task is not None and result.get("task_id"):
-            try:
-                task_service.sync_after_turn(
-                    db,
-                    task,
-                    state=result,
-                    session_state=new_state,
-                )
-            except Exception:  # noqa: BLE001 - 账本同步失败不阻断回复
-                pass
-        for context in (result.get("task_contexts") or [])[1:]:
-            extra_task_id = context.get("task_id")
-            extra_task = db.get(ConversationTask, extra_task_id) if extra_task_id else None
-            if extra_task is None:
-                continue
-            try:
-                task_service.sync_after_turn(
-                    db,
-                    extra_task,
-                    state={"mode": context.get("mode")},
-                    session_state={"slots": dict(context.get("slots") or {})},
-                )
-            except Exception:  # noqa: BLE001 - 次任务同步失败不阻断回复
-                pass
         try:
             traces.record_trace(
                 db,
                 session_id=session_id,
                 message_id=user_message_id,
-                task_id=task_id,
-                normalized_query=result.get("normalized_query") or message,
-                rewrite_level=result.get("rewrite_level") or "",
+                task_id=result.get("task_id"),
+                normalized_query=message,
+                rewrite_level="skipped",
                 scenario=result.get("scenario") or "",
-                confidence=result.get("confidence"),
-                lookup_result=_lookup_result(result),
-                verify_result=result.get("verification") or {},
+                confidence=(result.get("route_assessment") or {}).get("confidence"),
+                lookup_result={
+                    "route": result.get("route"),
+                    "think_decision": result.get("think_decision"),
+                    "plan": result.get("plan") or {},
+                    "tool_result": result.get("tool_result") or {},
+                },
+                verify_result=result.get("verify_result") or {},
                 reply=reply,
                 reply_mode=result.get("reply_mode") or "",
-                reply_meta=result.get("reply_meta") or {},
+                reply_meta={
+                    "handoff_reason": result.get("handoff_reason"),
+                    "safety_action": result.get("safety_action"),
+                },
+                prompt_version=(
+                    core_prompts.THINK_PROMPT_VERSION
+                    + "/"
+                    + core_prompts.RESPOND_PROMPT_VERSION
+                ),
             )
         except Exception:  # noqa: BLE001 - 审计失败不阻断回复
             pass
         try:
-            summaries.maybe_update_summaries(db, session_id, task_id)
+            summaries.maybe_update_summaries(db, session_id, result.get("task_id"))
         except Exception:  # noqa: BLE001 - 摘要失败不阻断回复
             pass
     else:
@@ -257,44 +185,39 @@ def run_chat(
 
     conversation_service.refresh_session(db, session, message)
     db.commit()
-    ticket_ids = result.get("ticket_ids") or (
-        [result["ticket_id"]] if result.get("ticket_id") else []
+
+    task = (
+        db.get(ConversationTask, result.get("task_id"))
+        if result.get("task_id")
+        else None
     )
     return {
         "session_id": session_id,
         "reply": reply if reply_message_id else "",
-        "ticket_id": result.get("ticket_id"),
-        "ticket_ids": ticket_ids,
-        "ticket_status": result.get("ticket_status"),
-        "intent": result.get("intent") or session.intent,
-        "mode": result.get("mode"),
-        "blocked": bool(result.get("blocked")),
+        "ticket_id": None,
+        "ticket_ids": [],
+        "ticket_status": None,
+        "intent": "query",
+        "mode": task.stage if task is not None else result.get("mode"),
+        "blocked": result.get("safety_action") == "block",
         "route": result.get("route"),
         "reply_mode": result.get("reply_mode"),
-        "reply_meta": result.get("reply_meta") or {},
         "handoff": handling_mode == "waiting_human",
         "handoff_reason": result.get("handoff_reason"),
         "handling_mode": handling_mode,
         "task_id": result.get("task_id"),
         "active_task_id": result.get("active_task_id"),
-        "primary_task_id": result.get("primary_task_id"),
-        "priority_hint": result.get("priority_hint"),
-        "scenario": result.get("scenario"),
-        "confidence": result.get("confidence"),
+        "primary_task_id": result.get("task_id"),
+        "priority_hint": [],
+        "scenario": result.get("scenario") or ("order_query" if task is not None else None),
+        "confidence": (result.get("route_assessment") or {}).get("confidence"),
         "message_id": user_message_id,
         "reply_message_id": reply_message_id,
-        "rewrite_level": result.get("rewrite_level"),
-        "rewrite_reason": result.get("rewrite_reason"),
-        "rewrite_text": result.get("rewrite_text"),
-        "screening": result.get("screening") or {"action": "none"},
-    }
-
-
-def _lookup_result(result: ChatState) -> dict:
-    return {
-        "order_id": result.get("order_id"),
-        "rule_id": result.get("rule_id"),
-        "quote": result.get("quote"),
-        "missing": result.get("missing") or [],
-        "lookup_error": result.get("lookup_error"),
+        "rewrite_level": "skipped",
+        "rewrite_reason": "core",
+        "rewrite_text": message,
+        "screening": result.get("safety") or {"action": "none"},
+        "verify_result": result.get("verify_result") or {},
+        "think_decision": result.get("think_decision"),
+        "tool_result": result.get("tool_result") or {},
     }

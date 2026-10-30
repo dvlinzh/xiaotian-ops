@@ -324,12 +324,13 @@ export type BehaviorSettingsIn = BehaviorSettings;
 export interface DemoScenarioTurn {
   message: string;
   expect_tools: string[];
-  expect_tool_groups: string[][];
-  expect_ticket: boolean | null;
   expect_handoff: boolean | null;
-  expect_task_status: string | null;
   expect_facts: string[];
+  expect_tool_anomaly: string | null;
   expect_pending_slot: string | null;
+  expect_pending_type: string | null;
+  reply_contains_any: string[];
+  reply_excludes: string[];
   workbench_events: string[];
 }
 
@@ -365,16 +366,12 @@ export interface DemoEvent {
 
 export interface DemoTask {
   id?: number;
-  sop?: string;
-  scenario?: string;
-  goal?: string;
+  sop?: string | null;
   status?: string;
   stage?: string;
-  next_step?: string;
   slots?: Record<string, unknown>;
+  slot_evidence?: Record<string, unknown>;
   pending_question?: Record<string, unknown>;
-  ticket_ids?: number[];
-  eta?: string;
 }
 
 export interface DemoFact {
@@ -384,29 +381,17 @@ export interface DemoFact {
   source_ref: string;
 }
 
-export interface DemoTicket {
-  id: number;
-  ticket_no: string;
-  status: string;
-  status_label: string;
-  priority?: string;
-  execution_status?: string;
-  refundable_amount?: number;
-}
-
 export interface DemoState {
   session_id: string;
   handling_mode: string;
   messages: { id: number; role: string; content: string }[];
   task: DemoTask;
   facts: DemoFact[];
-  tickets: DemoTicket[];
   events: DemoEvent[];
   workbench: {
     stage: string;
     status: string;
     pending_question: Record<string, unknown>;
-    ticket_status: string;
   };
 }
 

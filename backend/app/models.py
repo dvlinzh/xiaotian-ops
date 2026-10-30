@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import JSON, DateTime, Float, ForeignKey, Integer, String, Text
+from sqlalchemy import JSON, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .db import Base
@@ -309,6 +309,8 @@ class ConversationTask(Base):
     status: Mapped[str] = mapped_column(String(20), default="active", index=True)
     priority: Mapped[int] = mapped_column(Integer, default=60)
     slots: Mapped[dict] = mapped_column(JSON, default=dict)
+    # 槽位来源：{slot: {quote, source}}，供 verify 判断顾客来源
+    slot_evidence: Mapped[dict] = mapped_column(JSON, default=dict)
     pending_question: Mapped[dict] = mapped_column(JSON, default=dict)
     plan: Mapped[list] = mapped_column(JSON, default=list)
     next_step: Mapped[str] = mapped_column(String(200), default="")
@@ -324,9 +326,13 @@ class ConversationTask(Base):
 
 
 class ConversationFact(Base):
-    """事实本：一行一个事实，只追加；更正写新行并把旧行标记 superseded。"""
+    """事实本：一行一个事实；按 session + key 覆盖写，覆盖历史写 agent_events。"""
 
     __tablename__ = "conversation_facts"
+
+    __table_args__ = (
+        UniqueConstraint("session_id", "key", name="uq_conversation_facts_session_key"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     session_id: Mapped[str] = mapped_column(String(100), index=True)

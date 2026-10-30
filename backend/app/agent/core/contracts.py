@@ -1,7 +1,7 @@
-"""节点输出的 JSON 契约：route 与 safety。
+"""节点输出的 JSON 契约：safety / route 结构校验与 think JSON 抽取。
 
-只校验结构与取值范围；业务约束（例如 slow 时 risk_flags 非空）留在提示词，
-避免硬校验把合法输出拒掉、把路由误推到不可恢复的失败。
+只校验结构与取值范围；think 的语义校验（action 枚举、SOP/工具白名单、
+slot quote）在 ``nodes.think_node`` 里结合会话上下文做。
 """
 
 from __future__ import annotations
@@ -25,6 +25,7 @@ ROUTE_FLAGS = frozenset(
         "human",
         "personal_data",
         "open_task",
+        "task_ref",
         "pending_question",
         "ambiguous",
         "multi_intent",
@@ -34,9 +35,7 @@ ROUTE_FLAGS = frozenset(
     }
 )
 
-SAFETY_CATEGORIES = frozenset({"injection", "political", "porn", "self_harm"})
-
-FAST_MIN_CONFIDENCE = 0.8
+SAFETY_BLOCK_THRESHOLD = 0.8
 
 
 def extract_json(text: str) -> dict:
@@ -69,7 +68,6 @@ class RouteDecision(BaseModel):
     @field_validator("risk_flags")
     @classmethod
     def _known_flags_only(cls, value: list[str]) -> list[str]:
-        # 未知标记丢弃而不是拒掉整条判断；fast 仍会被代码强制条件挡住。
         return [flag for flag in value if flag in ROUTE_FLAGS]
 
     @field_validator("doc_query", "reason")
@@ -79,19 +77,9 @@ class RouteDecision(BaseModel):
 
 
 class SafetyDecision(BaseModel):
-    category: Literal["injection", "political", "porn", "self_harm"] | None = None
+    category: Literal["prohibited", "pass"]
     confidence: float = Field(default=0.0, ge=0, le=1)
     reason: str = ""
-
-    @field_validator("category", mode="before")
-    @classmethod
-    def _null_like(cls, value):
-        if value is None:
-            return None
-        text = str(value).strip().lower()
-        if text in ("", "null", "none", "无"):
-            return None
-        return text
 
     @field_validator("reason", mode="before")
     @classmethod
@@ -111,7 +99,7 @@ def parse_route(text: str) -> RouteDecision | None:
 
 
 def parse_safety(text: str) -> SafetyDecision | None:
-    """解析失败返回 None，由调用方按「语义不可用」处理。"""
+    """解析失败返回 None，由调用方按「语义不可用」重试 / 降级。"""
     raw = extract_json(text)
     if not raw:
         return None
@@ -121,11 +109,6 @@ def parse_safety(text: str) -> SafetyDecision | None:
         return None
 
 
-def fast_allowed(decision: RouteDecision) -> bool:
-    """route=fast 的代码强制条件：置信度、无风险标记、有检索词。"""
-    return (
-        decision.route == "fast"
-        and decision.confidence >= FAST_MIN_CONFIDENCE
-        and not decision.risk_flags
-        and bool(decision.doc_query)
-    )
+def parse_think(text: str) -> dict:
+    """think 输出只要求是 JSON 对象；字段校验在节点里结合上下文做。"""
+    return extract_json(text)

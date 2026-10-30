@@ -46,7 +46,7 @@ npm run dev
 
 打开 `http://localhost:5173`。前端开发端口通过 Vite 代理把 `/api` 转发到后端 `8000`。
 
-- 顾客聊天：无需登录，直接进入；右上角「演示」播放一段完整的退款申请对话。
+- 顾客聊天：无需登录，直接进入；右上角「演示」在会话页左侧弹出订单查询场景列表，选中后台词自动填入输入框，逐句发送。
 - 客服工作台：`http://localhost:5173/login`（登录后进入 `/workbench`）。
 - 客服账号：`agent@demo.local` / `demo1234`（第二客服 `agent2@demo.local`）
 - 主管：`supervisor@demo.local` / `demo1234`
@@ -85,10 +85,11 @@ JEV_MODEL=jev-latest
 
 ## 架构
 
-- **十节点流水线**：`screen → rewrite → understand → plan → lookup → verify → resolve → secondary → coverage → respond`。场景卡声明各自的槽位、查询、核验与处置；新增场景只加卡，不改主流程。
-- **模型优先、事实固定**：R1 事实、R2 任务、R3 开放对话由模型组织措辞；订单号、金额、规则原文、申请编号、产品与链接逐字来自系统。R0 红线固定文案，模型失败回落最小事实句。
-- **承诺账本**：任务上保存报价快照、待答问题、已确认事实、申请编号、交接状态、人工承诺与上一轮告知摘要。模型读顾客原话、最近 3 条 bot 原话、账本与中性摘要，不把 bot 历史当写作样例。
-- **发送前守卫**：硬失败覆盖编造事实、红线、明确承诺、内部称谓、复读、重复确认已确认槽位、替顾客补条件（如没说周末却写周末）；硬失败重试一次，仍失败发最小事实句。软提示只记 trace。
+- **单一主链**：`safety → route → think ⇄ act → verify → respond`，另有追问与 `handoff` 出口。`think` 是本轮唯一语义裁决者；`act` 只执行工具并写事实本；`verify` 只做确定性事实核对；`respond` 只把已核事实组织成话。本阶段只实现订单查询 SOP，退款、改期、售前、投诉统一转人工。
+- **事实本与任务本**：事实按 `(session, key)` 覆盖写，覆盖历史进 `agent_events`；任务本记录 SOP、阶段、槽位与 `pending_question`；事实跨任务复用，任务结束后保留。
+- **模型优先、事实固定**：订单号、状态、出行时间、金额与产品信息逐字来自工具与事实本；模型只组织措辞，不编造事实、不做承诺；模型失败回落最小事实句。
+- **展示白名单**：订单查询只允许展示产品名、预定日期、状态、预定数量、姓名、金额、完整订单号；手机号、证件号、内部 ID 一律不展示。
+- **文本检查待补**：`output_guard` 暂未接入，`verify` 只核事实层；文本层（泄露、报价、承诺）检查留待后续变更。
 - **会话生命周期**：`ai / waiting_human / human / silent / closed`。最后外发后 30 分钟无回复进入静默；顾客回流先回 AI 并接着上次进度；待接管与认领超时、交还承诺、关闭结论都有审计。
 - **人工边界**：bot 不执行资金动作；工单由客服确认后手动退款；投诉与团队定制直接整理上下文交人工。
 
@@ -112,10 +113,10 @@ python scripts/eval_gate.py
 
 ## 目录
 
-- `backend/`：FastAPI、SQLAlchemy/SQLite、LangGraph Agent（十节点）、模型设置、pytest
+- `backend/`：FastAPI、SQLAlchemy/SQLite、LangGraph Agent（单一新主链，当前仅订单查询）、模型设置、pytest
 - `frontend/`：React + Vite + TypeScript（顾客聊天、工作台、设置、产品页）
 - `../ttzmchatbot-eval/`：评测机（独立仓库：YAML 测试集、白盒跑批、规则 + Jev + 人工评审、校准、CLI 门禁）
-- `docs/runtime-execution-steps.md`：十节点运行时步骤
+- `docs/runtime-execution-steps.md`：新主链运行时步骤
 - `docs/ticket-schema.md`：工单字段与状态机
 - `docs/eval-refund.md`：自动评测设计
 - `docs/prototype-acceptance.md`：v1 验收记录
@@ -133,4 +134,4 @@ python scripts/eval_gate.py
 
 ## 状态
 
-v1 退款链路已实现并验收（见 `docs/prototype-acceptance.md`）；v1.1 完成评测机独立、节点扩展与规格缺口修复。当前 phase 推进模型优先回复、承诺账本、售前/行程六项确认、会话生命周期与工作台分类。数据库、材料目录、`.env` 不提交；交付物按 OpenSpec change 勾选。
+v1 退款链路已实现并验收（见 `docs/prototype-acceptance.md`）；v1.1 完成评测机独立、节点扩展与规格缺口修复。当前 phase 按 `openspec/changes/agent-rebuild-order-query/` 重写主链：先跑通订单查询（单轮/多轮、候选、转人工），退款、改期、售前、投诉暂时统一转人工。数据库、材料目录、`.env` 不提交；交付物按 OpenSpec change 勾选。

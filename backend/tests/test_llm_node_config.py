@@ -1,4 +1,4 @@
-"""任务组 1：按节点 LLM 配置、chat_completion 参数透传、complete_for。"""
+"""新主链按节点 LLM 配置：默认值、覆盖、审计、complete_for（safety/route/think/respond）。"""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 from app.agent import llm
-from app.agent.loop import llm_config
+from app.agent.core import llm_config
 from app.models import LLMNodeConfigEvent
 
 
@@ -59,31 +59,29 @@ def _messages():
     return [{"role": "user", "content": "hi"}]
 
 
-# --- 1.2 节点配置 ---
-
-
-def test_node_defaults_cover_five_nodes(db):
+def test_node_defaults_cover_four_nodes(db):
     configs = {item["node_id"]: item for item in llm_config.list_node_configs(db)}
-    assert set(configs) == {"safety", "route", "planner", "respond", "output_guard"}
+    assert set(configs) == {"safety", "route", "think", "respond"}
+    assert configs["safety"]["timeout_s"] == 10
     assert configs["route"]["temperature"] == 0.0
     assert configs["route"]["max_tokens"] == 800
-    assert configs["planner"]["max_tokens"] == 3000
-    assert configs["planner"]["timeout_s"] == 90
+    assert configs["think"]["max_tokens"] == 3000
+    assert configs["think"]["timeout_s"] == 90
     assert configs["respond"]["temperature"] == 0.4
-    assert configs["output_guard"]["timeout_s"] == 90
+    assert configs["respond"]["max_tokens"] == 2000
     assert configs["safety"]["enabled"] is True
     assert configs["safety"]["defaults"]["max_tokens"] == 800
 
 
 def test_node_override_and_isolation(db, seeded):
     llm_config.save_node_config(
-        db, "planner", {"temperature": 0.5, "max_tokens": 4096}, seeded.supervisor
+        db, "think", {"temperature": 0.5, "max_tokens": 4096}, seeded.supervisor
     )
-    planner = llm_config.get_node_config(db, "planner")
+    think = llm_config.get_node_config(db, "think")
     respond = llm_config.get_node_config(db, "respond")
-    assert planner["temperature"] == 0.5
-    assert planner["max_tokens"] == 4096
-    assert planner["timeout_s"] == 90  # 未覆盖字段仍用默认值
+    assert think["temperature"] == 0.5
+    assert think["max_tokens"] == 4096
+    assert think["timeout_s"] == 90  # 未覆盖字段仍用默认值
     assert respond["temperature"] == 0.4
     assert respond["max_tokens"] == 2000
 
@@ -117,12 +115,13 @@ def test_node_config_invalid_values_rejected(db, seeded, values):
     assert db.query(LLMNodeConfigEvent).count() == 0
 
 
-def test_node_config_unknown_node_rejected(db):
+@pytest.mark.parametrize("node_id", ["planner", "output_guard", "rewrite"])
+def test_old_or_unknown_node_configs_ignored(db, node_id):
+    """旧 planner/output_guard 配置行保留在库里，但新链路不再读取。"""
     with pytest.raises(KeyError):
-        llm_config.get_node_config(db, "rewrite")
-
-
-# --- 1.3 chat_completion 参数 ---
+        llm_config.get_node_config(db, node_id)
+    with pytest.raises(KeyError):
+        llm_config.save_node_config(db, node_id, {"temperature": 0.5})
 
 
 def test_chat_completion_keeps_defaults(db, model_cfg, monkeypatch):
@@ -151,9 +150,6 @@ def test_chat_completion_accepts_node_params(db, model_cfg, monkeypatch):
     assert captured["create"]["max_tokens"] == 3000
     assert captured["create"]["temperature"] == 0.0
     assert captured["create"]["response_format"] == {"type": "json_object"}
-
-
-# --- 1.4 complete_for ---
 
 
 def test_complete_for_uses_node_config(db, model_cfg, monkeypatch):

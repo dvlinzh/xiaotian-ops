@@ -13,7 +13,7 @@
 - `context.md`：核心术语表（中文 / English / 一句话定义）
 - `design.md`：前端设计指导
 - `docs/refund-chain-design.md`：退款链路的完整设计文档
-- `docs/runtime-execution-steps.md`：运行时执行步骤（十节点链路分步整理）
+- `docs/runtime-execution-steps.md`：运行时执行步骤（新主链分步整理）
 - `docs/requirements.md`：需求说明
 - `docs/scenarios-v0.md`、`docs/scenarios-v0.xlsx`、`docs/scenarios-v1.xlsx`：场景×诉求×权限清单
 - `docs/ticket-schema.md`、`docs/eval-refund.md`：工单字段与评测设计
@@ -28,7 +28,7 @@
 ## 技术栈
 
 - 前端：React + Vite + TypeScript；后端：FastAPI + uvicorn + SQLAlchemy + SQLite。
-- Agent：LangGraph + DeepSeek（OpenAI 兼容，设置页可配）；十节点图 screen → rewrite → understand → plan → lookup → verify → resolve → secondary → coverage → respond；场景卡覆盖 A1/A2/A4/A5/P2/P3/A7，任务账本、任务级 pending_question、审计 trace 与摘要落 SQLite；政策文本在 `refund_rules`，随工单快照，v1 不接向量检索。
+- Agent：LangGraph + DeepSeek（OpenAI 兼容，设置页可配）；单一主链 `safety → route → think ⇄ act → verify → respond`（另有追问与 `handoff` 出口），LLM 节点为 `safety` / `route` / `think` / `respond`；任务本与事实本（事实按 `key` 覆盖、覆盖历史进 `agent_events`）落 SQLite；本阶段只实现订单查询 SOP，退款、改期、售前、投诉统一转人工；政策文本在 `refund_rules`，随工单快照，v1 不接向量检索。
 - 鉴权：JWT，角色 customer / agent / supervisor；测试：pytest、前端 `npm run build` 与 TypeScript 检查。
 - 评测：独立仓库 `../ttzmchatbot-eval`。
 

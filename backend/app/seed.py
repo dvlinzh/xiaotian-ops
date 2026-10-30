@@ -202,7 +202,26 @@ def populate(
         paid_amount=38.0,
         status="待出行",
     )
-    db.add_all([order1, order2, order3, order4])
+    # 同一手机号名下多笔订单：演示「手机号多笔候选」与候选确认。
+    order5 = Order(
+        order_no="8831",
+        product_id=products[3].id,
+        customer_name="张女士",
+        customer_phone="13800008821",
+        travel_time=_travel(days=3),
+        paid_amount=158.0,
+        status="待出行",
+    )
+    order6 = Order(
+        order_no="8832",
+        product_id=products[8].id,
+        customer_name="张女士",
+        customer_phone="13800008821",
+        travel_time=_travel(days=5),
+        paid_amount=96.0,
+        status="待出行",
+    )
+    db.add_all([order1, order2, order3, order4, order5, order6])
     db.flush()
 
     extra_orders: list[Order] = []
@@ -373,7 +392,7 @@ def populate(
     return {
         "users": 3,
         "products": len(products),
-        "orders": 4 + len(extra_orders),
+        "orders": 6 + len(extra_orders),
         "tickets": 4 if with_tickets else 0,
         "sessions": 4 if with_tickets and with_conversations else 0,
     }

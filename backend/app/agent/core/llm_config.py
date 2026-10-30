@@ -1,7 +1,8 @@
-"""按节点 LLM 参数：默认值在代码，覆盖值在 llm_node_configs，变更写审计。
+"""按节点 LLM 参数：默认值在代码，覆盖值在 ``llm_node_configs``，变更写审计。
 
-同一全局模型与 API Key；节点只覆盖 model / temperature / max_tokens /
-timeout_s / enabled。``complete_for`` 是节点拿到模型的唯一入口。
+新主链的 LLM 节点只有 ``safety / route / think / respond``；旧 ``planner`` 与
+``output_guard`` 的配置行保留在库里但不再读取。``complete_for`` 是节点拿模型的
+唯一入口；停用节点抛 ``NodeDisabled``，各节点走自己的确定性回退。
 """
 
 from __future__ import annotations
@@ -11,11 +12,10 @@ from sqlalchemy.orm import Session
 from ..llm import chat_completion
 
 NODE_DEFAULTS: dict[str, dict] = {
-    "safety": {"temperature": 0.0, "max_tokens": 800, "timeout_s": 30},
+    "safety": {"temperature": 0.0, "max_tokens": 800, "timeout_s": 10},
     "route": {"temperature": 0.0, "max_tokens": 800, "timeout_s": 30},
-    "planner": {"temperature": 0.2, "max_tokens": 3000, "timeout_s": 90},
+    "think": {"temperature": 0.2, "max_tokens": 3000, "timeout_s": 90},
     "respond": {"temperature": 0.4, "max_tokens": 2000, "timeout_s": 90},
-    "output_guard": {"temperature": 0.2, "max_tokens": 2000, "timeout_s": 90},
 }
 
 NODE_IDS: tuple[str, ...] = tuple(NODE_DEFAULTS)
@@ -89,9 +89,7 @@ def validate_node_values(node_id: str, values: dict) -> dict:
     return cleaned
 
 
-def save_node_config(
-    db: Session, node_id: str, values: dict, user=None
-) -> dict:
+def save_node_config(db: Session, node_id: str, values: dict, user=None) -> dict:
     """保存覆盖值并写 before/after 审计；返回保存后的生效参数。"""
     from ...models import LLMNodeConfig, LLMNodeConfigEvent
 

@@ -1,5 +1,7 @@
 # 轻量 Agent Loop v6：canvas 分类、SOP 与节点设计
 
+> **历史文档**：当前实现为 `agent-rebuild-order-query` 的新主链（见 `docs/runtime-execution-steps.md` 与 `openspec/changes/agent-rebuild-order-query/`）；本文的 planner / reflect / output_guard / 9 节点 loop 已下线，仅作设计过程记录。
+
 > 2026-10-28 · 按最新意见更新。分类沿用 canvas 的「售后 / 售前 / 非销售场景」；产品事实补齐产品 id、景区 id 与对客页链接；事实支持更正；补短回答的任务绑定。
 
 ## 0. 结论
