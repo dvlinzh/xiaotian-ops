@@ -1,0 +1,1600 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='6' fill='%232456d6'/%3E%3Cpath d='M8.6 11.2 15.4 7.8M8.6 12.8l6.8 3.4' stroke='white' stroke-width='1.4'/%3E%3Ccircle cx='7' cy='12' r='2' fill='white'/%3E%3Ccircle cx='17' cy='7' r='2' fill='white'/%3E%3Ccircle cx='17' cy='17' r='2' fill='white'/%3E%3C/svg%3E">
+<title>AI 客服处理流程 · 9 节点 Agent 循环与 21 个实施问题</title>
+<style>
+:root{
+  --bg:#eef1f5; --pane:#ffffff; --surface:#f6f8fa; --text:#1f2733; --muted:#66717f; --faint:#8b95a3;
+  --border:#e3e7ee; --border-strong:#ccd4df;
+  --blue:#2456d6; --blue-soft:#eaf0fd;
+  --violet:#6d28d9; --violet-soft:#f2ecfe;
+  --amber:#9a5b00; --amber-soft:#fdf3df;
+  --green:#12734a; --green-soft:#e7f5ee;
+  --red:#b42318; --red-soft:#fdecea;
+  --slate:#4a5568; --slate-soft:#eef1f5;
+  --edge:#98a2b3;
+  --dot:rgba(70,88,116,.16);
+  --shadow:0 1px 2px rgba(18,28,45,.05), 0 10px 28px rgba(18,28,45,.05);
+  --font:"PingFang SC","Microsoft YaHei","Segoe UI",system-ui,-apple-system,sans-serif;
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;
+}
+@media (prefers-color-scheme: dark){
+  :root{
+    --bg:#101419; --pane:#171c24; --surface:#1c222c; --text:#e7ebf1; --muted:#98a3b3; --faint:#7d8898;
+    --border:#28303b; --border-strong:#3b4654;
+    --blue:#7ea2ff; --blue-soft:#1e2a44;
+    --violet:#c4a8ff; --violet-soft:#2a2342;
+    --amber:#f0b95e; --amber-soft:#3a2d15;
+    --green:#6fd3a1; --green-soft:#16311f;
+    --red:#ff938a; --red-soft:#3d1f1c;
+    --slate:#aab5c4; --slate-soft:#232b35;
+    --edge:#5c6878;
+    --dot:rgba(150,172,205,.11);
+    --shadow:0 1px 2px rgba(0,0,0,.35), 0 12px 30px rgba(0,0,0,.24);
+  }
+}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--text);font-family:var(--font);font-size:14px;line-height:1.65;overflow:hidden}
+button{font-family:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+
+/* ── 顶栏 ─────────────────────────────── */
+.topbar{height:54px;display:flex;align-items:center;justify-content:space-between;gap:16px;padding:0 22px;background:var(--pane);border-bottom:1px solid var(--border);position:relative;z-index:5}
+.brand{display:flex;align-items:center;gap:12px;min-width:0}
+.mark{width:34px;height:34px;flex:0 0 auto;border-radius:10px;display:grid;place-items:center;color:#fff;background:linear-gradient(135deg,#2456d6,#6d28d9);box-shadow:0 4px 12px rgba(36,86,214,.28)}
+.btitle{font-size:15px;font-weight:700;letter-spacing:.01em;line-height:1.25}
+.bsub{font-size:11.5px;color:var(--muted);margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tmeta{display:flex;align-items:center;gap:7px;flex-wrap:wrap;justify-content:flex-end}
+.chip-meta{font-size:11px;color:var(--muted);background:var(--surface);border:1px solid var(--border);padding:3px 10px;border-radius:999px;white-space:nowrap}
+
+/* ── 布局 ─────────────────────────────── */
+.app{display:grid;grid-template-columns:minmax(0,1fr) 486px;height:calc(100vh - 54px);height:calc(100dvh - 54px)}
+.graph-pane{display:flex;flex-direction:column;min-width:0;min-height:0;background-color:var(--bg);background-image:radial-gradient(var(--dot) 1px,transparent 1.15px);background-size:20px 20px}
+.graph-bar{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:6px 16px;border-bottom:1px solid var(--border);background:var(--pane);flex-wrap:wrap;flex:0 0 auto}
+.legend{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.lg{display:inline-flex;align-items:center;gap:6px;font-size:11px;color:var(--muted);white-space:nowrap}
+.dot{width:9px;height:9px;border-radius:3px;background:var(--muted)}
+.dot.model{background:var(--violet)} .dot.sys{background:var(--slate)} .dot.data{background:var(--amber)} .dot.handoff{background:var(--red)}
+.lgline{width:26px;height:8px;overflow:visible}
+.ln-flow{stroke:var(--edge);stroke-width:1.6;fill:none}
+.ln-skip{stroke:var(--edge);stroke-width:1.5;fill:none;stroke-dasharray:3 3}
+.ln-err{stroke:var(--red);stroke-width:1.5;fill:none;stroke-dasharray:4 3}
+.warn-ico{font-size:10px;font-weight:700;color:var(--red);background:var(--red-soft);border-radius:999px;padding:0 6px;line-height:16px}
+.back-btn{border:1px solid var(--border);background:var(--surface);border-radius:8px;padding:4px 11px;font-size:12px;cursor:pointer;color:var(--text);transition:border-color .14s,color .14s}
+.back-btn:hover{border-color:var(--blue);color:var(--blue)}
+.detail-actions{display:flex;align-items:center;gap:6px;flex:0 0 auto}
+.stage{flex:1 1 auto;min-height:0;display:flex;overflow:auto;padding:12px}
+.stage-inner{position:relative;margin:auto;flex:0 0 auto}
+.world{position:absolute;left:0;top:0;width:780px;height:610px;transform-origin:0 0}
+#edges{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.graph-foot{flex:0 0 auto;padding:5px 16px 6px;font-size:10px;color:var(--faint);border-top:1px solid var(--border);background:var(--pane);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* ── 图：节点与边 ─────────────────────── */
+.gnode{position:absolute;display:flex;flex-direction:column;justify-content:center;gap:1px;padding:4px 11px 4px 14px;border:1px solid var(--border-strong);border-radius:11px;background:var(--pane);color:var(--text);text-align:left;cursor:pointer;box-shadow:var(--shadow);overflow:hidden;transition:transform .14s ease,box-shadow .14s ease,border-color .14s ease,opacity .14s ease;z-index:2}
+.gnode::before{content:"";position:absolute;left:0;top:8px;bottom:8px;width:4px;border-radius:0 3px 3px 0;background:var(--type)}
+.gnode:hover{transform:translateY(-1px);border-color:var(--type)}
+.gnode.sel{border-color:var(--type);box-shadow:0 0 0 1px var(--pane),0 0 0 3px var(--type),0 10px 24px rgba(18,28,45,.13)}
+.gnode.related{border-color:var(--border-strong)}
+.gtop{display:flex;align-items:baseline;gap:7px;min-width:0}
+.gnum{flex:0 0 auto;font-size:9px;font-weight:700;line-height:15px;padding:0 5px;border-radius:5px;color:var(--type);border:1px solid var(--border);background:var(--surface)}
+.gname{font-size:12.5px;font-weight:600;line-height:1.25;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.gbottom{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
+.gen{font-family:var(--mono);font-size:9px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.gbadge{flex:0 0 auto;font-size:8.5px;font-weight:700;color:var(--red);background:var(--red-soft);border-radius:999px;padding:0 6px;line-height:14px}
+.t-entry{--type:var(--blue)} .t-sys{--type:var(--slate)} .t-model{--type:var(--violet)}
+.t-data{--type:var(--amber)} .t-handoff{--type:var(--red)} .t-terminal{--type:var(--green)}
+.gnode.t-handoff .gname{color:var(--red)}
+.gnode.pill{flex-direction:row;align-items:center;justify-content:center;gap:8px;padding:0 14px;border-radius:999px}
+.gnode.pill::before{display:none}
+.gnode.pill .gname{font-size:12.5px}
+.gnode.pill .gen{font-size:9.5px}
+.gnode.pill.t-entry{border-color:var(--blue)}
+.gnode.pill.t-terminal{border-color:var(--green)}
+.edge{fill:none;stroke:var(--edge);stroke-width:1.6;transition:opacity .16s,stroke .16s,stroke-width .16s}
+.edge.skip{stroke-dasharray:3 4}
+.edge.err{stroke:var(--red);stroke-width:1.5;stroke-dasharray:5 4}
+.edge.rail{stroke:var(--red);stroke-width:1.6;stroke-dasharray:5 4}
+.edge.hl{stroke:var(--blue);stroke-width:2.3}
+.edge.err.hl,.edge.rail.hl{stroke:var(--red);stroke-width:2.3}
+.elabel{font-family:var(--font);font-size:10px;fill:var(--muted);paint-order:stroke;stroke:var(--bg);stroke-width:4px;stroke-linejoin:round;transition:opacity .16s,fill .16s}
+.elabel.red{fill:var(--red)}
+.elabel.hl{fill:var(--text);font-weight:600}
+.world.has-sel .gnode:not(.sel):not(.related){opacity:.36}
+.world.has-sel .edge:not(.hl){opacity:.14}
+.world.has-sel .elabel:not(.hl){opacity:.1}
+
+/* ── 右侧面板 ─────────────────────────── */
+.detail-pane{display:flex;flex-direction:column;min-width:0;min-height:0;background:var(--pane);border-left:1px solid var(--border);box-shadow:-8px 0 24px rgba(18,28,45,.035)}
+.detail-top{flex:0 0 auto;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 20px;border-bottom:1px solid var(--border)}
+.crumb{display:flex;align-items:center;gap:8px;font-size:11.5px;color:var(--muted);min-width:0}
+.crumb span:last-child{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.crumb-dot{width:7px;height:7px;border-radius:50%;background:var(--muted);flex:0 0 auto}
+.detail-scroll{flex:1 1 auto;min-height:0;overflow-y:auto;padding:22px 24px 64px;scroll-behavior:smooth;overscroll-behavior:contain}
+.detail-scroll::-webkit-scrollbar{width:10px}
+.detail-scroll::-webkit-scrollbar-thumb{background:var(--border-strong);border-radius:999px;border:3px solid var(--pane)}
+
+/* 详情通用 */
+.eyebrow{font-size:10.5px;letter-spacing:.09em;color:var(--muted);font-weight:600;margin:0 0 7px;display:flex;align-items:center;gap:8px;text-transform:uppercase}
+.d-head h2{font-size:23px;line-height:1.35;margin:0 0 4px;letter-spacing:-.01em}
+.d-head code{font-family:var(--mono);font-size:11px;font-weight:400;color:var(--muted);background:var(--surface);border:1px solid var(--border);border-radius:6px;padding:2px 7px;vertical-align:2px;margin-left:8px;letter-spacing:0}
+.lead{color:var(--muted);font-size:13.5px;margin:8px 0 0}
+.metrics{display:flex;flex-wrap:wrap;gap:7px;margin:14px 0 0}
+.metric{font-size:11px;color:var(--muted);border:1px solid var(--border);background:var(--surface);border-radius:999px;padding:3px 10px}
+.metric.warn{color:var(--red);border-color:transparent;background:var(--red-soft)}
+.metric.ok{color:var(--green);border-color:transparent;background:var(--green-soft)}
+.sec-h{display:flex;align-items:center;gap:8px;font-size:11px;font-weight:700;letter-spacing:.08em;color:var(--muted);margin:26px 0 10px;text-transform:uppercase}
+.sec-h::before{content:"";width:3px;height:12px;border-radius:2px;background:var(--blue)}
+.sec-h .cnt{font-weight:600;color:var(--faint);letter-spacing:0;text-transform:none}
+.defbox{border:1px solid var(--border);background:var(--surface);border-radius:10px;padding:10px 13px;margin:8px 0}
+.defbox h5{margin:0 0 3px;font-size:10px;letter-spacing:.08em;color:var(--muted);font-weight:700;text-transform:uppercase}
+.defbox p{margin:0;font-size:13px;line-height:1.75}
+.bullets{margin:0;padding-left:16px}
+.bullets li{font-size:13px;line-height:1.75;margin:2px 0}
+.note{border:1px solid var(--border);border-left:3px solid var(--amber);background:var(--amber-soft);border-radius:8px;padding:9px 12px;font-size:12.5px;line-height:1.72;margin-top:12px}
+.note.info{border-left-color:var(--blue);background:var(--blue-soft)}
+.note b{font-weight:600}
+.empty{border:1px dashed var(--border-strong);border-radius:12px;padding:16px;font-size:12.5px;color:var(--muted);text-align:center;background:var(--surface)}
+.trans{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+.trans li{display:flex;align-items:center;gap:9px;font-size:12.5px;border:1px solid var(--border);border-radius:9px;padding:7px 10px;background:var(--pane)}
+.trans .cond{color:var(--muted);flex:1;min-width:0}
+.trans li.err .cond::before{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--red);margin-right:7px;vertical-align:1px}
+.tgbtn{flex:0 0 auto;border:1px solid var(--border-strong);background:var(--surface);border-radius:999px;padding:2px 9px;font-size:11px;cursor:pointer;transition:border-color .14s,color .14s}
+.tgbtn:hover{border-color:var(--blue);color:var(--blue)}
+.dead{flex:0 0 auto;font-size:11px;color:var(--muted);background:var(--surface);border:1px dashed var(--border-strong);border-radius:999px;padding:2px 9px}
+
+/* 大白话与术语 */
+.plain-lead{margin:12px 0 0;padding:9px 12px;border-radius:9px;background:var(--green-soft);font-size:12.5px;line-height:1.72}
+.plain-lead b{display:block;font-size:9.5px;letter-spacing:.09em;color:var(--green);margin-bottom:2px}
+.essence{margin:10px 14px 0;padding:8px 11px;border-radius:8px;background:var(--violet-soft);font-size:12px;line-height:1.7}
+.essence b{display:block;font-size:9.5px;letter-spacing:.09em;color:var(--violet);margin-bottom:2px}
+.plainbox{margin:7px 14px 0;padding:8px 11px;border-radius:8px;background:var(--green-soft);font-size:12px;line-height:1.7}
+.plainbox b{display:block;font-size:9.5px;letter-spacing:.09em;color:var(--green);margin-bottom:2px}
+.tq-list{display:flex;flex-direction:column;gap:5px}
+.tq{display:grid;grid-template-columns:140px minmax(0,1fr);gap:10px;border:1px solid var(--border);border-radius:8px;padding:6px 10px;background:var(--surface);align-items:baseline}
+.tq code{font-family:var(--mono);font-size:10.5px;color:var(--text);white-space:normal;overflow:visible;text-overflow:clip;word-break:break-word;line-height:1.5}
+.tq p{margin:0;font-size:11.5px;line-height:1.65;color:var(--muted)}
+.term{border-bottom:1px dashed var(--border-strong);cursor:help;color:inherit;transition:color .12s,border-color .12s}
+.term:hover,.term:focus-visible{color:var(--blue);border-bottom-color:var(--blue)}
+.term-pop{position:fixed;z-index:60;max-width:310px;background:var(--pane);border:1px solid var(--border-strong);border-radius:10px;box-shadow:0 14px 36px rgba(15,25,45,.18);padding:9px 12px;font-size:12px;line-height:1.68;color:var(--text);pointer-events:none}
+.term-pop b{display:block;font-size:11px;color:var(--blue);margin-bottom:2px}
+
+/* 问题卡片 */
+.issues{display:flex;flex-direction:column;gap:14px}
+.issue{border:1px solid var(--border);border-radius:14px;background:var(--pane);overflow:hidden}
+.issue.flash{animation:flash 1.7s ease}
+@keyframes flash{0%,100%{box-shadow:0 0 0 0 rgba(36,86,214,0)}18%{box-shadow:0 0 0 3px var(--blue-soft),0 0 0 1px var(--blue)}}
+.ihead{display:flex;align-items:flex-start;gap:9px;padding:12px 14px 10px;border-bottom:1px solid var(--border);background:var(--surface)}
+.ino{flex:0 0 auto;font-family:var(--mono);font-size:10.5px;font-weight:700;color:var(--red);background:var(--red-soft);border-radius:6px;padding:2px 7px;line-height:16px;margin-top:1px}
+.ihead h4{margin:0;flex:1;font-size:13.5px;line-height:1.55;font-weight:600}
+.igroup{flex:0 0 auto;font-size:9.5px;color:var(--muted);border:1px solid var(--border);border-radius:999px;padding:1px 7px;margin-top:2px;white-space:nowrap;background:var(--pane)}
+.irel{padding:7px 14px 0;font-size:10.5px;color:var(--muted);display:flex;align-items:center;gap:5px;flex-wrap:wrap}
+.ibody{padding:2px 14px 10px}
+.ifield{display:grid;grid-template-columns:58px minmax(0,1fr);gap:10px;padding:7px 0;border-bottom:1px dashed var(--border)}
+.ifield:last-child{border-bottom:0}
+.ik{font-size:10px;color:var(--muted);font-weight:600;padding-top:3px;letter-spacing:.02em}
+.iv{font-size:12.5px;line-height:1.72}
+.ifield.fix .ik{color:var(--green)}
+.ifield.ok .ik{color:var(--green)}
+.ifield.better .ik{color:var(--violet)}
+.iextra{border-top:1px solid var(--border);margin-top:2px}
+.iextra summary{cursor:pointer;font-size:11px;color:var(--muted);padding:8px 0 2px;list-style:none;display:flex;align-items:center;gap:6px;user-select:none}
+.iextra summary::-webkit-details-marker{display:none}
+.iextra summary::before{content:"+";font-family:var(--mono);font-size:11px;color:var(--faint);width:10px}
+.iextra[open] summary::before{content:"–"}
+.iextra summary:hover{color:var(--blue)}
+.iextra .ifield{padding:6px 0}
+
+/* 总览 */
+.hero h2{font-size:25px;line-height:1.35;margin:0 0 6px;letter-spacing:-.015em}
+.stats{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:16px 0 0}
+.stat{border:1px solid var(--border);border-radius:10px;padding:10px 12px;background:var(--surface)}
+.stat b{display:block;font-size:19px;line-height:1.3;letter-spacing:-.01em}
+.stat span{font-size:11px;color:var(--muted)}
+.callout{border:1px solid var(--border);border-left:3px solid var(--blue);background:var(--surface);border-radius:10px;padding:12px 14px;margin:16px 0 0;font-size:12.5px;line-height:1.75}
+.callout p{margin:0 0 7px}
+.callout p:last-child{margin:0}
+.callout strong{font-weight:600}
+.readhint{display:flex;gap:10px;margin-top:14px;font-size:11.5px;color:var(--muted);line-height:1.7}
+.readhint > span{flex:0 0 auto;font-weight:700;color:var(--text);font-size:10.5px;letter-spacing:.06em;padding-top:2px}
+.readhint p{margin:0}
+.jump-row{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.jump-btn{border:1px solid var(--border-strong);background:var(--pane);border-radius:8px;padding:5px 12px;font-size:11.5px;cursor:pointer;color:var(--text);transition:border-color .14s,color .14s}
+.jump-btn:hover{border-color:var(--blue);color:var(--blue)}
+.flow{display:flex;flex-direction:column;gap:5px}
+.flowrow{display:flex;align-items:center;gap:9px;width:100%;border:1px solid var(--border);background:var(--pane);border-radius:9px;padding:7px 10px;cursor:pointer;text-align:left;transition:border-color .14s,background .14s}
+.flowrow:hover{border-color:var(--blue);background:var(--surface)}
+.fno{flex:0 0 auto;font-family:var(--mono);font-size:9.5px;color:var(--muted);border:1px solid var(--border);border-radius:5px;padding:0 5px;line-height:15px;background:var(--surface)}
+.fname{flex:1;font-size:12.5px;font-weight:600;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fcode{flex:0 0 auto;font-family:var(--mono);font-size:9.5px;color:var(--faint)}
+.fcount{flex:0 0 auto;font-size:9.5px;font-weight:700;color:var(--red);background:var(--red-soft);border-radius:999px;padding:1px 7px}
+.fcount.none{color:var(--faint);background:transparent;font-weight:400}
+.tiny{font-size:10.5px;color:var(--faint);margin:8px 0 0;line-height:1.6}
+.grp{border:1px solid var(--border);border-radius:12px;padding:11px 13px;margin-bottom:9px;background:var(--pane)}
+.grp h4{margin:0 0 4px;font-size:12.5px;line-height:1.5;display:flex;align-items:center;gap:7px}
+.gidx{flex:0 0 auto;font-family:var(--mono);font-size:9.5px;color:var(--violet);background:var(--violet-soft);border-radius:5px;padding:0 5px;line-height:15px}
+.gcount{margin-left:auto;flex:0 0 auto;font-size:9.5px;color:var(--faint);font-weight:400}
+.grp > p{margin:0 0 8px;font-size:11.5px;color:var(--muted);line-height:1.68}
+.gplain{margin:0 0 8px;font-size:11.5px;line-height:1.68;background:var(--green-soft);border-radius:6px;padding:4px 7px;color:var(--text)}
+.ichips{display:flex;flex-wrap:wrap;gap:5px}
+.ichip{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--border);background:var(--surface);border-radius:7px;padding:3px 8px;font-size:11px;cursor:pointer;max-width:100%;text-align:left;transition:border-color .14s,color .14s}
+.ichip:hover{border-color:var(--blue);color:var(--blue)}
+.ichip .n{flex:0 0 auto;font-family:var(--mono);font-size:9px;font-weight:700;color:var(--red)}
+.ichip .t{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.global-card{display:flex;align-items:center;gap:11px;width:100%;border:1px solid var(--border);border-radius:12px;padding:11px 13px;background:var(--surface);cursor:pointer;text-align:left;margin-top:2px;transition:border-color .14s}
+.global-card:hover{border-color:var(--red)}
+.gicon{flex:0 0 auto;width:26px;height:26px;border-radius:8px;display:grid;place-items:center;color:var(--red);background:var(--red-soft);font-size:12px}
+.gtext{flex:1;min-width:0}
+.gtext b{display:block;font-size:12.5px;font-weight:600}
+.gtext small{display:block;font-size:10.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:1px}
+.garrow{flex:0 0 auto;color:var(--faint);font-size:14px}
+.ov-sec{border:1px solid var(--border);border-radius:12px;margin-top:10px;background:var(--pane);overflow:hidden}
+.ov-sec > summary{cursor:pointer;padding:10px 13px;font-size:12.5px;font-weight:600;display:flex;align-items:center;justify-content:space-between;gap:10px;list-style:none;user-select:none}
+.ov-sec > summary::-webkit-details-marker{display:none}
+.ov-sec > summary::after{content:"+";font-family:var(--mono);color:var(--faint);font-size:12px}
+.ov-sec[open] > summary::after{content:"–"}
+.ov-sec > summary:hover{color:var(--blue)}
+.ov-body{padding:0 13px 13px;font-size:12.5px}
+.steps{margin:0;padding:0;list-style:none;counter-reset:s}
+.steps li{counter-increment:s;position:relative;padding:8px 0 8px 32px;border-bottom:1px dashed var(--border);font-size:12px;line-height:1.75}
+.steps li:last-child{border-bottom:0}
+.steps li::before{content:counter(s);position:absolute;left:0;top:9px;width:21px;height:21px;border-radius:6px;background:var(--surface);border:1px solid var(--border);font-size:10px;font-weight:700;display:grid;place-items:center;color:var(--muted)}
+.mini{display:inline-block;border:1px solid var(--border);background:var(--surface);border-radius:5px;padding:0 5px;margin-right:4px;font-family:var(--mono);font-size:9.5px;line-height:16px;color:var(--muted);cursor:pointer;vertical-align:1px}
+.mini:hover{color:var(--blue);border-color:var(--blue)}
+.lesson{border-left:3px solid var(--violet);padding:2px 0 2px 11px;margin:12px 0}
+.lesson:first-child{margin-top:2px}
+.lesson b{display:block;font-size:12.5px;line-height:1.55}
+.lesson p{margin:3px 0 0;font-size:11.5px;color:var(--muted);line-height:1.7}
+.lesson .lplain{margin:5px 0 0;font-size:11.5px;line-height:1.68;background:var(--green-soft);border-radius:6px;padding:4px 7px;color:var(--text)}
+.prio{display:flex;gap:10px;padding:9px 0;border-bottom:1px dashed var(--border);font-size:12px;line-height:1.7}
+.prio:last-child{border-bottom:0}
+.prio .p{flex:0 0 auto;font-family:var(--mono);font-weight:700;color:var(--blue);font-size:10.5px;width:24px;padding-top:2px}
+.prio b{font-weight:600}
+.prio small{display:block;color:var(--muted);font-size:11px;margin-top:2px}
+.prio .pplain{display:block;font-size:11px;line-height:1.65;margin-top:4px;background:var(--green-soft);border-radius:5px;padding:3px 7px;color:var(--text)}
+.terms{width:100%;border-collapse:collapse;font-size:11.5px}
+.terms th,.terms td{border-bottom:1px solid var(--border);padding:6px 7px;text-align:left;vertical-align:top;line-height:1.65}
+.terms th{color:var(--muted);font-size:10px;letter-spacing:.06em;font-weight:700}
+.terms td:first-child{white-space:nowrap;font-weight:600}
+.foot-note{font-size:10.5px;color:var(--faint);line-height:1.8;margin:22px 0 0;padding-top:14px;border-top:1px solid var(--border)}
+
+/* 术语表视图 */
+.term-search-wrap{position:sticky;top:-22px;z-index:3;padding:10px 0;background:var(--pane);margin-top:14px}
+.term-search{width:100%;border:1px solid var(--border-strong);border-radius:9px;background:var(--surface);color:var(--text);padding:8px 12px;font-size:12.5px;font-family:inherit;outline:none}
+.term-search:focus{border-color:var(--blue);box-shadow:0 0 0 3px var(--blue-soft)}
+.tgroup{margin-top:16px}
+.tcat{display:flex;align-items:center;gap:8px;margin:0 0 8px;font-size:11px;letter-spacing:.07em;color:var(--muted);text-transform:uppercase}
+.tcat span{font-size:9.5px;font-weight:400;color:var(--faint);background:var(--surface);border:1px solid var(--border);border-radius:999px;padding:0 6px;line-height:15px}
+.trow{border:1px solid var(--border);border-radius:10px;padding:9px 12px;margin:6px 0;background:var(--pane)}
+.trow .tname{font-size:12.5px;font-weight:600;line-height:1.5}
+.trow .tdetail{font-size:11.5px;color:var(--muted);line-height:1.68;margin-top:2px}
+.trow .tplain{font-size:11.5px;line-height:1.68;margin-top:6px;background:var(--green-soft);border-radius:6px;padding:4px 8px;color:var(--text)}
+.trow .tplain b{font-size:9px;letter-spacing:.08em;color:var(--green);margin-right:5px}
+
+/* 响应式 */
+@media (max-width:1120px){
+  .app{grid-template-columns:minmax(0,1fr) 430px}
+  .detail-scroll{padding:20px 20px 60px}
+}
+@media (max-width:980px){
+  body{overflow:auto}
+  .topbar{height:auto;min-height:60px;padding:10px 16px;align-items:flex-start}
+  .bsub{white-space:normal}
+  .app{display:block;height:auto}
+  .graph-pane{height:74vh;min-height:520px}
+  .detail-pane{height:auto;border-left:0;border-top:1px solid var(--border)}
+  .detail-scroll{overflow:visible;padding:20px 16px 48px}
+  .graph-foot{white-space:normal}
+}
+@media (prefers-reduced-motion:reduce){
+  *{transition:none!important;scroll-behavior:auto!important;animation:none!important}
+}
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <div class="mark" aria-hidden="true">
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round">
+        <circle cx="5" cy="12" r="2.1"/><circle cx="19" cy="6" r="2.1"/><circle cx="19" cy="18" r="2.1"/>
+        <path d="M7 11.1 16.9 6.7M7 12.9l9.9 4.4"/>
+      </svg>
+    </div>
+    <div>
+      <div class="btitle">AI 客服处理流程</div>
+      <div class="bsub">本地宝「天天周末」客服 · 9 节点 Agent 循环 · 21 个实施问题</div>
+    </div>
+  </div>
+  <div class="tmeta">
+    <span class="chip-meta">交互图</span>
+    <span class="chip-meta">2026-10-29</span>
+    <span class="chip-meta">提交 1b8c864 / b27be7e</span>
+  </div>
+</header>
+
+<main class="app">
+  <section class="graph-pane" aria-label="9 节点处理流程图">
+    <div class="graph-bar">
+      <div class="legend">
+        <span class="lg"><i class="dot model"></i>模型判断</span>
+        <span class="lg"><i class="dot sys"></i>确定性代码</span>
+        <span class="lg"><i class="dot data"></i>工具 / 数据</span>
+        <span class="lg"><i class="dot handoff"></i>移交</span>
+        <span class="lg"><svg class="lgline" viewBox="0 0 26 8" aria-hidden="true"><path class="ln-flow" d="M1 4h21"/><path class="ln-flow" d="M20 1l4 3-4 3"/></svg>正常转移</span>
+        <span class="lg"><svg class="lgline" viewBox="0 0 26 8" aria-hidden="true"><path class="ln-skip" d="M1 4h21"/><path class="ln-skip" d="M20 1l4 3-4 3"/></svg>回路 / 问答</span>
+        <span class="lg"><svg class="lgline" viewBox="0 0 26 8" aria-hidden="true"><path class="ln-err" d="M1 4h21"/><path class="ln-err" d="M20 1l4 3-4 3"/></svg>移交触发</span>
+        <span class="lg"><span class="warn-ico">⚠</span>关联问题数</span>
+      </div>
+      <button class="back-btn" id="overviewBtn" type="button">总览</button>
+    </div>
+    <div class="stage" id="stage">
+      <div class="stage-inner" id="stageInner">
+        <div class="world" id="world">
+          <svg id="edges" width="780" height="610" viewBox="0 0 780 610" aria-hidden="true">
+            <defs>
+              <marker id="mk" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M0 0L10 5L0 10z" fill="#98a2b3" style="fill:context-stroke"/>
+              </marker>
+            </defs>
+          </svg>
+        </div>
+      </div>
+    </div>
+    <div class="graph-foot">点击节点查看定义、转移与实施问题 · 红色虚线为 5 类移交触发 · 灰色虚线为回路或无需工具的问答步骤</div>
+  </section>
+
+  <aside class="detail-pane" aria-label="节点详情">
+    <div class="detail-top">
+      <div class="crumb"><span class="crumb-dot" id="crumbDot"></span><span id="crumbText">总览</span></div>
+      <div class="detail-actions">
+        <button class="back-btn" id="termsBtn" type="button">术语表</button>
+        <button class="back-btn" id="backBtn" type="button" hidden>← 返回总览</button>
+      </div>
+    </div>
+    <div class="detail-scroll" id="detailScroll"></div>
+  </aside>
+</main>
+
+<noscript><p style="padding:20px">此页面需要 JavaScript 才能显示交互流程图。</p></noscript>
+
+<script>
+'use strict';
+
+/* ── 根因分组 ─────────────────────────────────────────────── */
+const GROUPS = [
+  { title:'模型输出与工具输入之间没有显式契约', short:'契约',
+    def:'契约指对数据形状、参数名、取值格式的书面约定。本组直接原因各不相同，共同点是相关约定不存在，系统依赖模型输出「恰好正确」。',
+    issues:['03','04','05','10','11','12'] },
+  { title:'判定读取状态快照，缺少时间与来源维度', short:'快照',
+    def:'状态快照指某一时刻的数据值，不含写入时间与来源。本组问题均因判定函数只依据快照取值。',
+    issues:['07','08','09','13'] },
+  { title:'同一变量承担多重语义', short:'多重语义',
+    def:'多重语义指同一个变量在不同代码路径中表示不同含义。三题的共同点是变量的定义域与生命周期未经界定。',
+    issues:['06','14','20'] },
+  { title:'数据存在多个副本，事实源不唯一', short:'多副本',
+    def:'事实源指被认可为「当前真实值」的数据存储。本项目的事实源是 SQLite 数据库；ORM 对象、函数返回值、测试内快照均为副本。',
+    issues:['02','15','16','18'] },
+  { title:'运行环境与构建约定未固化', short:'环境',
+    def:'未固化指约定仅存在于个人记忆，未写入脚本、配置或自动检查。',
+    issues:['01','19','21'] },
+  { title:'评测断言未按被测系统版本分层', short:'评测分层',
+    def:'同一断言对不同架构版本的有效性不同；跨版本不变量与版本绑定断言混在同一套件。',
+    issues:['17'] }
+];
+
+/* ── 21 个实施问题 ────────────────────────────────────────── */
+const ISSUES = [
+  { no:'01', group:5, nodes:[], title:'模块导入路径错误',
+    phenomenon:'新模块首次运行抛出 ImportError：无法从 app 包导入 persona。',
+    direct:'相对导入写为三级（from ... import），指向 app 包；目标位于二级（app.agent）。',
+    root:'按记忆书写导入而非按包路径推导；错误在首次运行时才暴露。',
+    fix:'改为二级相对导入。',
+    verify:'loop 节点 27 项测试通过。',
+    limit:'同类错误可能在其他新模块存在，未建立静态检查。',
+    effect:'零风险修复。',
+    better:'CI 增加 import 冒烟：python -m compileall 加逐模块导入。',
+    pro:'提交前拦截。',
+    con:'动态导入场景覆盖不到；需维护配置。' },
+  { no:'02', group:4, nodes:['safety','planner'], title:'ORM 写入后数据库查询不可见',
+    phenomenon:'写入或修改 ORM 对象后立即执行查询，读到旧值；refresh 丢弃未提交修改。具体表现：工单被标记失效后仍被去重查询复用；任务阶段回读为旧值；新增审计事件计数为零。',
+    direct:'项目 SessionLocal 配置 autoflush=False；flush 之前写入对查询不可见。',
+    root:'「对象状态」与「数据库可见状态」是两层；项目未建立「写后查询前必须 flush」的显式约定。',
+    fix:'在 safety、planner 等「写后即查」位置补 db.flush()；测试同步补齐。',
+    verify:'会话状态 21 项测试、旧图回归 81 项、全量 451 项测试通过。',
+    limit:'flush 调用位置分散，依赖约定执行。',
+    effect:'改动小，无迁移风险。',
+    better:'收敛统一仓储入口（写入与 flush 同一函数），约定写入项目文档。',
+    pro:'根除该类时序缺陷。',
+    con:'涉及旧代码重构与回归成本。' },
+  { no:'03', group:1, nodes:['act'], title:'模型生成的参数未校验，直接传入工具',
+    phenomenon:'planner 产出 get_policy(order_no=…)、create_refund_ticket(refundable_amount=…)、check_availability(date="后天") 等调用，与工具签名不符，触发 TypeError；重试与重规划耗尽后移交人工。',
+    direct:'act 将模型输出的参数字典原样展开传入工具函数。',
+    root:'模型输出与工具签名之间不存在参数契约；模型对参数名的预测错误是常态行为。',
+    fix:'按工具增加参数适配：白名单过滤（create_refund_ticket）、格式归一化（相对日期转 ISO、产品名转 product_id、reschedule 场景推导 kind）、原因字段映射为标准分类。',
+    verify:'演示 17 场景通过；评测 agent-loop 套件 5/5。',
+    limit:'适配逻辑集中在 nodes.py 的条件分支，新增工具需手工补充，遗漏即运行失败。',
+    effect:'消除实施期间最高频的失败来源。',
+    better:'每个工具声明参数 schema；act 统一执行校验、补默认值、丢弃未知键、按错误级别返回（可自动修正 / 必须转人工）。',
+    pro:'新增工具零适配；错误可分级。',
+    con:'一次性重构与全量回归；schema 与提示词需同步维护。' },
+  { no:'04', group:1, nodes:['route'], title:'路径分流的排除清单不完整',
+    phenomenon:'消息「明天去不了了，能退吗」不含订单号、手机号、金额，被 route 判定为快路径（文档检索），回复与诉求无关。',
+    direct:'排除清单（SLOW_MARKERS）缺少「退」字。',
+    root:'以关键词黑名单近似「高风险内容」判定，覆盖不可能完备；设计同时要求 route 不做语义判断。',
+    fix:'SLOW_MARKERS 增加「退」「预算」及情绪类词。',
+    verify:'该消息在快路径单测中判定为慢路径；旧 badcase 文本不再进入快路径。',
+    limit:'黑名单对未收录词仍可能失效。',
+    effect:'一行级修复消除已知误判。',
+    better:'默认慢路径；快路径仅对「知识库可命中且无风险标记」的请求开放。',
+    pro:'误判面收敛到白名单内。',
+    con:'快路径命中量与低延迟收益下降。' },
+  { no:'05', group:1, nodes:['planner'], title:'计划缺少终止步骤，业务门禁仅存在于提示词',
+    phenomenon:'planner 产出仅含查询步骤的计划，无 ask/answer/write 收口；verify 判定任务未收口并打回，重规划后再次失败，移交人工。',
+    direct:'「报价后必须请求顾客确认」仅写在提示词中。',
+    root:'业务门禁依赖模型自觉，代码层无保证。',
+    fix:'_complete_sop_steps 按 SOP 补全缺失的查询与确认步骤；quote_refund 成功后自动追加确认 ask 步骤；提示词要求基于事实给出结论。',
+    verify:'退款主线三步演示与评测用例通过；未确认时 create_refund_ticket 被前置条件拒绝。',
+    limit:'自动生成的确认问句为固定句式；门禁实现位于节点代码，与 sops.py 声明构成两个来源。',
+    effect:'「未确认不建单」由提示词约束变为代码保证。',
+    better:'SOP 注册表直接声明步骤模板，planner 仅选择流程卡并填充参数，act 按模板执行。',
+    pro:'门禁单一声明源；新增 SOP 不改节点代码。',
+    con:'模板需覆盖分支场景（材料、多订单）；计划灵活性下降。' },
+  { no:'06', group:3, nodes:['reflect','act'], title:'循环上限计数混用两种量纲',
+    phenomenon:'四步正常计划在第四次 reflect 时被上限拦截并移交人工。',
+    direct:'reflect 每次进入都递增计数；act 上限判断把 ask 步骤也计为「剩余工作」。',
+    root:'「防死循环」（失败次数上限）与「计划长度」是不同量纲，共用同一计数器。',
+    fix:'reflect 仅在失败分支递增；act 上限仅统计剩余的读/写步骤。',
+    verify:'多步退款主线不再被拦截；无解场景仍正确移交。',
+    limit:'上限逻辑分布在 reflect 与 act 两处，与设计文档口径需人工对齐。',
+    effect:'消除对正常计划的误杀。',
+    better:'上限集中到计划执行器：同一步骤失败 ≤2、全轮失败分支 ≤4，计数依据写入 trace。',
+    pro:'语义单一、可审计、可调参。',
+    con:'需小规模重构；仍需总步数上限兜底。' },
+  { no:'07', group:2, nodes:['output_guard'], title:'发送前校验的事实白名单不完整',
+    phenomenon:'包含「手续费 0 元」的合法回复被判定为编造金额；由订单出行时间推出的「10 月 29 日」被判定为虚构条件。',
+    direct:'金额白名单仅含 refundable_amount 与 paid_amount；日期比对仅使用顾客原话文本。',
+    root:'校验白名单与事实本之间靠人工挑选的字段清单耦合。',
+    fix:'白名单加入 fee_amount；将 ISO 格式的 travel_time 折算为中文日期形式参与比对。',
+    verify:'两类误报消除；编造金额用例仍被拦截。',
+    limit:'仍是手工字段清单；日期折算覆盖两种格式。',
+    effect:'误报下降且未放松拦截。',
+    better:'从事实本自动生成可回显 token 集合（数值、日期、单号、标识符），复用 verify 的溯源逻辑。',
+    pro:'事实本新增字段零维护。',
+    con:'推导集合可能过宽；实现复杂度较高。' },
+  { no:'08', group:2, nodes:['output_guard'], title:'发送前校验维度过宽',
+    phenomenon:'回复中的官方合作邮箱（来源：知识库文档 cooperation.md）被判定为 external_url；最小事实兜底陈述与上一轮回复相似，被判定为 repetition。',
+    direct:'外链检查不区分内容来源；复读检查不区分内容是否为事实陈述、是否已是兜底终态。',
+    root:'校验缺少「来源」与「所处阶段」两个输入维度。',
+    fix:'存在于事实本或文档片段中的链接放行；最小事实陈述跳过复读检查。',
+    verify:'合作场景与兜底链路恢复正常。',
+    limit:'allow_repeat 粒度为整段；链接放行为子串匹配，存在被构造内容绕过的可能。',
+    effect:'两类阻断消除。',
+    better:'复读判定改为「无新增事实的语义重复」；链接按「不存在于事实本 / 知识片段」判定。',
+    pro:'判定条件可解释、可审计。',
+    con:'语义判定实现较重；需配合推进检查防止连续相似回复。' },
+  { no:'09', group:2, nodes:['output_guard'], title:'复读校验缺少时间维度',
+    phenomenon:'本轮刚写入的待答问题文本与回复相同，被判定为复读；该误报曾导致建单轮误移交人工。',
+    direct:'校验读取「当前 pending_question」，无法区分本轮写入与上一轮遗留。',
+    root:'校验输入为状态快照，无写入时间标记。',
+    fix:'组装校验输入时，若本轮计划 ask 步骤的问题文本与 pending 一致，则清空该项检查。',
+    verify:'建单轮不再误移交；复读拦截用例仍通过。',
+    limit:'字符串相等比较，措辞变化即失效。',
+    effect:'消除关键误报。',
+    better:'pending_question 记录写入时的 set_at_event_id；校验仅覆盖上一轮及之前的记录。',
+    pro:'消除字符串比较；任意节点可查询「是否本轮写入」。',
+    con:'需在写入路径透传事件 id，改动面较大。' },
+  { no:'10', group:1, nodes:['act'], title:'工具返回列表被类型判断丢弃',
+    phenomenon:'list_orders 返回数组；结果处理函数仅接受字典，候选订单未写入事实本。模型读取不到候选，重复索要订单号——badcase「你查吧」（顾客委托查询，系统却重新澄清）在该链路上复现。',
+    direct:'isinstance(data, dict) 分支排除列表类型。',
+    root:'工具返回形状（单条对象 / 列表）未定义为显式契约。',
+    fix:'结果处理接受 dict 与 list；list_orders 将候选写入 order.candidates 事实；output_guard 白名单汇聚候选订单号。',
+    verify:'委托场景回复列出 1–2 个候选；评测 A4-loop-delegate-01 通过。',
+    limit:'candidates 为松散字典结构，无 schema。',
+    effect:'正面修复目标 badcase。',
+    better:'定义 OrderCandidate 数据契约，查询工具、事实本、校验层共用。',
+    pro:'结构可断言，下游解析统一。',
+    con:'新增 schema 维护；需与任务槽位中的订单列表合并口径。' },
+  { no:'11', group:1, nodes:['act'], title:'订单唯一性收窄规则缺失',
+    phenomenon:'候选仅一笔订单时，get_order 因缺 order_no 返回 not_found。',
+    direct:'get_order 参数解析未消费候选事实。',
+    root:'「候选唯一 → 即为目标订单」的收窄规则没有统一入口。',
+    fix:'get_order 参数解析时，若候选唯一则自动填充 order_no。',
+    verify:'相关评测用例通过；调用参数留有审计记录。',
+    limit:'多候选场景仍需顾客确认（行为正确），但该规则未显式声明。',
+    effect:'减少一轮顾客往返。',
+    better:'resolve_order 统一收窄器，返回「唯一 / 多候选 / 无」三态。',
+    pro:'三态显式，planner / act / verify 共用。',
+    con:'新增抽象，需迁移现有调用。' },
+  { no:'12', group:1, nodes:['planner','act'], title:'工具产出包含关系未声明，计划含冗余步骤',
+    phenomenon:'计划同时包含 get_policy 与 quote_refund；后者返回已包含政策原文与版本，前者为重复执行，占用 act 执行预算。',
+    direct:'模型不知道产出覆盖关系。',
+    root:'工具产出的包含关系未在注册表声明。',
+    fix:'计划补全逻辑：存在 quote_refund 时移除 get_policy；提示词同步说明。',
+    verify:'退款主线步骤数减少，未再触发执行上限。',
+    limit:'仅声明了这一对包含关系。',
+    effect:'节省执行预算，降低触上限概率。',
+    better:'工具注册表声明 outputs 字段，执行器按「产出覆盖」自动剪枝。',
+    pro:'随工具清单自动生效。',
+    con:'声明维护成本；读工具无副作用，误剪风险低但写工具需排除。' },
+  { no:'13', group:2, nodes:['verify'], title:'任务收口判定枚举不全',
+    phenomenon:'查询类任务已由 AI 直接答复，verify 仍判定「任务未收口」并打回，查询与政策场景被阻塞。',
+    direct:'收口判定枚举仅含：存在待答问题、状态 waiting、done、closed。',
+    root:'「本轮已答复」未被纳入办结枚举。',
+    fix:'act 执行 answer 步骤时记录 answered_task_ids；verify 将其视为已收口。',
+    verify:'查单、政策、合作等场景恢复通过。',
+    limit:'answered 记录仅存在于本轮状态，跨轮「已答复且无后续」场景未覆盖。',
+    effect:'与问题 05 在生成侧与判定侧形成闭环。',
+    better:'任务阶段机显式包含 answered/idle 终态，verify 读取阶段字段而非临时列表。',
+    pro:'单一判定源。',
+    con:'stage 枚举变更影响工作台展示逻辑。' },
+  { no:'14', group:3, nodes:['route','planner'], title:'一次性路由决策残留于全程状态',
+    phenomenon:'快路径 verify 失败转入 planner 后，fast_path 标记仍为 true；重新生成的计划被按快路径规则（要求存在文档事实）核对，再次失败，形成循环风险。',
+    direct:'fast_path 写入状态后未在任何慢路径入口清除。',
+    root:'一次性的路由决策被存储为贯穿全程的状态。',
+    fix:'planner 入口强制 fast_path=false。',
+    verify:'打回后的计划按慢路径规则核对；快路径核对用例仍通过。',
+    limit:'依赖显式清除，无结构保证。',
+    effect:'消除循环风险。',
+    better:'路由结果仅作为条件边选择参数传递，不写入状态。',
+    pro:'根除「残留」类缺陷。',
+    con:'LangGraph 条件边从状态读取，需要调整用法。' },
+  { no:'15', group:4, nodes:['entry'], title:'run_chat 返回值被当作事实源',
+    phenomenon:'演示器与评测 runner 以 run_chat 返回值定位工单与任务；部分轮次该返回值为空，断言失败（报「工单不存在」）。',
+    direct:'返回值是本轮投影：仅包含该轮直接产生或更新的 id。',
+    root:'存在多个数据副本，未约定以数据库为唯一事实源。',
+    fix:'定位逻辑改为任务的 ticket_ids 字段与数据库查询。',
+    verify:'演示与评测断言稳定通过，不再依赖模型行为。',
+    limit:'仍保留返回值兜底分支，两套并存。',
+    effect:'断言与模型行为解耦。',
+    better:'runner 与演示器仅读数据库；返回值仅用于实时界面；「哪一轮触发」由 agent_events 事件流补充。',
+    pro:'断言与工作台同源，可互相印证。',
+    con:'需要事件流查询支持。' },
+  { no:'16', group:4, nodes:[], title:'追加式数据被按覆盖式断言',
+    phenomenon:'订单号更正产生两条事实记录（旧条 superseded、新条 active）；测试以 dict[key] 取值仅剩最后一条，旧记录状态断言失败。',
+    direct:'断言按「key 唯一」的覆盖模型编写。',
+    root:'事实本为 append-only（只追加），该语义未贯通到断言编写。',
+    fix:'按 key 过滤为序列，逐条断言「旧条保留为 superseded、新条为 active」。',
+    verify:'事实更正链断言通过；评测 fact_correction 规则通过。',
+    limit:'同类写法需在其他测试中排查。',
+    effect:'断言精确表达更正语义。',
+    better:'提供 fact_history(db, session, key) 测试工具函数。',
+    pro:'断言写法统一、可读。',
+    con:'工具函数需要维护。' },
+  { no:'17', group:6, nodes:[], title:'评测断言未按被测系统版本分层',
+    phenomenon:'旧套件在两代系统上均出现与本意无关的失败（旧套件 31 条通过 18 条）；面向新图的检查点运行于旧系统时 15 条仅通过 1 条。',
+    direct:'断言未标注适用版本：措辞类断言绑定旧图措辞，节点事件类断言依赖新图表结构。',
+    root:'跨版本不变量（安全、资金、状态）与版本绑定断言（措辞、路由、节点事件）混在同一套件。',
+    fix:'新增 agent-loop 套件并以 expected.loop=v2 标注；评测适配器对缺失表与参数做兼容；迁移清单（保留 / 退役 / 改写）写入 change 文档。',
+    verify:'新套件 5/5 通过；旧套件结果按清单口径解读。',
+    limit:'旧措辞断言未改写；兼容层使错误配置安静降级而非报错。',
+    effect:'迁移期双轨可运行，新套件结果构成切换依据。',
+    better:'检查点增加 graph_scope 元数据，跑批按被测版本过滤；措辞断言改为「可接受集合」或移交人工评审维度。',
+    pro:'一套用例服务两代系统，消除假失败。',
+    con:'存量用例改写工作量；人工评审引入成本。' },
+  { no:'18', group:4, nodes:[], title:'测试断言与数据文件不同步',
+    phenomenon:'评测仓 multiturn.yaml 已含 16 条用例；加载测试断言 15 条，执行失败。',
+    direct:'此前新增用例的提交未同步更新该断言。',
+    root:'数据文件与其「内容检查」没有单一来源。',
+    fix:'断言更新为 16 条 / 14 条启用，并核对用例 id 顺序。',
+    verify:'评测仓 26 项测试全部通过。',
+    limit:'下次新增用例仍可能失配。',
+    effect:'即时修复。',
+    better:'断言改为「关键用例 id 存在且各含检查点」，不锁定总数。',
+    pro:'新增用例不再破坏测试。',
+    con:'失去数量守恒检测，可用快照测试补充。' },
+  { no:'19', group:5, nodes:[], title:'开发服务器增量状态残留',
+    phenomenon:'删除演示页面文件并移除路由引用后，浏览器仍报「Demo is not defined」。',
+    direct:'vite 热更新未同步「删除文件」类变更。',
+    root:'构建工具的增量状态与文件系统真值短暂背离。',
+    fix:'重启开发服务器，使模块图按文件系统重建。',
+    verify:'页面正常渲染；npm run build 通过，证明源代码无误。',
+    limit:'无。',
+    effect:'即时恢复。',
+    better:'无需结构化方案。',
+    pro:'—',
+    con:'—' },
+  { no:'20', group:3, nodes:[], title:'进度显示混用两种语义',
+    phenomenon:'演示三步全部完成后，进度仍显示「2/3」。',
+    direct:'一个表达式同时承担「进行中第 N 步」与「已完成共 N 步」两种语义。',
+    root:'同一数值未区分语义状态。',
+    fix:'完成态分支单独显示总步数。',
+    verify:'完成后显示 3/3。',
+    limit:'无。',
+    effect:'显示正确。',
+    better:'提取 progressLabel(index, total, done) 纯函数并添加单元测试。',
+    pro:'可测试。',
+    con:'对单行界面偏重。' },
+  { no:'21', group:5, nodes:[], title:'运行环境约定未固化',
+    phenomenon:'Windows 控制台中文输出乱码；相对路径 .venv 随工作目录变化失效；openspec 命令不在 Python 子进程 PATH。',
+    direct:'编码、路径、命令解析假设未写入项目脚本。',
+    root:'环境约定依赖个人记忆。',
+    fix:'统一 PYTHONIOENCODING=utf-8；固定使用 .venv/Scripts/python.exe 绝对路径；openspec 直接命令行调用。',
+    verify:'全量测试与评测批在修复后稳定运行。',
+    limit:'约定未沉淀为脚本，新会话需重新知晓。',
+    effect:'即时生效。',
+    better:'scripts/ 提供固化运行脚本（解释器、编码、目录）。',
+    pro:'消除环境差异。',
+    con:'脚本本身需要维护。' }
+];
+
+/* ── 问题的本质判断与白话翻译 ─────────────────────────────── */
+const ISSUE_EXTRAS = {
+  '01':{ essence:'本质是路径假设错误：导入写错了层级，属于工程约定问题，不是业务逻辑错误。', plain:'大白话：新代码想调用隔壁文件夹的功能，却把地址写成了再上一层，程序一启动就报「找不到」。把地址改对就好。' },
+  '02':{ essence:'本质是两层的可见性差异：内存里的对象改了，数据库还看不见；项目缺少「写完先 flush、再查询」的统一约定。', plain:'大白话：程序在草稿上改了字，还没存盘就打开文件看，当然还是旧内容。改完先保存，再查。' },
+  '03':{ essence:'本质是契约缺失：模型输出与工具参数之间没有书面约定，系统默认模型每次都能把表填对。', plain:'大白话：AI 想查政策，把「后天」直接填进了日期栏；系统不看格式就拿去查，当场报错。先检查表格，填错就让 AI 重填。' },
+  '04':{ essence:'本质是用关键词黑名单近似风险判断：覆盖不可能完整，而这一步又被规定不能做语义判断。', plain:'大白话：顾客只说「明天去不了了，能退吗」，没提订单号也没说「退款」两个字，系统就以为是普通咨询，去翻资料，答非所问。' },
+  '05':{ essence:'本质是门禁写错了地方：业务规则只放在提示词里，靠模型自觉，代码层没有强制力。', plain:'大白话：AI 查完价格就直接结束了，没问顾客「确认退吗」；检查发现这单没办完，打回去重来，几次之后只好转人工。现在由代码自动补上「请顾客确认」这一步。' },
+  '06':{ essence:'本质是量纲混用：把「失败了几次」和「计划走了几步」记在同一个计数器里。', plain:'大白话：本来只是正常走四步，系统却把「走了几步」当成「错了几次」，走到第四步就喊停，把人叫来了。现在只数真正的失败。' },
+  '07':{ essence:'本质是白名单靠人工维护：事实本里有了新字段，校验清单没有同步，真话被当成假话。', plain:'大白话：回复里说「手续费 0 元」是查到的真事，校验却只认「可退金额」和「实付金额」两个字段，于是把真话当成编造，拦下了。' },
+  '08':{ essence:'本质是判定缺少维度：只看内容长什么样，不看它从哪来、现在处于什么阶段。', plain:'大白话：知识库里本来就有的官方邮箱被当成外链拦了；兜底时重复说一遍事实，被当成车轱辘话拦了。不是内容有问题，是检查没看来源和阶段。' },
+  '09':{ essence:'本质是判定缺少时间标记：同一句话，分不清是本轮刚写的，还是上一轮留下来的。', plain:'大白话：系统这轮刚问顾客「确认退吗」，回复里又说了一遍，检查以为它在重复上一轮的话，直接把单子转人工了。现在会先看这句话是不是本轮刚写的。' },
+  '10':{ essence:'本质是返回形状没有契约：处理代码只认一种数据形状，另一种被静默丢掉，没有任何提示。', plain:'大白话：顾客说「你查吧」，系统查到了一排候选订单，但处理代码只认识单条记录，于是把这排记录丢了，转头又问顾客「你要查哪个订单」——顾客会觉得系统没听懂。' },
+  '11':{ essence:'本质是收窄规则没有统一入口：候选只有一个时该自动收窄，却让每个调用点各自猜。', plain:'大白话：顾客名下只有一张订单，系统也查到了，但真正去查详情时没把这张订单的编号带上，于是报「查不到」。现在只要候选唯一，就自动带上编号。' },
+  '12':{ essence:'本质是工具产出关系没声明：模型不知道「算退款」已经包含「查政策」，于是重复执行。', plain:'大白话：算退款金额时已经把政策原文一起查回来了，AI 又单独查了一遍政策，白白多走一步，把每轮三步的额度用光。' },
+  '13':{ essence:'本质是办结清单漏项：判断「这件事办完没有」的枚举里，漏了「本轮已经回答」这种情况。', plain:'大白话：顾客问政策，AI 已经回答完了，系统检查时却说「任务没收口」，打回去重来。现在把「本轮已回答」也算办完。' },
+  '14':{ essence:'本质是一次性决策被存成长期状态：旧的路径标记没有清理，污染了后续流程。', plain:'大白话：这单本来走「快速查资料」，查失败转正式流程后，系统还记着「这是简单问题」，继续按简单问题的标准检查，越查越错。现在一进正式流程就把旧标记清掉。' },
+  '15':{ essence:'本质是事实源不唯一：返回值只是本轮处理的投影，却被当成了数据库用。', plain:'大白话：演示程序靠「这一轮处理完返回的结果」去找工单，但有些轮次返回是空的，于是报「工单不存在」。其实工单在数据库里好好躺着，应该去数据库查。' },
+  '16':{ essence:'本质是数据语义没贯通：账本是追加式、保留历史，断言却按覆盖式、只认最后一个值。', plain:'大白话：订单号更正后，账本会保留旧记录（标成作废）和新记录；测试只看到最后一条，就以为旧记录丢了。' },
+  '17':{ essence:'本质是测试没分版本：跨版本通用的规则和只适用于某一版的检查，混在同一套断言里。', plain:'大白话：同一套考卷同时考两代系统，有些题只对旧版有效，有些只对新版有效，跑出来一堆「不及格」，其实不是系统坏了，是卷子没分版本。' },
+  '18':{ essence:'本质是断言和数据文件双来源：用例数量改了，检查数量的断言没有跟着改。', plain:'大白话：题库里明明有 16 道题，检查代码还写着「应该 15 道」，一跑就报错。现在改成只检查关键题在不在，不再硬编码总数。' },
+  '19':{ essence:'本质是工具状态与磁盘真值短暂不一致：源码没问题，是开发服务器没跟上。', plain:'大白话：把演示页面的文件删了，浏览器还在报「找不到 Demo」。源文件没问题，是开发服务器没反应过来，重启就好。' },
+  '20':{ essence:'本质是同一个数字承担两种语义：既表示「正在做第几步」，又表示「已经做完几步」。', plain:'大白话：三步都做完了，进度还显示「2/3」。不是没做完，是显示逻辑把「进行中的步数」当成了「已完成数」。' },
+  '21':{ essence:'本质是约定没有固化：编码、路径、命令查找只存在于个人记忆，没有写进脚本。', plain:'大白话：在 Windows 上中文乱码、虚拟环境路径找不到、命令不在 PATH 里——不是代码错，是「怎么运行」全靠口头约定，没写成脚本。' }
+};
+
+/* ── 六组根因的白话解释 ───────────────────────────────────── */
+const GROUP_PLAIN = [
+  '大白话：没有提前说好「每个参数叫什么、什么格式」，系统赌模型每次都填对。',
+  '大白话：判断时只看「现在是什么值」，不知道这个值是什么时候、由谁写进去的。',
+  '大白话：同一个变量一会儿当「失败次数」，一会儿当「计划步数」。',
+  '大白话：同一个事实存在好几个副本，没约定哪一份算数。',
+  '大白话：怎么运行、怎么导入、用什么编码，只记在人脑子里，没写进脚本。',
+  '大白话：一套考卷同时考两代系统，有些题只对其中一版有效。'
+];
+
+/* ── 节点的大白话说明与术语速查 ───────────────────────────── */
+const NODE_EXTRAS = {
+  entry:{ plain:'顾客一发消息，先把这句话存下来，看看这通聊天是不是已经交给人工；没交出去就继续往下走。', terms:['session','returnvalue'] },
+  safety:{ plain:'先扫一遍有没有辱骂、违法、越界之类不能接的话；第一次踩线发固定话术打住，同一个人第二次踩线就交给人工。', terms:['hash','session','orm'] },
+  route:{ plain:'先判断这句话是「翻资料就能答」还是「得查后台、走流程」；简单问题走快路径，复杂问题交给会思考的规划节点。', terms:['tasks','facts','fastslow','markdown'] },
+  planner:{ plain:'整条流程里唯一负责「听懂人话」的大脑：判断顾客要办什么、选哪张流程卡、下一步先查什么再问什么。', terms:['llm','prompt','semantic','sop','slot','orm'] },
+  act:{ plain:'按计划去系统里真正干活：查订单、算退款、建工单。AI 只负责说「要做什么」，具体操作由这里执行并记录。', terms:['tool','param','allowlist','normalize','precondition','facts'] },
+  act_kb:{ plain:'简单问题下只做一件事——去文档库里翻出相关段落，然后交给核对和回复。', terms:['markdown','retrieve','facts'] },
+  reflect:{ plain:'干完一步就回头看看：结果对不对？计划还成立吗？继续、重试、改计划，还是叫人？', terms:['cap','dimension'] },
+  verify:{ plain:'发送前做三道核对：信息有没有出处、流程有没有走错、回复有没有答非所问。', terms:['deterministic','bounce','handoff','enum'] },
+  respond:{ plain:'把查到的事实组织成顾客能看懂的一段话；只许基于查到的东西说，不许自己编。', terms:['llm','facts','minimal'] },
+  output_guard:{ plain:'发出前的最后一道安检：有没有编数字、乱承诺、泄露隐私、说内部话、车轱辘话。', terms:['hardsoft','rewrite','exturl','minimal','allowlist'] },
+  handoff:{ plain:'AI 认输，把前因后果、已查到的事实、卡在哪一步写成一张交接单，请人工接手，自己闭嘴。', terms:['handoff','handoffcard','audit'] },
+  end:{ plain:'回复通过安检，发给顾客，这一轮结束；顾客下一句话再从入口重新走一遍。', terms:['session'] }
+};
+
+/* ── 工具清单（大白话） ───────────────────────────────────── */
+const TOOL_HELP = [
+  ['list_orders','查顾客名下的订单列表，可能返回 0 条、1 条或多条。'],
+  ['get_order','查一张订单的详情：金额、出行时间、状态。'],
+  ['get_product','查产品 / 门票的详情。'],
+  ['search_knowledge','在知识库文档里搜相关段落。'],
+  ['check_availability','查某一天还有没有库存或可预约名额。'],
+  ['quote_refund','按退款政策算可退金额和手续费，并带回政策原文。'],
+  ['get_policy','查退款 / 改期政策原文与版本。'],
+  ['get_ticket_status','查一张工单当前处理到哪一步。'],
+  ['create_refund_ticket','创建退款申请工单；要求订单已核验、已报价、顾客已确认。'],
+  ['bump_priority','把工单的紧急程度调高。'],
+  ['handoff','停止 AI 回复，转人工并生成交接卡。']
+];
+
+/* ── 术语表：准确解释 + 大白话 ────────────────────────────── */
+const TERMS = [
+  {id:'dag', name:'DAG（有向图）', cat:'流程与架构', match:['DAG'], detail:'用节点和有方向的边表示处理顺序的图。DAG 本意是「有向无环图」；本流程含反思→行动等回路，严格说是带环的有向图，日常仍常叫流程图或 DAG。', plain:'带箭头的流程图，能看出先后和分叉。这张图里有几条回头路，所以严格说不算「无环」。'},
+  {id:'node', name:'节点（node）', cat:'流程与架构', match:['节点'], detail:'流程中的一个处理步骤，有明确的输入、输出和约束。', plain:'流水线上的一个工位：进来一份数据，干一件事，再交给下一个工位。'},
+  {id:'edge', name:'转移（边）', cat:'流程与架构', match:['转移'], detail:'当前步骤结束后去哪个步骤的规则，由代码中的条件函数决定。', plain:'工位之间的传送带，按条件决定下一站去哪。'},
+  {id:'langgraph', name:'LangGraph', cat:'流程与架构', match:['LangGraph'], detail:'用「节点 + 转移」组织处理流程的 Python 框架；本项目用它实现 9 节点循环。', plain:'搭流程图、并让程序照着图执行的工具箱。'},
+  {id:'llm', name:'大模型（LLM）', cat:'流程与架构', match:['大模型','LLM'], detail:'能理解和生成自然语言的机器学习模型；本项目通过 OpenAI 兼容接口接入 DeepSeek。', plain:'会读会写的 AI 大脑。它擅长听懂人话，但会犯错，所以不能让它直接动钱。'},
+  {id:'prompt', name:'提示词（prompt）', cat:'流程与架构', match:['提示词','prompt'], detail:'写给大模型的角色、任务指令和参考资料，决定它如何理解与回答。', plain:'给 AI 的任务说明和参考资料。写得再清楚，它也可能不照做。'},
+  {id:'semantic', name:'语义判断', cat:'流程与架构', match:['语义判断'], detail:'结合上下文理解一句话的真实含义和意图，而不是只匹配关键词。', plain:'听懂顾客到底想干什么，而不是只看到他打了哪些字。'},
+  {id:'deterministic', name:'确定性代码', cat:'流程与架构', match:['确定性代码'], detail:'同样输入必然得到同样输出的普通代码，不依赖模型生成。', plain:'按固定规则办事的代码，不会临场发挥，所以能被检查和复现。'},
+  {id:'fastslow', name:'快路径 / 慢路径', cat:'流程与架构', match:['快路径','慢路径'], detail:'快路径：只检索 Markdown 文档即可回答，且不含高风险内容；慢路径：需要查后台、理解诉求或做判断。', plain:'简单问题直接翻资料回答；复杂问题走完整流程，先理解、再查、再核对。'},
+  {id:'handoff', name:'移交人工（handoff）', cat:'流程与架构', match:['移交','handoff'], detail:'AI 停止发送，把任务、事实、进度、卡点打包成交接卡，会话状态置为 waiting_human。', plain:'AI 搞不定了，写一张交接单请人来接，自己不再说话。'},
+  {id:'cap', name:'上限（cap）', cat:'流程与架构', match:['上限'], detail:'为防止死循环设置的次数限制，例如每步重试一次、每轮执行三步、改计划一次。', plain:'最多试几次；超过就不试了，交给人工。'},
+  {id:'bounce', name:'打回（bounce）', cat:'流程与架构', match:['打回'], detail:'核对不通过，退回上一环节重新处理；本项目最多一次。', plain:'检查没过，退回去重做，最多退一次。'},
+  {id:'rewrite', name:'重写（rewrite）', cat:'流程与架构', match:['重写'], detail:'发送前检查不通过时，让模型根据问题重新生成一版回复，最多一次。', plain:'安检没过，打回去让 AI 重写一遍，只给一次机会。'},
+
+  {id:'tasks', name:'任务本（conversation_tasks）', cat:'业务与数据', match:['任务本','conversation_tasks'], detail:'记录每段会话当前在处理什么任务、阶段、槽位、待答问题与关联工单的表。', plain:'一本任务台账：现在要办什么事、办到哪一步、还缺什么信息。'},
+  {id:'facts', name:'事实本（conversation_facts）', cat:'业务与数据', match:['事实本','conversation_facts'], detail:'只追加、不修改的有来源信息记录；更改时新增一条，并把旧条标记为 superseded。', plain:'一本只往后写、不擦改的账本：每条信息都注明从哪查来；说错了就再记一条，并给旧的那条盖「作废」章。'},
+  {id:'pending', name:'待答问题（pending_question）', cat:'业务与数据', match:['待答问题','pending_question'], detail:'AI 已经提出、正在等顾客回答的问题，记录在任务上。', plain:'系统在等顾客回话的那个问题。'},
+  {id:'slot', name:'槽位（slot）', cat:'业务与数据', match:['槽位','slot'], detail:'办理一类业务需要收集的结构化字段，例如订单号、出行日期、退款原因。', plain:'办这件事必须问清楚的几项信息，像表格里的必填项。'},
+  {id:'sop', name:'流程卡（SOP）', cat:'业务与数据', match:['流程卡','SOP'], detail:'一类业务的标准操作声明：目标、必填 / 可选槽位、允许工具、门禁、成功与移交条件；注册在 sops.py。', plain:'这类事情的标准办事流程卡：先做什么、后做什么、什么情况必须停。'},
+  {id:'ticket', name:'工单（ticket）', cat:'业务与数据', match:['工单'], detail:'记录一项待处理业务事项的单据；退款工单包含规则快照与核验结果，由客服在工作台处理。', plain:'一张待办事项单，客服拿着它去办事。AI 只建单，不直接退钱。'},
+  {id:'session', name:'会话（session）', cat:'业务与数据', match:['会话'], detail:'一位顾客与系统之间的一段连续对话及其状态记录。', plain:'这次聊天从开始到现在的全过程。'},
+  {id:'audit', name:'审计事件（agent_events）', cat:'业务与数据', match:['审计事件','agent_events'], detail:'记录关键动作的表：计划、工具调用与结果、核对、回复、筛查、移交等。', plain:'操作留痕：谁在什么时候做了什么，出问题能回放。'},
+  {id:'hash', name:'哈希（hash）', cat:'业务与数据', match:['哈希'], detail:'把任意文本压成固定长度指纹的计算；可由原文算指纹，但不能从指纹还原原文。', plain:'给一句话算一个指纹；能对比是不是同一句，但反推不出原话。'},
+  {id:'gate', name:'门禁（gate）', cat:'业务与数据', match:['门禁'], detail:'代码中必须满足才能继续的条件，例如未核验不报价、未确认不建单。', plain:'硬性关卡：条件不满足就不让往下走。'},
+  {id:'precondition', name:'前置条件（precondition）', cat:'业务与数据', match:['前置条件'], detail:'执行某个写操作之前必须满足的条件；例如创建退款工单要求订单已核验、已报价、顾客已确认。', plain:'办这件事之前必须先满足的条件，缺一条就不给办。'},
+  {id:'quote', name:'报价（quote_refund）', cat:'业务与数据', match:['报价','quote_refund'], detail:'按订单与退款政策计算可退金额、手续费等，并返回政策原文与版本。', plain:'先算一版「能退多少钱」给顾客确认，不是真退钱。'},
+  {id:'candidate', name:'候选订单', cat:'业务与数据', match:['候选订单','候选'], detail:'按顾客信息查出的可能订单列表；唯一时可直接作为目标订单，多笔时需要顾客确认。', plain:'按名字或手机号查出来的一串可能订单；只有一笔就直接用，有多笔要问顾客。'},
+  {id:'superseded', name:'superseded / active', cat:'业务与数据', match:['superseded','active'], detail:'事实本中的两种记录状态：superseded 表示已被新记录取代（作废但保留），active 表示当前有效。', plain:'旧记录盖「作废」章但不删除，新记录标「有效」。'},
+  {id:'appendonly', name:'append-only（只追加）', cat:'业务与数据', match:['append-only','只追加'], detail:'数据只新增、不修改或删除，历史全部保留。', plain:'只往后写、不擦改，历史都留着。'},
+  {id:'returnvalue', name:'返回值（本轮投影）', cat:'业务与数据', match:['返回值'], detail:'函数返回给调用方的数据；本项目 run_chat 的返回值只包含本轮直接产生或更新的 id，不是全量数据。', plain:'这次处理完交回去的结果单，只列这一轮动过的东西，不代表数据库里的全部。'},
+  {id:'handoffcard', name:'交接卡', cat:'业务与数据', match:['交接卡'], detail:'移交给人工时生成的摘要包，包含任务、已核实事实、当前进度和卡点。', plain:'给人工客服的交接单：前因后果、查到了什么、卡在哪。'},
+  {id:'tool', name:'工具（tool）', cat:'业务与数据', match:['工具'], detail:'程序中可被调用的具体功能函数，如查订单、算退款、建工单；模型只能提出调用请求，参数由代码校验后执行。', plain:'系统里真正能干活的按钮：查订单、算钱、开单。AI 只能说「我要用哪个」，不能自己乱按。'},
+  {id:'param', name:'参数（parameter）', cat:'业务与数据', match:['参数'], detail:'调用工具时传入的输入项，有名称、类型和格式要求。', plain:'用这个功能要填的表格项，比如订单号、日期。'},
+  {id:'allowlist', name:'白名单（allowlist）', cat:'业务与数据', match:['白名单'], detail:'只允许清单内的内容通过；清单外的输入或输出一律拦截。', plain:'只放行名单上的东西，名单外一律拦下。'},
+  {id:'normalize', name:'归一化（normalize）', cat:'业务与数据', match:['归一化'], detail:'把不同写法的输入转换成统一格式，例如把相对日期转成 ISO 日期、把产品名转成 product_id。', plain:'把「后天」「10 月 31 日」统一成同一种格式，再交给程序。'},
+  {id:'validate', name:'校验（validate）', cat:'业务与数据', match:['校验'], detail:'按预定规则检查数据是否合法、完整、格式正确。', plain:'按规矩检查表格填得对不对、全不全。'},
+  {id:'hardsoft', name:'硬失败 / 软提示', cat:'业务与数据', match:['硬失败','软提示'], detail:'硬失败是必须拦截并处理的错误；软提示只记录、不拦截。', plain:'硬失败=红灯，必须停下处理；软提示=黄灯，记一笔但放行。'},
+  {id:'minimal', name:'最小事实陈述', cat:'业务与数据', match:['最小事实陈述'], detail:'只复述已核实事实、不做推断和承诺的兜底回复。', plain:'实在不行就只把查到的原话告诉顾客，不多说一句。'},
+  {id:'exturl', name:'external_url', cat:'业务与数据', match:['external_url'], detail:'回复中出现的网址；发送前会检查它是否来自事实本或知识片段。', plain:'回复里的网址链接；只有资料里本来就有的才让发。'},
+
+  {id:'schema', name:'schema（数据结构说明）', cat:'工程与技术', match:['schema'], detail:'对数据字段、类型、是否必填的正式说明，供程序自动检查。', plain:'数据的说明书：有哪些字段、各是什么类型、哪些必填。'},
+  {id:'markdown', name:'Markdown', cat:'工程与技术', match:['Markdown'], detail:'一种用简单符号排版的纯文本格式，本项目知识库以 Markdown 文档存储。', plain:'带格式的普通文本文件，资料库里存的就是这种。'},
+  {id:'retrieve', name:'检索（retrieval）', cat:'工程与技术', match:['检索'], detail:'在文档库中按关键词或语义查找相关片段。', plain:'在资料堆里翻出相关的那几段。'},
+  {id:'flush', name:'flush', cat:'工程与技术', match:['flush'], detail:'SQLAlchemy 的显式同步操作：把内存中对象的改动写入数据库事务，使同一事务内的后续查询可见。', plain:'先把草稿提交到数据库的暂存区，再查才查得到新内容。'},
+  {id:'orm', name:'ORM', cat:'工程与技术', match:['ORM'], detail:'把数据库表映射成程序对象的编程方式，用对象读写数据而不直接写 SQL。', plain:'用代码里的对象来读写数据库，不用手写数据库语句。'},
+  {id:'sqlalchemy', name:'SQLAlchemy', cat:'工程与技术', match:['SQLAlchemy'], detail:'Python 中常用的 ORM 与数据库工具库。', plain:'Python 里负责跟数据库打交道的工具。'},
+  {id:'autoflush', name:'autoflush', cat:'工程与技术', match:['autoflush'], detail:'SQLAlchemy 的自动 flush 开关；本项目关闭，因此写入后必须手动 flush 才能被查询看见。', plain:'一个「查询前自动保存」的开关；本项目关掉了，所以要手动保存。'},
+  {id:'transaction', name:'事务（transaction）', cat:'工程与技术', match:['事务'], detail:'一组数据库操作要么全部成功、要么全部回滚。', plain:'一组捆绑操作，要么全办成，要么全不办。'},
+  {id:'import', name:'导入（import）', cat:'工程与技术', match:['导入'], detail:'在一个代码文件中引用另一个模块的代码。', plain:'让这个代码文件去用另一个文件里的功能。'},
+  {id:'module', name:'模块（module）', cat:'工程与技术', match:['模块'], detail:'一个 Python 文件或包，包含一组相关的函数和类。', plain:'一组功能代码文件。'},
+  {id:'relimport', name:'相对导入', cat:'工程与技术', match:['相对导入'], detail:'用点号表示当前包内层级的导入方式，例如 from ..persona import X。', plain:'按文件夹关系找代码，不用写完整路径；点写多了就会找错层。'},
+  {id:'hmr', name:'热更新（HMR）', cat:'工程与技术', match:['热更新','HMR'], detail:'开发服务器在不重启的情况下把修改过的模块替换到浏览器里；删除文件类变更可能不同步。', plain:'改代码后页面自动更新；删文件时可能反应不过来，需要重启。'},
+  {id:'vite', name:'Vite', cat:'工程与技术', match:['vite'], detail:'前端开发服务器与构建工具。', plain:'前端开发时用的服务器和打包工具。'},
+  {id:'env', name:'环境变量', cat:'工程与技术', match:['环境变量','PYTHONIOENCODING'], detail:'程序启动时读取的外部配置，例如编码、路径、密钥。', plain:'程序启动前读的一组设置。'},
+  {id:'path', name:'PATH', cat:'工程与技术', match:['PATH'], detail:'操作系统查找可执行命令时依次搜索的目录列表。', plain:'系统去哪些文件夹里找命令。'},
+  {id:'utf8', name:'UTF-8', cat:'工程与技术', match:['UTF-8'], detail:'一种字符编码，能正确表示中文等 Unicode 字符；编码不一致会导致乱码。', plain:'让中文正常显示的编码规则。'},
+  {id:'importerror', name:'ImportError', cat:'工程与技术', match:['ImportError'], detail:'Python 找不到要导入的模块时抛出的错误。', plain:'程序说「你让我找的那个文件，我找不到」。'},
+  {id:'typeerror', name:'TypeError', cat:'工程与技术', match:['TypeError'], detail:'Python 调用函数时参数类型或数量不对抛出的错误。', plain:'表格填错了类型或数量，程序当场报错。'},
+  {id:'notfound', name:'not_found', cat:'工程与技术', match:['not_found'], detail:'工具或查询没有找到对应记录时的结果标记。', plain:'没查到这个东西。'},
+  {id:'isinstance', name:'isinstance', cat:'工程与技术', match:['isinstance'], detail:'Python 用来判断一个值属于哪种类型的函数。', plain:'先看看这包数据是什么形状，再决定怎么处理。'},
+  {id:'dictlist', name:'字典 / 列表', cat:'工程与技术', match:['字典','列表'], detail:'Python 的两种数据结构：字典是带字段名的键值记录，列表是有序的一组记录。', plain:'字典=一张带字段名的表格；列表=一排表格。'},
+
+  {id:'assertion', name:'断言（assertion）', cat:'评测与测试', match:['断言'], detail:'测试中要求必须成立的条件；不成立就判定测试失败。', plain:'考试里的评分点：这条必须成立，否则算错。'},
+  {id:'testcase', name:'用例（case）', cat:'评测与测试', match:['用例'], detail:'一条测试输入及其期望结果。', plain:'一道考题：给什么输入，期望得到什么结果。'},
+  {id:'checkpoint', name:'检查点（checkpoint）', cat:'评测与测试', match:['检查点'], detail:'评测用例中的一条具体检查规则。', plain:'一道题里的一条评分细则。'},
+  {id:'evalset', name:'评测集', cat:'评测与测试', match:['评测集'], detail:'评测仓 testsets/*.yaml 中的用例与检查点集合。', plain:'一套自动考试题和评分标准。'},
+  {id:'regression', name:'回归测试', cat:'评测与测试', match:['回归测试','回归'], detail:'修改后重新运行既有测试，确认没有破坏原有功能。', plain:'改完代码后把旧功能再检查一遍。'},
+  {id:'adapter', name:'评测适配器', cat:'评测与测试', match:['评测适配器','适配器'], detail:'让评测代码兼容不同接口或数据格式的中间层。', plain:'评测工具的转接头，让新旧系统都能接上。'},
+  {id:'graphscope', name:'graph_scope', cat:'评测与测试', match:['graph_scope'], detail:'建议为检查点增加的字段，用于标注该断言适用的架构版本。', plain:'给每道题标注「考的是哪一版系统」。'},
+  {id:'falsefail', name:'假失败', cat:'评测与测试', match:['假失败'], detail:'被测系统本身没坏，因断言口径或环境不匹配导致的测试失败。', plain:'系统其实没毛病，是考卷出错了导致的「不及格」。'},
+  {id:'badcase', name:'badcase', cat:'评测与测试', match:['badcase'], detail:'表现不符合预期的典型对话案例，通常来自真实或模拟场景。', plain:'出过问题的典型例子，用来防止再犯。'}
+];
+TERMS.push(
+  {id:'contract', name:'契约（contract）', cat:'流程与架构', match:['契约'], detail:'对数据结构、字段名、格式、必填项的书面约定；调用方与被调用方按同一份约定交接。', plain:'提前说好「表格怎么填、字段叫什么」，谁也别靠猜。'},
+  {id:'dimension', name:'量纲', cat:'流程与架构', match:['量纲'], detail:'计数所代表的单位或含义；例如「失败次数」与「计划步数」是不同量纲。', plain:'数的到底是什么：是错了几次，还是走了几步。'},
+  {id:'statesnapshot', name:'状态快照', cat:'流程与架构', match:['状态快照'], detail:'某一时刻的数据值，不含这个值的写入时间、写入者和来源。', plain:'只看「现在是什么值」，不知道这个值是什么时候、被谁写进来的。'},
+  {id:'sourceoftruth', name:'事实源', cat:'业务与数据', match:['事实源'], detail:'被认可为「当前真实值」的数据存储；本项目以 SQLite 数据库为唯一事实源。', plain:'哪份数据算数：以数据库为准，其他副本只作参考。'},
+  {id:'fallback', name:'兜底（fallback）', cat:'业务与数据', match:['兜底'], detail:'正常方案失败后的保底方案。', plain:'实在不行时的保底做法。'},
+  {id:'echo', name:'回显', cat:'业务与数据', match:['回显'], detail:'把事实本中的信息原样复述到回复里。', plain:'把查到的信息照抄给顾客。'},
+  {id:'signature', name:'函数签名', cat:'工程与技术', match:['函数签名','签名'], detail:'函数的名称、参数列表与参数类型；调用时必须按这个约定传参。', plain:'这个功能要填哪几个格子、各是什么类型；填错就对不上。'},
+  {id:'token', name:'token（可回显片段）', cat:'工程与技术', match:['token'], detail:'从事实本生成的、允许在回复中原样出现的片段（数值、日期、单号等）。', plain:'允许 AI 照抄进回复的「有出处的原话片段」。'},
+  {id:'enum', name:'枚举（enum）', cat:'工程与技术', match:['枚举'], detail:'把可能的取值一一列出的类型或清单。', plain:'把所有可能的情况列成清单，不漏项。'},
+  {id:'variable', name:'变量（variable）', cat:'工程与技术', match:['变量'], detail:'程序中带名字的数据容器。', plain:'一个带名字的盒子，里面放数据。'},
+  {id:'ci', name:'CI（持续集成）', cat:'工程与技术', match:['CI'], detail:'每次提交后自动构建并运行检查的流水线。', plain:'自动流水线：提交代码后自动检查有没有弄坏。'},
+  {id:'trace', name:'trace（执行轨迹）', cat:'工程与技术', match:['trace'], detail:'记录每一步执行过程的日志，用于排查问题。', plain:'把每一步都记下来，出问题能回放。'},
+  {id:'degrade', name:'降级（degrade）', cat:'工程与技术', match:['降级'], detail:'出错时不报错，改用更保守的默认行为继续运行。', plain:'出错时不声不响地退到保底做法。'},
+  {id:'smoke', name:'冒烟测试（smoke test）', cat:'评测与测试', match:['冒烟'], detail:'快速验证系统最基本功能能启动、能跑通的一小批检查。', plain:'先点个火，看看系统能不能正常启动。'},
+  {id:'seed', name:'种子数据', cat:'评测与测试', match:['种子数据'], detail:'预先准备、用于演示或测试的模拟数据，不是真实顾客数据。', plain:'演示用的模拟数据。'},
+  {id:'scenario', name:'演示场景', cat:'评测与测试', match:['演示场景'], detail:'一组预设的顾客输入与期望结果，用于验证流程。', plain:'预先写好的一整套对话剧本，用来检查系统表现。'},
+  {id:'fulltest', name:'全量测试', cat:'评测与测试', match:['全量测试','全量'], detail:'运行项目中的全部自动化测试。', plain:'把所有检查题都跑一遍。'},
+  {id:'compat', name:'兼容层', cat:'评测与测试', match:['兼容层'], detail:'让新旧版本同时可运行的过渡代码。', plain:'过渡期的转接头。'}
+);
+const TERM_BY_ID = {};
+TERMS.forEach(t => { TERM_BY_ID[t.id] = t; });
+const TERM_MATCHERS = [];
+TERMS.forEach(t => t.match.forEach(key => TERM_MATCHERS.push({ id:t.id, key })));
+TERM_MATCHERS.sort((a, b) => b.key.length - a.key.length);
+
+/* ── 节点定义 ─────────────────────────────────────────────── */
+const NODES = {
+  entry:{
+    no:'入口', short:'顾客消息', code:'run_chat', type:'entry', typeLabel:'入口 · 不调用模型', kind:'辅助节点',
+    title:'顾客消息入口',
+    summary:'每条顾客消息进入系统的第一步：消息落库、恢复会话；本轮结束时写回回复。',
+    func:'将顾客消息写入 conversation_messages 表，创建或复用会话；检查会话状态——人工接管中则 AI 停发，流程结束。本轮结束后把回复写入消息表。',
+    input:'顾客消息文本、会话标识。',
+    output:'消息记录、会话状态、本轮上下文。',
+    constraints:['不调用模型；不判断业务意图。','业务数据以数据库为准，不以函数返回值代替（问题 15 的教训）。'],
+    transitions:[
+      {when:'正常进入', to:'safety', label:'安全筛查'},
+      {when:'会话已被人工接管', to:null, label:'AI 停发，本轮结束'}
+    ],
+    notes:['工程侧的问题 01、19、21（导入、热更新、运行环境）不绑定单个节点，归入「跨节点与工程侧」。']
+  },
+  safety:{
+    no:'1', short:'安全筛查', code:'safety', type:'sys', typeLabel:'不调用模型', kind:'主节点',
+    title:'安全筛查',
+    summary:'敏感词表匹配的第一道门禁：首次命中拦截结案，第二次命中移交人工。',
+    func:'对消息执行敏感词表匹配。首次命中：发送固定拦截文案并结束本轮。同一会话第二次命中：转 handoff。',
+    input:'顾客消息文本。',
+    output:'放行 / 拦截 / 移交三种去向；命中记录写入 screening_events 表（存哈希，不存原文）。',
+    constraints:['不判断业务意图。'],
+    transitions:[
+      {when:'放行', to:'route', label:'路径分流'},
+      {when:'首次命中敏感词', to:null, label:'固定拦截文案并结束本轮'},
+      {when:'同一会话第二次命中', to:'handoff', label:'移交人工', err:true}
+    ],
+    notes:['screening_events 只存哈希，不存原文。']
+  },
+  route:{
+    no:'2', short:'路径分流', code:'route', type:'sys', typeLabel:'不调用模型', kind:'主节点',
+    title:'路径分流',
+    summary:'按排除清单把消息分到快慢两条路径，并从数据库加载会话的两本账。',
+    func:'从数据库加载任务本与事实本；按排除清单判定快 / 慢路径：消息含订单号、手机号、金额、退款、改期、政策例外、承诺、投诉，或存在未结任务时，一律慢路径；否则快路径，并生成单一的 Markdown 检索步骤。',
+    input:'顾客消息、会话两本账。',
+    output:'路径选择、快路径最小计划、当前待答问题快照。',
+    constraints:['不做语义判断；语义判断属于 planner。'],
+    transitions:[
+      {when:'快路径：可仅检索 Markdown 回答，且无高风险内容', to:'act_kb', label:'检索执行'},
+      {when:'慢路径：含高风险标记，或存在未结任务', to:'planner', label:'语义判断'}
+    ],
+    notes:['快路径的定义是「检索 Markdown 文档即可回答」；其余一律慢路径。']
+  },
+  planner:{
+    no:'3', short:'语义判断与计划', code:'planner', type:'model', typeLabel:'调用模型', kind:'主节点',
+    title:'语义判断与计划',
+    summary:'全图唯一的语义判断节点：产出结构化计划与任务更新。',
+    func:'输入完整 user/assistant 对话、任务本、事实本、待答问题与流程卡注册表，输出结构化计划：本轮类型（回答 / 委托 / 拒绝 / 致谢 / 切换 / 新请求 / 不明确）、目标任务、流程卡、步骤序列（读 / 写 / 问 / 答 / 移交）、带原文引用的槽位、任务更新。',
+    input:'完整对话、两本账、待答问题、流程卡清单。',
+    output:'计划 JSON；决策写入 agent_events 审计表。',
+    constraints:['不直接查询、不建单、不执行资金操作。','顾客陈述的槽位在写入前由代码校验原文引用。','同一会话连续第二次要求人工才允许移交。'],
+    transitions:[
+      {when:'产出计划（查 / 写步骤）', to:'act', label:'工具执行'},
+      {when:'计划只有问 / 答步骤', to:'reflect', label:'结果评估'},
+      {when:'判定无法处理', to:'handoff', label:'移交人工', err:true}
+    ],
+    notes:['同一步骤失败重试与改计划都由 reflect 发起；planner 被改计划打回时全程至多 1 次。']
+  },
+  act:{
+    no:'4', short:'工具执行', code:'act', type:'data', typeLabel:'查询 / 写库', kind:'主节点',
+    title:'工具执行',
+    summary:'逐个执行计划步骤；模型参数先归一化校验，结果作为有来源的事实写回。',
+    func:'读工具：list_orders、get_order、get_product、search_knowledge、check_availability、quote_refund、get_policy、get_ticket_status。写工具：create_refund_ticket（前置条件：订单已核验、已取得报价、顾客已确认）、bump_priority、handoff。模型提供的参数先经代码归一化与白名单校验；工具返回的事实由代码写入事实本并绑定来源。',
+    input:'计划中的一个步骤及其参数。',
+    output:'结构化结果或结构化错误；事实本新增记录；agent_events 审计。',
+    constraints:['每轮执行上限 3 步；失败交 reflect 决定，不自动重试。'],
+    transitions:[
+      {when:'返回结果', to:'reflect', label:'结果评估'},
+      {when:'工具返回结构化错误', to:'reflect', label:'由 reflect 决策'},
+      {when:'前置条件不满足（如未确认就建单）', to:null, label:'工具拒绝执行'}
+    ],
+    notes:['每轮执行上限 3 步；写工具的前置条件由代码校验。']
+  },
+  act_kb:{
+    no:'4a', short:'检索执行 · 快路径', code:'act · 检索', type:'data', typeLabel:'工具 · 只读', kind:'辅助节点',
+    title:'检索执行（快路径）',
+    summary:'快路径下唯一的执行步骤：检索 Markdown 文档，命中片段写入事实本。',
+    func:'执行 route 生成的单一 Markdown 检索步骤，把命中的文档片段写入事实本，来源记为文档片段。',
+    input:'检索关键词与快路径最小计划。',
+    output:'文档片段；事实本新增记录。',
+    constraints:['只读，不写业务表。','与慢路径的 act 是同一节点定义，此处只执行检索工具。'],
+    transitions:[
+      {when:'检索完成', to:'verify', label:'三层核对'},
+      {when:'无命中', to:'verify', label:'由核对判定打回或移交'}
+    ],
+    notes:['快路径至多 1 次大模型调用，发生在 respond；本节点不调用模型。完整工具清单见 act 节点。']
+  },
+  reflect:{
+    no:'5', short:'结果评估', code:'reflect', type:'sys', typeLabel:'不调用模型', kind:'主节点',
+    title:'结果评估',
+    summary:'把执行结果与计划预期比较，决定继续、重试、改计划、核对或移交。',
+    func:'将执行结果与计划预期比较，产生转移：继续下一步；失败重试同一步骤（每步至多一次）；失败改计划（回 planner，全程至多 1 次）；计划完成（转 verify）；无解或超限（转 handoff）。',
+    input:'本步执行结果、剩余计划、历史失败计数。',
+    output:'五种转移之一。',
+    constraints:['仅失败分支计入计数，上限 4；正常推进不计数。','同一步骤失败重试每步至多一次；改计划全程至多 1 次。'],
+    transitions:[
+      {when:'继续下一步', to:'act', label:'工具执行'},
+      {when:'失败重试同一步骤（每步 ≤1 次）', to:'act', label:'工具执行'},
+      {when:'失败改计划（全程 ≤1 次）', to:'planner', label:'语义判断'},
+      {when:'计划完成', to:'verify', label:'三层核对'},
+      {when:'无解或超限', to:'handoff', label:'移交人工', err:true}
+    ],
+    notes:['仅失败分支计入计数，上限 4；正常推进不计数。']
+  },
+  verify:{
+    no:'6', short:'三层核对', code:'verify', type:'sys', typeLabel:'不调用模型', kind:'主节点',
+    title:'三层核对',
+    summary:'事实层、流程层、对齐层三层确定性核对；代码判定，模型不能覆盖。',
+    func:'事实层：计划引用的事实必须存在于事实本或 Markdown 片段，且值一致。流程层：步骤工具在该流程卡允许清单内；每个被触达的任务处于终态、存在待答问题、或本轮已答复。对齐层：存在回复目标；不重复提问（本轮刚写入的问题除外）。',
+    input:'计划执行后的两本账、待答问题。',
+    output:'通过；或列出问题清单：首次打回 reflect，第二次转 handoff。',
+    constraints:['打回上限 1 次；核对为确定性代码，模型不能覆盖。'],
+    transitions:[
+      {when:'通过', to:'respond', label:'回复生成'},
+      {when:'首次不通过', to:'reflect', label:'打回（≤1 次）'},
+      {when:'第二次不通过', to:'handoff', label:'移交人工', err:true}
+    ],
+    notes:['核对为确定性代码，模型不能覆盖。']
+  },
+  respond:{
+    no:'7', short:'回复生成', code:'respond', type:'model', typeLabel:'调用模型', kind:'主节点',
+    title:'回复生成',
+    summary:'以事实本与文档片段为唯一事实依据生成回复；快慢路径共用本节点。',
+    func:'以事实本与 Markdown 片段为唯一事实依据生成回复；快慢路径共用本节点。计划中存在 ask 步骤时，直接输出该问题文本。模型不可用时输出最小事实陈述。回复涉及已核验信息且模型索要已知信息时，由代码替换为按事实确认。',
+    input:'事实本、文档片段、回复目标、最近对话。',
+    output:'回复草稿；写入 agent_events。',
+    constraints:['事实依据只来自事实本与 Markdown 片段。','计划中存在 ask 步骤时，直接输出该问题文本。'],
+    transitions:[
+      {when:'产出草稿', to:'output_guard', label:'发送前筛查'},
+      {when:'被发送前筛查打回', to:null, label:'重写（≤1 次，回到本节点）'},
+      {when:'模型不可用', to:null, label:'输出最小事实陈述'}
+    ],
+    notes:['实施期间该节点没有独立问题；发送前校验的三个问题（07、08、09）都发生在下一步 output_guard。']
+  },
+  output_guard:{
+    no:'8', short:'发送前筛查', code:'output_guard', type:'sys', typeLabel:'不调用模型', kind:'主节点',
+    title:'发送前筛查',
+    summary:'发送前七项确定性检查；硬失败重写，仍失败降级为最小事实陈述或移交。',
+    func:'对回复草稿执行七项检查：事实来源、承诺词、隐私、内部信息、敏感内容、与最近回复的重复度、长度。硬失败触发重写一次（由模型执行）；仍失败改用最小事实陈述；最小陈述仍失败转 handoff。软提示记录后放行。',
+    input:'回复草稿、事实本、最近 bot 消息。',
+    output:'放行 / 重写 / 最小陈述 / 移交；结果写入 agent_events。',
+    constraints:['重写上限 1 次。','硬失败才重写；软提示记录后放行。'],
+    transitions:[
+      {when:'放行', to:'end', label:'发送'},
+      {when:'硬失败', to:'respond', label:'重写（≤1 次）'},
+      {when:'重写仍失败', to:null, label:'改用最小事实陈述（仍在本节点复核）'},
+      {when:'最小陈述仍失败', to:'handoff', label:'移交人工', err:true},
+      {when:'软提示', to:'end', label:'记录后放行'}
+    ],
+    notes:['七项检查：事实来源、承诺词、隐私、内部信息、敏感内容、重复度、长度。']
+  },
+  handoff:{
+    no:'9', short:'移交人工', code:'handoff', type:'handoff', typeLabel:'移交 · AI 停发', kind:'主节点',
+    title:'移交人工',
+    summary:'AI 停发：把任务、事实、进度、卡点打包成交接卡，会话置为 waiting_human。',
+    func:'打包任务、事实、进度、卡点为交接卡；会话状态置为 waiting_human；AI 停止发送，直至人工接管。',
+    input:'两本账、本轮卡点。',
+    output:'交接卡、会话状态变更、conversation_events 与 agent_events 审计。',
+    constraints:['触发来源共 5 类（见左侧红色汇入线）。','接管前 AI 不再发送消息。'],
+    triggers:[
+      {node:'safety', when:'同一会话二次命中'},
+      {node:'planner', when:'判定无法处理'},
+      {node:'reflect', when:'判定无解或超限'},
+      {node:'verify', when:'两次未通过'},
+      {node:'output_guard', when:'重写与最小陈述后仍失败'}
+    ],
+    transitions:[
+      {when:'人工接管', to:null, label:'会话恢复，AI 不自动续接'}
+    ],
+    notes:['5 类触发：safety 二次命中 · planner 判定无法处理 · reflect 判定无解或超限 · verify 两次未通过 · output_guard 重写与最小陈述后仍失败。']
+  },
+  end:{
+    no:'终', short:'发送 · 本轮结束', code:'send', type:'terminal', typeLabel:'终态', kind:'辅助节点',
+    title:'发送 · 本轮结束',
+    summary:'回复通过筛查后写入消息表并推送给顾客；下一条消息从入口重新进入。',
+    func:'把通过筛查的回复写入 conversation_messages，推送给顾客（演示环境）；本轮流程结束。',
+    input:'通过筛查的回复草稿。',
+    output:'消息记录；顾客可见回复。',
+    constraints:['只有 output_guard 放行才会到达此节点。'],
+    transitions:[
+      {when:'本轮结束', to:null, label:'下一条顾客消息从入口重新进入'}
+    ],
+    notes:['每条顾客消息都从入口重新进入本图；任务与事实跨轮保存在两本账中。']
+  }
+};
+
+/* ── 图布局与边 ───────────────────────────────────────────── */
+const LAYOUT = {
+  entry:{x:310,y:6,w:160,h:34,pill:true},
+  safety:{x:302,y:56,w:176,h:44},
+  route:{x:302,y:116,w:176,h:44},
+  planner:{x:302,y:176,w:176,h:44},
+  act:{x:302,y:236,w:176,h:44},
+  act_kb:{x:574,y:116,w:168,h:44},
+  reflect:{x:302,y:296,w:176,h:44},
+  verify:{x:302,y:360,w:176,h:44},
+  respond:{x:302,y:420,w:176,h:44},
+  output_guard:{x:302,y:480,w:176,h:44},
+  end:{x:574,y:485,w:168,h:34,pill:true},
+  handoff:{x:96,y:550,w:168,h:48}
+};
+
+const EDGES = [
+  {id:'e-entry-safety', from:'entry', to:'safety', d:'M390 40 V52'},
+  {id:'e-safety-route', from:'safety', to:'route', d:'M390 100 V112', labels:[{text:'放行',x:400,y:109}]},
+  {id:'e-route-planner', from:'route', to:'planner', d:'M390 160 V172', labels:[{text:'慢路径',x:400,y:169}]},
+  {id:'e-route-actkb', from:'route', to:'act_kb', d:'M478 138 H570', labels:[{text:'快路径',x:524,y:129,anchor:'middle'},{text:'仅检索文档',x:524,y:153,anchor:'middle'}]},
+  {id:'e-planner-act', from:'planner', to:'act', d:'M390 220 V232', labels:[{text:'查 / 写',x:400,y:229}]},
+  {id:'e-planner-reflect', from:'planner', to:'reflect', kind:'skip', d:'M302 210 C250 210 250 330 302 330', labels:[{text:'问 / 答',x:238,y:272,anchor:'middle'}]},
+  {id:'e-act-reflect', from:'act', to:'reflect', d:'M390 280 V292'},
+  {id:'e-reflect-verify', from:'reflect', to:'verify', d:'M390 340 V356', labels:[{text:'计划完成',x:400,y:351}]},
+  {id:'e-verify-respond', from:'verify', to:'respond', d:'M390 404 V416', labels:[{text:'通过',x:400,y:413}]},
+  {id:'e-respond-guard', from:'respond', to:'output_guard', d:'M390 464 V476'},
+  {id:'e-guard-end', from:'output_guard', to:'end', d:'M478 502 H570'},
+  {id:'e-actkb-verify', from:'act_kb', to:'verify', d:'M658 160 V196 C658 216 756 212 756 232 V384 C756 396 744 400 724 400 H482', labels:[{text:'快路径结果',x:746,y:320,anchor:'end'}]},
+  {id:'e-continue', from:'reflect', to:'act', kind:'skip', d:'M478 306 C520 306 520 270 478 270', labels:[{text:'继续',x:522,y:292}]},
+  {id:'e-replan', from:'reflect', to:'planner', kind:'skip', d:'M478 330 C600 330 600 204 478 204', labels:[{text:'改计划',x:584,y:271}]},
+  {id:'e-rewrite', from:'output_guard', to:'respond', kind:'skip', d:'M478 506 C516 506 516 448 478 448', labels:[{text:'重写',x:514,y:481}]},
+  {id:'e-bounce', from:'verify', to:'reflect', kind:'skip', d:'M478 392 C516 392 516 332 478 332', labels:[{text:'打回',x:514,y:366}]},
+  {id:'e-err-safety', from:'safety', to:'handoff', kind:'err', d:'M302 78 H184', labels:[{text:'二次命中',x:243,y:67,anchor:'middle',red:true}]},
+  {id:'e-err-planner', from:'planner', to:'handoff', kind:'err', d:'M302 198 H184', labels:[{text:'判定无法处理',x:243,y:187,anchor:'middle',red:true}]},
+  {id:'e-err-reflect', from:'reflect', to:'handoff', kind:'err', d:'M302 318 H184', labels:[{text:'无解或超限',x:243,y:307,anchor:'middle',red:true}]},
+  {id:'e-err-verify', from:'verify', to:'handoff', kind:'err', d:'M302 382 H184', labels:[{text:'两次未通过',x:243,y:371,anchor:'middle',red:true}]},
+  {id:'e-err-guard', from:'output_guard', to:'handoff', kind:'err', d:'M302 502 H184', labels:[{text:'重写后仍失败',x:243,y:491,anchor:'middle',red:true}]},
+  {id:'e-rail', to:'handoff', kind:'rail', rail:true, d:'M180 78 V546'}
+];
+
+/* ── 工具函数 ─────────────────────────────────────────────── */
+const $ = (id) => document.getElementById(id);
+const issueByNo = (no) => ISSUES.find(i => i.no === no);
+const issuesForNode = (id) => ISSUES.filter(i => i.nodes.includes(id)).sort((a,b) => Number(a.no) - Number(b.no));
+const typeLabel = (t) => ({entry:'入口',sys:'确定性代码',model:'调用模型',data:'工具 / 数据',handoff:'移交',terminal:'终态'}[t] || t);
+
+/* ── 构图 ─────────────────────────────────────────────────── */
+function buildGraph(){
+  const world = $('world');
+  const svg = $('edges');
+  const NS = 'http://www.w3.org/2000/svg';
+
+  EDGES.forEach(e => {
+    const p = document.createElementNS(NS, 'path');
+    p.setAttribute('d', e.d);
+    p.setAttribute('id', e.id);
+    p.setAttribute('class', 'edge ' + (e.kind || 'flow') + (e.rail ? ' rail' : ''));
+    p.setAttribute('data-from', e.from || '');
+    p.setAttribute('data-to', e.to || '');
+    p.setAttribute('marker-end', 'url(#mk)');
+    svg.appendChild(p);
+  });
+  EDGES.forEach(e => {
+    (e.labels || []).forEach(l => {
+      const t = document.createElementNS(NS, 'text');
+      t.setAttribute('x', l.x);
+      t.setAttribute('y', l.y);
+      t.setAttribute('text-anchor', l.anchor || 'start');
+      t.setAttribute('class', 'elabel' + (l.red ? ' red' : ''));
+      t.setAttribute('data-edge', e.id);
+      t.textContent = l.text;
+      svg.appendChild(t);
+    });
+  });
+
+  Object.entries(NODES).forEach(([id, node]) => {
+    const l = LAYOUT[id];
+    const count = issuesForNode(id).length;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'gnode t-' + node.type + (l.pill ? ' pill' : '');
+    btn.dataset.id = id;
+    btn.style.left = l.x + 'px';
+    btn.style.top = l.y + 'px';
+    btn.style.width = l.w + 'px';
+    btn.style.height = l.h + 'px';
+    btn.title = node.title + '｜大白话：' + ((NODE_EXTRAS[id] || {}).plain || node.summary);
+    btn.setAttribute('aria-label', node.title + '：查看详情');
+    if (l.pill) {
+      btn.innerHTML = '<span class="gname">' + node.short + '</span><span class="gen">' + node.code + '</span>';
+    } else {
+      btn.innerHTML =
+        '<span class="gtop"><span class="gnum">' + node.no + '</span><span class="gname">' + node.short + '</span></span>' +
+        '<span class="gbottom"><span class="gen">' + node.code + '</span>' +
+        (count ? '<span class="gbadge" title="关联实施问题 ' + count + ' 个">⚠ ' + count + '</span>' : '') +
+        '</span>';
+    }
+    world.appendChild(btn);
+  });
+}
+
+/* ── 高亮 ─────────────────────────────────────────────────── */
+function applyHighlight(id){
+  const world = $('world');
+  world.classList.toggle('has-sel', !!id);
+  const active = new Set();
+  if (id) {
+    EDGES.forEach(e => { if (e.from === id || e.to === id) active.add(e.id); });
+    if (id === 'handoff') EDGES.forEach(e => { if (e.kind === 'err' || e.rail) active.add(e.id); });
+    if (EDGES.some(e => e.kind === 'err' && e.from === id)) active.add('e-rail');
+  }
+  const related = new Set();
+  document.querySelectorAll('#edges .edge').forEach(p => {
+    const on = active.has(p.id);
+    p.classList.toggle('hl', on);
+    if (on) {
+      if (p.dataset.from) related.add(p.dataset.from);
+      if (p.dataset.to) related.add(p.dataset.to);
+    }
+  });
+  document.querySelectorAll('#edges .elabel').forEach(t => t.classList.toggle('hl', active.has(t.dataset.edge)));
+  document.querySelectorAll('.gnode').forEach(n => {
+    const nid = n.dataset.id;
+    n.classList.toggle('sel', nid === id);
+    n.classList.toggle('related', related.has(nid) && nid !== id);
+  });
+}
+
+/* ── 问题卡片 ─────────────────────────────────────────────── */
+function issueCard(iss, currentId){
+  const g = GROUPS[iss.group - 1];
+  const extra = ISSUE_EXTRAS[iss.no] || {};
+  const essence = extra.essence ? '<div class="essence"><b>本质判断</b>' + extra.essence + '</div>' : '';
+  const plain = extra.plain ? '<div class="plainbox"><b>大白话</b>' + extra.plain.replace(/^大白话：/, '') + '</div>' : '';
+  const relNodes = iss.nodes.filter(id => id !== currentId);
+  const rel = relNodes.length
+    ? '<div class="irel">同时关联：' + relNodes.map(id => '<button class="mini" type="button" data-goto="' + id + '">' + NODES[id].code + '</button>').join('') + '</div>'
+    : '';
+  return '<article class="issue" id="issue-' + iss.no + '">' +
+    '<header class="ihead">' +
+      '<span class="ino">' + iss.no + '</span>' +
+      '<h4>' + iss.title + '</h4>' +
+      '<span class="igroup" title="根因分组：' + g.title + '">G' + iss.group + ' · ' + g.short + '</span>' +
+    '</header>' +
+    essence + plain + rel +
+    '<div class="ibody">' +
+      '<div class="ifield"><span class="ik">现象</span><div class="iv">' + iss.phenomenon + '</div></div>' +
+      '<div class="ifield"><span class="ik">直接原因</span><div class="iv">' + iss.direct + '</div></div>' +
+      '<div class="ifield"><span class="ik">根本原因</span><div class="iv">' + iss.root + '</div></div>' +
+      '<div class="ifield fix"><span class="ik">修复变更</span><div class="iv">' + iss.fix + '</div></div>' +
+      '<div class="ifield ok"><span class="ik">验证</span><div class="iv">' + iss.verify + '</div></div>' +
+      '<details class="iextra"><summary>评价与更优方案</summary>' +
+        '<div class="ifield"><span class="ik">局限</span><div class="iv">' + iss.limit + '</div></div>' +
+        '<div class="ifield"><span class="ik">作用</span><div class="iv">' + iss.effect + '</div></div>' +
+        '<div class="ifield better"><span class="ik">更优方案</span><div class="iv">' + iss.better + '</div></div>' +
+        '<div class="ifield"><span class="ik">优点</span><div class="iv">' + iss.pro + '</div></div>' +
+        '<div class="ifield"><span class="ik">缺点</span><div class="iv">' + iss.con + '</div></div>' +
+      '</details>' +
+    '</div>' +
+  '</article>';
+}
+
+/* ── 节点详情 ─────────────────────────────────────────────── */
+function renderNode(id){
+  const n = NODES[id];
+  const issues = issuesForNode(id);
+  const trans = n.transitions.map(t =>
+    '<li class="' + (t.err ? 'err' : '') + '">' +
+      '<span class="cond">' + t.when + '</span>' +
+      (t.to
+        ? '<button class="tgbtn" type="button" data-goto="' + t.to + '">' + t.label + '</button>'
+        : '<span class="dead">' + t.label + '</span>') +
+    '</li>').join('');
+  const notes = (n.notes || []).map(t => '<div class="note info">' + t + '</div>').join('');
+  const triggers = n.triggers
+    ? '<h3 class="sec-h">触发来源</h3><ul class="trans">' +
+      n.triggers.map(t => '<li><span class="cond">' + t.when + '</span><button class="tgbtn" type="button" data-goto="' + t.node + '">' + NODES[t.node].code + '</button></li>').join('') +
+      '</ul>'
+    : '';
+  const issueHtml = issues.length
+    ? '<div class="issues">' + issues.map(i => issueCard(i, id)).join('') + '</div>'
+    : '<div class="empty">该节点实施期间没有记录独立问题。</div>';
+  const extra = NODE_EXTRAS[id] || {};
+  const plainLead = extra.plain
+    ? '<div class="plain-lead"><b>大白话</b>' + extra.plain + '</div>'
+    : '';
+  const termSection = (extra.terms && extra.terms.length)
+    ? '<h3 class="sec-h">术语速查 <span class="cnt">· ' + extra.terms.length + '</span></h3>' +
+      '<div class="tq-list" data-no-term>' + extra.terms.map(tid => {
+        const t = TERM_BY_ID[tid];
+        return t ? '<div class="tq"><code>' + t.name + '</code><p>' + t.plain + '</p></div>' : '';
+      }).join('') + '</div>'
+    : '';
+  const toolSection = id === 'act'
+    ? '<h3 class="sec-h">工具清单 <span class="cnt">· ' + TOOL_HELP.length + '</span></h3>' +
+      '<div class="tq-list" data-no-term>' + TOOL_HELP.map(pair =>
+        '<div class="tq"><code>' + pair[0] + '</code><p>' + pair[1] + '</p></div>').join('') + '</div>'
+    : '';
+
+  $('detailScroll').innerHTML =
+    '<div class="d-head">' +
+      '<div class="eyebrow">' + (n.kind === '主节点' ? '节点 ' + n.no + ' / 9' : '辅助节点') + ' · ' + n.typeLabel + '</div>' +
+      '<h2>' + n.title + '<code>' + n.code + '</code></h2>' +
+      '<p class="lead">' + n.summary + '</p>' +
+      '<div class="metrics">' +
+        '<span class="metric ' + (issues.length ? 'warn' : 'ok') + '">' + (issues.length ? '⚠ ' + issues.length + ' 个关联问题' : '无独立问题') + '</span>' +
+        '<span class="metric">' + n.transitions.length + ' 条转移</span>' +
+        '<span class="metric">' + typeLabel(n.type) + '</span>' +
+      '</div>' +
+      plainLead +
+    '</div>' +
+    '<h3 class="sec-h">定义</h3>' +
+    '<div class="defbox"><h5>功能</h5><p>' + n.func + '</p></div>' +
+    '<div class="defbox"><h5>输入</h5><p>' + n.input + '</p></div>' +
+    '<div class="defbox"><h5>输出</h5><p>' + n.output + '</p></div>' +
+    '<div class="defbox"><h5>约束</h5><ul class="bullets">' + n.constraints.map(c => '<li>' + c + '</li>').join('') + '</ul></div>' +
+    termSection +
+    toolSection +
+    '<h3 class="sec-h">转移</h3>' +
+    '<ul class="trans">' + trans + '</ul>' +
+    triggers +
+    '<h3 class="sec-h">实施期间的问题' + (issues.length ? ' <span class="cnt">· ' + issues.length + '</span>' : '') + '</h3>' +
+    issueHtml +
+    notes;
+}
+
+/* ── 跨节点视图 ───────────────────────────────────────────── */
+function renderGlobal(){
+  const issues = ISSUES.filter(i => !i.nodes.length);
+  $('detailScroll').innerHTML =
+    '<div class="d-head">' +
+      '<div class="eyebrow">跨节点 · 工程与评测</div>' +
+      '<h2>不属于单一节点的 ' + issues.length + ' 个问题</h2>' +
+      '<p class="lead">这些问题发生在入口、测试、评测、前端与运行环境层，不改变图结构，但影响验证与交付。</p>' +
+      '<div class="metrics"><span class="metric warn">⚠ ' + issues.length + ' 个问题</span><span class="metric">G4 / G5 / G6</span></div>' +
+    '</div>' +
+    '<h3 class="sec-h">问题</h3>' +
+    '<div class="issues">' + issues.map(i => issueCard(i)).join('') + '</div>' +
+    '<div class="note info">返回总览可查看按根本原因分组的完整索引。</div>';
+}
+
+/* ── 总览 ─────────────────────────────────────────────────── */
+function renderOverview(){
+  const flowOrder = ['safety','route','planner','act','reflect','verify','respond','output_guard','handoff'];
+  const flowRows = flowOrder.map(id => {
+    const n = NODES[id];
+    const c = issuesForNode(id).length;
+    const ex = NODE_EXTRAS[id] || {};
+    return '<button class="flowrow" type="button" data-goto="' + id + '" title="大白话：' + (ex.plain || n.summary) + '">' +
+      '<span class="fno">' + n.no + '</span>' +
+      '<span class="fname">' + n.title + '</span>' +
+      '<span class="fcode">' + n.code + '</span>' +
+      (c ? '<span class="fcount">⚠ ' + c + '</span>' : '<span class="fcount none">—</span>') +
+    '</button>';
+  }).join('');
+
+  const groups = GROUPS.map((g, i) => {
+    const chips = g.issues.map(no => {
+      const iss = issueByNo(no);
+      const ex = ISSUE_EXTRAS[no] || {};
+      return '<button class="ichip" type="button" data-issue="' + no + '" title="' + (ex.essence || '') + '\n' + (ex.plain || '') + '"><span class="n">' + no + '</span><span class="t">' + iss.title + '</span></button>';
+    }).join('');
+    return '<div class="grp">' +
+      '<h4><span class="gidx">G' + (i + 1) + '</span>' + g.title + '<span class="gcount">' + g.issues.length + ' 题</span></h4>' +
+      '<p>' + g.def + '</p>' +
+      '<p class="gplain">' + GROUP_PLAIN[i] + '</p>' +
+      '<div class="ichips">' + chips + '</div>' +
+    '</div>';
+  }).join('');
+
+  const steps = [
+    ['entry','顾客发送：「订单 8821，手机号 13800008821，明天去不了了，想退款」。消息写入 conversation_messages，创建或复用会话，检查会话状态。'],
+    ['safety','敏感词表无命中，放行。'],
+    ['route','消息包含订单号、手机号、「退款」三个高风险标记 → 慢路径；从数据库加载该会话的任务本与事实本。'],
+    ['planner','读取完整对话与两本账，判定为退款申请（new_request，类型＝新请求），选择流程卡 refund_apply（退款标准流程卡）；槽位校验通过（「8821」「13800008821」均出现在顾客原话中）写入任务槽位；产出步骤序列：get_order（读）→ quote_refund（读）→ ask（向顾客提问确认）。决策写入 agent_events。'],
+    ['act','执行 get_order，取得订单（实付 128 元）；执行 quote_refund，按规则计算出可退 128 元、手续费 0 元。每项结果作为事实写入事实本，来源分别记录为订单查询与规则计算。'],
+    ['reflect','结果与计划预期一致，计划推进至 ask 步骤 → 判定本轮以提问收尾（计划完成）。'],
+    ['verify','事实层通过（信息有出处：128.00 与 8821）；流程层通过（步骤合规）；对齐层通过（回答对题，且没有重复提问）。'],
+    ['respond','输出计划中的 ask 文本：「按规则可退 ¥128.00，是否确认提交退款申请？」'],
+    ['output_guard','七项检查无硬失败，放行。'],
+    ['planner','下一轮顾客回复「确认退款」后，planner 产出 create_refund_ticket（写）步骤，act 在确认与报价前置条件满足后创建工单（写入 tickets 表，含规则快照与核验结果），任务进入 waiting 状态，respond 生成「已提交，等待人工处理」。AI 不执行退款；人工在工作台核对后手动执行。']
+  ].map(([id, text]) => {
+    const n = NODES[id];
+    return '<li><button class="mini" type="button" data-goto="' + id + '">' + n.code + '</button>' + text + '</li>';
+  }).join('');
+
+  const lessons = [
+    ['1 · 模型输出与工具输入之间必须有显式契约','涉及 03、04、05、10、11、12。方向：工具参数 schema 化；业务步骤在流程卡中声明为模板，模型只选择与填充。','大白话：跟 AI 说清楚「表格怎么填」，别指望它每次都猜对。'],
+    ['2 · 判定函数的输入必须包含时间与来源','涉及 07、08、09、13。方向：判定层消费带时间戳与来源的事件流。','大白话：判断一件事对不对，要看「谁在什么时候写的」，不能只看当前值。'],
+    ['3 · 同一变量只承担一种语义','涉及 06、14、20。方向：计数与开关的定义集中到执行器单一位置，并在注释与 trace 中写明「计的是什么、存活多久」。','大白话：一个变量只干一件事，别又当次数又当步数。'],
+    ['4 · 数据库是唯一事实源','涉及 02、15、16、18。方向：写入后显式 flush；断言与演示读库。','大白话：只认数据库里的那份数据，别拿函数返回值或测试里的临时拷贝当真。'],
+    ['5 · 约定必须固化为可执行物','涉及 01、19、21。方向：导入冒烟进 CI；运行方式写成脚本。','大白话：怎么运行、怎么导入，写成脚本，别靠记忆。'],
+    ['6 · 评测断言必须标注被测版本','涉及 17。方向：检查点增加 graph_scope 元数据；跨版本不变量单独成卷。','大白话：每道测试题都标清楚「考哪一版系统」。']
+  ].map(([t, d, p]) => '<div class="lesson"><b>' + t + '</b><p>' + d + '</p><p class="lplain">' + p + '</p></div>').join('');
+
+  const priorities = [
+    ['P0','工具参数 schema 化','每个工具声明参数说明（必填项、格式、默认值），act 统一校验。覆盖 03、10、11、12。验收：新增工具不需要修改 act 代码。','大白话：给每个工具配一张「填写说明」，填错自动发现，不用每加一个工具就改一遍代码。'],
+    ['P1','流程卡步骤模板化','每张流程卡声明步骤序列与门禁，planner 只选择与填充。覆盖 05、13。验收：退款流程的门禁逻辑只存在于流程卡声明。','大白话：把退款这类流程的标准步骤写成模板，AI 只负责选模板和填关键信息。'],
+    ['P2','事实与待答记录携带事件编号','所有判定可查询「写入时间与来源」。覆盖 07、08、09。验收：删除现有的字符串比对式例外处理。','大白话：每个事实和待答问题都记上「什么时候、哪一步写的」，判断时就能分清新旧。'],
+    ['P3','评测断言标注 graph_scope','覆盖 17。验收：同一评测仓在两代系统上跑批均无假失败。','大白话：每道测试题都标注适用版本，换一版系统不再出现假失败。']
+  ].map(([p, t, d, pl]) => '<div class="prio"><span class="p">' + p + '</span><div><b>' + t + '</b><small>' + d + '</small><span class="pplain">' + pl + '</span></div></div>').join('');
+
+  $('detailScroll').innerHTML =
+    '<section class="hero">' +
+      '<div class="eyebrow">总览 · 交互式流程复盘</div>' +
+      '<h2>一条顾客消息，如何走完 9 个节点</h2>' +
+      '<p class="lead">左侧是现行 Agent 处理流程：语义判断集中在 planner，业务门禁由代码执行；点击任一节点，右侧展开大白话说明、定义、转移与实施期间遇到的问题。</p>' +
+      '<div class="stats">' +
+        '<div class="stat"><b>21</b><span>实施问题 · 全部修复</span></div>' +
+        '<div class="stat"><b>451</b><span>后端测试通过 · 1 项跳过</span></div>' +
+        '<div class="stat"><b>17 / 17</b><span>演示场景通过</span></div>' +
+        '<div class="stat"><b>5 / 5</b><span>agent-loop 评测用例</span></div>' +
+      '</div>' +
+      '<div class="callout">' +
+        '<p><strong>现行设计</strong>：语义判断只发生在 planner；「未核验不报价、未确认不建单」等业务门禁由代码执行。新流程由 AGENT_LOOP_V2 控制，默认关闭，可随时回退。</p>' +
+        '<p><strong>实施记录</strong>：21 个问题按六条根本原因分组；每题先给「本质判断」和「大白话翻译」，再附「现象、直接原因、根本原因、修复、验证、更优方案」。</p>' +
+        '<p><strong>验证结果</strong>：后端自动化测试 451 项通过、1 项跳过；17 个演示场景全部通过；面向新流程的评测套件 5 条用例全部通过。</p>' +
+      '</div>' +
+      '<div class="readhint"><span>读图方式</span><p>实线是正常转移；红色虚线是 5 类移交触发，统一汇入 handoff；灰色虚线是回路或无需工具的问答步骤。节点上的 ⚠ 数字表示关联实施问题数，同一问题可关联多个节点，因此总和大于 21。页面里带虚下划线的词可以悬停或点一下看大白话；问题卡先给本质判断，再给大白话翻译，最后是技术细节。</p></div>' +
+      '<div class="jump-row">' +
+        '<button class="jump-btn" type="button" data-scroll="issue-index">浏览 21 个实施问题 ↓</button>' +
+        '<button class="jump-btn" type="button" data-goto="terms">打开术语表 · ' + TERMS.length + ' 个词的大白话</button>' +
+      '</div>' +
+    '</section>' +
+    '<section id="issue-index"><h3 class="sec-h">21 个问题 · 按根本原因分组</h3>' + groups +
+      '<button class="global-card" type="button" data-goto="global">' +
+        '<span class="gicon">⚑</span>' +
+        '<span class="gtext"><b>跨节点与工程侧 · 7 个问题</b><small>导入、返回值、测试断言、评测分层、热更新、进度显示、运行环境</small></span>' +
+        '<span class="garrow">→</span>' +
+      '</button>' +
+    '</section>' +
+    '<section><h3 class="sec-h">9 个主节点</h3><div class="flow">' + flowRows + '</div>' +
+      '<p class="tiny">另有 3 个辅助节点：顾客消息入口（run_chat）、快路径检索执行（act · 检索）、发送终态（send），不计入 9 个主节点。</p>' +
+    '</section>' +
+    '<details class="ov-sec"><summary>一次退款请求的执行序列（10 步）</summary><div class="ov-body">' +
+      '<p class="tiny" style="margin:0 0 6px">演示数据为种子数据：订单 8821，实付 128 元，规则为出行前 24 小时可退、手续费 0。</p>' +
+      '<ol class="steps">' + steps + '</ol>' +
+    '</div></details>' +
+    '<details class="ov-sec"><summary>六条教训</summary><div class="ov-body">' + lessons + '</div></details>' +
+    '<details class="ov-sec"><summary>下一轮修改优先级</summary><div class="ov-body">' + priorities +
+      '<p class="tiny">P0、P1、P2 相互独立，可分别实施与验证；P3 依赖 P0、P1 落地后的断言口径。</p>' +
+    '</div></details>' +
+    '<p class="foot-note">来源：docs/agent-loop-pm-guide.html 重绘 · 2026-10-29 · 对应提交 1b8c864 / b27be7e · 工程版复盘：docs/loop-rewrite-retrospective.html（含 21 张技术图解）· 变更 agent-loop-rewrite 已归档（39/39 任务）· 辅助思考材料，不入库。</p>';
+}
+
+/* ── 术语表视图 ───────────────────────────────────────────── */
+function renderTerms(){
+  const cats = ['流程与架构','业务与数据','工程与技术','评测与测试'];
+  const groups = cats.map(cat => {
+    const items = TERMS.filter(t => t.cat === cat);
+    const rows = items.map(t =>
+      '<div class="trow" data-no-term>' +
+        '<div class="tname">' + t.name + '</div>' +
+        '<div class="tdetail">' + t.detail + '</div>' +
+        '<div class="tplain"><b>大白话</b>' + t.plain + '</div>' +
+      '</div>').join('');
+    return '<div class="tgroup"><h4 class="tcat">' + cat + '<span>' + items.length + ' 个</span></h4>' + rows + '</div>';
+  }).join('');
+  $('detailScroll').innerHTML =
+    '<div class="d-head">' +
+      '<div class="eyebrow">术语表 · 准确解释 + 大白话</div>' +
+      '<h2>先弄懂词，再看流程</h2>' +
+      '<p class="lead">每个词先给准确解释，再给一句大白话。页面里带虚下划线的词，也可以悬停或点一下直接看。</p>' +
+      '<div class="metrics"><span class="metric">' + TERMS.length + ' 个术语</span><span class="metric">4 类</span><span class="metric">支持搜索</span></div>' +
+    '</div>' +
+    '<div class="term-search-wrap"><input id="termSearch" class="term-search" type="search" placeholder="搜索术语或解释，例如：事实本、flush、断言…" autocomplete="off"></div>' +
+    '<div class="empty" id="noTerms" hidden>没有找到匹配的术语，换个关键词试试。</div>' +
+    groups +
+    '<div class="note info">带虚下划线的词也可以直接悬停查看；点击术语会固定显示，点别处或滚动页面收起。</div>';
+  $('termSearch').addEventListener('input', filterTerms);
+}
+
+function filterTerms(){
+  const input = $('termSearch');
+  if (!input) return;
+  const q = input.value.trim().toLowerCase();
+  let any = false;
+  document.querySelectorAll('.trow').forEach(row => {
+    const hit = !q || row.textContent.toLowerCase().indexOf(q) !== -1;
+    row.hidden = !hit;
+    if (hit) any = true;
+  });
+  document.querySelectorAll('.tgroup').forEach(g => {
+    g.hidden = ![...g.querySelectorAll('.trow')].some(r => !r.hidden);
+  });
+  const no = $('noTerms');
+  if (no) no.hidden = any;
+}
+
+/* ── 术语悬停解释 ─────────────────────────────────────────── */
+const termPop = document.createElement('div');
+termPop.className = 'term-pop';
+termPop.hidden = true;
+document.body.appendChild(termPop);
+let activeTerm = null;
+
+function hideTermPop(){
+  termPop.hidden = true;
+  activeTerm = null;
+}
+function showTermPop(el){
+  const t = TERM_BY_ID[el.dataset.term];
+  if (!t) return;
+  activeTerm = el;
+  termPop.innerHTML = '<b>' + t.name + '</b><span>' + t.plain + '</span>';
+  termPop.hidden = false;
+  positionTermPop();
+}
+function positionTermPop(){
+  if (!activeTerm || termPop.hidden) return;
+  const r = activeTerm.getBoundingClientRect();
+  const w = termPop.offsetWidth, h = termPop.offsetHeight;
+  let left = Math.min(Math.max(8, r.left), window.innerWidth - w - 8);
+  let top = r.bottom + 8;
+  if (top + h > window.innerHeight - 8) top = Math.max(8, r.top - h - 8);
+  termPop.style.left = left + 'px';
+  termPop.style.top = top + 'px';
+}
+function isWordChar(ch){ return !!ch && /[A-Za-z0-9_]/.test(ch); }
+
+function annotateTerms(root){
+  const seen = new Set();
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+    acceptNode(node){
+      const p = node.parentElement;
+      if (!p) return NodeFilter.FILTER_REJECT;
+      if (!node.nodeValue || !node.nodeValue.trim()) return NodeFilter.FILTER_REJECT;
+      if (p.closest('button, summary, code, h1, h2, h3, h4, h5, h6, .eyebrow, .term, .term-pop, [data-no-term]')) return NodeFilter.FILTER_REJECT;
+      return NodeFilter.FILTER_ACCEPT;
+    }
+  });
+  const nodes = [];
+  while (walker.nextNode()) nodes.push(walker.currentNode);
+  nodes.forEach(node => {
+    const text = node.nodeValue;
+    let i = 0, changed = false;
+    const frag = document.createDocumentFragment();
+    while (i < text.length) {
+      let best = null;
+      for (let k = 0; k < TERM_MATCHERS.length; k++) {
+        const m = TERM_MATCHERS[k];
+        if (seen.has(m.id)) continue;
+        const idx = text.indexOf(m.key, i);
+        if (idx === -1) continue;
+        if (/^[A-Za-z0-9_]/.test(m.key) && isWordChar(text[idx - 1])) continue;
+        if (/[A-Za-z0-9_]$/.test(m.key) && isWordChar(text[idx + m.key.length])) continue;
+        if (!best || idx < best.idx || (idx === best.idx && m.key.length > best.m.key.length)) best = { idx: idx, m: m };
+      }
+      if (!best) {
+        frag.appendChild(document.createTextNode(text.slice(i)));
+        break;
+      }
+      if (best.idx > i) frag.appendChild(document.createTextNode(text.slice(i, best.idx)));
+      const span = document.createElement('span');
+      span.className = 'term';
+      span.dataset.term = best.m.id;
+      span.tabIndex = 0;
+      span.textContent = best.m.key;
+      frag.appendChild(span);
+      seen.add(best.m.id);
+      changed = true;
+      i = best.idx + best.m.key.length;
+    }
+    if (changed) node.parentNode.replaceChild(frag, node);
+  });
+}
+
+/* ── 选择与导航 ───────────────────────────────────────────── */
+let current = null;
+let pendingIssue = null;
+
+function updateTopbar(){
+  const dot = $('crumbDot');
+  const text = $('crumbText');
+  if (current === 'terms') {
+    dot.style.background = 'var(--blue)';
+    text.textContent = '术语表';
+  } else if (current === 'global') {
+    dot.style.background = 'var(--red)';
+    text.textContent = '跨节点与工程侧';
+  } else if (current) {
+    const n = NODES[current];
+    dot.style.background = 'var(--' + ({entry:'blue',sys:'slate',model:'violet',data:'amber',handoff:'red',terminal:'green'}[n.type]) + ')';
+    text.textContent = n.kind === '主节点' ? '节点 ' + n.no + ' · ' + n.code : n.title + ' · ' + n.code;
+  } else {
+    dot.style.background = 'var(--muted)';
+    text.textContent = '总览';
+  }
+  $('backBtn').hidden = !current;
+  $('termsBtn').hidden = current === 'terms';
+}
+
+function updateHash(){
+  if (location.protocol === 'file:') return;
+  const base = location.pathname + location.search;
+  const hash = !current ? '' : (current === 'global' ? '#global' : current === 'terms' ? '#terms' : '#n-' + current);
+  try { history.replaceState(null, '', base + hash); } catch (e) { /* 本地文件打开时浏览器可能禁止改写历史 */ }
+}
+
+function select(id){
+  current = id || null;
+  hideTermPop();
+  applyHighlight(current === 'global' ? null : current);
+  if (current === 'terms') renderTerms();
+  else if (current === 'global') renderGlobal();
+  else if (current) renderNode(current);
+  else renderOverview();
+  updateTopbar();
+  updateHash();
+  $('detailScroll').scrollTop = 0;
+  if (current !== 'terms') annotateTerms($('detailScroll'));
+  if (pendingIssue) {
+    const no = pendingIssue;
+    pendingIssue = null;
+    requestAnimationFrame(() => {
+      const el = $('issue-' + no);
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        el.classList.add('flash');
+        setTimeout(() => el.classList.remove('flash'), 1800);
+      }
+    });
+  }
+}
+
+function gotoIssue(no){
+  const iss = issueByNo(no);
+  if (!iss) return;
+  const target = iss.nodes.length ? iss.nodes[0] : 'global';
+  pendingIssue = no;
+  select(target);
+  if (location.protocol !== 'file:') {
+    try { history.replaceState(null, '', location.pathname + location.search + '#i-' + no); } catch (e) { /* 同上 */ }
+  }
+}
+
+function routeFromHash(){
+  const h = decodeURIComponent(location.hash.replace(/^#/, ''));
+  if (h.indexOf('n-') === 0 && NODES[h.slice(2)]) select(h.slice(2));
+  else if (h.indexOf('i-') === 0 && issueByNo(h.slice(2))) gotoIssue(h.slice(2));
+  else if (h === 'global') select('global');
+  else if (h === 'terms') select('terms');
+  else select(null);
+}
+
+/* ── 视口缩放 ─────────────────────────────────────────────── */
+function fitGraph(){
+  const stage = $('stage');
+  const inner = $('stageInner');
+  const world = $('world');
+  const W = 780, H = 610, pad = 16;
+  const aw = stage.clientWidth - pad * 2;
+  const ah = stage.clientHeight - pad * 2;
+  let s = Math.min(aw / W, ah / H, 1.5);
+  s = Math.max(s, 0.58);
+  world.style.transform = 'scale(' + s + ')';
+  inner.style.width = (W * s) + 'px';
+  inner.style.height = (H * s) + 'px';
+}
+
+/* ── 事件与启动 ───────────────────────────────────────────── */
+buildGraph();
+fitGraph();
+routeFromHash();
+
+$('world').addEventListener('click', (e) => {
+  const btn = e.target.closest('.gnode');
+  if (btn) select(btn.dataset.id);
+});
+$('detailScroll').addEventListener('click', (e) => {
+  const go = e.target.closest('[data-goto]');
+  if (go) {
+    const id = go.dataset.goto;
+    select(id === 'overview' ? null : id);
+    return;
+  }
+  const chip = e.target.closest('[data-issue]');
+  if (chip) gotoIssue(chip.dataset.issue);
+  const jump = e.target.closest('[data-scroll]');
+  if (jump) {
+    const target = $(jump.dataset.scroll);
+    if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+});
+$('overviewBtn').addEventListener('click', () => select(null));
+$('backBtn').addEventListener('click', () => select(null));
+$('termsBtn').addEventListener('click', () => select('terms'));
+window.addEventListener('hashchange', routeFromHash);
+window.addEventListener('resize', fitGraph);
+new ResizeObserver(fitGraph).observe($('stage'));
+
+const detailScroll = $('detailScroll');
+detailScroll.addEventListener('mouseover', (e) => {
+  const el = e.target.closest('.term');
+  if (el && el !== activeTerm) showTermPop(el);
+});
+detailScroll.addEventListener('mouseout', (e) => {
+  const el = e.target.closest('.term');
+  if (el && el === activeTerm) hideTermPop();
+});
+detailScroll.addEventListener('focusin', (e) => {
+  const el = e.target.closest('.term');
+  if (el) showTermPop(el);
+});
+detailScroll.addEventListener('focusout', (e) => {
+  if (activeTerm && e.target === activeTerm) hideTermPop();
+});
+detailScroll.addEventListener('click', (e) => {
+  const el = e.target.closest('.term');
+  if (!el) return;
+  e.preventDefault();
+  e.stopPropagation();
+  showTermPop(el);
+});
+detailScroll.addEventListener('scroll', hideTermPop, { passive: true });
+document.addEventListener('click', (e) => {
+  if (!e.target.closest('.term')) hideTermPop();
+});
+window.addEventListener('resize', hideTermPop);
+</script>
+</body>
+</html>
