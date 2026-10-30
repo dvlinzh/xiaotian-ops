@@ -2,16 +2,16 @@
 
 > **历史文档**：当前 LLM 节点为 `safety / route / think / respond` 四个（见 `docs/runtime-execution-steps.md`）；旧的 planner / output_guard 节点已下线，本文的节点清单与图示仅作设计过程记录。
 
-> 结论先说：**按节点配置已实现（配置表 + 默认值 + 主管 API），操作台 UI 尚未实现。** 全局模型设置仍负责 provider / base URL / 模型名 / API Key；5 个 LLM 节点各自可覆盖 temperature / max_tokens / timeout / enabled，变更写审计、下一轮生效。左侧 DAG、右侧配置面板的操作台 UI 另立变更，基于已实现的 API 迭代。
+> 结论先说：**按节点配置已实现（配置表 + 默认值 + 主管 API），操作台 UI 尚未实现。** 全局模型设置仍负责 provider / base URL / 模型名 / API Key；4 个 LLM 节点（safety / route / think / respond）各自可覆盖 temperature / max_tokens / timeout / enabled，变更写审计、下一轮生效。左侧 DAG、右侧配置面板的操作台 UI 另立变更，基于已实现的 API 迭代。
 
 ## 1. 现状（基于代码）
 
 | 项 | 现状 |
 |---|---|
 | 全局配置 | `backend/app/config.py` 与 `AppSetting`（provider / base URL / 模型名 / API Key / temperature）；API Key 加密存储，接口只返回末四位 |
-| 节点配置（已实现） | `llm_node_configs` 表只存覆盖值，默认值在 `backend/app/agent/loop/llm_config.py: NODE_DEFAULTS`；`llm_node_config_events` 记录 before/after 审计 |
+| 节点配置（已实现） | `llm_node_configs` 表只存覆盖值，默认值在 `backend/app/agent/core/llm_config.py: NODE_DEFAULTS`；`llm_node_config_events` 记录 before/after 审计 |
 | 调用入口（已实现） | `llm_config.complete_for(db, messages, node_id=...)`：读节点配置 → 调用 `chat_completion`（支持 max_tokens / timeout / model 参数）；节点停用抛 `NodeDisabled`，各节点走确定性回退 |
-| 使用节点 | safety / route / planner / respond / output_guard 五个节点均通过 `complete_for` 调用模型 |
+| 使用节点 | safety / route / think / respond 四个节点通过 `complete_for` 调用模型（旧 planner / output_guard 已下线） |
 | 管理 API（已实现） | `GET /api/settings/llm-nodes`、`PUT /api/settings/llm-nodes/{node_id}`，仅 supervisor，不返回 API Key |
 | 前端 | 未实现操作台；`frontend/src/pages/Settings.tsx` 仍只有全局模型设置与行为参数 |
 | 审计 | 有 trace 与节点配置变更审计；按节点的 token/延迟看板未实现 |

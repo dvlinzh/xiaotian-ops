@@ -4,7 +4,7 @@
 
 > 用途：把每个节点、每个工具、每个门禁、每个状态字段需要定义的东西写清楚，供你逐条评审。
 > 评审方式：每个卡片都有「状态」列；标「待确认」的，请你改成「同意」或写出修改意见。全部确认后，再改 OpenSpec、代码与测试。
-> 依据：`docs/refund-chain-design.md`、`openspec/specs/agent-loop/spec.md`、`docs/runtime-execution-steps.md`、当前 `backend/app/agent/loop/` 实现。
+> 依据：`docs/refund-chain-design.md`、`openspec/specs/agent-loop/spec.md`、`docs/runtime-execution-steps.md`、已删除的旧 `backend/app/agent/loop/` 实现（旧 9 节点 loop）。
 
 ## 0. 已按你的决定锁定
 

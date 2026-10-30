@@ -2,7 +2,7 @@
 
 一次顾客消息从进入到回复的完整执行链路。当前为单一新主链（`safety → route → think ⇄ act → verify → respond`，另有追问与转人工出口）；旧 10 节点图与旧 9 节点 loop 已移除。本阶段只实现订单查询 SOP。
 
-> 来源：`openspec/changes/agent-rebuild-order-query/`。与本文冲突时以 OpenSpec change 为准。
+> 来源：`openspec/changes/archive/2026-10-31-agent-rebuild-order-query/`（已归档）。与本文冲突时以归档的 change 为准。
 
 ---
 

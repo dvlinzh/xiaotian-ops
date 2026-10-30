@@ -134,4 +134,4 @@ python scripts/eval_gate.py
 
 ## 状态
 
-v1 退款链路已实现并验收（见 `docs/prototype-acceptance.md`）；v1.1 完成评测机独立、节点扩展与规格缺口修复。当前 phase 按 `openspec/changes/agent-rebuild-order-query/` 重写主链：先跑通订单查询（单轮/多轮、候选、转人工），退款、改期、售前、投诉暂时统一转人工。数据库、材料目录、`.env` 不提交；交付物按 OpenSpec change 勾选。
+v1 退款链路已实现并验收（见 `docs/prototype-acceptance.md`）；v1.1 完成评测机独立、节点扩展与规格缺口修复。当前 phase 已按归档变更 `openspec/changes/archive/2026-10-31-agent-rebuild-order-query/` 重写主链：先跑通订单查询（单轮/多轮、候选、转人工），退款、改期、售前、投诉暂时统一转人工。数据库、材料目录、`.env` 不提交；交付物按 OpenSpec change 勾选。

@@ -1,5 +1,7 @@
 # Route 节点系统提示词（v0.1）
 
+> **历史文档**：本文是旧 9 节点 loop 的 route 提示词；当前 `ROUTE_SYSTEM` 在 `backend/app/agent/core/prompts.py`，本阶段只接线慢路径。保留仅作设计过程记录。
+
 > 用途：9 节点 loop 的 `route` 节点。只判断“这一轮走快路径还是慢路径”，不解决顾客问题、不排业务步骤。
 > 建议参数：`temperature=0.0`，`max_tokens=800`，`timeout=30s`；模型不可用或 JSON 解析失败时回退 `slow`。
 > 代码侧仍需二次校验：`route=fast` 必须同时满足 `confidence >= 0.8`、`risk_flags=[]`、`doc_query` 非空；否则强制 `slow`。

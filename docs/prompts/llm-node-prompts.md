@@ -1,6 +1,6 @@
 # LLM 节点提示词与 JSON 契约（v0.1）
 
-> 实现位置：`backend/app/agent/loop/prompts.py`（system prompt）与 `backend/app/agent/loop/contracts.py`（JSON 契约）。
+> **历史文档**：当前 prompt 与 JSON 契约在 `backend/app/agent/core/prompts.py` 与 `backend/app/agent/core/contracts.py`；本文描述旧 loop 的 5 节点提示词，仅作设计过程记录。
 > 5 个节点的提示词只从该模块取；改提示词必须升版本字符串并同步本文。
 > route 的提示词全文见 `docs/prompts/route-node-prompt.md`，本文只记录契约与其余四份。
 
