@@ -729,6 +729,62 @@ def test_run_chat_verify_bounce_limit_hands_off(db):
     )
 
 
+# --- 寒暄先问需求 ---
+
+
+def _tasks_of(db, session_id: str) -> list[ConversationTask]:
+    return (
+        db.query(ConversationTask)
+        .filter(ConversationTask.session_id == session_id)
+        .all()
+    )
+
+
+def test_run_chat_greeting_asks_need_without_order_task(db, seeded):
+    fake = GraphFake(safety=[SAFE_PASS], route=[ROUTE_SLOW])
+    result = run_chat(db, "S-hi", "你好", complete=fake)
+
+    assert result["reply"] == "您好，请问有什么可以帮您？"
+    assert "订单号" not in result["reply"]
+    # 确定性兜底：think/respond 都不调模型
+    assert fake.calls == ["safety", "route"]
+    assert _tasks_of(db, "S-hi") == []
+    assert result["think_decision"] == "ask"
+    assert result["task_id"] is None
+
+
+def test_run_chat_greeting_then_order_intent_creates_task(db, seeded):
+    run_chat(
+        db,
+        "S-hi2",
+        "在吗",
+        complete=GraphFake(safety=[SAFE_PASS], route=[ROUTE_SLOW]),
+    )
+    assert _tasks_of(db, "S-hi2") == []
+
+    result = run_chat(
+        db,
+        "S-hi2",
+        "查订单",
+        complete=GraphFake(
+            safety=[SAFE_PASS],
+            route=[ROUTE_SLOW],
+            think=[
+                _think(
+                    "ask",
+                    ask_intent={"type": "ask_identifier", "slot": "order_no"},
+                )
+            ],
+            respond=["好的，方便提供一下订单号吗？"],
+        ),
+    )
+    assert "订单号" in result["reply"]
+    tasks = _tasks_of(db, "S-hi2")
+    assert len(tasks) == 1
+    assert tasks[0].sop == "order_query"
+    assert tasks[0].pending_question["type"] == "ask_identifier"
+
+
 # --- 构图入口 ---
 
 
@@ -748,7 +804,7 @@ def test_build_core_graph_invokes_with_injected_model(db):
     result = graph.invoke(
         {
             "session_id": "S-build",
-            "message": "你好",
+            "message": "我要查订单",
             "message_id": 1,
             "history": [],
             "session_state": {},

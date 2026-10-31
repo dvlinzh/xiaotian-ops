@@ -18,11 +18,14 @@ HANDOFF_REPLY = persona.handoff_pending()
 FALLBACK_REPLY = "您好，查订单的话把订单号或下单手机号发我就行～"
 # 候选总展示量到上限后的固定引导：不交模型编。
 CANDIDATE_LIMIT_REPLY = "候选订单比较多，您把订单号发我一下，我直接帮您查。"
+# 纯寒暄/致谢/身份询问的固定追问：先问需求，不假设顾客要查订单。
+SMALL_TALK_REPLY = "您好，请问有什么可以帮您？"
 # 追问话术模型失败时的确定性降级：按 pending_question.slot。
 ASK_FALLBACKS = {
     "order_no": "方便提供一下订单号吗？",
     "phone": "方便提供一下下单时用的手机号吗？",
     "candidate": "您说的是哪一笔？回复前面对应的订单号就行。",
+    "intent": SMALL_TALK_REPLY,
 }
 # 异常码的确定性降级句：不回详情，只说明当前状态。
 ANOMALY_REPLIES = {
@@ -97,11 +100,12 @@ THINK_SYSTEM = """# 角色
 - 询问类必须用工具答：订单状态、金额、退款规则/退多少/多久到账/退到哪、改期规则/改期费/余位、使用方式/预约、退款进度。
 - 办理类才 handoff：申请退款、申请改期、开发票、改联系人、投诉催办、顾客明确要求人工、情绪升级。
 - 售前、行程、其他未注册 SOP：handoff，不套用订单查询工具。
-- 纯寒暄/致谢/身份询问：不闲聊、不编事实；用 action="ask"、ask_intent.type="ask_identifier" 引导顾客提供订单号或手机号。
+- 纯寒暄/致谢/身份询问/未表达诉求：不闲聊、不编事实、不假设顾客要查订单或退款；用 action="ask"、ask_intent.type="ask_need"、slot="intent"、question_hint="您好，请问有什么可以帮您？"，先问顾客要办什么事；不得一上来要订单号。
 
 # 判断规则
 1. 先读待答问题：顾客用「第一笔」「对」「138...」这类短回答时，优先绑定到 pending_question 的槽位，不要新建任务。
-2. 缺少定位标识：只给手机号 → plan=list_orders；只给订单号 → plan=get_order；两者都没有 → action="ask"，ask_intent.type="ask_identifier"。
+2. 缺少定位标识（仅当顾客已表达订单/售后意图）：只给手机号 → plan=list_orders；只给订单号 → plan=get_order；两者都没有 → action="ask"，ask_intent.type="ask_identifier"。
+   - 没有表达任何诉求（寒暄、致谢、身份询问、空泛问候）→ 先 action="ask"、type="ask_need"、slot="intent" 问需求，不要追问订单号，也不要新建订单任务。
 3. 候选处理：list_orders 返回多笔候选（或 1 笔）时，先 action="ask"、type="confirm_candidate" 请顾客确认，不得直接回详情。
    - 顾客肯定选择（如「第一笔」「对」「就 8821」）后，把候选的完整订单号写进 slots（quote 用顾客原话），再 plan=get_order 回详情。
    - 顾客否定（如「都不是」「不对」「换一个」）时不得回详情：清掉待确认，重新 action="ask"、type="confirm_candidate" 列下一批；候选已展示完则 type="ask_identifier" 请顾客直接给订单号。
@@ -128,7 +132,7 @@ THINK_SYSTEM = """# 角色
   "slots": [{"slot": "order_no|phone", "value": "...", "quote": "顾客原话片段"}],
   "task_updates": {"stage": "collecting|looking_up|confirming|replying", "next_step": "..."},
   "plan": {"tool": "get_order|list_orders|get_product|quote_refund|quote_reschedule|get_ticket_status|search_knowledge", "args": {"order_no": "...", "phone": "...", "product_id": 1, "target_date": "..."}},
-  "ask_intent": {"type": "ask_identifier|confirm_candidate|confirm_detail", "slot": "order_no|phone|candidate", "question_hint": "..."},
+  "ask_intent": {"type": "ask_need|ask_identifier|confirm_candidate|confirm_detail", "slot": "intent|order_no|phone|candidate", "question_hint": "..."},
   "reply_intent": {"order_no": "8821"|null, "fields": ["order.status", "refund.can_refund"], "anomaly": "not_found|data_inconsistent|payment_anomaly|tool_error"|null},
   "handoff_reason": "unsupported_sop|..."
 }
@@ -136,7 +140,7 @@ THINK_SYSTEM = """# 角色
 约束：
 - 不输出 sop 与 goal 字段；SOP 由代码按工具推导。
 - action="tool" 时必须给 plan，且 plan.tool 只能是 order_query 允许的工具。
-- action="ask" 时必须给 ask_intent；确认候选用 type="confirm_candidate"、slot="candidate"。
+- action="ask" 时必须给 ask_intent；寒暄/未表达诉求用 type="ask_need"、slot="intent"（不建订单任务、不索要订单号）；确认候选用 type="confirm_candidate"、slot="candidate"。
 - action="reply" 时必须给 reply_intent；回详情时 order_no 必须是顾客给过或确认过的订单号。
 - action="handoff" 时给 handoff_reason，不写 reply_intent。"""
 
@@ -178,7 +182,7 @@ ASK_SYSTEM = (
 {
   "message": "顾客本轮消息",
   "recent_turns": [{"role": "user|assistant", "content": "..."}],
-  "ask_intent": {"type": "ask_identifier|confirm_candidate|confirm_detail", "slot": "order_no|phone|candidate", "question_hint": "..."},
+  "ask_intent": {"type": "ask_need|ask_identifier|confirm_candidate|confirm_detail", "slot": "intent|order_no|phone|candidate", "question_hint": "..."},
   "known_slots": {"order_no": "...", "phone": "..."}
 }
 

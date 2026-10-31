@@ -68,6 +68,44 @@ CANDIDATE_POSITIVE_WORDS = (
     "第二个",
     "第三个",
 )
+# 纯寒暄/致谢/身份询问：整句精确匹配（去标点、小写后）。
+SMALL_TALK_WORDS = frozenset(
+    {
+        "你好",
+        "您好",
+        "在吗",
+        "在么",
+        "在不在",
+        "有人吗",
+        "哈喽",
+        "嗨",
+        "hi",
+        "hello",
+        "hey",
+        "早上好",
+        "中午好",
+        "下午好",
+        "晚上好",
+        "早安",
+        "晚安",
+        "谢谢",
+        "多谢",
+        "感谢",
+        "辛苦了",
+        "thanks",
+        "thankyou",
+        "3q",
+        "你是谁",
+        "你叫什么",
+        "你叫什么名字",
+        "你们是谁",
+        "你是机器人吗",
+        "你是真人吗",
+        "你是人工吗",
+        "你是ai吗",
+    }
+)
+_SMALL_TALK_PUNCT = re.compile(r"[\s，。！？!?,.~～…、；;：:]+")
 
 
 # --- 公共小工具 ---
@@ -598,6 +636,12 @@ def _auto_reuse_order_no(
     }
 
 
+def _is_small_talk(message: str) -> bool:
+    """纯寒暄/致谢/身份询问的确定性判断（只认短句整句，避免误伤带诉求的话）。"""
+    text = _SMALL_TALK_PUNCT.sub("", str(message or "").lower())
+    return bool(text) and text in SMALL_TALK_WORDS
+
+
 def think_node(state: AgentState, db: Session, complete) -> AgentState:
     session_id = state["session_id"]
     loaded = _load(db, state)
@@ -613,6 +657,43 @@ def think_node(state: AgentState, db: Session, complete) -> AgentState:
         pending_question=pending,
     )
     base["handoff"] = False
+    # 确定性兜底：纯寒暄且没有未结任务/待答问题时，先问需求；不建订单任务、不写 pending。
+    if task is None and not pending and _is_small_talk(str(state.get("message") or "")):
+        ask_intent = {
+            "type": "ask_need",
+            "slot": "intent",
+            "question_hint": prompts.SMALL_TALK_REPLY,
+            "options": [],
+            "fixed_reply": prompts.SMALL_TALK_REPLY,
+        }
+        _audit(
+            db,
+            state,
+            "think_decision",
+            payload={
+                "action": "ask",
+                "sop": None,
+                "slots": {},
+                "dropped_slots": [],
+                "plan_tool": None,
+                "ask_type": "ask_need",
+                "reply_fields": None,
+                "handoff_reason": None,
+                "validated": True,
+                "forced_small_talk": True,
+            },
+        )
+        return _result(
+            state,
+            None,
+            tasks=tasks_payload,
+            facts=_serialized_facts(loaded),
+            pending_question={},
+            think_decision="ask",
+            ask_intent=ask_intent,
+            task_id=None,
+            active_task_id=None,
+        )
     payload = {
         "message": str(state.get("message") or ""),
         "history": _recent_turns(state, limit=20),
@@ -776,9 +857,17 @@ def _apply_think(
             source = "customer"
         validated.append({"slot": slot, "value": str(value), "quote": quote, "source": source})
 
+    # 寒暄先问需求：ask_need 不落到订单任务、不追问订单号。
+    model_ask = raw.get("ask_intent") if isinstance(raw.get("ask_intent"), dict) else {}
+    model_ask_type = (
+        str(model_ask.get("type") or "").strip() if action == "ask" else ""
+    )
+    skip_order_task = action == "ask" and model_ask_type == "ask_need"
+
     # 需要订单能力的动作必须落到 order_query 任务上；新任务目标取 SOP.goal。
     if (
         task is None
+        and not skip_order_task
         and action in ("tool", "ask", "reply")
         and (sop is not None or validated)
     ):
@@ -791,8 +880,8 @@ def _apply_think(
             goal=target_sop.goal,
             stage="collecting",
         )
-    if task is None and action == "ask":
-        # 没有任何任务时也可以先追问订单标识（只注册了订单查询）。
+    if task is None and action == "ask" and not skip_order_task:
+        # 已表达订单意图但还没有任务时，先追问订单标识（只注册了订单查询）。
         target_sop = sop or get_sop("order_query")
         task = cs.create_task(
             db,
@@ -883,7 +972,7 @@ def _apply_think(
         ask = raw.get("ask_intent") if isinstance(raw.get("ask_intent"), dict) else {}
         ask_type = str(ask.get("type") or "").strip()
         ask_slot = str(ask.get("slot") or "").strip()
-        if ask_type not in cs.PENDING_TYPES or ask_slot not in cs.PENDING_SLOTS or task is None:
+        if ask_type not in cs.PENDING_TYPES or ask_slot not in cs.PENDING_SLOTS:
             return _think_handoff(
                 state,
                 db,
@@ -891,38 +980,64 @@ def _apply_think(
                 prompts.REASON_INVALID_THINK,
                 f"非法追问：{ask_type}/{ask_slot}",
             )
-        question_hint = str(ask.get("question_hint") or "").strip()
-        cursor = 0
-        if pending and pending.get("type") == ask_type and pending.get("slot") == ask_slot:
-            cursor = int(pending.get("cursor") or 0)
-        options: list[dict] = []
-        fixed_reply = ""
-        if ask_type == "confirm_candidate":
-            limit = sop.max_candidates if sop is not None else 15
-            options, cursor = _candidate_batch(facts, cursor, limit)
-            if not options:
-                # 候选展示量到上限或已翻完：改为引导顾客直接给订单号（固定提示，不交模型）。
-                ask_type, ask_slot = "ask_identifier", "order_no"
-                cursor = 0
-                if len(_candidates(facts)) >= limit:
-                    fixed_reply = prompts.CANDIDATE_LIMIT_REPLY
-        cs.set_pending_question(db, task, type=ask_type, slot=ask_slot, cursor=cursor)
-        cs.touch_task(
-            task,
-            stage=stage or "collecting",
-            next_step=next_step or f"等待顾客回答 {ask_slot}",
-            status="active",
-        )
-        decision = {
-            "think_decision": "ask",
-            "ask_intent": {
-                "type": ask_type,
-                "slot": ask_slot,
-                "question_hint": fixed_reply or question_hint,
-                "options": options,
-                "fixed_reply": fixed_reply or None,
-            },
-        }
+        if ask_type == "ask_need":
+            # 先问需求：不建订单任务、不写 pending_question、不推进任务。
+            question_hint = str(ask.get("question_hint") or "").strip()
+            fixed_reply = (
+                str(ask.get("fixed_reply") or "").strip()
+                or prompts.SMALL_TALK_REPLY
+            )
+            decision = {
+                "think_decision": "ask",
+                "ask_intent": {
+                    "type": "ask_need",
+                    "slot": "intent",
+                    "question_hint": question_hint or fixed_reply,
+                    "options": [],
+                    "fixed_reply": fixed_reply,
+                },
+            }
+        else:
+            if task is None:
+                return _think_handoff(
+                    state,
+                    db,
+                    task,
+                    prompts.REASON_INVALID_THINK,
+                    f"缺少任务但要求追问：{ask_type}/{ask_slot}",
+                )
+            question_hint = str(ask.get("question_hint") or "").strip()
+            cursor = 0
+            if pending and pending.get("type") == ask_type and pending.get("slot") == ask_slot:
+                cursor = int(pending.get("cursor") or 0)
+            options: list[dict] = []
+            fixed_reply = ""
+            if ask_type == "confirm_candidate":
+                limit = sop.max_candidates if sop is not None else 15
+                options, cursor = _candidate_batch(facts, cursor, limit)
+                if not options:
+                    # 候选展示量到上限或已翻完：改为引导顾客直接给订单号（固定提示，不交模型）。
+                    ask_type, ask_slot = "ask_identifier", "order_no"
+                    cursor = 0
+                    if len(_candidates(facts)) >= limit:
+                        fixed_reply = prompts.CANDIDATE_LIMIT_REPLY
+            cs.set_pending_question(db, task, type=ask_type, slot=ask_slot, cursor=cursor)
+            cs.touch_task(
+                task,
+                stage=stage or "collecting",
+                next_step=next_step or f"等待顾客回答 {ask_slot}",
+                status="active",
+            )
+            decision = {
+                "think_decision": "ask",
+                "ask_intent": {
+                    "type": ask_type,
+                    "slot": ask_slot,
+                    "question_hint": fixed_reply or question_hint,
+                    "options": options,
+                    "fixed_reply": fixed_reply or None,
+                },
+            }
     elif action == "reply":
         # reply_intent 契约：dict；要么是异常码回复（无详情），要么带合法订单号与非空字段。
         reply_raw = raw.get("reply_intent")

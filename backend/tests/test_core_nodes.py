@@ -413,6 +413,70 @@ def test_think_ask_reask_increments_asked_count(db):
     assert loaded.pending_question["asked_count"] == 2
 
 
+@pytest.mark.parametrize("message", ["你好", "您好！", "在吗？", "谢谢", "你是谁"])
+def test_think_small_talk_asks_need_without_order_task(db, message):
+    """纯寒暄先问需求：不建订单任务、不写 pending、不调模型、不问订单号。"""
+    fake = FakeModel()  # 一旦调用模型就抛错，证明走确定性兜底
+    state = nodes.think_node(_state(db, "S-hi", message), db, fake)
+
+    assert fake.calls == []
+    assert state["think_decision"] == "ask"
+    assert state["ask_intent"]["type"] == "ask_need"
+    assert state["ask_intent"]["slot"] == "intent"
+    assert state["ask_intent"]["fixed_reply"] == "您好，请问有什么可以帮您？"
+    assert "有什么可以帮您" in state["ask_intent"]["question_hint"]
+    assert state["task_id"] is None
+    assert state["pending_question"] == {}
+    assert db.query(ConversationTask).count() == 0
+    event = db.query(AgentEvent).filter(AgentEvent.type == "think_decision").one()
+    assert event.payload["forced_small_talk"] is True
+
+
+def test_think_small_talk_then_order_intent_creates_task(db):
+    nodes.think_node(_state(db, "S-hi2", "你好"), db, FakeModel())
+    assert db.query(ConversationTask).count() == 0
+
+    fake = FakeModel(
+        {
+            "think": [
+                _think(
+                    "ask",
+                    ask_intent={"type": "ask_identifier", "slot": "order_no"},
+                )
+            ]
+        }
+    )
+    state = nodes.think_node(_state(db, "S-hi2", "查订单"), db, fake)
+    task = db.get(ConversationTask, state["task_id"])
+    assert task is not None
+    assert task.sop == "order_query"
+    assert task.pending_question["type"] == "ask_identifier"
+
+
+def test_think_model_ask_need_without_task_does_not_create_task(db):
+    """模型判 ask_need 时也不建订单任务（覆盖非精确寒暄的兜底）。"""
+    fake = FakeModel(
+        {
+            "think": [
+                _think(
+                    "ask",
+                    ask_intent={
+                        "type": "ask_need",
+                        "slot": "intent",
+                        "question_hint": "在的，请问您想咨询什么？",
+                    },
+                )
+            ]
+        }
+    )
+    state = nodes.think_node(_state(db, "S-need", "你们在不在呀"), db, fake)
+    assert state["think_decision"] == "ask"
+    assert state["ask_intent"]["type"] == "ask_need"
+    assert state["ask_intent"]["fixed_reply"] == "您好，请问有什么可以帮您？"
+    assert db.query(ConversationTask).count() == 0
+    assert state["pending_question"] == {}
+
+
 def test_think_confirm_candidate_batches_with_cursor(db):
     candidates = [{"order_no": f"88{i:02d}", "product_name": f"产品{i}"} for i in range(18)]
     cs.upsert_fact(
@@ -697,7 +761,7 @@ def test_think_payload_does_not_inject_sop_notes(db):
             ]
         }
     )
-    nodes.think_node(_state(db, "S-notes", "你好"), db, fake)
+    nodes.think_node(_state(db, "S-notes", "我想查订单"), db, fake)
     payload = json.loads(fake.calls[0]["messages"][1]["content"])
     assert "sop_notes" not in payload
     assert payload["sops"][0]["status_field_map"]["退款中"] == ["order.refund_status"]

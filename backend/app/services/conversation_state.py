@@ -37,8 +37,8 @@ FACT_SOURCE_TYPES = (
 )
 
 # pending_question 契约（设计 06）：字段固定，不塞其他键。
-PENDING_TYPES = ("ask_identifier", "confirm_candidate", "confirm_detail")
-PENDING_SLOTS = ("order_no", "phone", "candidate")
+PENDING_TYPES = ("ask_identifier", "confirm_candidate", "confirm_detail", "ask_need")
+PENDING_SLOTS = ("order_no", "phone", "candidate", "intent")
 
 # agent_events 类型白名单：节点只能写这里列出的事件。
 AUDIT_EVENT_TYPES = frozenset(
