@@ -34,6 +34,9 @@ class Product(Base):
     price: Mapped[float] = mapped_column(Float, default=0.0)
     scenic_area_id: Mapped[str] = mapped_column(String(100), default="", index=True)
     customer_page_url: Mapped[str] = mapped_column(String(500), default="")
+    # 使用信息：入园方式（身份证/二维码/短信等）、是否需要预约。
+    entry_method: Mapped[str] = mapped_column(String(100), default="")
+    needs_reservation: Mapped[bool] = mapped_column(default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
@@ -51,6 +54,8 @@ class RefundRule(Base):
     evidence_required: Mapped[bool] = mapped_column(default=False)
     evidence_types: Mapped[list] = mapped_column(JSON, default=list)
     active: Mapped[bool] = mapped_column(default=True)
+    effective_from: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    effective_to: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
@@ -65,7 +70,25 @@ class RescheduleRule(Base):
     policy_text: Mapped[str] = mapped_column(Text)
     window_hours: Mapped[int] = mapped_column(Integer, default=24)
     fee_rate: Mapped[float] = mapped_column(Float, default=0.0)
+    source: Mapped[str] = mapped_column(String(100), default="后台配置")
     active: Mapped[bool] = mapped_column(default=True)
+    effective_from: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    effective_to: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class PlatformRule(Base):
+    """平台规则：跨产品共用的运营口径（退款到账时长、退回方式等）。"""
+
+    __tablename__ = "platform_rules"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    topic: Mapped[str] = mapped_column(String(40), index=True)
+    key: Mapped[str] = mapped_column(String(80), index=True)
+    value: Mapped[str] = mapped_column(Text, default="")
+    version: Mapped[str] = mapped_column(String(50), default="")
+    effective_from: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    effective_to: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
@@ -91,6 +114,7 @@ class Order(Base):
     customer_phone: Mapped[str] = mapped_column(String(30))
     travel_time: Mapped[datetime] = mapped_column(DateTime)
     paid_amount: Mapped[float] = mapped_column(Float)
+    ticket_count: Mapped[int] = mapped_column(Integer, default=1)
     status: Mapped[str] = mapped_column(String(30), default="待出行")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 

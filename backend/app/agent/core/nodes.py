@@ -22,8 +22,9 @@ from ..toolbox import ORDER_ANOMALY_CODES, call_tool
 from . import contracts, prompts
 from .llm_config import NodeDisabled
 from .sops import (
-    DISPLAY_FACT_KEYS,
+    ORDER_QUERY_STATUS_ENTRY_KEYS,
     SOPS,
+    display_fields_prompt,
     get_sop,
     sop_for_tool,
     status_fields_for,
@@ -441,17 +442,25 @@ def route_node(state: AgentState, db: Session, complete) -> AgentState:
 def _resolve_tool_args(
     tool: str, raw_args: object, task: ConversationTask | None, facts: dict
 ) -> dict:
-    args = {
-        str(key): value
-        for key, value in (raw_args or {}).items()
-        if isinstance(key, str) and value not in (None, "")
-    } if isinstance(raw_args, dict) else {}
+    """把模型参数与任务槽位 / 事实本合并成工具参数；缺必填参数返回空。"""
+    args = (
+        {
+            str(key): value
+            for key, value in (raw_args or {}).items()
+            if isinstance(key, str) and value not in (None, "")
+        }
+        if isinstance(raw_args, dict)
+        else {}
+    )
     slots = dict(task.slots or {}) if task is not None else {}
+    fact_order_no = str(facts.get("order.order_no") or "").strip()
+    order_no = str(
+        args.get("order_no") or slots.get("order_no") or fact_order_no or ""
+    ).strip()
     if tool == "get_order":
-        order_no = args.get("order_no") or slots.get("order_no")
         if not order_no:
             return {}
-        resolved = {"order_no": str(order_no)}
+        resolved = {"order_no": order_no}
         phone = args.get("phone")
         if phone:
             resolved["phone"] = str(phone)
@@ -461,6 +470,26 @@ def _resolve_tool_args(
         if not phone:
             return {}
         return {"phone": str(phone)}
+    if tool == "get_product":
+        product_id = args.get("product_id") or facts.get("order.product_id")
+        if product_id in (None, ""):
+            return {}
+        try:
+            return {"product_id": int(product_id)}
+        except (TypeError, ValueError):
+            return {}
+    if tool in ("quote_refund", "quote_reschedule", "get_ticket_status"):
+        if not order_no:
+            return {}
+        resolved = {"order_no": order_no}
+        if tool == "quote_reschedule" and args.get("target_date"):
+            resolved["target_date"] = str(args["target_date"])
+        if tool == "get_ticket_status" and args.get("ticket_no"):
+            resolved["ticket_no"] = str(args["ticket_no"])
+        return resolved
+    if tool == "search_knowledge":
+        query = str(args.get("query") or "").strip()
+        return {"query": query} if query else {}
     return {}
 
 
@@ -502,6 +531,73 @@ def _candidate_batch(facts: dict, cursor: int, limit: int) -> tuple[list[dict], 
     return batch, start + len(batch)
 
 
+def _value_in_current_message(state: AgentState, value: object) -> bool:
+    """取值是否出现在本轮消息里（数字忽略非数字字符）。"""
+    message = str(state.get("message") or "")
+    text = str(value or "").strip()
+    if not text:
+        return False
+    if text in message:
+        return True
+    digits = _digits(text)
+    return bool(digits) and digits in _digits(message)
+
+
+def _fact_reuse_quote(state: AgentState, order_no: str) -> str:
+    """事实复用的来源引用：优先取历史对话里出现该订单号的原话片段。"""
+    for row in reversed((state.get("history") or [])[-20:]):
+        content = str(row.get("content") or "")
+        if order_no and order_no in content:
+            return content[:200]
+    return order_no
+
+
+def _auto_reuse_order_no(
+    state: AgentState,
+    task: ConversationTask | None,
+    facts: dict,
+    action: str,
+    tool: str,
+    raw: dict,
+) -> dict | None:
+    """跨轮复用：事实本已有订单号时，为需要订单号的工具 / 回复自动补 fact_reuse 槽位。"""
+    if task is None:
+        return None
+    fact_order_no = str(facts.get("order.order_no") or "").strip()
+    if not fact_order_no:
+        return None
+    existing = str((task.slots or {}).get("order_no") or "").strip()
+    if existing and existing != fact_order_no:
+        # 任务槽位里已有别的订单号：不覆盖，交给 verify 判断。
+        return None
+    if existing == fact_order_no and cs.slot_evidence_for(task, "order_no").get("quote"):
+        return None
+    need = False
+    if action == "tool" and tool in (
+        "get_order",
+        "quote_refund",
+        "quote_reschedule",
+        "get_ticket_status",
+    ):
+        need = True
+    elif action == "reply":
+        reply_raw = raw.get("reply_intent")
+        if isinstance(reply_raw, dict):
+            need = str(reply_raw.get("order_no") or "").strip() == fact_order_no
+    if not need:
+        return None
+    quote = _fact_reuse_quote(state, fact_order_no)
+    cs.bind_slot(
+        task, slot="order_no", value=fact_order_no, quote=quote, source="fact_reuse"
+    )
+    return {
+        "slot": "order_no",
+        "value": fact_order_no,
+        "quote": quote,
+        "source": "fact_reuse",
+    }
+
+
 def think_node(state: AgentState, db: Session, complete) -> AgentState:
     session_id = state["session_id"]
     loaded = _load(db, state)
@@ -531,8 +627,7 @@ def think_node(state: AgentState, db: Session, complete) -> AgentState:
                 "id": sop.id,
                 "goal": sop.goal,
                 "tools": list(sop.tools),
-                "allowed_fields": list(sop.allowed_fields),
-                "status_fields": list(sop.status_fields),
+                "display": display_fields_prompt(sop),
                 "status_field_map": {
                     status: list(fields)
                     for status, fields in (sop.status_field_map or {}).items()
@@ -670,6 +765,13 @@ def _apply_think(
                 {"slot": slot, "reason": "value_not_in_quote", "value": value}
             )
             continue
+        elif (
+            slot == "order_no"
+            and str(value) == str(facts.get("order.order_no") or "")
+            and not _value_in_current_message(state, value)
+        ):
+            # 订单号来自事实本、不在本轮消息里：跨轮复用。
+            source = "fact_reuse"
         else:
             source = "customer"
         validated.append({"slot": slot, "value": str(value), "quote": quote, "source": source})
@@ -746,6 +848,11 @@ def _apply_think(
             "action": "ask",
             "ask_intent": {"type": "confirm_candidate", "slot": "candidate"},
         }
+
+    # 跨轮复用：事实本已有订单号时自动补 fact_reuse 槽位（无需顾客重复提供）。
+    reused_slot = _auto_reuse_order_no(state, task, facts, action, tool, raw)
+    if reused_slot is not None:
+        validated.append(reused_slot)
 
     resolved_args: dict = {}
     if action == "tool":
@@ -852,7 +959,11 @@ def _apply_think(
                     prompts.REASON_INVALID_THINK,
                     "reply_intent.fields 为空",
                 )
-            if not order_no:
+            doc_fields = tuple(getattr(sop, "document_fields", ()) or ())
+            narrative_only = not order_no and bool(fields) and all(
+                field in doc_fields for field in fields
+            )
+            if not order_no and not narrative_only:
                 return _think_handoff(
                     state,
                     db,
@@ -860,7 +971,7 @@ def _apply_think(
                     prompts.REASON_INVALID_THINK,
                     "reply_intent.order_no 缺失",
                 )
-            if not ORDER_NO_RE.fullmatch(order_no):
+            if order_no and not ORDER_NO_RE.fullmatch(order_no):
                 return _think_handoff(
                     state,
                     db,
@@ -976,13 +1087,24 @@ def act_node(state: AgentState, db: Session) -> AgentState:
                 )
                 facts_written.append(fact["key"])
         data = result.data
-        summary = (
-            {"order_no": data.get("order_no")}
-            if isinstance(data, dict) and tool == "get_order"
-            else {"candidate_count": len(data or [])}
-            if tool == "list_orders"
-            else {}
-        )
+        if tool == "list_orders":
+            summary = {"candidate_count": len(data or [])}
+        elif isinstance(data, dict):
+            summary = {
+                key: data[key]
+                for key in (
+                    "order_no",
+                    "product_id",
+                    "can_refund",
+                    "can_reschedule",
+                    "target_date",
+                    "ticket_no",
+                    "status",
+                )
+                if key in data
+            }
+        else:
+            summary = {}
         tool_result = {
             "tool": tool,
             "ok": True,
@@ -1039,6 +1161,10 @@ def _problem(code: str, check: str, expected, actual) -> dict:
 def _check_order_identity(ctx: dict) -> list[dict]:
     order_no = ctx["order_no"]
     if not order_no:
+        # 纯叙述类回复（只引用知识库 doc.answer）不需要订单号。
+        fields = ctx["fields"]
+        if fields and all(field in ctx["doc_fields"] for field in fields):
+            return []
         return [
             _problem(
                 "order_no_missing",
@@ -1086,13 +1212,17 @@ def _check_customer_source(ctx: dict) -> list[dict]:
     evidence = ctx["evidence"] or {}
     source = evidence.get("source")
     quote = evidence.get("quote") or ""
-    if source in ("customer", "candidate") and quote:
+    ok = source in ("customer", "candidate", "fact_reuse") and bool(quote)
+    if ok and source == "fact_reuse":
+        # fact_reuse 还要求事实本确有同一订单号。
+        ok = str(ctx["facts"].get("order.order_no") or "") == ctx["order_no"]
+    if ok:
         return []
     return [
         _problem(
             "order_no_no_customer_source",
             "customer_source",
-            "slot_evidence.order_no.source=customer|candidate 且 quote 非空",
+            "slot_evidence.order_no.source=customer|candidate|fact_reuse 且 quote 非空",
             {"source": source, "quote": quote},
         )
     ]
@@ -1101,8 +1231,8 @@ def _check_customer_source(ctx: dict) -> list[dict]:
 def _check_whitelist(ctx: dict) -> list[dict]:
     fields = ctx["fields"]
     if not fields:
-        return [_problem("fields_empty", "whitelist", "非空字符串数组", fields)]
-    allowed = ctx["allowed_base"] + ctx["entry_all"]
+        return [_problem("fields_empty", "whitelist", "非空完整事实键数组", fields)]
+    allowed = tuple(ctx["allowed_base"]) + tuple(ctx["entry_all"])
     return [
         _problem("field_not_allowed", "whitelist", list(allowed), field)
         for field in fields
@@ -1126,10 +1256,9 @@ def _check_status_fields(ctx: dict) -> list[dict]:
 def _check_fact_backed(ctx: dict) -> list[dict]:
     problems = []
     for field in ctx["fields"]:
-        key = DISPLAY_FACT_KEYS.get(field)
-        value = ctx["facts"].get(key) if key is not None else None
-        if key is None or value in (None, ""):
-            problems.append(_problem("fact_missing", "fact_backed", key, value))
+        value = ctx["facts"].get(field)
+        if value in (None, ""):
+            problems.append(_problem("fact_missing", "fact_backed", field, value))
     return problems
 
 
@@ -1149,12 +1278,11 @@ def _build_material_pack(
     facts: dict,
     anomaly: str | None,
 ) -> dict:
-    """按被引用字段组装素材包；facts 只放字段引用到的 key/value。"""
+    """按被引用字段组装素材包；facts 只放字段引用到的 key/value（字段即事实键）。"""
     pack_facts: dict = {}
     for field in fields:
-        key = DISPLAY_FACT_KEYS.get(field)
-        if key is not None and key in facts:
-            pack_facts[field] = facts[key]
+        if field in facts:
+            pack_facts[field] = facts[field]
     allowed: list[str] = []
     if anomaly is None:
         sop = get_sop(task.sop) if task is not None else None
@@ -1195,7 +1323,6 @@ def _verify_impl(state: AgentState, db: Session) -> AgentState:
     if (
         sop is None
         or not sop.allowed_fields
-        or not sop.status_fields
         or not sop.status_field_map
     ):
         verify_result = {
@@ -1252,7 +1379,8 @@ def _verify_impl(state: AgentState, db: Session) -> AgentState:
             "slots": dict(task.slots or {}) if task is not None else {},
             "evidence": cs.slot_evidence_for(task, "order_no"),
             "allowed_base": tuple(sop.allowed_fields),
-            "entry_all": tuple(sop.status_fields),
+            "entry_all": tuple(ORDER_QUERY_STATUS_ENTRY_KEYS),
+            "doc_fields": tuple(getattr(sop, "document_fields", ()) or ()),
             "status_allowed": status_fields_for(sop, status),
         }
         for check_name in sop.checks:
@@ -1390,16 +1518,31 @@ def _fallback_reply(material_pack: dict) -> str:
     parts: list[str] = []
     if order_no:
         parts.append(f"查到订单 {order_no}")
-    if facts.get("status"):
-        parts.append(f"当前状态是{facts['status']}")
-    if facts.get("product_name"):
-        parts.append(f"产品是{facts['product_name']}")
-    if facts.get("travel_time"):
-        parts.append(f"出行时间是{facts['travel_time']}")
-    if facts.get("booking_date"):
-        parts.append(f"预定日期是{facts['booking_date']}")
-    if facts.get("amount") is not None:
-        parts.append(f"金额是{facts['amount']}元")
+    if facts.get("order.status"):
+        parts.append(f"当前状态是{facts['order.status']}")
+    if facts.get("order.product_name"):
+        parts.append(f"产品是{facts['order.product_name']}")
+    if facts.get("order.travel_time"):
+        parts.append(f"出行时间是{facts['order.travel_time']}")
+    if facts.get("order.booked_at"):
+        parts.append(f"下单时间是{facts['order.booked_at']}")
+    if facts.get("order.paid_amount") is not None:
+        parts.append(f"实付金额是{facts['order.paid_amount']}元")
+    # 政策 / 进度字段：确定性降级句里逐项陈述已核事实（不新增、不推断）。
+    for key in (
+        "refund.can_refund",
+        "refund.refundable_amount",
+        "refund.fee_amount",
+        "refund.arrival_text",
+        "refund.destination_text",
+        "reschedule.can_reschedule",
+        "reschedule.fee_amount",
+        "refund_ticket.ticket_no",
+        "refund_ticket.status_text",
+    ):
+        value = facts.get(key)
+        if value not in (None, ""):
+            parts.append(f"{key}={value}")
     if not parts:
         return prompts.FALLBACK_REPLY
     return "，".join(parts) + "。"

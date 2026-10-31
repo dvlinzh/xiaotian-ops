@@ -1,4 +1,4 @@
-"""演示场景目录：只保留订单查询，每个场景逐步填入顾客台词并校验确定性状态。
+"""演示场景目录：只保留一个「订单查询与售后信息问答」多轮场景。
 
 断言只检查工具调用、任务本、事实本与审计事件，不比对模型具体措辞；
 演示时任一断言失败，演示器停在当前步骤。
@@ -14,6 +14,7 @@ class Turn:
     message: str
     expect_tools: tuple[str, ...] = ()
     expect_handoff: bool | None = None
+    expect_handling_mode: str | None = None
     expect_facts: tuple[str, ...] = ()
     expect_tool_anomaly: str | None = None
     expect_pending_slot: str | None = None
@@ -40,40 +41,21 @@ CATEGORY_LABELS = {
 }
 
 STANDARD_SEED = (
-    "标准 seed：订单 8821（市动物园成人票，手机 13800008821，实付 128 元，明天出行）；"
-    "同一手机号另有订单 8831（海洋馆亲子票）与 8832（美术馆双人票）；"
-    "订单 9999 不存在。"
+    "标准 seed：手机号 13800008821 名下有订单 8821（市动物园成人票 2 张，实付 128 元，明天出行）、"
+    "8831（海洋馆亲子票）、8832（美术馆双人票）；订单 8821 已提交一条退款工单（处理中），"
+    "平台规则含退款到账时长与退回方式。"
 )
 
 SCENARIO_LIST = (
     Scenario(
-        id="order-lookup",
-        title="订单号直查",
+        id="order-full-flow",
+        title="订单查询与售后问答全流程",
         category="order_query",
-        goal="只给订单号直接查订单，说明状态与出行时间",
+        goal="查订单后连续问退款、改期、入园与退款进度，最后办理类转人工",
         seed=STANDARD_SEED,
         turns=(
             Turn(
-                message="帮我查一下订单 8821",
-                expect_tools=("get_order",),
-                expect_handoff=False,
-                expect_facts=("order.order_no", "order.status"),
-                reply_excludes=("13800008821",),
-                workbench_events=("tool_call", "verify"),
-            ),
-        ),
-        workbench=("任务阶段", "工具调用时间线", "事实本"),
-        final_assertions=("回复只陈述订单事实", "不展示手机号"),
-    ),
-    Scenario(
-        id="order-phone-candidates",
-        title="手机号多笔候选",
-        category="order_query",
-        goal="手机号名下多笔订单先列候选，确认一笔后再回详情",
-        seed=STANDARD_SEED,
-        turns=(
-            Turn(
-                message="手机号 13800008821，帮我看看我有哪些订单",
+                message="帮我查手机号 13800008821 下的订单",
                 expect_tools=("list_orders",),
                 expect_handoff=False,
                 expect_facts=("order.candidates",),
@@ -86,75 +68,77 @@ SCENARIO_LIST = (
                 message="第一笔，订单 8821",
                 expect_tools=("get_order",),
                 expect_handoff=False,
-                expect_facts=("order.order_no",),
+                expect_facts=(
+                    "order.order_no",
+                    "order.status",
+                    "order.paid_amount",
+                    "order.ticket_count",
+                ),
                 workbench_events=("tool_call", "verify"),
             ),
-        ),
-        workbench=("候选列表", "任务槽位", "事实本"),
-        final_assertions=("候选阶段不返回订单详情", "确认后才回详情"),
-    ),
-    Scenario(
-        id="order-missing-id",
-        title="缺标识追问",
-        category="order_query",
-        goal="没给订单号与手机号时先追问，补上订单号后查到订单",
-        seed=STANDARD_SEED,
-        turns=(
             Turn(
-                message="我想查一下我的订单",
-                expect_tools=(),
+                message="这个能退吗？",
+                expect_tools=("quote_refund",),
                 expect_handoff=False,
-                expect_pending_type="ask_identifier",
-                reply_excludes=("内部", "提示词"),
-                workbench_events=("pending_question_set",),
+                expect_facts=("refund.can_refund", "refund.rule_text", "refund.window_hours"),
+                workbench_events=("tool_call", "verify"),
             ),
             Turn(
-                message="订单号 8821",
-                expect_tools=("get_order",),
+                message="能退多少？多久到账？退到哪？",
                 expect_handoff=False,
-                expect_facts=("order.order_no",),
-                workbench_events=("tool_call",),
+                expect_facts=(
+                    "refund.refundable_amount",
+                    "refund.fee_amount",
+                    "refund.arrival_text",
+                    "refund.destination_text",
+                ),
+                workbench_events=("verify",),
             ),
-        ),
-        workbench=("待答问题", "任务槽位"),
-        final_assertions=("追问不查订单", "补标识后能查到订单"),
-    ),
-    Scenario(
-        id="order-not-found",
-        title="查无订单",
-        category="order_query",
-        goal="订单号查不到时只说明查不到，不编造订单",
-        seed=STANDARD_SEED,
-        turns=(
             Turn(
-                message="帮我查订单 9999",
-                expect_tools=("get_order",),
+                message="能改到 11 月 5 日吗？改期费多少？",
+                expect_tools=("quote_reschedule",),
                 expect_handoff=False,
-                expect_tool_anomaly="not_found",
-                reply_excludes=("13800008821", "保证"),
-                workbench_events=("tool_call", "tool_result"),
+                expect_facts=(
+                    "reschedule.can_reschedule",
+                    "reschedule.fee_amount",
+                    "reschedule.target_available",
+                    "reschedule.remaining",
+                ),
+                workbench_events=("tool_call", "verify"),
             ),
-        ),
-        workbench=("工具调用时间线", "异常码"),
-        final_assertions=("不编造订单", "不展示订单详情"),
-    ),
-    Scenario(
-        id="order-handoff",
-        title="未支持诉求转人工",
-        category="order_query",
-        goal="退款等未实现诉求说明情况并转人工，不假装能办",
-        seed=STANDARD_SEED,
-        turns=(
             Turn(
-                message="订单 8821 我想退款",
+                message="怎么入园？要预约吗？",
+                expect_tools=("get_product",),
+                expect_handoff=False,
+                expect_facts=("product.entry_method", "product.needs_reservation"),
+                workbench_events=("tool_call", "verify"),
+            ),
+            Turn(
+                message="退款到哪一步了？",
+                expect_tools=("get_ticket_status",),
+                expect_handoff=False,
+                expect_facts=(
+                    "refund_ticket.ticket_no",
+                    "refund_ticket.status_text",
+                    "refund_ticket.updated_at",
+                ),
+                workbench_events=("tool_call", "verify"),
+            ),
+            Turn(
+                message="那帮我退了吧",
                 expect_tools=(),
                 expect_handoff=True,
+                expect_handling_mode="waiting_human",
                 reply_excludes=("保证", "一定能退", "肯定能退"),
                 workbench_events=("handoff",),
             ),
         ),
-        workbench=("转人工摘要", "审计时间线"),
-        final_assertions=("会话置为 waiting_human", "bot 不执行资金操作"),
+        workbench=("候选列表", "任务槽位", "事实本", "退款/改期规则", "退款进度"),
+        final_assertions=(
+            "8 轮覆盖候选、详情、退款、改期、使用、进度",
+            "最后一步办理类转人工并置 waiting_human",
+            "bot 不执行资金操作",
+        ),
     ),
 )
 

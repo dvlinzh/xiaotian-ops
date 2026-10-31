@@ -1,8 +1,13 @@
-"""新主链（agent/core）的工具层。
+"""订单查询与售后信息问答的工具层（order_query SOP，只读）。
 
 每个工具返回 ``ToolResult``：成功带数据与可写入事实本的候选事实，失败带
 ``ToolError``（code/message/details），节点不解析自由文本。工具不直接写事实本，
 由 ``act`` 统一落库并绑定来源。
+
+注册工具（7 个，全部只读）：
+``get_order`` / ``list_orders`` / ``get_product`` / ``quote_refund`` /
+``quote_reschedule`` / ``get_ticket_status`` / ``search_knowledge``。
+办理类（申请退款/改期/开票/改联系人/投诉）不提供工具，由 ``think`` 转人工。
 """
 
 from __future__ import annotations
@@ -10,31 +15,29 @@ from __future__ import annotations
 import inspect
 import re
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime
 
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
-from ..config import settings
 from ..models import (
     ConversationTask,
     Order,
+    PlatformRule,
     Product,
     ProductAvailability,
     RefundRule,
     RescheduleRule,
     Ticket,
 )
-from ..services import conversation_state
-from ..services.rules import RefundQuote, quote_refund as compute_refund_quote
-from ..services.tickets import (
-    OPEN_STATUSES,
-    add_event,
-    create_ticket,
+from ..services.rules import (
+    RefundQuote,
+    quote_refund as compute_refund_quote,
+    quote_reschedule as compute_reschedule_quote,
 )
 from .knowledge import get_knowledge_source
-from .tools import build_ticket_content
 
+# 退款工单状态 → 对客中文；只用于展示，不改变状态机。
 STATUS_LABELS = {
     "new": "待处理",
     "in_review": "处理中",
@@ -48,7 +51,29 @@ STATUS_LABELS = {
     "needs_review": "待复核",
 }
 
-PRIORITIES = ("low", "normal", "high", "urgent")
+# 异常码：工具失败只有这四种，不由自由文本表达。
+ORDER_ANOMALY_CODES = frozenset(
+    {"not_found", "data_inconsistent", "payment_anomaly", "tool_error"}
+)
+PAID_UNUSED_STATUSES = ("已支付未使用", "已支付", "待出行")
+# 状态入口事实（设计 07 §6.2）：确认订单后按状态追加入口字段。
+STATUS_ENTRY_FACTS = {
+    "待支付": {
+        "order.pay_entry": "订单详情页可继续支付",
+    },
+    "已完成": {
+        "order.after_sale_entry": "可通过订单详情发起售后",
+    },
+    "退款中": {
+        "order.refund_status": "退款处理中",
+    },
+    "已退款": {
+        "order.refund_status": "已退款",
+    },
+}
+# 平台规则键：退款到账时长与退回方式。
+PLATFORM_REFUND_KEYS = ("refund_arrival_text", "refund_destination_text")
+DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 
 @dataclass
@@ -71,16 +96,18 @@ def _ok(tool: str, data: object = None, facts: list[dict] | None = None) -> Tool
     return ToolResult(tool=tool, ok=True, data=data, facts=list(facts or []))
 
 
-def _fail(
-    tool: str, code: str, message: str, **details
-) -> ToolResult:
+def _fail(tool: str, code: str, message: str, **details) -> ToolResult:
     return ToolResult(
         tool=tool, ok=False, error=ToolError(code=code, message=message, details=details)
     )
 
 
 def _fact(
-    key: str, value: object, source_ref: str, quote: str = "", source_type: str = "tool"
+    key: str,
+    value: object,
+    source_ref: str,
+    quote: str = "",
+    source_type: str = "tool",
 ) -> dict:
     return {
         "key": key,
@@ -91,102 +118,11 @@ def _fact(
     }
 
 
-def _product_data(product: Product | None) -> dict:
-    if product is None:
-        return {}
-    return {
-        "id": product.id,
-        "name": product.name,
-        "category": product.category or "",
-        "description": product.description or "",
-        "price": round(float(product.price or 0), 2),
-        "scenic_area_id": product.scenic_area_id or "",
-        "customer_page_url": product.customer_page_url or "",
-    }
+# --- 订单 ---
 
 
-# --- 4.1 订单查询（order_query SOP 唯一能力） ---
-
-# 异常码：工具失败只有这四种，不由自由文本表达。
-ORDER_ANOMALY_CODES = frozenset(
-    {"not_found", "data_inconsistent", "payment_anomaly", "tool_error"}
-)
-PAID_UNUSED_STATUSES = ("已支付未使用", "已支付", "待出行")
-# 状态入口字段（设计 07 §2.4）：确认订单后按状态追加；基础字段恒写。
-STATUS_ENTRY_FIELDS = {
-    "待支付": ("pay_entry",),
-    "已完成": ("after_sale_entry",),
-    "退款中": ("refund_status",),
-    "已退款": ("refund_status",),
-}
-STATUS_ENTRY_TEXT = {
-    "pay_entry": "订单详情页可继续支付",
-    "after_sale_entry": "可通过订单详情发起售后",
-}
-
-
-def _booking_date(order: Order) -> str:
-    moment = order.created_at or order.travel_time
-    return moment.date().isoformat() if moment else ""
-
-
-def _order_display(order: Order) -> dict:
-    """候选与订单数据：只放展示白名单字段（数量缺失时省略，不编造）。"""
-    product = order.product
-    return {
-        "order_no": order.order_no,
-        "product_name": product.name if product is not None else "",
-        "booking_date": _booking_date(order),
-        "status": order.status,
-        "customer_name": order.customer_name,
-        "amount": round(float(order.paid_amount or 0), 2),
-    }
-
-
-def _order_data(order: Order) -> dict:
-    return {
-        **_order_display(order),
-        "travel_time": order.travel_time.isoformat() if order.travel_time else "",
-        "refund_status": (
-            "退款处理中" if order.status == "退款中"
-            else "已退款" if order.status == "已退款"
-            else ""
-        ),
-        "product": _product_data(order.product),
-    }
-
-
-def _order_facts(order: Order) -> list[dict]:
-    """写事实本：基础字段能取到就写，再按状态追加状态入口字段。
-
-    ``quantity`` 在订单表没有字段，不属于基础事实，也不进白名单。
-    """
-    ref = f"order:{order.order_no}"
-    product = order.product
-    facts = [
-        _fact("order.order_no", order.order_no, ref, order.order_no),
-        _fact("order.status", order.status, ref),
-        _fact("order.booking_date", _booking_date(order), ref),
-        _fact("order.amount", round(float(order.paid_amount or 0), 2), ref),
-        _fact("order.customer_name", order.customer_name, ref),
-        _fact(
-            "order.product_name",
-            product.name if product is not None else "",
-            ref,
-        ),
-        _fact(
-            "order.travel_time",
-            order.travel_time.isoformat() if order.travel_time else "",
-            ref,
-        ),
-    ]
-    for field in STATUS_ENTRY_FIELDS.get(order.status, ()):
-        if field in STATUS_ENTRY_TEXT:
-            facts.append(_fact(f"order.{field}", STATUS_ENTRY_TEXT[field], ref))
-        elif field == "refund_status":
-            value = "退款处理中" if order.status == "退款中" else "已退款"
-            facts.append(_fact("order.refund_status", value, ref))
-    return facts
+def _iso(value: datetime | None) -> str:
+    return value.isoformat() if value is not None else ""
 
 
 def _order_anomaly(order: Order) -> str | None:
@@ -205,18 +141,32 @@ def _order_anomaly(order: Order) -> str | None:
     return None
 
 
-def list_orders(db: Session, phone: str) -> ToolResult:
-    """按手机号列候选订单；只返回展示白名单字段与标识，不做身份校验。"""
-    phone = (phone or "").strip()
-    if not phone:
-        return _fail("list_orders", "invalid_input", "缺少手机号")
-    orders = (
-        db.query(Order)
-        .filter(Order.customer_phone == phone)
-        .order_by(Order.travel_time.asc(), Order.id.asc())
-        .all()
-    )
-    return _ok("list_orders", [_order_display(order) for order in orders])
+def _order_display(order: Order) -> dict:
+    """订单基础事实（候选摘要与回复都只取这里）；产品详情由 get_product 提供。"""
+    product = order.product
+    return {
+        "order_no": order.order_no,
+        "status": order.status,
+        "booked_at": _iso(order.created_at),
+        "travel_time": _iso(order.travel_time),
+        "product_name": product.name if product is not None else "",
+        "paid_amount": round(float(order.paid_amount or 0), 2),
+        "ticket_count": int(order.ticket_count or 1),
+        "customer_name": order.customer_name,
+    }
+
+
+def _order_facts(order: Order) -> list[dict]:
+    """订单基础事实 + 内部 product_id；再按状态追加入口事实。"""
+    ref = f"order:{order.order_no}"
+    display = _order_display(order)
+    facts = [
+        _fact(f"order.{key}", value, ref) for key, value in display.items()
+    ]
+    facts.append(_fact("order.product_id", order.product_id, ref))
+    for key, value in STATUS_ENTRY_FACTS.get(order.status, {}).items():
+        facts.append(_fact(key, value, ref))
+    return facts
 
 
 def get_order(db: Session, order_no: str, phone: str = "") -> ToolResult:
@@ -243,61 +193,358 @@ def get_order(db: Session, order_no: str, phone: str = "") -> ToolResult:
     order = orders[0]
     anomaly = _order_anomaly(order)
     if anomaly is not None:
-        return _fail(
-            "get_order", anomaly, "该订单当前无法展示详情", order_no=order_no
-        )
-    return _ok("get_order", _order_data(order), _order_facts(order))
+        return _fail("get_order", anomaly, "该订单当前无法展示详情", order_no=order_no)
+    data = {
+        **_order_display(order),
+        "product_id": order.product_id,
+        "entry": dict(STATUS_ENTRY_FACTS.get(order.status, {})),
+    }
+    return _ok("get_order", data, _order_facts(order))
 
 
-# --- 4.2 产品、知识库与余位 ---
+def list_orders(db: Session, phone: str) -> ToolResult:
+    """按手机号列候选；候选按固定格式展示，不做身份校验、不构成确认。"""
+    phone = (phone or "").strip()
+    if not phone:
+        return _fail("list_orders", "invalid_input", "缺少手机号")
+    orders = (
+        db.query(Order)
+        .filter(Order.customer_phone == phone)
+        .order_by(Order.travel_time.asc(), Order.id.asc())
+        .all()
+    )
+    candidates = [
+        {
+            "order_no": order.order_no,
+            "product_name": order.product.name if order.product is not None else "",
+            "status": order.status,
+        }
+        for order in orders
+    ]
+    return _ok("list_orders", candidates)
 
 
-def get_product(
-    db: Session,
-    product_id: int | None = None,
-    name: str | None = None,
-) -> ToolResult:
-    """按产品 id 或名称查产品；返回产品 id、景区 id、对客页链接等事实。"""
-    product: Product | None = None
-    if product_id is not None:
-        try:
-            product = db.get(Product, int(product_id))
-        except (TypeError, ValueError):
-            return _fail("get_product", "invalid_input", "产品 id 无效")
-    elif name:
-        text = name.strip()
-        product = (
-            db.query(Product)
-            .filter(Product.name == text)
-            .order_by(Product.id.asc())
-            .first()
-        )
-        if product is None:
-            product = (
-                db.query(Product)
-                .filter(Product.name.contains(text))
-                .order_by(Product.id.asc())
-                .first()
-            )
-    else:
-        return _fail("get_product", "invalid_input", "需要产品 id 或产品名称")
+# --- 产品 ---
+
+
+def get_product(db: Session, product_id: int) -> ToolResult:
+    """按产品编号查使用信息：类型、说明、票面价、页面链接、入园方式、是否需预约。"""
+    try:
+        product = db.get(Product, int(product_id))
+    except (TypeError, ValueError):
+        return _fail("get_product", "invalid_input", "产品编号无效")
     if product is None:
         return _fail(
-            "get_product", "not_found", "没有找到该产品", product_id=product_id, name=name
+            "get_product", "not_found", "没有找到该产品", product_id=product_id
         )
     ref = f"product:{product.id}"
+    data = {
+        "product_id": product.id,
+        "category": product.category or "",
+        "description": product.description or "",
+        "list_price": round(float(product.price or 0), 2),
+        "page_url": product.customer_page_url or "",
+        "entry_method": product.entry_method or "",
+        "needs_reservation": bool(product.needs_reservation),
+    }
     facts = [
-        _fact("product.id", product.id, ref),
-        _fact("product.name", product.name, ref),
-        _fact("product.scenic_area_id", product.scenic_area_id or "", ref),
-        _fact("product.customer_page_url", product.customer_page_url or "", ref),
-        _fact("product.price", round(float(product.price or 0), 2), ref),
+        _fact("product.category", data["category"], ref),
+        _fact("product.description", data["description"], ref),
+        _fact("product.list_price", data["list_price"], ref),
+        _fact("product.page_url", data["page_url"], ref),
+        _fact("product.entry_method", data["entry_method"], ref),
+        _fact("product.needs_reservation", data["needs_reservation"], ref),
     ]
-    return _ok("get_product", _product_data(product), facts)
+    return _ok("get_product", data, facts)
+
+
+# --- 规则有效期 ---
+
+
+def _is_effective(row, now: datetime) -> bool:
+    """生效期过滤：未生效或已过期不参与报价；未配置生效期的历史行按长期有效处理。"""
+    if getattr(row, "active", True) is False:
+        return False
+    effective_from = getattr(row, "effective_from", None)
+    effective_to = getattr(row, "effective_to", None)
+    if effective_from is not None and effective_from > now:
+        return False
+    if effective_to is not None and effective_to < now:
+        return False
+    return True
+
+
+def _active_rule(db: Session, model, product_id: int, now: datetime):
+    rows = (
+        db.query(model)
+        .filter(model.product_id == product_id)
+        .order_by(model.created_at.desc(), model.id.desc())
+        .all()
+    )
+    for row in rows:
+        if _is_effective(row, now):
+            return row
+    return None
+
+
+def _platform_rule(db: Session, key: str, now: datetime) -> str:
+    rows = (
+        db.query(PlatformRule)
+        .filter(PlatformRule.topic == "refund", PlatformRule.key == key)
+        .order_by(PlatformRule.id.desc())
+        .all()
+    )
+    for row in rows:
+        if _is_effective(row, now):
+            return (row.value or "").strip()
+    return ""
+
+
+# --- 退款规则与金额 ---
+
+
+def quote_refund(db: Session, order_no: str, now: datetime | None = None) -> ToolResult:
+    """退款规则 + 计算 + 平台到账/退回；只读，不建单。"""
+    now = now or datetime.utcnow()
+    order = _find_order(db, order_no)
+    if order is None:
+        return _fail("quote_refund", "not_found", "没有找到该订单", order_no=order_no)
+    if order.product is None:
+        return _fail(
+            "quote_refund", "data_inconsistent", "订单与产品表不一致", order_no=order_no
+        )
+    rule = _active_rule(db, RefundRule, order.product_id, now)
+    if rule is None:
+        return _fail(
+            "quote_refund",
+            "not_found",
+            "没有该产品当前有效的退款规则",
+            order_no=order_no,
+        )
+    quote: RefundQuote = compute_refund_quote(order, rule, now=now)
+    ref = f"refund:{order.order_no}"
+    arrival_text = _platform_rule(db, "refund_arrival_text", now)
+    destination_text = _platform_rule(db, "refund_destination_text", now)
+    data = {
+        "order_no": order.order_no,
+        "rule_text": quote.policy_text,
+        "window_hours": quote.window_hours,
+        "fee_rate": quote.fee_rate,
+        "needs_evidence": quote.evidence_required,
+        "evidence_types": list(quote.evidence_types),
+        "can_refund": quote.eligible,
+        "refundable_amount": quote.refundable_amount,
+        "fee_amount": quote.fee_amount,
+        "deadline_at": _iso(quote.deadline_at),
+        "arrival_text": arrival_text,
+        "destination_text": destination_text,
+    }
+    facts = [
+        _fact("refund.rule_text", quote.policy_text, ref, source_type="rule"),
+        _fact("refund.window_hours", quote.window_hours, ref, source_type="rule"),
+        _fact("refund.fee_rate", quote.fee_rate, ref, source_type="rule"),
+        _fact(
+            "refund.needs_evidence", quote.evidence_required, ref, source_type="rule"
+        ),
+        _fact(
+            "refund.evidence_types",
+            list(quote.evidence_types),
+            ref,
+            source_type="rule",
+        ),
+        _fact("refund.can_refund", quote.eligible, ref, source_type="system"),
+        _fact(
+            "refund.refundable_amount",
+            quote.refundable_amount,
+            ref,
+            source_type="system",
+        ),
+        _fact("refund.fee_amount", quote.fee_amount, ref, source_type="system"),
+        _fact("refund.deadline_at", _iso(quote.deadline_at), ref, source_type="system"),
+        _fact("refund.rule_id", quote.rule_id, ref, source_type="rule"),
+        _fact("refund.rule_version", quote.rule_version, ref, source_type="rule"),
+        _fact("refund.reason_text", quote.reason, ref, source_type="system"),
+        _fact("refund.calculated_at", _iso(now), ref, source_type="system"),
+    ]
+    if arrival_text:
+        facts.append(
+            _fact(
+                "refund.arrival_text",
+                arrival_text,
+                f"platform:refund_arrival_text",
+                source_type="platform",
+            )
+        )
+    if destination_text:
+        facts.append(
+            _fact(
+                "refund.destination_text",
+                destination_text,
+                "platform:refund_destination_text",
+                source_type="platform",
+            )
+        )
+    return _ok("quote_refund", data, facts)
+
+
+# --- 改期规则与费用 ---
+
+
+def quote_reschedule(
+    db: Session,
+    order_no: str,
+    target_date: str | None = None,
+    now: datetime | None = None,
+) -> ToolResult:
+    """改期规则 + 计算 + 目标日期余位；只读，不办理改期。"""
+    now = now or datetime.utcnow()
+    order = _find_order(db, order_no)
+    if order is None:
+        return _fail(
+            "quote_reschedule", "not_found", "没有找到该订单", order_no=order_no
+        )
+    if order.product is None:
+        return _fail(
+            "quote_reschedule",
+            "data_inconsistent",
+            "订单与产品表不一致",
+            order_no=order_no,
+        )
+    rule = _active_rule(db, RescheduleRule, order.product_id, now)
+    if rule is None:
+        return _fail(
+            "quote_reschedule",
+            "not_found",
+            "没有该产品当前有效的改期规则",
+            order_no=order_no,
+        )
+    quote = compute_reschedule_quote(order, rule, now=now)
+    ref = f"reschedule:{order.order_no}"
+    data = {
+        "order_no": order.order_no,
+        "rule_text": quote.rule_text,
+        "window_hours": quote.window_hours,
+        "fee_rate": quote.fee_rate,
+        "can_reschedule": quote.can_reschedule,
+        "fee_amount": quote.fee_amount,
+        "target_date": "",
+        "target_available": None,
+        "remaining": None,
+    }
+    facts = [
+        _fact("reschedule.rule_text", quote.rule_text, ref, source_type="rule"),
+        _fact("reschedule.window_hours", quote.window_hours, ref, source_type="rule"),
+        _fact("reschedule.fee_rate", quote.fee_rate, ref, source_type="rule"),
+        _fact("reschedule.can_reschedule", quote.can_reschedule, ref, source_type="system"),
+        _fact("reschedule.fee_amount", quote.fee_amount, ref, source_type="system"),
+        _fact("reschedule.rule_id", quote.rule_id, ref, source_type="rule"),
+        _fact("reschedule.reason_text", quote.reason, ref, source_type="system"),
+    ]
+    target_date = (target_date or "").strip()
+    if target_date:
+        if not DATE_RE.fullmatch(target_date):
+            return _fail(
+                "quote_reschedule", "invalid_input", "目标日期必须是 YYYY-MM-DD"
+            )
+        row = (
+            db.query(ProductAvailability)
+            .filter(
+                ProductAvailability.product_id == order.product_id,
+                ProductAvailability.slot_date == target_date,
+            )
+            .first()
+        )
+        data["target_date"] = target_date
+        if row is not None:
+            data["target_available"] = int(row.remaining or 0) > 0
+            data["remaining"] = int(row.remaining or 0)
+            facts.extend(
+                [
+                    _fact(
+                        "reschedule.target_available",
+                        data["target_available"],
+                        f"availability:{order.product_id}:{target_date}",
+                    ),
+                    _fact(
+                        "reschedule.remaining",
+                        data["remaining"],
+                        f"availability:{order.product_id}:{target_date}",
+                    ),
+                ]
+            )
+    return _ok("quote_reschedule", data, facts)
+
+
+# --- 退款进度 ---
+
+
+def get_ticket_status(
+    db: Session,
+    order_no: str | None = None,
+    ticket_no: str | None = None,
+) -> ToolResult:
+    """查已有退款工单：单号、状态中文、更新时间；不新建退款单。"""
+    order_no = (order_no or "").strip()
+    ticket_no = (ticket_no or "").strip()
+    if not order_no and not ticket_no:
+        return _fail(
+            "get_ticket_status", "invalid_input", "需要订单号或退款单号"
+        )
+    ticket: Ticket | None = None
+    if ticket_no:
+        ticket = db.query(Ticket).filter(Ticket.ticket_no == ticket_no).first()
+    else:
+        ticket = (
+            db.query(Ticket)
+            .join(Order, Ticket.order_id == Order.id)
+            .filter(Order.order_no == order_no)
+            .order_by(Ticket.created_at.desc(), Ticket.id.desc())
+            .first()
+        )
+    if ticket is None:
+        return _fail(
+            "get_ticket_status",
+            "not_found",
+            "该订单还没有退款申请",
+            order_no=order_no,
+            ticket_no=ticket_no,
+        )
+    updated_at = ticket.updated_at or ticket.created_at
+    ref = f"ticket:{ticket.ticket_no}"
+    data = {
+        "ticket_no": ticket.ticket_no,
+        "status": ticket.status,
+        "status_text": STATUS_LABELS.get(ticket.status, ticket.status),
+        "updated_at": _iso(updated_at),
+    }
+    facts = [
+        _fact("refund_ticket.ticket_no", ticket.ticket_no, ref, source_type="ticket"),
+        _fact(
+            "refund_ticket.status_text",
+            data["status_text"],
+            ref,
+            source_type="ticket",
+        ),
+        _fact(
+            "refund_ticket.updated_at",
+            data["updated_at"],
+            ref,
+            source_type="ticket",
+        ),
+        _fact("refund_ticket.status", ticket.status, ref, source_type="ticket"),
+    ]
+    return _ok("get_ticket_status", data, facts)
+
+
+# --- 知识库 ---
 
 
 def search_knowledge(db: Session, query: str, limit: int = 5) -> ToolResult:
-    """全文检索仓库 Markdown；返回路径、标题与片段，不编造文档内容。"""
+    """全文检索仓库 Markdown；返回路径、标题与片段，不编造文档内容。
+
+    事实本只写一条固定键 ``doc.answer``（命中片段标题 + 文本拼接），供 verify/respond
+    引用叙述性回答；data 仍保留原片段列表供审计与调试。
+    """
     del db  # 知识源与数据库无关；保留参数让工具调用签名一致
     query = (query or "").strip()
     if not query:
@@ -314,495 +561,48 @@ def search_knowledge(db: Session, query: str, limit: int = 5) -> ToolResult:
         }
         for chunk in chunks
     ]
-    facts = [
-        {
-            "key": f"doc:{chunk.doc_id}",
-            "value": chunk.text,
-            "source_type": "document",
-            "source_ref": chunk.doc_id,
-            "quote": chunk.text[:200],
-        }
-        for chunk in chunks
-    ]
+    facts: list[dict] = []
+    if chunks:
+        answer = "\n".join(f"{chunk.title}：{chunk.text}" for chunk in chunks)
+        facts.append(
+            _fact(
+                "doc.answer",
+                answer,
+                chunks[0].doc_id,
+                quote=chunks[0].text[:200],
+                source_type="document",
+            )
+        )
     return _ok("search_knowledge", data, facts)
 
 
-def check_availability(db: Session, product_id: int, date: str) -> ToolResult:
-    """查询某产品某日期的余位；没有记录时返回缺数据，不编造余位。"""
-    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", (date or "").strip()):
-        return _fail("check_availability", "invalid_input", "日期必须是 YYYY-MM-DD")
-    date = date.strip()
-    try:
-        product = db.get(Product, int(product_id))
-    except (TypeError, ValueError):
-        return _fail("check_availability", "invalid_input", "产品 id 无效")
-    if product is None:
-        return _fail("check_availability", "not_found", "没有找到该产品")
-    row = (
-        db.query(ProductAvailability)
-        .filter(
-            ProductAvailability.product_id == product.id,
-            ProductAvailability.slot_date == date,
-        )
-        .first()
-    )
-    if row is None:
-        return _ok(
-            "check_availability",
-            {
-                "product_id": product.id,
-                "date": date,
-                "known": False,
-                "remaining": None,
-                "note": "没有该日期的余位数据",
-            },
-        )
-    ref = f"product:{product.id}:availability:{date}"
-    facts = [
-        _fact("availability.date", date, ref),
-        _fact("availability.remaining", row.remaining, ref),
-    ]
-    return _ok(
-        "check_availability",
-        {
-            "product_id": product.id,
-            "date": date,
-            "known": True,
-            "remaining": row.remaining,
-        },
-        facts,
-    )
+def _find_order(db: Session, order_no: str | None) -> Order | None:
+    text = (order_no or "").strip()
+    if not text:
+        return None
+    return db.query(Order).filter(Order.order_no == text).first()
 
 
-# --- 4.3 报价与政策 ---
-
-
-def _active_rule(db: Session, model, product_id: int):
-    return (
-        db.query(model)
-        .filter(model.product_id == product_id, model.active.is_(True))
-        .order_by(model.created_at.desc())
-        .first()
-    )
-
-
-def quote_refund(db: Session, order: Order, now: datetime | None = None) -> ToolResult:
-    """按订单、出行时间与后台规则计算可退金额与手续费；模型不参与计算。"""
-    if order is None:
-        return _fail("quote_refund", "invalid_input", "需要先定位订单")
-    rule = _active_rule(db, RefundRule, order.product_id)
-    if rule is None:
-        return _fail(
-            "quote_refund",
-            "not_found",
-            "没有该产品的退款规则，不能报价",
-            product_id=order.product_id,
-        )
-    quote = compute_refund_quote(order, rule, now=now)
-    ref = f"quote:{order.order_no}"
-    data = {
-        "order_no": order.order_no,
-        "eligible": quote.eligible,
-        "refundable_amount": quote.refundable_amount,
-        "fee_amount": quote.fee_amount,
-        "rule_version": quote.rule_version,
-        "policy_text": quote.policy_text,
-        "evidence_required": quote.evidence_required,
-        "evidence_types": list(quote.evidence_types),
-        "reason": quote.reason,
-    }
-    facts = [
-        _fact("refund.eligible", quote.eligible, ref),
-        _fact("refund.refundable_amount", quote.refundable_amount, ref),
-        _fact("refund.fee_amount", quote.fee_amount, ref),
-        _fact("refund.policy_text", quote.policy_text, ref, quote.policy_text),
-        _fact("refund.rule_version", quote.rule_version, ref),
-        _fact("refund.evidence_required", quote.evidence_required, ref),
-    ]
-    if quote.reason:
-        facts.append(_fact("refund.reason", quote.reason, ref))
-    return _ok("quote_refund", data, facts)
-
-
-def get_policy(db: Session, product_id: int, kind: str = "refund") -> ToolResult:
-    """读取退款或改期政策原文与版本；政策只来自 refund_rules / reschedule_rules。"""
-    if kind not in ("refund", "reschedule"):
-        return _fail("get_policy", "invalid_input", "政策类型只有 refund 或 reschedule")
-    try:
-        product = db.get(Product, int(product_id))
-    except (TypeError, ValueError):
-        return _fail("get_policy", "invalid_input", "产品 id 无效")
-    if product is None:
-        return _fail("get_policy", "not_found", "没有找到该产品", product_id=product_id)
-    model = RefundRule if kind == "refund" else RescheduleRule
-    rule = _active_rule(db, model, product.id)
-    if rule is None:
-        return _fail(
-            "get_policy",
-            "not_found",
-            f"没有该产品的{'退款' if kind == 'refund' else '改期'}政策",
-            product_id=product.id,
-        )
-    ref = f"policy:{kind}:{product.id}"
-    if kind == "refund":
-        data = {
-            "kind": kind,
-            "product_id": product.id,
-            "version": rule.version,
-            "policy_text": rule.policy_text,
-            "source": rule.source,
-            "refund_window_hours": rule.refund_window_hours,
-            "fee_rate": rule.fee_rate,
-            "evidence_required": bool(rule.evidence_required),
-            "evidence_types": list(rule.evidence_types or []),
-        }
-        facts = [
-            _fact("refund.policy_text", rule.policy_text, ref, rule.policy_text),
-            _fact("refund.rule_version", rule.version, ref),
-        ]
-    else:
-        data = {
-            "kind": kind,
-            "product_id": product.id,
-            "version": rule.version,
-            "policy_text": rule.policy_text,
-            "window_hours": rule.window_hours,
-            "fee_rate": rule.fee_rate,
-        }
-        facts = [
-            _fact("reschedule.policy_text", rule.policy_text, ref, rule.policy_text),
-            _fact("reschedule.rule_version", rule.version, ref),
-        ]
-    return _ok("get_policy", data, facts)
-
-
-# --- 4.4 建单：前置条件、幂等与失效工单检查 ---
-
-
-def _quote_object(rule: RefundRule, quote: object) -> RefundQuote:
-    if isinstance(quote, RefundQuote):
-        return quote
-    payload = dict(quote or {})
-    return RefundQuote(
-        eligible=bool(payload.get("eligible", True)),
-        refundable_amount=round(float(payload.get("refundable_amount") or 0.0), 2),
-        fee_amount=round(float(payload.get("fee_amount") or 0.0), 2),
-        rule_id=rule.id,
-        rule_version=str(payload.get("rule_version") or rule.version),
-        policy_text=str(payload.get("policy_text") or rule.policy_text),
-        evidence_required=bool(
-            payload.get("evidence_required", rule.evidence_required)
-        ),
-        evidence_types=list(payload.get("evidence_types") or rule.evidence_types or []),
-        reason=str(payload.get("reason") or ""),
-    )
-
-
-def create_refund_ticket(
-    db: Session,
-    *,
-    order: Order | None,
-    quote: object,
-    task: ConversationTask | None,
-    session_id: str,
-    customer_request: str,
-    reason_category: str = "other",
-    normalized_request: str = "",
-    evidence_status: str = "none",
-    confirmed: bool = False,
-) -> ToolResult:
-    """建退款申请工单：必须已核验、已报价且顾客确认；同一订单幂等。"""
-    if not confirmed:
-        return _fail(
-            "create_refund_ticket", "not_confirmed", "顾客尚未确认，不能建单"
-        )
-    if not (customer_request or "").strip():
-        return _fail("create_refund_ticket", "invalid_input", "缺少顾客诉求")
-    if order is None:
-        return _fail(
-            "create_refund_ticket", "missing_precondition", "未核验订单，不能建单"
-        )
-    if quote is None:
-        return _fail(
-            "create_refund_ticket", "missing_precondition", "未取得报价，不能建单"
-        )
-    rule = _active_rule(db, RefundRule, order.product_id)
-    if rule is None:
-        return _fail(
-            "create_refund_ticket", "not_found", "没有该产品的退款规则，不能建单"
-        )
-    quote_obj = _quote_object(rule, quote)
-
-    snapshot = (
-        dict((task.commitment_ledger or {}).get("quote_snapshot") or {})
-        if task is not None
-        else {}
-    )
-    if snapshot:
-        same_order = str(snapshot.get("order_no") or "") == str(order.order_no)
-        same_amount = (
-            abs(
-                float(snapshot.get("refundable_amount") or 0.0)
-                - quote_obj.refundable_amount
-            )
-            <= 0.005
-        )
-        if not (same_order and same_amount):
-            return _fail(
-                "create_refund_ticket",
-                "stale_quote",
-                "报价基于旧订单或旧金额，已失效，请重新核验后再建单",
-            )
-
-    summary, key_facts, handoff_summary = build_ticket_content(
-        order,
-        quote_obj,
-        reason_category,
-        customer_request,
-        normalized_request or customer_request,
-        evidence_status,
-    )
-    ticket = create_ticket(
-        db,
-        order,
-        rule,
-        quote_obj,
-        customer_request,
-        normalized_request or customer_request,
-        reason_category,
-        session_id=session_id,
-        created_by="bot",
-        summary=summary,
-        key_facts=key_facts,
-        evidence_status=evidence_status,
-        status="new",
-        intent="refund",
-        source="bot",
-        handoff_summary=handoff_summary,
-        task_id=task.id if task is not None else None,
-    )
-    reused = not getattr(ticket, "_created_this_call", True)
-    if task is not None:
-        ticket_ids = [int(ticket_id) for ticket_id in (task.ticket_ids or [])]
-        if ticket.id not in ticket_ids:
-            ticket_ids.append(ticket.id)
-        task.ticket_ids = ticket_ids
-
-    ref = f"ticket:{ticket.ticket_no}"
-    facts = [
-        _fact("ticket.ticket_no", ticket.ticket_no, ref, source_type="ticket"),
-        _fact("ticket.status", ticket.status, ref, source_type="ticket"),
-    ]
-    return _ok(
-        "create_refund_ticket",
-        {
-            "ticket_id": ticket.id,
-            "ticket_no": ticket.ticket_no,
-            "status": ticket.status,
-            "priority": ticket.priority,
-            "refundable_amount": quote_obj.refundable_amount,
-            "reused": reused,
-            "task_id": ticket.task_id,
-        },
-        facts,
-    )
-
-
-# --- 4.5 工单进度、优先级与转人工摘要卡 ---
-
-
-def _ticket_eta(ticket: Ticket) -> str:
-    moment = ticket.resolve_due_at
-    if moment is None and ticket.created_at is not None:
-        moment = ticket.created_at + timedelta(
-            minutes=settings.sla_resolution_minutes
-        )
-    return moment.isoformat() if moment is not None else ""
-
-
-def _ticket_status_data(ticket: Ticket) -> dict:
-    return {
-        "ticket_id": ticket.id,
-        "ticket_no": ticket.ticket_no,
-        "status": ticket.status,
-        "status_label": STATUS_LABELS.get(ticket.status, ticket.status),
-        "priority": ticket.priority,
-        "execution_status": ticket.execution_status,
-        "refundable_amount": round(float(ticket.refundable_amount or 0), 2),
-        "refund_amount": (
-            round(float(ticket.refund_amount), 2)
-            if ticket.refund_amount is not None
-            else None
-        ),
-        "eta": _ticket_eta(ticket),
-        "task_id": ticket.task_id,
-    }
-
-
-def get_ticket_status(
-    db: Session,
-    ticket_no: str | None = None,
-    order_no: str | None = None,
-) -> ToolResult:
-    """按工单号或订单号查询工单进度与预计完成时间。"""
-    ticket_no = (ticket_no or "").strip()
-    order_no = (order_no or "").strip()
-    if not ticket_no and not order_no:
-        return _fail(
-            "get_ticket_status", "invalid_input", "需要工单号或订单号"
-        )
-    ticket: Ticket | None = None
-    if ticket_no:
-        ticket = (
-            db.query(Ticket).filter(Ticket.ticket_no == ticket_no).first()
-        )
-    else:
-        ticket = (
-            db.query(Ticket)
-            .join(Order, Ticket.order_id == Order.id)
-            .filter(Order.order_no == order_no)
-            .order_by(Ticket.created_at.desc(), Ticket.id.desc())
-            .first()
-        )
-    if ticket is None:
-        return _fail(
-            "get_ticket_status",
-            "not_found",
-            "没有找到对应工单",
-            ticket_no=ticket_no,
-            order_no=order_no,
-        )
-    ref = f"ticket:{ticket.ticket_no}"
-    facts = [
-        _fact("ticket.ticket_no", ticket.ticket_no, ref, source_type="ticket"),
-        _fact("ticket.status", ticket.status, ref, source_type="ticket"),
-        _fact("ticket.priority", ticket.priority, ref, source_type="ticket"),
-        _fact("ticket.eta", _ticket_eta(ticket), ref, source_type="ticket"),
-    ]
-    return _ok("get_ticket_status", _ticket_status_data(ticket), facts)
-
-
-def bump_priority(
-    db: Session,
-    ticket: Ticket | None,
-    priority: str = "high",
-    reason: str = "",
-) -> ToolResult:
-    """超时或异常时提高处理优先级；只对未结工单生效。"""
-    if priority not in PRIORITIES:
-        return _fail(
-            "bump_priority",
-            "invalid_input",
-            f"优先级取值：{'、'.join(PRIORITIES)}",
-        )
-    if ticket is None:
-        return _fail("bump_priority", "missing_precondition", "需要先定位工单")
-    if ticket.status not in OPEN_STATUSES:
-        return _fail(
-            "bump_priority",
-            "not_allowed",
-            f"工单当前状态 {ticket.status} 不能调整优先级",
-        )
-    before = ticket.priority
-    ticket.priority = priority
-    add_event(
-        db,
-        ticket,
-        None,
-        "bump_priority",
-        before,
-        priority,
-        reason or "调整优先级",
-    )
-    db.flush()
-    return _ok(
-        "bump_priority",
-        {
-            "ticket_no": ticket.ticket_no,
-            "status": ticket.status,
-            "priority": ticket.priority,
-            "before": before,
-        },
-    )
-
-
-def handoff(
-    db: Session,
-    task: ConversationTask | None,
-    reason: str,
-    summary: str | None = None,
-) -> ToolResult:
-    """打包任务、事实、进度与卡点，交给人工接管。"""
-    if task is None:
-        return _fail("handoff", "missing_precondition", "没有可交接的任务")
-    state = conversation_state.load_state(db, task.session_id)
-    facts = [
-        {
-            "key": fact.key,
-            "value": fact.value,
-            "source_type": fact.source_type,
-            "source_ref": fact.source_ref,
-        }
-        for fact in state.facts
-    ]
-    tickets = (
-        db.query(Ticket)
-        .filter(Ticket.task_id == task.id)
-        .order_by(Ticket.created_at.asc(), Ticket.id.asc())
-        .all()
-    )
-    header = summary or f"{task.sop or task.scenario}：{task.goal or '待处理任务'}"
-    card = {
-        "task_id": task.id,
-        "session_id": task.session_id,
-        "sop": task.sop,
-        "goal": task.goal,
-        "status": task.status,
-        "stage": task.stage,
-        "next_step": task.next_step,
-        "eta": task.eta,
-        "facts": facts,
-        "tickets": [
-            {
-                "ticket_no": ticket.ticket_no,
-                "status": ticket.status,
-                "priority": ticket.priority,
-            }
-            for ticket in tickets
-        ],
-        "blocker": reason,
-        "summary": (
-            f"{header}；阶段 {task.stage}；"
-            f"下一步 {task.next_step or '无'}；卡点：{reason}"
-        ),
-    }
-    return _ok("handoff", card)
-
-
-# --- 4.6 读写分离与结构化错误 ---
+# --- 工具注册与统一出口 ---
 
 
 @dataclass(frozen=True)
 class ToolSpec:
     name: str
-    kind: str  # read / write
+    kind: str  # read / write（本阶段全部只读）
     handler: object
 
 
 TOOL_SPECS = {
     spec.name: spec
     for spec in (
-        ToolSpec("list_orders", "read", list_orders),
         ToolSpec("get_order", "read", get_order),
+        ToolSpec("list_orders", "read", list_orders),
         ToolSpec("get_product", "read", get_product),
-        ToolSpec("search_knowledge", "read", search_knowledge),
-        ToolSpec("check_availability", "read", check_availability),
         ToolSpec("quote_refund", "read", quote_refund),
-        ToolSpec("get_policy", "read", get_policy),
+        ToolSpec("quote_reschedule", "read", quote_reschedule),
         ToolSpec("get_ticket_status", "read", get_ticket_status),
-        ToolSpec("create_refund_ticket", "write", create_refund_ticket),
-        ToolSpec("bump_priority", "write", bump_priority),
-        ToolSpec("handoff", "write", handoff),
+        ToolSpec("search_knowledge", "read", search_knowledge),
     )
 }
 READ_TOOLS = frozenset(
@@ -842,8 +642,6 @@ def call_tool(
     try:
         return spec.handler(db, **call_kwargs)
     except HTTPException as exc:
-        return _fail(
-            name, "rejected", str(exc.detail), status_code=exc.status_code
-        )
+        return _fail(name, "rejected", str(exc.detail), status_code=exc.status_code)
     except (TypeError, ValueError) as exc:
         return _fail(name, "invalid_input", str(exc))

@@ -26,7 +26,15 @@ TASK_STATUSES = ("active", "queued", "waiting", "paused", "done", "closed")
 # 未结任务：仍在推进、排队、等顾客回答或暂停待恢复；done/closed 不再进入上下文。
 OPEN_TASK_STATUSES = ("active", "queued", "waiting", "paused")
 
-FACT_SOURCE_TYPES = ("tool", "customer", "document", "rule", "ticket", "system")
+FACT_SOURCE_TYPES = (
+    "tool",
+    "customer",
+    "document",
+    "rule",
+    "platform",
+    "ticket",
+    "system",
+)
 
 # pending_question 契约（设计 06）：字段固定，不塞其他键。
 PENDING_TYPES = ("ask_identifier", "confirm_candidate", "confirm_detail")
@@ -293,8 +301,8 @@ def bind_slot(
     quote: str,
     source: str,
 ) -> None:
-    """写槽位并单独记录顾客来源：source 只能是 customer / candidate。"""
-    if source not in ("customer", "candidate"):
+    """写槽位并单独记录来源：source 取 customer / candidate / fact_reuse。"""
+    if source not in ("customer", "candidate", "fact_reuse"):
         raise ValueError(f"未知槽位来源：{source}")
     task.slots = {**(task.slots or {}), slot: value}
     evidence = dict(task.slot_evidence or {})

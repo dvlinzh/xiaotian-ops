@@ -1,6 +1,6 @@
 # 运行时执行步骤
 
-一次顾客消息从进入到回复的完整执行链路。当前为单一新主链（`safety → route → think ⇄ act → verify → respond`，另有追问与转人工出口）；旧 10 节点图与旧 9 节点 loop 已移除。本阶段只实现订单查询 SOP。
+一次顾客消息从进入到回复的完整执行链路。当前为单一新主链（`safety → route → think ⇄ act → verify → respond`，另有追问与转人工出口）；旧 10 节点图与旧 9 节点 loop 已移除。本阶段实现「订单查询 + 只读售后问答」（退款规则/改期规则/使用信息/退款进度），办理类请求统一转人工。
 
 > 来源：`openspec/changes/archive/2026-10-31-agent-rebuild-order-query/`（已归档）。与本文冲突时以归档的 change 为准。
 
@@ -52,7 +52,7 @@
 
 `think` 是本轮唯一语义裁决者，合并了旧 `planner` 与 `reflect`。
 
-1. 输入：完整 user/assistant 对话、当前消息、任务本、事实本、`pending_question`、SOP 注册表（本阶段只注册 `order_query`）。
+1. 输入：完整 user/assistant 对话、当前消息、任务本、事实本、`pending_question`、SOP 注册表（本阶段只注册 `order_query`，含订单定位、产品信息、退款/改期规则、退款进度、知识库等只读工具）。
 2. 判断消息归属：绑定待答问题、继续选中任务、切换或新建任务；只推进选中的任务。
 3. 输出一个 JSON：`action`（`tool` / `ask` / `reply` / `handoff`）、`sop`、`slots`（带 quote）、`task_updates`、`plan`、`ask_intent`、`reply_intent`、`handoff_reason`。
 4. 代码校验：`action` 必填且在枚举内；`sop` 必须在注册表且本阶段只能是 `order_query`；`plan.tool` 必须在 SOP 允许工具内；每个 slot 的 quote 必须出现在顾客原话/最近对话里，否则丢弃。

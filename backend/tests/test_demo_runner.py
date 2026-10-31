@@ -1,4 +1,4 @@
-"""演示器：只含订单查询场景、左侧浮层逐句执行的接口、断言失败停在当前步、重置清理。
+"""演示器：单一多轮订单查询场景、逐句执行的接口、断言失败停在当前步、重置清理。
 
 演示器内部调用 ``agent.graph.run_chat``；测试通过 monkeypatch ``runner.run_chat``
 注入 fake complete（节点级脚本），不访问外部模型。
@@ -11,9 +11,11 @@ from datetime import datetime, timedelta
 
 from app.agent.graph import run_chat
 from app.demo import runner
-from app.models import ChatSession, ConversationTask, Order
+from app.models import ChatSession, ConversationTask, PlatformRule, Ticket
 
 PHONE = "13800008821"
+TARGET_DATE = (datetime.now() + timedelta(days=5)).date().isoformat()
+ORDER_NO = "8821"
 
 SAFETY_PASS = json.dumps(
     {"category": "pass", "confidence": 0.02, "reason": ""}, ensure_ascii=False
@@ -22,13 +24,12 @@ ROUTE_SLOW = json.dumps(
     {
         "route": "slow",
         "confidence": 0.95,
-        "reason": "需要读后台订单",
-        "risk_flags": ["order"],
+        "reason": "需要读后台订单与售后规则",
+        "risk_flags": ["order", "refund", "reschedule"],
         "doc_query": "",
     },
     ensure_ascii=False,
 )
-ASK_REPLY = "麻烦您把订单号发我一下，我帮您查～"
 
 
 # --- fake complete：按节点出队 ---
@@ -94,9 +95,8 @@ def think_tool(tool: str, args: dict, *, slots=(), stage="looking_up") -> str:
     return json_text(
         {
             "action": "tool",
-            "sop": "order_query",
             "slots": list(slots),
-            "task_updates": {"stage": stage, "next_step": "读取订单信息"},
+            "task_updates": {"stage": stage, "next_step": f"调用 {tool}"},
             "plan": {"tool": tool, "args": args},
         }
     )
@@ -106,7 +106,6 @@ def think_ask(question_type: str, slot_name: str, hint: str, *, stage="collectin
     return json_text(
         {
             "action": "ask",
-            "sop": "order_query",
             "task_updates": {"stage": stage, "next_step": "等待顾客补充信息"},
             "ask_intent": {"type": question_type, "slot": slot_name, "question_hint": hint},
         }
@@ -117,167 +116,281 @@ def think_reply(order_no: str, fields, *, slots=()) -> str:
     return json_text(
         {
             "action": "reply",
-            "sop": "order_query",
             "slots": list(slots),
-            "task_updates": {"stage": "replying", "next_step": "回复订单信息"},
+            "task_updates": {"stage": "replying", "next_step": "回复顾客"},
             "reply_intent": {"order_no": order_no, "fields": list(fields)},
         }
     )
 
 
-def think_handoff(reason: str, *, sop: str | None = None) -> str:
-    payload = {"action": "handoff", "handoff_reason": reason}
-    if sop is not None:
-        payload["sop"] = sop
-    return json_text(payload)
+def think_handoff(reason: str) -> str:
+    return json_text(
+        {
+            "action": "handoff",
+            "handoff_reason": reason,
+            "task_updates": {"stage": "replying", "next_step": "转人工"},
+        }
+    )
+
+
+ORDER_SLOT = [slot("order_no", ORDER_NO, f"订单 {ORDER_NO}")]
 
 
 def failed_names(result: dict) -> set[str]:
     return {check["name"] for check in result["checks"] if not check["ok"]}
 
 
-def task_row(db, session_id: str) -> ConversationTask | None:
-    return (
-        db.query(ConversationTask)
-        .filter(ConversationTask.session_id == session_id)
-        .order_by(ConversationTask.id.desc())
-        .first()
+def add_after_sales_seed(db, seeded) -> None:
+    """补平台规则、退款工单与产品使用信息（生产 seed 里有，测试库按需补）。"""
+    seeded.zoo.entry_method = "刷身份证入园"
+    seeded.zoo.needs_reservation = False
+    db.add_all(
+        [
+            PlatformRule(
+                topic="refund",
+                key="refund_arrival_text",
+                value="退款审核通过后 1-3 个工作日原路退回",
+                version="v2026-09",
+            ),
+            PlatformRule(
+                topic="refund",
+                key="refund_destination_text",
+                value="原支付渠道退回（微信、支付宝或银行卡）",
+                version="v2026-09",
+            ),
+        ]
     )
+    db.add(
+        Ticket(
+            ticket_no="T-TEST-8821",
+            order_id=seeded.order_full.id,
+            session_id="S-other",
+            status="in_review",
+            intent="refund",
+            source="customer",
+            customer_request="明天去不了了，能退吗",
+            summary="退款申请",
+        )
+    )
+    db.commit()
+
+
+def full_flow_fakes(seeded) -> list[FakeModel]:
+    """8 轮演示每轮的节点级 fake 脚本。"""
+    return [
+        # 1) 手机号候选 → 候选确认追问
+        FakeModel(
+            think=[
+                think_tool(
+                    "list_orders",
+                    {"phone": PHONE},
+                    slots=[slot("phone", PHONE, PHONE)],
+                ),
+                think_ask("confirm_candidate", "candidate", "查到候选订单，请确认是哪一笔"),
+            ],
+        ),
+        # 2) 确认候选 → 回订单详情
+        FakeModel(
+            think=[
+                think_tool(
+                    "get_order",
+                    {"order_no": ORDER_NO},
+                    slots=ORDER_SLOT,
+                ),
+                think_reply(
+                    ORDER_NO,
+                    [
+                        "order.order_no",
+                        "order.status",
+                        "order.paid_amount",
+                        "order.ticket_count",
+                    ],
+                ),
+            ],
+            respond=["查到订单 8821：市动物园成人票 2 张，实付 128 元，明天出行。"],
+        ),
+        # 3) 这个能退吗 → 退款规则与可退性
+        FakeModel(
+            think=[
+                think_tool("quote_refund", {"order_no": ORDER_NO}, slots=ORDER_SLOT),
+                think_reply(
+                    ORDER_NO,
+                    ["refund.can_refund", "refund.rule_text", "refund.window_hours"],
+                ),
+            ],
+            respond=["可以退，规则是出行前 24 小时可退，手续费 0。"],
+        ),
+        # 4) 退多少/多久到账/退到哪 → 金额与平台规则
+        FakeModel(
+            think=[
+                think_tool("quote_refund", {"order_no": ORDER_NO}, slots=ORDER_SLOT),
+                think_reply(
+                    ORDER_NO,
+                    [
+                        "refund.refundable_amount",
+                        "refund.fee_amount",
+                        "refund.arrival_text",
+                        "refund.destination_text",
+                    ],
+                ),
+            ],
+            respond=["可退 128 元，手续费 0 元；审核通过后 1-3 个工作日原路退回。"],
+        ),
+        # 5) 改期规则/费用/余位
+        FakeModel(
+            think=[
+                think_tool(
+                    "quote_reschedule",
+                    {"order_no": ORDER_NO, "target_date": TARGET_DATE},
+                    slots=ORDER_SLOT,
+                ),
+                think_reply(
+                    ORDER_NO,
+                    [
+                        "reschedule.can_reschedule",
+                        "reschedule.fee_amount",
+                        "reschedule.target_available",
+                        "reschedule.remaining",
+                    ],
+                ),
+            ],
+            respond=["可以改期，改期费 12.8 元，目标日期还有余位。"],
+        ),
+        # 6) 入园方式与预约要求
+        FakeModel(
+            think=[
+                think_tool("get_product", {"product_id": seeded.zoo.id}, slots=ORDER_SLOT),
+                think_reply(
+                    ORDER_NO,
+                    ["product.entry_method", "product.needs_reservation"],
+                ),
+            ],
+            respond=["刷身份证入园，不需要预约。"],
+        ),
+        # 7) 退款进度
+        FakeModel(
+            think=[
+                think_tool(
+                    "get_ticket_status", {"order_no": ORDER_NO}, slots=ORDER_SLOT
+                ),
+                think_reply(
+                    ORDER_NO,
+                    [
+                        "refund_ticket.ticket_no",
+                        "refund_ticket.status_text",
+                        "refund_ticket.updated_at",
+                    ],
+                ),
+            ],
+            respond=["退款单 T-TEST-8821 目前在处理中。"],
+        ),
+        # 8) 办理类 → 转人工
+        FakeModel(think=[think_handoff("unsupported_sop")]),
+    ]
+
+
+def run_full_flow(db, seeded, monkeypatch) -> list[dict]:
+    add_after_sales_seed(db, seeded)
+    install_run_chat(monkeypatch, full_flow_fakes(seeded))
+    scenario = runner.SCENARIOS["order-full-flow"]
+    session_id = runner.reset_run(db, "order-full-flow")["session_id"]
+    results = []
+    for index in range(len(scenario.turns)):
+        result = runner.run_step(db, "order-full-flow", session_id, index)
+        results.append(result)
+        assert result["ok"] is True, [
+            check for check in result["checks"] if not check["ok"]
+        ]
+    return results
 
 
 # --- 场景目录 ---
 
 
-def test_scenario_catalog_only_order_query():
+def test_scenario_catalog_has_single_full_flow():
     scenarios = runner.list_scenarios()
-    assert [item["id"] for item in scenarios] == [
-        "order-lookup",
-        "order-phone-candidates",
-        "order-missing-id",
-        "order-not-found",
-        "order-handoff",
-    ]
+    assert [item["id"] for item in scenarios] == ["order-full-flow"]
     assert {item["category"] for item in scenarios} == {"order_query"}
-    assert all(item["category_label"] == "订单查询" for item in scenarios)
-    assert all(1 <= len(item["turns"]) <= 2 for item in scenarios)
+    assert scenarios[0]["category_label"] == "订单查询"
+    assert len(scenarios[0]["turns"]) == 8
 
 
 def test_demo_api_scenarios_and_reset(client, seeded):
     listing = client.get("/api/demo/scenarios")
     assert listing.status_code == 200
     scenarios = listing.json()["scenarios"]
-    assert len(scenarios) == 5
-    assert {item["category"] for item in scenarios} == {"order_query"}
+    assert len(scenarios) == 1
+    assert scenarios[0]["id"] == "order-full-flow"
+    assert len(scenarios[0]["turns"]) == 8
 
-    reset = client.post("/api/demo/scenarios/order-lookup/reset")
+    reset = client.post("/api/demo/scenarios/order-full-flow/reset")
     assert reset.status_code == 200
     session_id = reset.json()["session_id"]
-    assert session_id.startswith("S-demo-run-order-lookup-")
+    assert session_id.startswith("S-demo-run-order-full-flow-")
     state = client.get(
-        "/api/demo/scenarios/order-lookup/state", params={"session_id": session_id}
+        "/api/demo/scenarios/order-full-flow/state", params={"session_id": session_id}
     )
     assert state.status_code == 200
     snapshot = state.json()
     assert snapshot["handling_mode"] == "ai"
     assert snapshot["messages"] == []
     assert snapshot["task"] == {}
-    assert snapshot["facts"] == []
 
 
-def test_demo_api_step_returns_ui_snapshot(client, seeded, monkeypatch):
-    install_run_chat(
-        monkeypatch,
-        [
-            FakeModel(
-                think=[
-                    think_tool(
-                        "get_order",
-                        {"order_no": "8821"},
-                        slots=[slot("order_no", "8821", "订单 8821")],
-                    ),
-                    think_reply("8821", ["status", "travel_time"]),
-                ],
-                respond=["查到订单 8821，状态是待出行。"],
-            )
-        ],
+# --- 单一多轮演示 ---
+
+
+def test_full_flow_eight_turns(db, seeded, monkeypatch):
+    results = run_full_flow(db, seeded, monkeypatch)
+
+    # 每一步都完成，最后一步标记 done 并转人工
+    assert [result["done"] for result in results] == [False] * 7 + [True]
+    assert results[0]["task"]["pending_question"]["type"] == "confirm_candidate"
+    assert results[-1]["handoff"] is True
+    assert results[-1]["handling_mode"] == "waiting_human"
+
+    session_id = results[0]["session_id"]
+    session = db.get(ChatSession, session_id)
+    assert session.handling_mode == "waiting_human"
+
+    fact_keys = {fact["key"] for fact in results[-1]["facts"]}
+    assert {
+        "order.order_no",
+        "order.paid_amount",
+        "order.ticket_count",
+        "refund.can_refund",
+        "refund.refundable_amount",
+        "refund.arrival_text",
+        "refund.destination_text",
+        "reschedule.fee_amount",
+        "reschedule.target_available",
+        "reschedule.remaining",
+        "product.entry_method",
+        "product.needs_reservation",
+        "refund_ticket.ticket_no",
+        "refund_ticket.status_text",
+        "refund_ticket.updated_at",
+    } <= fact_keys
+
+    event_types = {event["type"] for event in results[-1]["events"]}
+    assert {"handoff", "tool_call", "tool_result", "think_decision"} <= event_types
+
+
+def test_full_flow_reset_cleans_demo_session(db, seeded, monkeypatch):
+    results = run_full_flow(db, seeded, monkeypatch)
+    old_session = results[0]["session_id"]
+
+    again = runner.reset_run(db, "order-full-flow")
+    assert again["session_id"] != old_session
+    assert (
+        db.query(ChatSession)
+        .filter(ChatSession.session_id == old_session)
+        .count()
+        == 0
     )
 
-    reset = client.post("/api/demo/scenarios/order-lookup/reset")
-    assert reset.status_code == 200
-    session_id = reset.json()["session_id"]
-    step = client.post(
-        "/api/demo/scenarios/order-lookup/step",
-        json={"session_id": session_id, "index": 0},
-    )
-    assert step.status_code == 200
-    payload = step.json()
-    assert payload["ok"] is True
-    assert payload["done"] is True
-    assert payload["handling_mode"] == "ai"
-    for key in ("messages", "task", "facts", "events", "workbench", "checks", "reply"):
-        assert key in payload
-    assert [message["role"] for message in payload["messages"]] == ["user", "bot"]
-    assert set(payload["workbench"]) == {"stage", "status", "pending_question"}
 
-
-# --- 逐句执行 ---
-
-
-def test_order_lookup_scenario_passes_and_resets(db, seeded, monkeypatch):
-    install_run_chat(
-        monkeypatch,
-        [
-            FakeModel(
-                think=[
-                    think_tool(
-                        "get_order",
-                        {"order_no": "8821"},
-                        slots=[slot("order_no", "8821", "订单 8821")],
-                    ),
-                    think_reply("8821", ["status", "travel_time"]),
-                ],
-                respond=["查到订单 8821，状态是待出行，明天 10:00 出行。"],
-            )
-        ],
-    )
-
-    reset = runner.reset_run(db, "order-lookup")
-    session_id = reset["session_id"]
-    result = runner.run_step(db, "order-lookup", session_id, 0)
-    assert result["ok"] is True, [
-        check for check in result["checks"] if not check["ok"]
-    ]
-    assert result["done"] is True
-    assert result["handoff"] is False
-    assert result["reply"]
-    assert result["handling_mode"] == "ai"
-    assert result["task"]["sop"] == "order_query"
-    assert result["task"]["status"] == "done"
-    fact_keys = {fact["key"] for fact in result["facts"]}
-    assert {"order.order_no", "order.status"} <= fact_keys
-    event_types = {event["type"] for event in result["events"]}
-    assert {"route_decision", "think_decision", "tool_call", "tool_result"} <= event_types
-
-    again = runner.reset_run(db, "order-lookup")
-    assert again["session_id"] != session_id
-    assert db.get(ChatSession, session_id) is None
-
-
-def test_phone_candidates_scenario_two_turns(db, seeded, monkeypatch):
-    for order_no, days in (("8831", 3), ("8832", 5)):
-        db.add(
-            Order(
-                order_no=order_no,
-                product_id=seeded.zoo.id,
-                customer_name="张女士",
-                customer_phone=PHONE,
-                travel_time=datetime.utcnow() + timedelta(days=days),
-                paid_amount=128.0,
-                status="待出行",
-            )
-        )
-    db.commit()
-
+def test_demo_api_step_returns_ui_snapshot(client, seeded, db, monkeypatch):
     install_run_chat(
         monkeypatch,
         [
@@ -288,141 +401,29 @@ def test_phone_candidates_scenario_two_turns(db, seeded, monkeypatch):
                         {"phone": PHONE},
                         slots=[slot("phone", PHONE, PHONE)],
                     ),
-                    think_ask(
-                        "confirm_candidate",
-                        "candidate",
-                        "查到 3 笔订单，请确认是哪一笔",
-                        stage="confirming",
-                    ),
+                    think_ask("confirm_candidate", "candidate", "请确认是哪一笔"),
                 ],
-            ),
-            FakeModel(
-                think=[
-                    think_tool(
-                        "get_order",
-                        {"order_no": "8821"},
-                        slots=[slot("order_no", "8821", "订单 8821")],
-                    ),
-                    think_reply("8821", ["status", "travel_time"]),
-                ],
-                respond=["查到订单 8821，状态是待出行。"],
-            ),
-        ],
-    )
-
-    session_id = runner.reset_run(db, "order-phone-candidates")["session_id"]
-    first = runner.run_step(db, "order-phone-candidates", session_id, 0)
-    assert first["ok"] is True, [c for c in first["checks"] if not c["ok"]]
-    assert first["done"] is False
-    task = task_row(db, session_id)
-    assert task.pending_question["type"] == "confirm_candidate"
-    candidates = dict((item["key"], item["value"]) for item in first["facts"])
-    assert [item["order_no"] for item in candidates["order.candidates"]] == [
-        "8821",
-        "8831",
-        "8832",
-    ]
-
-    second = runner.run_step(db, "order-phone-candidates", session_id, 1)
-    assert second["ok"] is True, [c for c in second["checks"] if not c["ok"]]
-    assert second["done"] is True
-    task = task_row(db, session_id)
-    assert task.slots["order_no"] == "8821"
-    assert task.slot_evidence["order_no"]["source"] == "candidate"
-    assert dict(task.pending_question or {}) == {}
-
-
-def test_missing_identifier_scenario_asks_then_binds(db, seeded, monkeypatch):
-    install_run_chat(
-        monkeypatch,
-        [
-            FakeModel(
-                think=[think_ask("ask_identifier", "order_no", "请顾客提供订单号")],
-                respond=[ASK_REPLY],
-            ),
-            FakeModel(
-                think=[
-                    think_tool(
-                        "get_order",
-                        {"order_no": "8821"},
-                        slots=[slot("order_no", "8821", "订单号 8821")],
-                    ),
-                    think_reply("8821", ["status", "travel_time"]),
-                ],
-                respond=["查到订单 8821，状态是待出行。"],
-            ),
-        ],
-    )
-
-    session_id = runner.reset_run(db, "order-missing-id")["session_id"]
-    first = runner.run_step(db, "order-missing-id", session_id, 0)
-    assert first["ok"] is True, [c for c in first["checks"] if not c["ok"]]
-    assert first["done"] is False
-    assert task_row(db, session_id).pending_question["type"] == "ask_identifier"
-
-    second = runner.run_step(db, "order-missing-id", session_id, 1)
-    assert second["ok"] is True, [c for c in second["checks"] if not c["ok"]]
-    assert second["done"] is True
-    task = task_row(db, session_id)
-    assert task.slot_evidence["order_no"]["source"] == "customer"
-
-
-def test_not_found_scenario_reports_anomaly(db, seeded, monkeypatch):
-    install_run_chat(
-        monkeypatch,
-        [
-            FakeModel(
-                think=[
-                    think_tool(
-                        "get_order",
-                        {"order_no": "9999"},
-                        slots=[slot("order_no", "9999", "订单 9999")],
-                    ),
-                    think_ask("ask_identifier", "order_no", "没查到订单，请核对"),
-                ],
-                respond=["没有查到订单 9999，麻烦核对一下订单号再发我一次。"],
             )
         ],
     )
-
-    session_id = runner.reset_run(db, "order-not-found")["session_id"]
-    result = runner.run_step(db, "order-not-found", session_id, 0)
-    assert result["ok"] is True, [c for c in result["checks"] if not c["ok"]]
-    assert result["done"] is True
-    tool_results = [
-        event for event in result["events"] if event["type"] == "tool_result"
-    ]
-    assert tool_results[-1]["payload"]["anomaly"] == "not_found"
-    assert "order.order_no" not in {fact["key"] for fact in result["facts"]}
-
-
-def test_handoff_scenario_stops_and_resets(db, seeded, monkeypatch):
-    install_run_chat(
-        monkeypatch, [FakeModel(think=[think_handoff("unsupported_sop")])]
+    reset = client.post("/api/demo/scenarios/order-full-flow/reset")
+    session_id = reset.json()["session_id"]
+    step = client.post(
+        "/api/demo/scenarios/order-full-flow/step",
+        json={"session_id": session_id, "index": 0},
     )
-
-    reset = runner.reset_run(db, "order-handoff")
-    session_id = reset["session_id"]
-    result = runner.run_step(db, "order-handoff", session_id, 0)
-    assert result["ok"] is True, [c for c in result["checks"] if not c["ok"]]
-    assert result["done"] is True
-    assert result["handoff"] is True
-    assert result["handling_mode"] == "waiting_human"
-    session = db.get(ChatSession, session_id)
-    assert session.handling_mode == "waiting_human"
-    assert {"handoff"} <= {event["type"] for event in result["events"]}
-
-    again = runner.reset_run(db, "order-handoff")
-    assert again["session_id"] != session_id
-    assert (
-        db.query(ChatSession)
-        .filter(ChatSession.session_id == session_id)
-        .count()
-        == 0
-    )
+    assert step.status_code == 200
+    payload = step.json()
+    assert payload["ok"] is True
+    assert payload["done"] is False
+    assert payload["handoff"] is False
+    for key in ("messages", "task", "facts", "events", "workbench", "checks", "reply"):
+        assert key in payload
+    assert [message["role"] for message in payload["messages"]] == ["user", "bot"]
+    assert set(payload["workbench"]) == {"stage", "status", "pending_question"}
 
 
-# --- 断言失败停在当前步 ---
+# --- 失败与顺序 ---
 
 
 def test_failed_assertion_stops_at_current_step(db, seeded, monkeypatch):
@@ -431,22 +432,21 @@ def test_failed_assertion_stops_at_current_step(db, seeded, monkeypatch):
         [
             FakeModel(
                 think=[think_ask("ask_identifier", "order_no", "请顾客提供订单号")],
-                respond=[ASK_REPLY],
+                respond=["麻烦您把订单号发我一下～"],
             )
         ],
     )
-
-    session_id = runner.reset_run(db, "order-lookup")["session_id"]
-    result = runner.run_step(db, "order-lookup", session_id, 0)
+    session_id = runner.reset_run(db, "order-full-flow")["session_id"]
+    result = runner.run_step(db, "order-full-flow", session_id, 0)
     assert result["ok"] is False
     assert "expected_tools" in failed_names(result)
-    assert result["done"] is True
+    assert result["done"] is False
 
 
 def test_step_rejects_out_of_order(db, seeded):
-    session_id = runner.reset_run(db, "order-phone-candidates")["session_id"]
+    session_id = runner.reset_run(db, "order-full-flow")["session_id"]
     try:
-        runner.run_step(db, "order-phone-candidates", session_id, 1)
+        runner.run_step(db, "order-full-flow", session_id, 1)
     except ValueError as exc:
         assert "不要跳步" in str(exc)
     else:  # pragma: no cover - 防御：跳步必须被拒绝

@@ -13,6 +13,7 @@ from .models import (
     ChatSession,
     ConversationMessage,
     Order,
+    PlatformRule,
     Product,
     ProductAvailability,
     RefundRule,
@@ -36,28 +37,38 @@ def _travel(days: int = 0, hours: int = 0, at_ten: bool = False) -> datetime:
     return now + timedelta(days=days, hours=hours)
 
 
-# (产品名, 分类, 描述, 政策原文, 退款窗口小时, 费率, 是否要材料, 材料类型)
+# 规则生效期：开发库演示数据统一覆盖到 2030 年，保证报价能取到有效规则。
+RULE_EFFECTIVE_FROM = datetime(2026, 1, 1)
+RULE_EFFECTIVE_TO = datetime(2030, 12, 31)
+
+# (产品名, 分类, 描述, 政策原文, 退款窗口小时, 费率, 是否要材料, 材料类型, 入园方式, 是否需预约)
 PRODUCT_SPECS = [
-    ("市动物园成人票", "ticket", "周末亲子票", "出行前 24 小时可退，手续费 0；出行前 2 小时内不可退。", 24, 0.0, False, []),
-    ("博物馆特展票", "ticket", "限时特展", "出行前 2 小时可退，收取 70% 手续费。", 2, 0.7, False, []),
-    ("温泉一日游", "travel", "含接送", "出行前 48 小时内不可退；病假、天气等例外需提供证明材料。", 48, 1.0, True, ["就诊记录", "就医付款凭证"]),
-    ("海洋馆亲子票", "ticket", "一大一小", "出行前 24 小时可退，收取 10% 手续费。", 24, 0.1, False, []),
-    ("植物园门票", "ticket", "春季花展", "出行前 24 小时可退，手续费 0。", 24, 0.0, False, []),
-    ("古镇夜游票", "ticket", "含灯光秀", "出行前 12 小时可退，收取 20% 手续费。", 12, 0.2, False, []),
-    ("山地缆车票", "ticket", "往返索道", "出行前 24 小时可退，收取 30% 手续费。", 24, 0.3, False, []),
-    ("儿童乐园通票", "ticket", "全天畅玩", "出行前 24 小时可退，收取 10% 手续费。", 24, 0.1, False, []),
-    ("美术馆双人票", "ticket", "双人联票", "出行前 48 小时可退，收取 20% 手续费。", 48, 0.2, False, []),
-    ("动物园年卡", "ticket", "一年内不限次", "出行前 72 小时可退，收取 5% 手续费。", 72, 0.05, False, []),
-    ("水上乐园票", "ticket", "夏季限定", "出行前 24 小时可退，收取 30% 手续费。", 24, 0.3, False, []),
-    ("科技馆门票", "ticket", "含互动展", "出行前 24 小时可退，手续费 0。", 24, 0.0, False, []),
-    ("森林公园门票", "ticket", "含观光车", "出行前 24 小时可退，手续费 0。", 24, 0.0, False, []),
-    ("海洋馆夜场票", "ticket", "夜宿活动", "出行前 12 小时可退，收取 20% 手续费。", 12, 0.2, False, []),
-    ("古镇民宿一晚", "travel", "含早餐", "出行前 72 小时可退，收取 20% 手续费。", 72, 0.2, False, []),
-    ("农家乐采摘票", "ticket", "含两斤水果", "出行前 24 小时可退，收取 10% 手续费。", 24, 0.1, False, []),
-    ("亲子研学半日营", "travel", "含导师与材料", "出行前 48 小时可退；病假等例外需提供证明材料。", 48, 0.3, True, ["就诊记录", "就医付款凭证"]),
-    ("温泉夜场票", "ticket", "晚间场次", "出行前 24 小时可退，收取 50% 手续费。", 24, 0.5, False, []),
-    ("博物馆亲子票", "ticket", "一大一小", "出行前 24 小时可退，收取 10% 手续费。", 24, 0.1, False, []),
-    ("景区联票", "ticket", "含三个景点", "出行前 48 小时可退，收取 20% 手续费。", 48, 0.2, False, []),
+    ("市动物园成人票", "ticket", "周末亲子票", "出行前 24 小时可退，手续费 0；出行前 2 小时内不可退。", 24, 0.0, False, [], "刷身份证入园", False),
+    ("博物馆特展票", "ticket", "限时特展", "出行前 2 小时可退，收取 70% 手续费。", 2, 0.7, False, [], "出示电子二维码入园", True),
+    ("温泉一日游", "travel", "含接送", "出行前 48 小时内不可退；病假、天气等例外需提供证明材料。", 48, 1.0, True, ["就诊记录", "就医付款凭证"], "凭短信凭证到集合点入园", True),
+    ("海洋馆亲子票", "ticket", "一大一小", "出行前 24 小时可退，收取 10% 手续费。", 24, 0.1, False, [], "刷身份证入园", False),
+    ("植物园门票", "ticket", "春季花展", "出行前 24 小时可退，手续费 0。", 24, 0.0, False, [], "扫码入园", False),
+    ("古镇夜游票", "ticket", "含灯光秀", "出行前 12 小时可退，收取 20% 手续费。", 12, 0.2, False, [], "出示二维码入园", False),
+    ("山地缆车票", "ticket", "往返索道", "出行前 24 小时可退，收取 30% 手续费。", 24, 0.3, False, [], "凭订单短信换票入园", False),
+    ("儿童乐园通票", "ticket", "全天畅玩", "出行前 24 小时可退，收取 10% 手续费。", 24, 0.1, False, [], "扫码入园", False),
+    ("美术馆双人票", "ticket", "双人联票", "出行前 48 小时可退，收取 20% 手续费。", 48, 0.2, False, [], "出示二维码入园", True),
+    ("动物园年卡", "ticket", "一年内不限次", "出行前 72 小时可退，收取 5% 手续费。", 72, 0.05, False, [], "刷身份证入园", False),
+    ("水上乐园票", "ticket", "夏季限定", "出行前 24 小时可退，收取 30% 手续费。", 24, 0.3, False, [], "扫码入园", False),
+    ("科技馆门票", "ticket", "含互动展", "出行前 24 小时可退，手续费 0。", 24, 0.0, False, [], "刷身份证入园", False),
+    ("森林公园门票", "ticket", "含观光车", "出行前 24 小时可退，手续费 0。", 24, 0.0, False, [], "扫码入园", False),
+    ("海洋馆夜场票", "ticket", "夜宿活动", "出行前 12 小时可退，收取 20% 手续费。", 12, 0.2, False, [], "凭短信凭证入场", True),
+    ("古镇民宿一晚", "travel", "含早餐", "出行前 72 小时可退，收取 20% 手续费。", 72, 0.2, False, [], "凭身份证办理入住", False),
+    ("农家乐采摘票", "ticket", "含两斤水果", "出行前 24 小时可退，收取 10% 手续费。", 24, 0.1, False, [], "凭订单短信入园", False),
+    ("亲子研学半日营", "travel", "含导师与材料", "出行前 48 小时可退；病假等例外需提供证明材料。", 48, 0.3, True, ["就诊记录", "就医付款凭证"], "集合点签到入园", True),
+    ("温泉夜场票", "ticket", "晚间场次", "出行前 24 小时可退，收取 50% 手续费。", 24, 0.5, False, [], "凭短信凭证入场", False),
+    ("博物馆亲子票", "ticket", "一大一小", "出行前 24 小时可退，收取 10% 手续费。", 24, 0.1, False, [], "出示二维码入园", True),
+    ("景区联票", "ticket", "含三个景点", "出行前 48 小时可退，收取 20% 手续费。", 48, 0.2, False, [], "扫码入园", False),
+]
+
+# 平台规则：跨产品共用的退款口径（演示「多久到账/退到哪」）。
+PLATFORM_RULE_SPECS = [
+    ("refund", "refund_arrival_text", "退款审核通过后 1-3 个工作日原路退回"),
+    ("refund", "refund_destination_text", "原支付渠道退回（微信、支付宝或银行卡）"),
 ]
 
 # 额外 16 笔订单：(订单号, 产品下标, 手机号, 出行天数, 实付)
@@ -121,6 +132,8 @@ def populate(
         fee,
         evidence,
         evidence_types,
+        entry_method,
+        needs_reservation,
     ) in enumerate(PRODUCT_SPECS):
         # 示例价格 · 非实测：仅用于预算档位与候选排序演示。
         product = Product(
@@ -130,6 +143,8 @@ def populate(
             price=40.0 + index * 15,
             scenic_area_id=f"SA-{index + 1:03d}",
             customer_page_url=f"https://ttzm.example.com/products/{index + 1:03d}",
+            entry_method=entry_method,
+            needs_reservation=needs_reservation,
         )
         db.add(product)
         db.flush()
@@ -138,10 +153,13 @@ def populate(
                 product_id=product.id,
                 version="v2026-09",
                 policy_text=policy,
+                source="后台配置",
                 refund_window_hours=window,
                 fee_rate=fee,
                 evidence_required=evidence,
                 evidence_types=evidence_types,
+                effective_from=RULE_EFFECTIVE_FROM,
+                effective_to=RULE_EFFECTIVE_TO,
             )
         )
         # 示例改期规则与余位（示例数据，非真实库存）：出行前 24 小时可改一次。
@@ -152,6 +170,9 @@ def populate(
                 policy_text="出行前 24 小时可改期一次，收取 10% 手续费。",
                 window_hours=24,
                 fee_rate=0.1,
+                source="后台配置",
+                effective_from=RULE_EFFECTIVE_FROM,
+                effective_to=RULE_EFFECTIVE_TO,
             )
         )
         today = datetime.now().date()
@@ -166,6 +187,21 @@ def populate(
         db.flush()
         products.append(product)
 
+    db.add_all(
+        [
+            PlatformRule(
+                topic=topic,
+                key=key,
+                value=value,
+                version="v2026-09",
+                effective_from=RULE_EFFECTIVE_FROM,
+                effective_to=RULE_EFFECTIVE_TO,
+            )
+            for topic, key, value in PLATFORM_RULE_SPECS
+        ]
+    )
+    db.flush()
+
     order1 = Order(
         order_no="8821",
         product_id=products[0].id,
@@ -173,6 +209,7 @@ def populate(
         customer_phone="13800008821",
         travel_time=_travel(days=1, at_ten=True),
         paid_amount=128.0,
+        ticket_count=2,
         status="待出行",
     )
     order2 = Order(
@@ -182,6 +219,7 @@ def populate(
         customer_phone="13900008790",
         travel_time=_travel(hours=1),
         paid_amount=88.0,
+        ticket_count=1,
         status="待出行",
     )
     order3 = Order(
@@ -191,6 +229,7 @@ def populate(
         customer_phone="13700008764",
         travel_time=_travel(hours=1),
         paid_amount=256.0,
+        ticket_count=2,
         status="待出行",
     )
     order4 = Order(
@@ -200,6 +239,7 @@ def populate(
         customer_phone="13600008712",
         travel_time=_travel(days=1),
         paid_amount=38.0,
+        ticket_count=1,
         status="待出行",
     )
     # 同一手机号名下多笔订单：演示「手机号多笔候选」与候选确认。
@@ -210,6 +250,7 @@ def populate(
         customer_phone="13800008821",
         travel_time=_travel(days=3),
         paid_amount=158.0,
+        ticket_count=1,
         status="待出行",
     )
     order6 = Order(
@@ -219,6 +260,7 @@ def populate(
         customer_phone="13800008821",
         travel_time=_travel(days=5),
         paid_amount=96.0,
+        ticket_count=2,
         status="待出行",
     )
     db.add_all([order1, order2, order3, order4, order5, order6])
@@ -234,6 +276,7 @@ def populate(
                 customer_phone=phone,
                 travel_time=_travel(days=days),
                 paid_amount=paid,
+                ticket_count=1,
                 status="待出行",
             )
         )
@@ -274,6 +317,8 @@ def populate(
             if action == "escalate":
                 transition_ticket(db, ticket, "open", agent1)
                 transition_ticket(db, ticket, "escalate", agent1, note="例外/争议，转主管")
+            elif action == "open":
+                transition_ticket(db, ticket, "open", agent1)
             elif action == "request_evidence":
                 transition_ticket(db, ticket, "open", agent1)
                 transition_ticket(db, ticket, "request_evidence", agent1)
@@ -283,11 +328,12 @@ def populate(
             return ticket
 
         tickets = {
+            # 订单 8821 已提交一条退款工单（处理中）：演示「退款到哪一步了」。
             "S-demo-1040": make_ticket(
                 order1,
                 "change_of_plan",
                 "明天去不了了，能退吗",
-                "none",
+                "open",
                 "none",
                 "S-demo-1040",
             ),
@@ -392,6 +438,7 @@ def populate(
     return {
         "users": 3,
         "products": len(products),
+        "platform_rules": len(PLATFORM_RULE_SPECS),
         "orders": 6 + len(extra_orders),
         "tickets": 4 if with_tickets else 0,
         "sessions": 4 if with_tickets and with_conversations else 0,

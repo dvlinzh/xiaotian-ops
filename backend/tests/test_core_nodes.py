@@ -7,13 +7,21 @@ agent_events / screening_events；图级联调在 test_core_graph.py。
 from __future__ import annotations
 
 import json
+from datetime import datetime, timedelta
 
 import pytest
 
 from app.agent import persona
 from app.agent.core import nodes, sops
 from app.agent.core.llm_config import NodeDisabled
-from app.models import AgentEvent, ConversationFact, ConversationTask, ScreeningEvent
+from app.models import (
+    AgentEvent,
+    ConversationFact,
+    ConversationTask,
+    PlatformRule,
+    ScreeningEvent,
+    Ticket,
+)
 from app.services import conversation_state as cs
 
 
@@ -81,10 +89,17 @@ def _think(action: str, **payload) -> str:
 
 
 def _seed_order_facts(db, session_id: str, *, status="已支付未使用", task_id=None):
+    """写入完整事实键的订单基础事实（新设计：order.* 完整键）。"""
     facts = {
         "order.order_no": "8821",
         "order.status": status,
+        "order.booked_at": "2026-10-30T10:00:00",
         "order.travel_time": "2026-11-02T10:00:00",
+        "order.product_name": "市动物园成人票",
+        "order.paid_amount": 128.0,
+        "order.ticket_count": 2,
+        "order.customer_name": "张女士",
+        "order.product_id": 1,
     }
     for key, value in facts.items():
         cs.upsert_fact(
@@ -311,12 +326,12 @@ def test_think_illegal_tool_hands_off(db):
             "think": [
                 _think(
                     "tool",
-                    plan={"tool": "search_knowledge", "args": {"query": "退款"}},
+                    plan={"tool": "create_refund_ticket", "args": {"order_no": "8821"}},
                 )
             ]
         }
     )
-    state = nodes.think_node(_state(db, "S-tool", "退款规则是什么"), db, fake)
+    state = nodes.think_node(_state(db, "S-tool", "帮我退款"), db, fake)
     assert state["think_decision"] == "handoff"
     assert state["handoff_reason"] == "invalid_think"
 
@@ -685,7 +700,15 @@ def test_think_payload_does_not_inject_sop_notes(db):
     nodes.think_node(_state(db, "S-notes", "你好"), db, fake)
     payload = json.loads(fake.calls[0]["messages"][1]["content"])
     assert "sop_notes" not in payload
-    assert payload["sops"][0]["status_field_map"]["退款中"] == ["refund_status"]
+    assert payload["sops"][0]["status_field_map"]["退款中"] == ["order.refund_status"]
+    # 白名单以四组结构化注入，使用完整事实键
+    display = payload["sops"][0]["display"]
+    assert "order.status" in display["base"]
+    assert "refund.can_refund" in display["policy"]
+    assert "refund_ticket.status_text" in display["progress"]
+    assert "product.entry_method" in display["usage"]
+    assert "order.product_id" in display["internal"]
+    assert "order.status" not in display["internal"]
 
 
 def test_respond_finishes_task_after_verified_reply(db):
@@ -696,8 +719,8 @@ def test_respond_finishes_task_after_verified_reply(db):
         **_state(db, "S-resp-done", "查订单", task_id=task.id),
         "think_decision": "reply",
         "material_pack": {
-            "reply_intent": {"order_no": "8821", "fields": ["status"]},
-            "facts": {"status": "已支付未使用"},
+            "reply_intent": {"order_no": "8821", "fields": ["order.status"]},
+            "facts": {"order.status": "已支付未使用"},
             "anomaly": None,
         },
     }
@@ -750,6 +773,85 @@ def test_think_act_limit_hands_off(db):
     assert state["handoff_reason"] == "tool_loop_limit"
 
 
+# --- think：新工具参数 / fact_reuse ---
+
+
+def test_think_get_product_uses_product_id_from_facts(db):
+    cs.upsert_fact(
+        db, "S-tp", "order.order_no", "8821", source_type="tool", source_ref="order:8821"
+    )
+    cs.upsert_fact(
+        db, "S-tp", "order.product_id", 7, source_type="tool", source_ref="order:8821"
+    )
+    fake = FakeModel(
+        {
+            "think": [
+                _think("tool", plan={"tool": "get_product", "args": {}})
+            ]
+        }
+    )
+    state = nodes.think_node(_state(db, "S-tp", "这个怎么入园？"), db, fake)
+    assert state["think_decision"] == "tool"
+    assert state["plan"] == {"tool": "get_product", "args": {"product_id": 7}}
+
+
+def test_think_quote_refund_reuses_order_no_from_facts(db):
+    cs.upsert_fact(
+        db, "S-tq", "order.order_no", "8821", source_type="tool", source_ref="order:8821"
+    )
+    fake = FakeModel(
+        {
+            "think": [
+                _think("tool", plan={"tool": "quote_refund", "args": {}})
+            ]
+        }
+    )
+    state = nodes.think_node(_state(db, "S-tq", "这个能退吗？"), db, fake)
+    assert state["think_decision"] == "tool"
+    assert state["plan"] == {"tool": "quote_refund", "args": {"order_no": "8821"}}
+    task = db.get(ConversationTask, state["task_id"])
+    assert task.slot_evidence["order_no"]["source"] == "fact_reuse"
+    assert task.slots["order_no"] == "8821"
+
+
+def test_think_quote_reschedule_passes_target_date(db):
+    cs.upsert_fact(
+        db, "S-tr", "order.order_no", "8821", source_type="tool", source_ref="order:8821"
+    )
+    fake = FakeModel(
+        {
+            "think": [
+                _think(
+                    "tool",
+                    plan={
+                        "tool": "quote_reschedule",
+                        "args": {"order_no": "8821", "target_date": "2026-11-05"},
+                    },
+                )
+            ]
+        }
+    )
+    state = nodes.think_node(_state(db, "S-tr", "能改到 11 月 5 日吗？"), db, fake)
+    assert state["think_decision"] == "tool"
+    assert state["plan"] == {
+        "tool": "quote_reschedule",
+        "args": {"order_no": "8821", "target_date": "2026-11-05"},
+    }
+
+
+def test_think_write_request_hands_off_without_tool(db):
+    fake = FakeModel(
+        {
+            "think": [
+                _think("handoff", sop=None, handoff_reason="unsupported_sop")
+            ]
+        }
+    )
+    state = nodes.think_node(_state(db, "S-twrite", "那帮我退了吧"), db, fake)
+    assert state["think_decision"] == "handoff"
+    assert state["handoff_reason"] == "unsupported_sop"
+
+
 # --- act ---
 
 
@@ -764,14 +866,20 @@ def test_act_get_order_writes_facts(db, seeded):
     assert result["tool_result"]["ok"] is True
     assert result["act_count"] == 1
     facts = {fact.key: fact.value for fact in db.query(ConversationFact).all()}
+    # 订单基础事实（完整键）+ 内部 product_id；不返回产品详情
     assert facts["order.order_no"] == "8821"
     assert facts["order.status"] == "待出行"
     assert facts["order.product_name"] == "市动物园成人票"
-    # 白名单内可展示的基础字段都写进事实本；quantity 无真实值时不写（不编假 1）。
-    assert facts["order.amount"] == 128.0
-    assert facts["order.booking_date"]
+    assert facts["order.paid_amount"] == 128.0
+    assert facts["order.booked_at"]
+    assert facts["order.travel_time"]
+    assert facts["order.ticket_count"] == 1
     assert facts["order.customer_name"] == "张女士"
-    assert "order.quantity" not in facts
+    assert facts["order.product_id"] == seeded.zoo.id
+    # 不再有旧短键与产品详情事实
+    assert "order.amount" not in facts
+    assert "order.booking_date" not in facts
+    assert "product.price" not in facts
     event = db.query(AgentEvent).filter(AgentEvent.type == "tool_result").one()
     assert event.payload["tool"] == "get_order"
     assert event.payload["ok"] is True
@@ -859,6 +967,199 @@ def test_act_overwrites_fact_and_audits(db, seeded):
     assert event.payload["new_value"] == "退款中"
 
 
+# --- act：新工具（只读售后问答） ---
+
+
+def _act(db, session_id: str, tool: str, args: dict, task_id=None):
+    state = {
+        **_state(db, session_id, "查订单", task_id=task_id),
+        "plan": {"tool": tool, "args": args},
+    }
+    return nodes.act_node(state, db)
+
+
+def _facts_of(db, session_id: str) -> dict:
+    return {
+        fact.key: fact.value
+        for fact in db.query(ConversationFact)
+        .filter(ConversationFact.session_id == session_id)
+        .all()
+    }
+
+
+def test_act_get_product_writes_usage_facts(db, seeded):
+    seeded.zoo.entry_method = "身份证直接入园"
+    seeded.zoo.needs_reservation = True
+    db.flush()
+    result = _act(
+        db, "S-prod", "get_product", {"product_id": seeded.zoo.id}
+    )
+    assert result["tool_result"]["ok"] is True
+    facts = _facts_of(db, "S-prod")
+    assert facts["product.category"] == "ticket"
+    assert facts["product.list_price"] == 80.0
+    assert facts["product.page_url"] == seeded.zoo.customer_page_url
+    assert facts["product.entry_method"] == "身份证直接入园"
+    assert facts["product.needs_reservation"] is True
+    assert "product.description" in facts
+
+
+def test_act_quote_refund_writes_policy_and_platform_facts(db, seeded):
+    db.add(
+        PlatformRule(
+            topic="refund",
+            key="refund_arrival_text",
+            value="退款审核通过后 1-3 个工作日到账",
+            version="v1",
+            effective_from=datetime.utcnow() - timedelta(days=1),
+        )
+    )
+    db.add(
+        PlatformRule(
+            topic="refund",
+            key="refund_destination_text",
+            value="原路退回至支付账户",
+            version="v1",
+            effective_from=datetime.utcnow() - timedelta(days=1),
+        )
+    )
+    db.flush()
+    result = _act(db, "S-refund", "quote_refund", {"order_no": "8821"})
+    assert result["tool_result"]["ok"] is True
+    facts = _facts_of(db, "S-refund")
+    assert facts["refund.can_refund"] is True
+    assert facts["refund.refundable_amount"] == 128.0
+    assert facts["refund.fee_amount"] == 0.0
+    assert facts["refund.window_hours"] == 24
+    assert facts["refund.rule_text"] == seeded.zoo_rule.policy_text
+    assert facts["refund.arrival_text"] == "退款审核通过后 1-3 个工作日到账"
+    assert facts["refund.destination_text"] == "原路退回至支付账户"
+    # 内部事实可写不可展示
+    assert facts["refund.rule_version"] == "v2026-09"
+    assert result["tool_result"]["data"]["can_refund"] is True
+
+
+def test_act_quote_refund_without_effective_rule_reports_error(db, seeded):
+    db.query(type(seeded.zoo_rule)).filter(
+        type(seeded.zoo_rule).product_id == seeded.zoo.id
+    ).delete()
+    db.flush()
+    result = _act(db, "S-refund-err", "quote_refund", {"order_no": "8821"})
+    assert result["tool_result"]["ok"] is False
+    assert "refund.can_refund" not in _facts_of(db, "S-refund-err")
+
+
+def test_act_quote_reschedule_with_availability(db, seeded):
+    target = (datetime.utcnow() + timedelta(days=2)).date().isoformat()
+    result = _act(
+        db,
+        "S-resched",
+        "quote_reschedule",
+        {"order_no": "8821", "target_date": target},
+    )
+    assert result["tool_result"]["ok"] is True
+    facts = _facts_of(db, "S-resched")
+    assert facts["reschedule.can_reschedule"] is True
+    assert facts["reschedule.fee_amount"] == 12.8
+    assert facts["reschedule.rule_text"]
+    assert facts["reschedule.target_available"] is True
+    assert facts["reschedule.remaining"] == 10
+
+
+def test_act_quote_reschedule_unknown_date_has_no_availability_facts(db, seeded):
+    result = _act(
+        db,
+        "S-resched-unknown",
+        "quote_reschedule",
+        {"order_no": "8821", "target_date": "2030-01-01"},
+    )
+    assert result["tool_result"]["ok"] is True
+    facts = _facts_of(db, "S-resched-unknown")
+    assert "reschedule.target_available" not in facts
+    assert "reschedule.remaining" not in facts
+
+
+def test_act_get_ticket_status_writes_progress_facts(db, seeded):
+    db.add(
+        Ticket(
+            order_id=seeded.order_full.id,
+            ticket_no="T-REFUND-1",
+            status="in_review",
+            intent="refund",
+        )
+    )
+    db.flush()
+    result = _act(db, "S-ticket", "get_ticket_status", {"order_no": "8821"})
+    assert result["tool_result"]["ok"] is True
+    facts = _facts_of(db, "S-ticket")
+    assert facts["refund_ticket.ticket_no"] == "T-REFUND-1"
+    assert facts["refund_ticket.status_text"] == "处理中"
+    assert facts["refund_ticket.updated_at"]
+    assert facts["refund_ticket.status"] == "in_review"
+
+
+def test_act_get_ticket_status_without_ticket_reports_not_found(db, seeded):
+    result = _act(db, "S-ticket-miss", "get_ticket_status", {"order_no": "8821"})
+    assert result["tool_result"]["ok"] is False
+    assert result["tool_result"]["error"]["code"] == "not_found"
+
+
+def test_act_search_knowledge_writes_doc_answer(db, monkeypatch):
+    from types import SimpleNamespace
+
+    from app.agent import toolbox as toolbox_module
+
+    class FakeSource:
+        def search(self, query, limit=5):
+            del query, limit
+            return [
+                SimpleNamespace(
+                    doc_id="platform.md#平台介绍",
+                    title="平台介绍",
+                    path="platform.md",
+                    text="天天周末是本地宝旗下的周末活动预订平台。",
+                    score=3.0,
+                )
+            ]
+
+    monkeypatch.setattr(toolbox_module, "get_knowledge_source", lambda: FakeSource())
+    result = _act(
+        db, "S-doc", "search_knowledge", {"query": "平台介绍"}
+    )
+    assert result["tool_result"]["ok"] is True
+    facts = _facts_of(db, "S-doc")
+    assert "平台介绍" in facts["doc.answer"]
+    assert "本地宝" in facts["doc.answer"]
+    event = db.query(AgentEvent).filter(AgentEvent.type == "tool_call").one()
+    assert event.payload["tool"] == "search_knowledge"
+
+
+def test_think_narrative_reply_can_omit_order_no(db):
+    cs.upsert_fact(
+        db,
+        "S-doc-think",
+        "doc.answer",
+        "平台介绍：天天周末是本地宝旗下的周末活动预订平台。",
+        source_type="document",
+        source_ref="platform.md#平台介绍",
+    )
+    fake = FakeModel(
+        {
+            "think": [
+                _think(
+                    "reply",
+                    reply_intent={"order_no": None, "fields": ["doc.answer"]},
+                )
+            ]
+        }
+    )
+    state = nodes.think_node(
+        _state(db, "S-doc-think", "你们平台是做什么的？"), db, fake
+    )
+    assert state["think_decision"] == "reply"
+    assert state["reply_intent"] == {"order_no": None, "fields": ["doc.answer"], "anomaly": None}
+
+
 # --- verify ---
 
 
@@ -879,7 +1180,10 @@ def test_verify_passes_with_confirmed_order_and_facts(db):
     task = _task_with_order_no(db, "S-v")
     _seed_order_facts(db, "S-v", task_id=task.id)
     state = _verify_state(
-        db, "S-v", task, {"order_no": "8821", "fields": ["status", "travel_time"]}
+        db,
+        "S-v",
+        task,
+        {"order_no": "8821", "fields": ["order.status", "order.travel_time"]},
     )
     result = nodes.verify_node(state, db)
     assert result["verify_passed"] is True
@@ -889,14 +1193,15 @@ def test_verify_passes_with_confirmed_order_and_facts(db):
     assert set(pack) == {"reply_intent", "facts", "anomaly", "task", "allowed_fields"}
     assert pack["reply_intent"] == {
         "order_no": "8821",
-        "fields": ["status", "travel_time"],
+        "fields": ["order.status", "order.travel_time"],
     }
-    assert list(pack["facts"]) == ["status", "travel_time"]  # 顺序与 fields 一致
+    # facts 的 key 就是完整事实键，顺序与 fields 一致
+    assert list(pack["facts"]) == ["order.status", "order.travel_time"]
     assert pack["anomaly"] is None
     assert set(pack["task"]) == {"id", "sop", "stage"}
     assert pack["task"]["sop"] == "order_query"
-    # allowed_fields = 基础白名单 + 当前状态入口字段（已支付未使用无入口字段）
-    assert set(pack["allowed_fields"]) == set(sops.ORDER_QUERY_DISPLAY_FIELDS)
+    # allowed_fields = 四组白名单 + 当前状态入口字段（已支付未使用无入口字段）
+    assert set(pack["allowed_fields"]) == set(sops.ORDER_QUERY_ALLOWED_FIELDS)
     event = (
         db.query(AgentEvent)
         .filter(AgentEvent.session_id == "S-v", AgentEvent.type == "verify")
@@ -911,26 +1216,37 @@ def test_verify_passes_with_confirmed_order_and_facts(db):
 
 def test_sop_config_matches_new_design(db):
     sop = sops.SOPS["order_query"]
-    # 基础白名单：不再含 quantity，包含 travel_time
-    assert sop.allowed_fields == (
-        "order_no",
-        "product_name",
-        "booking_date",
-        "travel_time",
-        "status",
-        "customer_name",
-        "amount",
+    # 7 个只读工具
+    assert sop.tools == (
+        "get_order",
+        "list_orders",
+        "get_product",
+        "quote_refund",
+        "quote_reschedule",
+        "get_ticket_status",
+        "search_knowledge",
     )
-    assert "quantity" not in sops.DISPLAY_FACT_KEYS
-    # 状态入口字段与状态映射分开
-    assert sop.status_fields == ("pay_entry", "after_sale_entry", "refund_status")
-    assert sop.status_field_map["待支付"] == ("pay_entry",)
+    # 四组白名单使用完整事实键
+    assert "order.order_no" in sop.base_fields
+    assert "order.paid_amount" in sop.base_fields
+    assert "order.booked_at" in sop.base_fields
+    assert "order.ticket_count" in sop.base_fields
+    assert "product.entry_method" in sop.usage_fields
+    assert "product.needs_reservation" in sop.usage_fields
+    assert "refund.can_refund" in sop.policy_fields
+    assert "refund.arrival_text" in sop.policy_fields
+    assert "reschedule.target_available" in sop.policy_fields
+    assert "refund_ticket.ticket_no" in sop.progress_fields
+    assert "order.product_id" in sop.internal_fields
+    assert "order.business_customer_name" not in sop.allowed_fields
+    # 状态入口字段使用完整事实键
+    assert sop.status_field_map["待支付"] == ("order.pay_entry",)
     assert sop.status_field_map["已支付未使用"] == ()
-    assert sop.status_field_map["已完成"] == ("after_sale_entry",)
+    assert sop.status_field_map["已完成"] == ("order.after_sale_entry",)
     assert sop.status_field_map["已取消"] == ()
-    assert sop.status_field_map["退款中"] == ("refund_status",)
-    assert sop.status_field_map["已退款"] == ("refund_status",)
-    # checks 顺序与 07 §2.2 配置一致
+    assert sop.status_field_map["退款中"] == ("order.refund_status",)
+    assert sop.status_field_map["已退款"] == ("order.refund_status",)
+    # checks 顺序与 07 §5.4 配置一致
     assert sop.checks == (
         "order_identity",
         "customer_source",
@@ -938,7 +1254,7 @@ def test_sop_config_matches_new_design(db):
         "status_fields",
         "fact_backed",
     )
-    assert sops.status_fields_for(sop, "退款中") == ("refund_status",)
+    assert sops.status_fields_for(sop, "退款中") == ("order.refund_status",)
     assert sops.status_fields_for(sop, "未知状态") == ()
 
 
@@ -949,22 +1265,22 @@ def test_verify_problems_use_four_keys_and_new_codes(db):
 
     cases = [
         (
-            {"order_no": None, "fields": ["status"]},
+            {"order_no": None, "fields": ["order.status"]},
             "order_no_missing",
             "order_identity",
         ),
         (
-            {"order_no": "非法 订单号!", "fields": ["status"]},
+            {"order_no": "非法 订单号!", "fields": ["order.status"]},
             "order_no_invalid",
             "order_identity",
         ),
         (
-            {"order_no": "9914", "fields": ["status"]},
+            {"order_no": "9914", "fields": ["order.status"]},
             "order_no_not_in_slots",
             "order_identity",
         ),
         (
-            {"order_no": "8821", "fields": ["status"], "clear_evidence": True},
+            {"order_no": "8821", "fields": ["order.status"], "clear_evidence": True},
             "order_no_no_customer_source",
             "customer_source",
         ),
@@ -974,17 +1290,17 @@ def test_verify_problems_use_four_keys_and_new_codes(db):
             "whitelist",
         ),
         (
-            {"order_no": "8821", "fields": ["quantity"]},
+            {"order_no": "8821", "fields": ["order.amount"]},  # 旧短键，不在白名单
             "field_not_allowed",
             "whitelist",
         ),
         (
-            {"order_no": "8821", "fields": ["refund_status"]},
+            {"order_no": "8821", "fields": ["order.refund_status"]},
             "field_not_allowed_for_status",
             "status_fields",
         ),
         (
-            {"order_no": "8821", "fields": ["amount"]},
+            {"order_no": "8821", "fields": ["refund.can_refund"]},
             "fact_missing",
             "fact_backed",
         ),
@@ -1016,7 +1332,7 @@ def test_verify_order_no_fact_mismatch(db):
     )
     db.flush()
     state = _verify_state(
-        db, "S-vm", task, {"order_no": "8821", "fields": ["status"]}
+        db, "S-vm", task, {"order_no": "8821", "fields": ["order.status"]}
     )
     result = nodes.verify_node(state, db)
     assert result["verify_passed"] is False
@@ -1040,13 +1356,16 @@ def test_verify_status_fields_allowed_only_for_current_status(db):
     )
     db.flush()
     state = _verify_state(
-        db, "S-vs", task, {"order_no": "8821", "fields": ["status", "refund_status"]}
+        db,
+        "S-vs",
+        task,
+        {"order_no": "8821", "fields": ["order.status", "order.refund_status"]},
     )
     result = nodes.verify_node(state, db)
     assert result["verify_passed"] is True
     # 退款中状态入口字段进入 allowed_fields
-    assert "refund_status" in result["material_pack"]["allowed_fields"]
-    assert result["material_pack"]["facts"]["refund_status"] == "退款处理中"
+    assert "order.refund_status" in result["material_pack"]["allowed_fields"]
+    assert result["material_pack"]["facts"]["order.refund_status"] == "退款处理中"
 
 
 def test_verify_anomaly_short_circuit_and_contract(db):
@@ -1069,7 +1388,11 @@ def test_verify_anomaly_short_circuit_and_contract(db):
     for index, anomaly in enumerate(["bad_code", "not_found"]):
         intent = {"order_no": None, "fields": [], "anomaly": anomaly}
         if anomaly == "not_found":
-            intent = {"order_no": "8821", "fields": ["status"], "anomaly": anomaly}
+            intent = {
+                "order_no": "8821",
+                "fields": ["order.status"],
+                "anomaly": anomaly,
+            }
         state = {
             **_state(db, f"S-va{index}", "查订单", task_id=task.id),
             "think_decision": "reply",
@@ -1102,7 +1425,7 @@ def test_verify_dispatches_declared_sop_checks_and_rejects_unknown(db, monkeypat
     _seed_order_facts(db, "S-vu", task_id=task.id)
     db.flush()
     state = _verify_state(
-        db, "S-vu", task, {"order_no": "8821", "fields": ["status"]}
+        db, "S-vu", task, {"order_no": "8821", "fields": ["order.status"]}
     )
     result = nodes.verify_node(state, db)
     assert result["verify_passed"] is False
@@ -1121,7 +1444,11 @@ def test_verify_config_missing_hands_off(db, monkeypatch):
             id="broken_config",
             goal="测试配置缺失",
             tools=("get_order",),
-            allowed_fields=(),
+            base_fields=(),
+            usage_fields=(),
+            policy_fields=(),
+            progress_fields=(),
+            document_fields=(),
         ),
     )
     task = cs.create_task(db, "S-vc", "broken_config")
@@ -1129,7 +1456,7 @@ def test_verify_config_missing_hands_off(db, monkeypatch):
     state = {
         **_state(db, "S-vc", "查订单", task_id=task.id),
         "think_decision": "reply",
-        "reply_intent": {"order_no": "8821", "fields": ["status"]},
+        "reply_intent": {"order_no": "8821", "fields": ["order.status"]},
     }
     result = nodes.verify_node(state, db)
     assert result["verify_passed"] is False
@@ -1144,7 +1471,7 @@ def test_verify_rejects_order_without_customer_source(db):
     _seed_order_facts(db, "S-v2", task_id=task.id)
     db.flush()
     state = _verify_state(
-        db, "S-v2", task, {"order_no": "8821", "fields": ["status"]}
+        db, "S-v2", task, {"order_no": "8821", "fields": ["order.status"]}
     )
     result = nodes.verify_node(state, db)
     assert result["verify_passed"] is False
@@ -1158,7 +1485,7 @@ def test_verify_rejects_field_outside_whitelist(db):
     _seed_order_facts(db, "S-v3", task_id=task.id)
     db.flush()
     state = _verify_state(
-        db, "S-v3", task, {"order_no": "8821", "fields": ["phone"]}
+        db, "S-v3", task, {"order_no": "8821", "fields": ["order.phone"]}
     )
     result = nodes.verify_node(state, db)
     assert result["verify_passed"] is False
@@ -1173,7 +1500,7 @@ def test_verify_rejects_missing_fact(db):
     _seed_order_facts(db, "S-v4", task_id=task.id)
     db.flush()
     state = _verify_state(
-        db, "S-v4", task, {"order_no": "8821", "fields": ["amount"]}
+        db, "S-v4", task, {"order_no": "8821", "fields": ["refund.can_refund"]}
     )
     result = nodes.verify_node(state, db)
     assert result["verify_passed"] is False
@@ -1191,7 +1518,7 @@ def test_verify_bounce_limit_requests_handoff(db):
         db,
         "S-v6",
         task,
-        {"order_no": "8821", "fields": ["phone"]},
+        {"order_no": "8821", "fields": ["order.phone"]},
         bounces=nodes.MAX_VERIFY_BOUNCES - 1,
     )
     result = nodes.verify_node(state, db)
@@ -1203,6 +1530,106 @@ def test_verify_bounce_limit_requests_handoff(db):
         AgentEvent.session_id == "S-v6", AgentEvent.type == "verify"
     ).one()
     assert event.payload["bounce_count"] == nodes.MAX_VERIFY_BOUNCES
+
+
+# --- verify：四组白名单 / fact_reuse / 内部字段 ---
+
+
+def _seed_full_sales_facts(db, session_id: str, task_id=None) -> None:
+    extras = {
+        "product.entry_method": "身份证直接入园",
+        "product.needs_reservation": True,
+        "refund.rule_text": "出行前 24 小时可退，手续费 0。",
+        "refund.can_refund": True,
+        "refund.refundable_amount": 128.0,
+        "refund.arrival_text": "1-3 个工作日到账",
+        "reschedule.can_reschedule": True,
+        "reschedule.fee_amount": 12.8,
+        "refund_ticket.ticket_no": "T-REFUND-1",
+        "refund_ticket.status_text": "处理中",
+        "refund_ticket.updated_at": "2026-10-31T10:00:00",
+        "order.product_id": 7,
+    }
+    for key, value in extras.items():
+        cs.upsert_fact(
+            db,
+            session_id,
+            key,
+            value,
+            source_type="tool",
+            source_ref="test",
+            task_id=task_id,
+        )
+
+
+def test_verify_passes_usage_policy_progress_fields(db):
+    task = _task_with_order_no(db, "S-vg")
+    _seed_order_facts(db, "S-vg", task_id=task.id)
+    _seed_full_sales_facts(db, "S-vg", task_id=task.id)
+    fields = [
+        "order.status",
+        "product.entry_method",
+        "refund.can_refund",
+        "refund.refundable_amount",
+        "refund.arrival_text",
+        "refund_ticket.ticket_no",
+    ]
+    state = _verify_state(db, "S-vg", task, {"order_no": "8821", "fields": fields})
+    result = nodes.verify_node(state, db)
+    assert result["verify_passed"] is True
+    pack = result["material_pack"]
+    assert list(pack["facts"]) == fields
+    assert pack["facts"]["refund.can_refund"] is True
+    assert "refund.can_refund" in pack["allowed_fields"]
+    assert "refund_ticket.status_text" in pack["allowed_fields"]
+
+
+def test_verify_accepts_fact_reuse_source(db):
+    task = _task_with_order_no(db, "S-vr", source="fact_reuse")
+    _seed_order_facts(db, "S-vr", task_id=task.id)
+    db.flush()
+    state = _verify_state(
+        db, "S-vr", task, {"order_no": "8821", "fields": ["order.status"]}
+    )
+    result = nodes.verify_node(state, db)
+    assert result["verify_passed"] is True
+    assert result["material_pack"]["facts"]["order.status"] == "已支付未使用"
+
+
+def test_verify_rejects_fact_reuse_without_fact(db):
+    task = _task_with_order_no(db, "S-vr2", source="fact_reuse")
+    cs.upsert_fact(
+        db,
+        "S-vr2",
+        "order.status",
+        "已支付未使用",
+        source_type="tool",
+        source_ref="order:8821",
+        task_id=task.id,
+    )
+    db.flush()
+    state = _verify_state(
+        db, "S-vr2", task, {"order_no": "8821", "fields": ["order.status"]}
+    )
+    result = nodes.verify_node(state, db)
+    problems = {item["code"] for item in result["problems"]}
+    assert "order_no_no_customer_source" in problems
+    assert "order_no_fact_mismatch" in problems
+
+
+def test_verify_rejects_internal_field(db):
+    task = _task_with_order_no(db, "S-vi")
+    _seed_order_facts(db, "S-vi", task_id=task.id)
+    db.flush()
+    state = _verify_state(
+        db, "S-vi", task, {"order_no": "8821", "fields": ["order.product_id"]}
+    )
+    result = nodes.verify_node(state, db)
+    assert result["verify_passed"] is False
+    problem = next(
+        item for item in result["problems"] if item["code"] == "field_not_allowed"
+    )
+    assert problem["check"] == "whitelist"
 
 
 # --- respond ---
@@ -1219,11 +1646,11 @@ def test_respond_reply_uses_material_pack_only(db):
         "S-resp",
         think_decision="reply",
         material_pack={
-            "reply_intent": {"order_no": "8821", "fields": ["status"]},
-            "facts": {"status": "已支付未使用"},
+            "reply_intent": {"order_no": "8821", "fields": ["order.status"]},
+            "facts": {"order.status": "已支付未使用"},
             "anomaly": None,
             "task": {"id": 1, "sop": "order_query", "stage": "replying"},
-            "allowed_fields": ["status"],
+            "allowed_fields": ["order.status", "refund.can_refund"],
         },
     )
     result = nodes.respond_node(state, db, fake)
@@ -1233,7 +1660,7 @@ def test_respond_reply_uses_material_pack_only(db):
     payload = json.loads(content)
     # 新设计：respond 收到 message / recent_turns / material_pack，不直接读事实本
     assert set(payload) == {"message", "recent_turns", "material_pack"}
-    assert payload["material_pack"]["facts"] == {"status": "已支付未使用"}
+    assert payload["material_pack"]["facts"] == {"order.status": "已支付未使用"}
     assert "anomaly" in payload["material_pack"]
     assert "goal" not in (payload["material_pack"]["task"] or {})
 
@@ -1245,14 +1672,34 @@ def test_respond_reply_falls_back_to_minimal_facts(db):
         "S-resp-fail",
         think_decision="reply",
         material_pack={
-            "reply_intent": {"order_no": "8821", "fields": ["status"]},
-            "facts": {"status": "已支付未使用"},
+            "reply_intent": {"order_no": "8821", "fields": ["order.status"]},
+            "facts": {"order.status": "已支付未使用"},
             "anomaly": None,
         },
     )
     result = nodes.respond_node(state, db, fake)
     assert "8821" in result["reply"]
     assert "已支付未使用" in result["reply"]
+
+
+def test_respond_reply_falls_back_with_policy_facts(db):
+    fake = FakeModel({"respond": [RuntimeError("timeout")]})
+    state = _respond_state(
+        db,
+        "S-resp-policy",
+        think_decision="reply",
+        material_pack={
+            "reply_intent": {
+                "order_no": "8821",
+                "fields": ["refund.can_refund", "refund.refundable_amount"],
+            },
+            "facts": {"refund.can_refund": True, "refund.refundable_amount": 128.0},
+            "anomaly": None,
+        },
+    )
+    result = nodes.respond_node(state, db, fake)
+    assert "refund.can_refund" in result["reply"]
+    assert "128.0" in result["reply"]
 
 
 def test_respond_ask_with_candidates_is_deterministic(db):

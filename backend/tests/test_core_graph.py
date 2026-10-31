@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime, timedelta
 
 import pytest
 
@@ -19,7 +20,11 @@ from app.models import (
     ConversationEvent,
     ConversationFact,
     ConversationTask,
+    Order,
+    PlatformRule,
+    Product,
     ScreeningEvent,
+    Ticket,
 )
 from app.services import conversation_state as cs
 
@@ -81,7 +86,7 @@ def _tool_think(slots, plan) -> str:
     )
 
 
-def _reply_think(fields=("status",), order_no="8821") -> str:
+def _reply_think(fields=("order.status",), order_no="8821") -> str:
     return _think(
         "reply",
         task_updates={"stage": "replying"},
@@ -335,6 +340,240 @@ def test_run_chat_candidate_confirm_then_detail(db, seeded):
     assert _facts(db, "S-cand")["order.order_no"] == "8790X"
 
 
+# --- 售后问答：查完订单后跨轮复用订单号 ---
+
+
+def _order_query_turn(db, session_id: str) -> dict:
+    """先跑一轮订单查询，落订单事实（后续售后问答从事实本复用 order_no）。"""
+    return run_chat(
+        db,
+        session_id,
+        "帮我查订单 8821",
+        complete=GraphFake(
+            safety=[SAFE_PASS],
+            route=[ROUTE_SLOW],
+            think=[
+                _tool_think(
+                    [{"slot": "order_no", "value": "8821", "quote": "订单 8821"}],
+                    {"tool": "get_order", "args": {}},
+                ),
+                _reply_think(),
+            ],
+            respond=["查到订单 8821，当前状态是待出行。"],
+        ),
+    )
+
+
+def test_run_chat_after_sales_refund_reuses_order_no(db, seeded):
+    db.add_all(
+        [
+            PlatformRule(
+                topic="refund",
+                key="refund_arrival_text",
+                value="审核通过后 1-3 个工作日到账",
+                version="v1",
+                effective_from=datetime.utcnow() - timedelta(days=1),
+            ),
+            PlatformRule(
+                topic="refund",
+                key="refund_destination_text",
+                value="原路退回至支付账户",
+                version="v1",
+                effective_from=datetime.utcnow() - timedelta(days=1),
+            ),
+        ]
+    )
+    db.commit()
+    first = _order_query_turn(db, "S-sales")
+    assert first["handoff"] is False
+
+    result = run_chat(
+        db,
+        "S-sales",
+        "这个能退吗？能退多少？多久到账？",
+        complete=GraphFake(
+            safety=[SAFE_PASS],
+            route=[ROUTE_SLOW],
+            think=[
+                _tool_think([], {"tool": "quote_refund", "args": {}}),
+                _reply_think(
+                    fields=(
+                        "refund.can_refund",
+                        "refund.refundable_amount",
+                        "refund.rule_text",
+                        "refund.arrival_text",
+                    )
+                ),
+            ],
+            respond=["可以退，可退 128 元，审核通过后 1-3 个工作日原路退回。"],
+        ),
+    )
+    assert result["handoff"] is False
+    assert "128" in result["reply"]
+    task = _latest_task(db, "S-sales")
+    assert task.status == "done"
+    assert task.slots["order_no"] == "8821"
+    assert task.slot_evidence["order_no"]["source"] == "fact_reuse"
+    facts = _facts(db, "S-sales")
+    assert facts["refund.can_refund"] is True
+    assert facts["refund.refundable_amount"] == 128.0
+    assert facts["refund.arrival_text"] == "审核通过后 1-3 个工作日到账"
+    assert facts["order.order_no"] == "8821"  # 订单事实保留
+    verify_events = [
+        event
+        for event in db.query(AgentEvent)
+        .filter(AgentEvent.session_id == "S-sales", AgentEvent.type == "verify")
+        .all()
+    ]
+    assert all(event.payload["passed"] for event in verify_events)
+
+
+def test_run_chat_after_sales_usage_uses_product_tool(db, seeded):
+    seeded.zoo.entry_method = "身份证直接入园"
+    seeded.zoo.needs_reservation = True
+    db.commit()
+    _order_query_turn(db, "S-usage")
+
+    result = run_chat(
+        db,
+        "S-usage",
+        "怎么入园？要预约吗？",
+        complete=GraphFake(
+            safety=[SAFE_PASS],
+            route=[ROUTE_SLOW],
+            think=[
+                _tool_think([], {"tool": "get_product", "args": {}}),
+                _reply_think(
+                    fields=("product.entry_method", "product.needs_reservation")
+                ),
+            ],
+            respond=["刷身份证直接入园，需要提前预约。"],
+        ),
+    )
+    assert "身份证" in result["reply"]
+    task = _latest_task(db, "S-usage")
+    assert task.slot_evidence["order_no"]["source"] == "fact_reuse"
+    facts = _facts(db, "S-usage")
+    assert facts["product.entry_method"] == "身份证直接入园"
+    assert facts["product.needs_reservation"] is True
+
+
+def test_run_chat_after_sales_progress_reuses_order_no(db, seeded):
+    db.add(
+        Ticket(
+            order_id=seeded.order_full.id,
+            ticket_no="T-REFUND-8821",
+            status="refund_pending",
+            intent="refund",
+        )
+    )
+    db.commit()
+    _order_query_turn(db, "S-progress")
+
+    result = run_chat(
+        db,
+        "S-progress",
+        "退款到哪一步了？",
+        complete=GraphFake(
+            safety=[SAFE_PASS],
+            route=[ROUTE_SLOW],
+            think=[
+                _tool_think([], {"tool": "get_ticket_status", "args": {}}),
+                _reply_think(
+                    fields=(
+                        "refund_ticket.ticket_no",
+                        "refund_ticket.status_text",
+                        "refund_ticket.updated_at",
+                    )
+                ),
+            ],
+            respond=["退款申请 T-REFUND-8821 正在待退款。"],
+        ),
+    )
+    assert "T-REFUND-8821" in result["reply"]
+    facts = _facts(db, "S-progress")
+    assert facts["refund_ticket.ticket_no"] == "T-REFUND-8821"
+    assert facts["refund_ticket.status_text"] == "待退款"
+    task = _latest_task(db, "S-progress")
+    assert task.slot_evidence["order_no"]["source"] == "fact_reuse"
+
+
+def test_run_chat_write_request_hands_off_without_tool(db, seeded):
+    result = run_chat(
+        db,
+        "S-write",
+        "那帮我退了吧",
+        complete=GraphFake(
+            safety=[SAFE_PASS],
+            route=[ROUTE_SLOW],
+            think=[_think("handoff", sop=None, handoff_reason="unsupported_sop")],
+        ),
+    )
+    assert result["handoff"] is True
+    assert result["handoff_reason"] == "unsupported_sop"
+    assert result["handling_mode"] == "waiting_human"
+    tool_calls = db.query(AgentEvent).filter(
+        AgentEvent.session_id == "S-write", AgentEvent.type == "tool_call"
+    ).count()
+    assert tool_calls == 0  # 办理类不调只读工具、不假装已办理
+
+
+# --- 叙述类问答：知识库 doc.answer ---
+
+
+def test_run_chat_narrative_question_uses_knowledge_doc_answer(db, seeded, monkeypatch):
+    from types import SimpleNamespace
+
+    from app.agent import toolbox as toolbox_module
+
+    class FakeSource:
+        def search(self, query, limit=5):
+            return [
+                SimpleNamespace(
+                    doc_id="platform.md#平台介绍",
+                    title="平台介绍",
+                    path="platform.md",
+                    text="天天周末是本地宝旗下的周末活动预订平台，营业时间为每天 9:00-21:00。",
+                    score=5.0,
+                )
+            ]
+
+    monkeypatch.setattr(toolbox_module, "get_knowledge_source", lambda: FakeSource())
+    fake = GraphFake(
+        safety=[SAFE_PASS],
+        route=[ROUTE_SLOW],
+        think=[
+            _tool_think(
+                [],
+                {"tool": "search_knowledge", "args": {"query": "平台介绍 营业时间"}},
+            ),
+            _reply_think(fields=("doc.answer",), order_no=None),
+        ],
+        respond=["天天周末是本地宝旗下的周末活动预订平台，营业时间每天 9:00-21:00。"],
+    )
+    result = run_chat(
+        db, "S-doc", "你们平台是做什么的？营业时间到几点？", complete=fake
+    )
+    assert result["handoff"] is False
+    assert "本地宝" in result["reply"]
+    facts = _facts(db, "S-doc")
+    assert "平台介绍" in facts["doc.answer"]
+    assert "9:00" in facts["doc.answer"]
+    verify_events = [
+        event
+        for event in db.query(AgentEvent)
+        .filter(AgentEvent.session_id == "S-doc", AgentEvent.type == "verify")
+        .all()
+    ]
+    assert verify_events and all(event.payload["passed"] for event in verify_events)
+    respond_event = (
+        db.query(AgentEvent)
+        .filter(AgentEvent.session_id == "S-doc", AgentEvent.type == "respond")
+        .one()
+    )
+    assert respond_event.payload["mode"] == "reply"
+
+
 # --- 安全出口 ---
 
 
@@ -463,11 +702,11 @@ def test_run_chat_verify_bounce_limit_hands_off(db):
         think=[
             _think(
                 "reply",
-                reply_intent={"order_no": "8821", "fields": ["status"]},
+                reply_intent={"order_no": "8821", "fields": ["order.status"]},
             ),
             _think(
                 "reply",
-                reply_intent={"order_no": "8821", "fields": ["status"]},
+                reply_intent={"order_no": "8821", "fields": ["order.status"]},
             ),
         ],
     )

@@ -31,6 +31,14 @@ def ensure_schema() -> None:
                 "customer_page_url",
                 "ALTER TABLE products ADD COLUMN customer_page_url VARCHAR(500) DEFAULT ''",
             ),
+            (
+                "entry_method",
+                "ALTER TABLE products ADD COLUMN entry_method VARCHAR(100) DEFAULT ''",
+            ),
+            (
+                "needs_reservation",
+                "ALTER TABLE products ADD COLUMN needs_reservation BOOLEAN DEFAULT 0",
+            ),
         ):
             if column_name in product_columns:
                 continue
@@ -112,6 +120,42 @@ def ensure_schema() -> None:
                 )
         except Exception:  # noqa: BLE001 - 旧库有重复事实时先跳过，重建库后自动生效
             pass
+    for table_name, ddl_items in (
+        (
+            "orders",
+            (
+                ("ticket_count", "ALTER TABLE orders ADD COLUMN ticket_count INTEGER DEFAULT 1"),
+            ),
+        ),
+        (
+            "refund_rules",
+            (
+                ("effective_from", "ALTER TABLE refund_rules ADD COLUMN effective_from DATETIME"),
+                ("effective_to", "ALTER TABLE refund_rules ADD COLUMN effective_to DATETIME"),
+            ),
+        ),
+        (
+            "reschedule_rules",
+            (
+                ("source", "ALTER TABLE reschedule_rules ADD COLUMN source VARCHAR(100) DEFAULT ''"),
+                ("effective_from", "ALTER TABLE reschedule_rules ADD COLUMN effective_from DATETIME"),
+                ("effective_to", "ALTER TABLE reschedule_rules ADD COLUMN effective_to DATETIME"),
+            ),
+        ),
+    ):
+        if table_name not in inspector.get_table_names():
+            continue
+        existing_columns = {
+            column["name"] for column in inspector.get_columns(table_name)
+        }
+        for column_name, ddl in ddl_items:
+            if column_name in existing_columns:
+                continue
+            try:
+                with engine.begin() as conn:
+                    conn.execute(text(ddl))
+            except Exception:  # noqa: BLE001 - 并发启动/重复迁移不阻断服务
+                pass
     if "agent_traces" in inspector.get_table_names():
         trace_columns = {
             column["name"] for column in inspector.get_columns("agent_traces")

@@ -237,6 +237,13 @@ def _evaluate(
             f"handoff={result.get('handoff')}",
         )
 
+    if turn.expect_handling_mode:
+        check(
+            "handling_mode",
+            result.get("handling_mode") == turn.expect_handling_mode,
+            f"期望 {turn.expect_handling_mode}，实际 {result.get('handling_mode')}",
+        )
+
     reply = result.get("reply") or ""
     if turn.reply_contains_any:
         check(
@@ -330,6 +337,19 @@ def run_step(
             }
         )
         if ok:
+            last_mode = scenario.turns[-1].expect_handling_mode
+            if last_mode:
+                checks.append(
+                    {
+                        "name": "session_handling_mode",
+                        "ok": session is not None
+                        and session.handling_mode == last_mode,
+                        "detail": (
+                            f"期望会话 {last_mode}，实际 "
+                            f"{session.handling_mode if session else '无会话'}"
+                        ),
+                    }
+                )
             checks.append(
                 {
                     "name": "handling_mode",
@@ -405,6 +425,7 @@ def _turn_data(turn: Turn) -> dict:
         "message": turn.message,
         "expect_tools": list(turn.expect_tools),
         "expect_handoff": turn.expect_handoff,
+        "expect_handling_mode": turn.expect_handling_mode,
         "expect_tool_anomaly": turn.expect_tool_anomaly,
         "expect_pending_type": turn.expect_pending_type,
         "workbench_events": list(turn.workbench_events),
@@ -424,6 +445,7 @@ def serialize_scenario(scenario: Scenario) -> dict:
                 "message": turn.message,
                 "expect_tools": list(turn.expect_tools),
                 "expect_handoff": turn.expect_handoff,
+                "expect_handling_mode": turn.expect_handling_mode,
                 "expect_facts": list(turn.expect_facts),
                 "expect_tool_anomaly": turn.expect_tool_anomaly,
                 "expect_pending_slot": turn.expect_pending_slot,
