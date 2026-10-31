@@ -41,9 +41,9 @@ CATEGORY_LABELS = {
 }
 
 STANDARD_SEED = (
-    "标准 seed：手机号 13800008821 名下有订单 8821（市动物园成人票 2 张，实付 128 元，明天出行）、"
-    "8831（海洋馆亲子票）、8832（美术馆双人票）；订单 8821 已提交一条退款工单（处理中），"
-    "平台规则含退款到账时长与退回方式。"
+    "手机号 13800008821 名下有 3 笔订单：8821 市动物园成人票 2 张（明天出行，实付 128 元）、"
+    "8831 海洋馆亲子票、8832 美术馆双人票；8821 已提交过一笔退款申请，正在处理中；"
+    "平台规则包含退款到账时长与退回方式。"
 )
 
 SCENARIO_LIST = (
@@ -51,11 +51,11 @@ SCENARIO_LIST = (
         id="order-full-flow",
         title="订单查询与售后问答全流程",
         category="order_query",
-        goal="查订单后连续问退款、改期、入园与退款进度，最后办理类转人工",
+        goal="顾客临时去不了市动物园，先查订单，再咨询退款金额与到账、改期费用、入园方式、退款进度，最后催办转人工",
         seed=STANDARD_SEED,
         turns=(
             Turn(
-                message="帮我查手机号 13800008821 下的订单",
+                message="你好，我前两天在你们这儿买了市动物园的票，手机号 13800008821，帮我看看我名下有哪些订单？",
                 expect_tools=("list_orders",),
                 expect_handoff=False,
                 expect_facts=("order.candidates",),
@@ -65,7 +65,7 @@ SCENARIO_LIST = (
                 workbench_events=("tool_call", "pending_question_set"),
             ),
             Turn(
-                message="第一笔，订单 8821",
+                message="第一笔就行，订单 8821。",
                 expect_tools=("get_order",),
                 expect_handoff=False,
                 expect_facts=(
@@ -77,14 +77,14 @@ SCENARIO_LIST = (
                 workbench_events=("tool_call", "verify"),
             ),
             Turn(
-                message="这个能退吗？",
+                message="这票我临时有事去不了了，之前提交过退款，现在还能退吗？",
                 expect_tools=("quote_refund",),
                 expect_handoff=False,
                 expect_facts=("refund.can_refund", "refund.rule_text", "refund.window_hours"),
                 workbench_events=("tool_call", "verify"),
             ),
             Turn(
-                message="能退多少？多久到账？退到哪？",
+                message="那能退我多少钱？手续费怎么扣？大概多久能到账，退到哪儿？",
                 expect_handoff=False,
                 expect_facts=(
                     "refund.refundable_amount",
@@ -95,7 +95,7 @@ SCENARIO_LIST = (
                 workbench_events=("verify",),
             ),
             Turn(
-                message="能改到 11 月 5 日吗？改期费多少？",
+                message="如果退款还要等，能不能直接改到 11 月 5 日？改期要补多少钱？",
                 expect_tools=("quote_reschedule",),
                 expect_handoff=False,
                 expect_facts=(
@@ -107,14 +107,14 @@ SCENARIO_LIST = (
                 workbench_events=("tool_call", "verify"),
             ),
             Turn(
-                message="怎么入园？要预约吗？",
+                message="行，我先考虑下。对了，如果改期成功，到时候怎么入园？需要提前预约吗？",
                 expect_tools=("get_product",),
                 expect_handoff=False,
                 expect_facts=("product.entry_method", "product.needs_reservation"),
                 workbench_events=("tool_call", "verify"),
             ),
             Turn(
-                message="退款到哪一步了？",
+                message="我之前提交的退款现在到哪一步了？",
                 expect_tools=("get_ticket_status",),
                 expect_handoff=False,
                 expect_facts=(
@@ -125,7 +125,7 @@ SCENARIO_LIST = (
                 workbench_events=("tool_call", "verify"),
             ),
             Turn(
-                message="那帮我退了吧",
+                message="都等好几天了，麻烦你帮我催一下吧。",
                 expect_tools=(),
                 expect_handoff=True,
                 expect_handling_mode="waiting_human",
@@ -135,7 +135,7 @@ SCENARIO_LIST = (
         ),
         workbench=("候选列表", "任务槽位", "事实本", "退款/改期规则", "退款进度"),
         final_assertions=(
-            "8 轮覆盖候选、详情、退款、改期、使用、进度",
+            "8 轮覆盖候选、详情、退款、改期、使用、进度与催办",
             "最后一步办理类转人工并置 waiting_human",
             "bot 不执行资金操作",
         ),
