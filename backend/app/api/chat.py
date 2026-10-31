@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
@@ -11,7 +12,7 @@ from ..agent.graph import run_chat
 from ..agent.llm import ModelNotConfigured
 from ..config import settings
 from ..db import get_db
-from ..models import ChatSession, ConversationMessage
+from ..models import AgentTrace, ChatSession, ConversationMessage
 from ..schemas import (
     ChatPollOut,
     ChatRequest,
@@ -25,6 +26,58 @@ from ..services.tickets import transition_ticket
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/chat", tags=["chat"])
+
+# 演示会话（含场景前缀）天然允许调试接口，无需环境开关。
+DEMO_SESSION_PREFIX = "S-demo-run-"
+DEBUG_DEFAULT_LIMIT = 10
+DEBUG_MAX_LIMIT = 50
+_PHONE_RE = re.compile(r"1[3-9]\d{9}")
+_SENSITIVE_KEYS = frozenset({"api_key", "authorization", "password", "token", "secret"})
+
+
+def _sanitize(value: object, depth: int = 0) -> object:
+    """递归脱敏：手机号打码、密钥类字段抹掉；不返回 API Key 与完整隐私数据。"""
+    if depth > 12:
+        return "…"
+    if isinstance(value, str):
+        return _PHONE_RE.sub(
+            lambda match: match.group(0)[:3] + "****" + match.group(0)[-4:], value
+        )
+    if isinstance(value, dict):
+        cleaned: dict = {}
+        for key, item in value.items():
+            if str(key).lower() in _SENSITIVE_KEYS:
+                cleaned[key] = "***"
+            else:
+                cleaned[key] = _sanitize(item, depth + 1)
+        return cleaned
+    if isinstance(value, list):
+        return [_sanitize(item, depth + 1) for item in value]
+    return value
+
+
+def _debug_turns(db: Session, session_id: str, limit: int) -> list[dict]:
+    rows = (
+        db.query(AgentTrace)
+        .filter(AgentTrace.session_id == session_id)
+        .order_by(AgentTrace.created_at.desc(), AgentTrace.id.desc())
+        .limit(200)
+        .all()
+    )
+    turns: list[dict] = []
+    for row in rows:
+        payload = (row.reply_meta or {}).get("debug")
+        if not isinstance(payload, dict) or not payload:
+            continue
+        turn = dict(payload)
+        turn.setdefault(
+            "created_at",
+            row.created_at.isoformat() if row.created_at else None,
+        )
+        turns.append(_sanitize(turn))
+        if len(turns) >= limit:
+            break
+    return turns
 
 
 @router.post("", response_model=ChatResponse)
@@ -41,6 +94,29 @@ def chat(payload: ChatRequest, db: Session = Depends(get_db)):
         raise HTTPException(
             status_code=500, detail=persona.api_error()
         )
+
+
+@router.get("/{session_id}/debug")
+def debug_trace(
+    session_id: str,
+    limit: int = DEBUG_DEFAULT_LIMIT,
+    db: Session = Depends(get_db),
+):
+    """调试轨迹：演示会话始终可查；普通会话需 DEBUG_CONSOLE 开启。
+
+    返回 ``{enabled, turns, reason?}``；turns 按时间倒序（最新在前），最多 ``limit`` 轮。
+    """
+    is_demo = session_id.startswith(DEMO_SESSION_PREFIX)
+    enabled = is_demo or bool(getattr(settings, "debug_console", False))
+    if not enabled:
+        return {"enabled": False, "turns": [], "reason": "debug_disabled"}
+    if db.get(ChatSession, session_id) is None:
+        return {"enabled": True, "turns": [], "reason": "session_not_found"}
+    try:
+        turns_limit = max(1, min(int(limit or DEBUG_DEFAULT_LIMIT), DEBUG_MAX_LIMIT))
+    except (TypeError, ValueError):
+        turns_limit = DEBUG_DEFAULT_LIMIT
+    return {"enabled": True, "turns": _debug_turns(db, session_id, turns_limit)}
 
 
 @router.get("/{session_id}", response_model=ChatPollOut)

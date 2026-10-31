@@ -12,13 +12,104 @@ from datetime import datetime
 
 from sqlalchemy.orm import Session
 
-from ..models import ChatSession, ConversationMessage, ConversationTask
+from ..config import settings
+from ..models import (
+    AgentEvent,
+    ChatSession,
+    ConversationMessage,
+    ConversationTask,
+)
 from ..services import conversations as conversation_service
+from ..services import conversation_state
 from ..services import summaries, traces
 from . import persona
+from .core import debug as core_debug
 from .core import prompts as core_prompts
 from .core.graph import run_core
 from .core.state import AgentState
+
+# 调试轨迹里保留的最终 state 快照字段。
+_DEBUG_SNAPSHOT_KEYS = (
+    "safety_action",
+    "safety_assessment",
+    "route",
+    "route_assessment",
+    "think_decision",
+    "plan",
+    "ask_intent",
+    "reply_intent",
+    "tool_result",
+    "verify_result",
+    "problems",
+    "material_pack",
+    "reply_mode",
+    "handoff_reason",
+)
+
+
+def _turn_agent_events(db: Session, session_id: str, since_id: int) -> list[dict]:
+    rows = (
+        db.query(AgentEvent)
+        .filter(AgentEvent.session_id == session_id, AgentEvent.id > since_id)
+        .order_by(AgentEvent.id.asc())
+        .all()
+    )
+    return [
+        {
+            "id": row.id,
+            "type": row.type,
+            "task_id": row.task_id,
+            "before": row.before,
+            "after": row.after,
+            "summary": row.summary,
+            "payload": row.payload or {},
+            "created_at": row.created_at.isoformat() if row.created_at else None,
+        }
+        for row in rows
+    ]
+
+
+def _debug_payload(
+    db: Session,
+    *,
+    recorder,
+    result: dict,
+    session_id: str,
+    message: str,
+    message_id: int,
+    reply_message_id: int | None,
+    reply: str,
+    handling_mode: str,
+    since_event_id: int,
+) -> dict:
+    """组装一轮调试轨迹（写入 agent_traces.reply_meta["debug"]）。"""
+    state = conversation_state.load_state(db, session_id, include_finished=True)
+    snapshots = {
+        key: result.get(key)
+        for key in _DEBUG_SNAPSHOT_KEYS
+        if key in result and result.get(key) not in (None, {}, [])
+    }
+    trace = recorder.to_dict() if recorder is not None else {}
+    return {
+        "session_id": session_id,
+        "message": message,
+        "message_id": message_id,
+        "reply_message_id": reply_message_id,
+        "reply": reply,
+        "route": result.get("route"),
+        "handling_mode": handling_mode,
+        "handoff": handling_mode == "waiting_human",
+        "handoff_reason": result.get("handoff_reason"),
+        "reply_mode": result.get("reply_mode"),
+        "think_decision": result.get("think_decision"),
+        "nodes": trace.get("nodes", []),
+        "model_calls": trace.get("model_calls", []),
+        "snapshots": snapshots,
+        "tasks": [conversation_state.serialize_task(item) for item in state.tasks],
+        "facts": [conversation_state.serialize_fact(item) for item in state.facts],
+        "events": _turn_agent_events(db, session_id, since_event_id),
+        "created_at": datetime.utcnow().isoformat() + "Z",
+    }
 
 
 def run_chat(
@@ -100,7 +191,22 @@ def run_chat(
         "act_count": 0,
         "verify_bounces": 0,
     }
-    result = run_core(db, initial, complete=complete)
+    # 调试轨迹：演示会话恒开；普通会话仅在 DEBUG_CONSOLE 开启时采集（否则零开销）。
+    since_row = (
+        db.query(AgentEvent.id)
+        .filter(AgentEvent.session_id == session_id)
+        .order_by(AgentEvent.id.desc())
+        .first()
+    )
+    since_event_id = int(since_row[0]) if since_row else 0
+    debug_on = session_id.startswith("S-demo-run-") or bool(
+        getattr(settings, "debug_console", False)
+    )
+    recorder, recorder_token = core_debug.new_turn_recorder(enabled=debug_on)
+    try:
+        result = run_core(db, initial, complete=complete)
+    finally:
+        core_debug.reset_turn_recorder(recorder_token)
     reply = result.get("reply") or persona.fallback_retry()
 
     session = db.get(ChatSession, session_id)
@@ -145,6 +251,29 @@ def run_chat(
         handling_mode = session.handling_mode
 
         try:
+            debug_payload = None
+            if recorder is not None:
+                try:
+                    debug_payload = _debug_payload(
+                        db,
+                        recorder=recorder,
+                        result=result,
+                        session_id=session_id,
+                        message=message,
+                        message_id=user_message_id,
+                        reply_message_id=reply_message_id,
+                        reply=reply,
+                        handling_mode=handling_mode,
+                        since_event_id=since_event_id,
+                    )
+                except Exception:  # noqa: BLE001 - 调试轨迹失败不阻断回复
+                    debug_payload = None
+            reply_meta = {
+                "handoff_reason": result.get("handoff_reason"),
+                "safety_action": result.get("safety_action"),
+            }
+            if debug_payload is not None:
+                reply_meta["debug"] = debug_payload
             traces.record_trace(
                 db,
                 session_id=session_id,
@@ -163,10 +292,7 @@ def run_chat(
                 verify_result=result.get("verify_result") or {},
                 reply=reply,
                 reply_mode=result.get("reply_mode") or "",
-                reply_meta={
-                    "handoff_reason": result.get("handoff_reason"),
-                    "safety_action": result.get("safety_action"),
-                },
+                reply_meta=reply_meta,
                 prompt_version=(
                     core_prompts.THINK_PROMPT_VERSION
                     + "/"

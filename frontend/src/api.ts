@@ -2,6 +2,7 @@ import type {
   Agent,
   BehaviorSettings,
   BehaviorSettingsIn,
+  ChatDebugResponse,
   ChatPoll,
   ChatResult,
   ConversationDetail,
@@ -123,6 +124,10 @@ export const api = {
   history(sessionId: string, afterId?: number): Promise<ChatPoll> {
     const query = afterId != null ? `?after_id=${afterId}` : "";
     return request(`/chat/${encodeURIComponent(sessionId)}${query}`);
+  },
+
+  getChatDebug(sessionId: string, limit = 10): Promise<ChatDebugResponse> {
+    return request(`/chat/${encodeURIComponent(sessionId)}/debug?limit=${limit}`);
   },
 
   conversations(scope: "mine" | "all" = "mine", status?: string): Promise<ConversationListItem[]> {

@@ -38,6 +38,9 @@ class Settings:
     knowledge_dir: Path = Path(
         os.getenv("KNOWLEDGE_DIR", str(BASE_DIR.parent / "knowledge"))
     )
+    # 调试面板：开启后普通会话也采集调试轨迹并开放 /api/chat/{id}/debug。
+    # 演示会话（S-demo-run- 前缀）不受该开关限制。
+    debug_console: bool = os.getenv("DEBUG_CONSOLE", "0") == "1"
     # 模型上下文回显最近 bot 原话的条数；设 0 可回退到不加载 bot 原话。
     context_recent_bot_messages: int = int(
         os.getenv("CONTEXT_RECENT_BOT_MESSAGES", "3")

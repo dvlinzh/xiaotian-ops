@@ -325,6 +325,7 @@ export interface DemoScenarioTurn {
   message: string;
   expect_tools: string[];
   expect_handoff: boolean | null;
+  expect_handling_mode: string | null;
   expect_facts: string[];
   expect_tool_anomaly: string | null;
   expect_pending_slot: string | null;
@@ -406,4 +407,67 @@ export interface DemoStepResult extends DemoState {
   turn: { message: string; expect_tools: string[]; workbench_events: string[] };
   error?: string;
 }
+
+/* ---------- 调试面板（demo-debug-console） ---------- */
+
+export interface DebugNodeStep {
+  name: string;
+  ms: number;
+  keys?: string[];
+}
+
+export interface DebugModelCall {
+  node_id: string;
+  ms: number;
+  messages?: { role: string; content: string }[];
+  raw?: string;
+  error?: string | { message?: string; [key: string]: unknown } | null;
+}
+
+export interface DebugEvent {
+  id?: number;
+  type: string;
+  task_id?: number | null;
+  ticket_id?: number | null;
+  before?: string;
+  after?: string;
+  summary?: string;
+  payload?: Record<string, unknown>;
+  created_at?: string;
+}
+
+export interface DebugFact {
+  key: string;
+  value: unknown;
+  source_type?: string;
+  source_ref?: string;
+}
+
+export interface DebugTurn {
+  session_id?: string;
+  message_id?: number | null;
+  reply_message_id?: number | null;
+  message?: string;
+  reply?: string;
+  route?: string | null;
+  handling_mode?: string | null;
+  handoff?: boolean;
+  handoff_reason?: string | null;
+  reply_mode?: string | null;
+  think_decision?: string | null;
+  nodes?: DebugNodeStep[];
+  model_calls?: DebugModelCall[];
+  snapshots?: Record<string, unknown>;
+  tasks?: Record<string, unknown>[];
+  facts?: DebugFact[];
+  events?: DebugEvent[];
+  created_at?: string;
+}
+
+export interface ChatDebugResponse {
+  enabled: boolean;
+  turns: DebugTurn[];
+  reason?: string;
+}
+
 
