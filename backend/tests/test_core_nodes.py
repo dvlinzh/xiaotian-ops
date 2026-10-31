@@ -11,7 +11,7 @@ import json
 import pytest
 
 from app.agent import persona
-from app.agent.core import nodes
+from app.agent.core import nodes, sops
 from app.agent.core.llm_config import NodeDisabled
 from app.models import AgentEvent, ConversationFact, ConversationTask, ScreeningEvent
 from app.services import conversation_state as cs
@@ -212,12 +212,11 @@ def test_route_forces_slow_even_when_model_says_fast(db):
     )
     state = nodes.route_node(_state(db, "S-r", "营业时间？"), db, FakeModel({"route": [fast]}))
     assert state["route"] == "slow"
-    assert state["route_assessment"]["model_route"] == "fast"
-    assert state["route_assessment"]["downgraded"] is True
+    assert state["route_assessment"]["forced_slow"] is True
     assert state["route_assessment"]["doc_query"] == "营业时间"
     event = db.query(AgentEvent).filter(AgentEvent.type == "route_decision").one()
     assert event.payload["route"] == "slow"
-    assert event.payload["model_route"] == "fast"
+    assert event.payload["forced_slow"] is True
     assert event.payload["doc_query"] == "营业时间"
 
 
@@ -229,7 +228,36 @@ def test_route_invalid_or_failed_stays_slow(db):
             FakeModel({"route": [response]}),
         )
         assert state["route"] == "slow"
-        assert state["route_assessment"]["model_route"] is None
+        assert state["route_assessment"]["forced_slow"] is False
+        assert state["route_assessment"]["confidence"] is None
+
+
+def test_route_recent_turns_limited_to_eight_and_open_tasks_only(db):
+    history = [
+        {"role": "user" if index % 2 == 0 else "assistant", "content": f"第 {index} 条"}
+        for index in range(12)
+    ]
+    fake = FakeModel(
+        {
+            "route": [
+                _json(
+                    {
+                        "route": "slow",
+                        "confidence": 0.9,
+                        "reason": "关联任务",
+                        "risk_flags": ["open_task"],
+                        "doc_query": "",
+                    }
+                )
+            ]
+        }
+    )
+    nodes.route_node(_state(db, "S-r8", "查订单", history=history), db, fake)
+    payload = json.loads(fake.calls[0]["messages"][1]["content"])
+    assert set(payload) == {"message", "recent_turns", "open_tasks"}
+    assert len(payload["recent_turns"]) == 8
+    assert payload["recent_turns"][-1]["content"] == "第 11 条"
+    assert "closed_tasks" not in payload and "kb_topics" not in payload
 
 
 # --- think ---
@@ -553,6 +581,113 @@ def test_think_reply_without_valid_reply_intent_hands_off(db):
         assert state["handoff_reason"] == "invalid_think", raw
 
 
+def test_think_reply_forced_handoff_after_customer_source_or_fact_problem(db):
+    for index, code in enumerate(["order_no_no_customer_source", "fact_missing"]):
+        fake = FakeModel(
+            {
+                "think": [
+                    _think(
+                        "reply",
+                        reply_intent={"order_no": "8821", "fields": ["status"]},
+                    )
+                ]
+            }
+        )
+        state = nodes.think_node(
+            _state(
+                db,
+                f"S-forced{index}",
+                "查订单 8821",
+                problems=[
+                    {
+                        "code": code,
+                        "check": "customer_source",
+                        "expected": "customer",
+                        "actual": None,
+                    }
+                ],
+            ),
+            db,
+            fake,
+        )
+        assert state["think_decision"] == "handoff", code
+        assert state["handoff_reason"] == "invalid_think", code
+
+
+def test_think_task_goal_comes_from_sop_not_model(db):
+    fake = FakeModel(
+        {
+            "think": [
+                _think(
+                    "tool",
+                    goal="模型编的目标",
+                    plan={"tool": "list_orders", "args": {"phone": "13800008821"}},
+                )
+            ]
+        }
+    )
+    state = nodes.think_node(
+        _state(db, "S-goal", "手机号 13800008821"), db, fake
+    )
+    task = db.get(ConversationTask, state["task_id"])
+    assert task.sop == "order_query"
+    assert task.goal == sops.SOPS["order_query"].goal
+
+
+def test_think_ignores_model_sop_but_rejects_unregistered(db):
+    # 本阶段模型不再输出 sop；带 order_query 也不影响选择
+    fake = FakeModel(
+        {
+            "think": [
+                _json(
+                    {
+                        "action": "ask",
+                        "sop": "order_query",
+                        "ask_intent": {"type": "ask_identifier", "slot": "order_no"},
+                    }
+                )
+            ]
+        }
+    )
+    state = nodes.think_node(_state(db, "S-sop-ok", "你好"), db, fake)
+    assert state["think_decision"] == "ask"
+
+    # 模型硬塞未注册 SOP → unsupported_sop
+    fake2 = FakeModel(
+        {
+            "think": [
+                _json(
+                    {
+                        "action": "tool",
+                        "sop": "refund_apply",
+                        "plan": {"tool": "get_order", "args": {"order_no": "8821"}},
+                    }
+                )
+            ]
+        }
+    )
+    rejected = nodes.think_node(_state(db, "S-sop-bad", "查订单 8821"), db, fake2)
+    assert rejected["think_decision"] == "handoff"
+    assert rejected["handoff_reason"] == "unsupported_sop"
+
+
+def test_think_payload_does_not_inject_sop_notes(db):
+    fake = FakeModel(
+        {
+            "think": [
+                _think(
+                    "ask",
+                    ask_intent={"type": "ask_identifier", "slot": "order_no"},
+                )
+            ]
+        }
+    )
+    nodes.think_node(_state(db, "S-notes", "你好"), db, fake)
+    payload = json.loads(fake.calls[0]["messages"][1]["content"])
+    assert "sop_notes" not in payload
+    assert payload["sops"][0]["status_field_map"]["退款中"] == ["refund_status"]
+
+
 def test_respond_finishes_task_after_verified_reply(db):
     task = _task_with_order_no(db, "S-resp-done")
     _seed_order_facts(db, "S-resp-done", task_id=task.id)
@@ -561,7 +696,7 @@ def test_respond_finishes_task_after_verified_reply(db):
         **_state(db, "S-resp-done", "查订单", task_id=task.id),
         "think_decision": "reply",
         "material_pack": {
-            "reply_intent": {"order_no": "8821", "fields": ["status"], "anomaly": None},
+            "reply_intent": {"order_no": "8821", "fields": ["status"]},
             "facts": {"status": "已支付未使用"},
             "anomaly": None,
         },
@@ -654,7 +789,7 @@ def test_act_not_found_reports_anomaly(db):
     assert event.payload["anomaly"] == "not_found"
 
 
-def test_act_list_orders_writes_candidates_fact(db, seeded):
+def test_act_list_orders_writes_candidates_summary(db, seeded):
     state = {
         **_state(db, "S-act-list", "手机号 13800008821", task_id=None),
         "plan": {"tool": "list_orders", "args": {"phone": "13800008821"}},
@@ -664,7 +799,32 @@ def test_act_list_orders_writes_candidates_fact(db, seeded):
     fact = db.query(ConversationFact).filter(
         ConversationFact.key == "order.candidates"
     ).one()
-    assert [item["order_no"] for item in fact.value] == ["8821"]
+    # 候选摘要只写订单号、产品名、状态（候选详情不进事实本）
+    assert fact.value == [
+        {"order_no": "8821", "product_name": "市动物园成人票", "status": "待出行"}
+    ]
+
+
+def test_act_get_order_writes_base_facts_for_any_status(db, seeded):
+    seeded.order_full.status = "已取消"
+    db.flush()
+    state = {
+        **_state(db, "S-act-base", "订单 8821", task_id=None),
+        "plan": {"tool": "get_order", "args": {"order_no": "8821"}},
+    }
+    nodes.act_node(state, db)
+    facts = {
+        fact.key: fact.value
+        for fact in db.query(ConversationFact)
+        .filter(ConversationFact.session_id == "S-act-base")
+        .all()
+    }
+    # 基础字段能取到就写（含出行时间与产品名），状态入口字段按状态追加
+    assert facts["order.travel_time"]
+    assert facts["order.product_name"] == "市动物园成人票"
+    assert "order.pay_entry" not in facts
+    assert "order.after_sale_entry" not in facts
+    assert "order.quantity" not in facts
 
 
 def test_act_tool_exception_becomes_tool_error(db, monkeypatch):
@@ -710,6 +870,11 @@ def _verify_state(db, session_id: str, task, reply_intent: dict, bounces=0) -> d
     }
 
 
+def _assert_problem_shape(problem: dict) -> None:
+    """verify 的每条 problem 只允许四键，不带建议文本。"""
+    assert set(problem) == {"code", "check", "expected", "actual"}, problem
+
+
 def test_verify_passes_with_confirmed_order_and_facts(db):
     task = _task_with_order_no(db, "S-v")
     _seed_order_facts(db, "S-v", task_id=task.id)
@@ -720,32 +885,208 @@ def test_verify_passes_with_confirmed_order_and_facts(db):
     assert result["verify_passed"] is True
     assert result["problems"] == []
     pack = result["material_pack"]
-    assert pack["facts"]["status"] == "已支付未使用"
-    assert pack["reply_intent"]["order_no"] == "8821"
+    # material_pack 新结构：reply_intent 不再带 anomaly，task 不再带 goal
+    assert set(pack) == {"reply_intent", "facts", "anomaly", "task", "allowed_fields"}
+    assert pack["reply_intent"] == {
+        "order_no": "8821",
+        "fields": ["status", "travel_time"],
+    }
+    assert list(pack["facts"]) == ["status", "travel_time"]  # 顺序与 fields 一致
+    assert pack["anomaly"] is None
+    assert set(pack["task"]) == {"id", "sop", "stage"}
+    assert pack["task"]["sop"] == "order_query"
+    # allowed_fields = 基础白名单 + 当前状态入口字段（已支付未使用无入口字段）
+    assert set(pack["allowed_fields"]) == set(sops.ORDER_QUERY_DISPLAY_FIELDS)
+    event = (
+        db.query(AgentEvent)
+        .filter(AgentEvent.session_id == "S-v", AgentEvent.type == "verify")
+        .one()
+    )
+    assert [check["name"] for check in event.payload["checks"]] == list(
+        sops.ORDER_QUERY_CHECKS
+    )
+    assert event.payload["bounce_count"] == 0
+    assert event.payload["problems"] == []
 
 
-def test_verify_quantity_without_source_fact_is_rejected(db):
-    task = _task_with_order_no(db, "S-vq")
-    _seed_order_facts(db, "S-vq", task_id=task.id)
+def test_sop_config_matches_new_design(db):
+    sop = sops.SOPS["order_query"]
+    # 基础白名单：不再含 quantity，包含 travel_time
+    assert sop.allowed_fields == (
+        "order_no",
+        "product_name",
+        "booking_date",
+        "travel_time",
+        "status",
+        "customer_name",
+        "amount",
+    )
+    assert "quantity" not in sops.DISPLAY_FACT_KEYS
+    # 状态入口字段与状态映射分开
+    assert sop.status_fields == ("pay_entry", "after_sale_entry", "refund_status")
+    assert sop.status_field_map["待支付"] == ("pay_entry",)
+    assert sop.status_field_map["已支付未使用"] == ()
+    assert sop.status_field_map["已完成"] == ("after_sale_entry",)
+    assert sop.status_field_map["已取消"] == ()
+    assert sop.status_field_map["退款中"] == ("refund_status",)
+    assert sop.status_field_map["已退款"] == ("refund_status",)
+    # checks 顺序与 07 §2.2 配置一致
+    assert sop.checks == (
+        "order_identity",
+        "customer_source",
+        "whitelist",
+        "status_fields",
+        "fact_backed",
+    )
+    assert sops.status_fields_for(sop, "退款中") == ("refund_status",)
+    assert sops.status_fields_for(sop, "未知状态") == ()
+
+
+def test_verify_problems_use_four_keys_and_new_codes(db):
+    task = _task_with_order_no(db, "S-vp")
+    _seed_order_facts(db, "S-vp", task_id=task.id)
+    db.flush()
+
+    cases = [
+        (
+            {"order_no": None, "fields": ["status"]},
+            "order_no_missing",
+            "order_identity",
+        ),
+        (
+            {"order_no": "非法 订单号!", "fields": ["status"]},
+            "order_no_invalid",
+            "order_identity",
+        ),
+        (
+            {"order_no": "9914", "fields": ["status"]},
+            "order_no_not_in_slots",
+            "order_identity",
+        ),
+        (
+            {"order_no": "8821", "fields": ["status"], "clear_evidence": True},
+            "order_no_no_customer_source",
+            "customer_source",
+        ),
+        (
+            {"order_no": "8821", "fields": []},
+            "fields_empty",
+            "whitelist",
+        ),
+        (
+            {"order_no": "8821", "fields": ["quantity"]},
+            "field_not_allowed",
+            "whitelist",
+        ),
+        (
+            {"order_no": "8821", "fields": ["refund_status"]},
+            "field_not_allowed_for_status",
+            "status_fields",
+        ),
+        (
+            {"order_no": "8821", "fields": ["amount"]},
+            "fact_missing",
+            "fact_backed",
+        ),
+    ]
+    for index, (intent, expected_code, expected_check) in enumerate(cases):
+        if intent.pop("clear_evidence", False):
+            task.slot_evidence = {}
+            db.flush()
+        state = _verify_state(db, f"S-vp{index}", task, intent)
+        result = nodes.verify_node(state, db)
+        assert result["verify_passed"] is False
+        codes = [item["code"] for item in result["problems"]]
+        assert expected_code in codes, (intent, codes)
+        problem = next(item for item in result["problems"] if item["code"] == expected_code)
+        _assert_problem_shape(problem)
+        assert problem["check"] == expected_check
+
+
+def test_verify_order_no_fact_mismatch(db):
+    task = _task_with_order_no(db, "S-vm")
+    _seed_order_facts(db, "S-vm", task_id=task.id)
+    cs.upsert_fact(
+        db,
+        "S-vm",
+        "order.order_no",
+        "9914",
+        source_type="tool",
+        source_ref="order:9914",
+    )
     db.flush()
     state = _verify_state(
-        db, "S-vq", task, {"order_no": "8821", "fields": ["quantity"]}
+        db, "S-vm", task, {"order_no": "8821", "fields": ["status"]}
     )
     result = nodes.verify_node(state, db)
     assert result["verify_passed"] is False
-    assert "fact_missing" in [item["code"] for item in result["problems"]]
+    problem = next(
+        item for item in result["problems"] if item["code"] == "order_no_fact_mismatch"
+    )
+    _assert_problem_shape(problem)
+    assert problem["check"] == "order_identity"
+
+
+def test_verify_status_fields_allowed_only_for_current_status(db):
+    task = _task_with_order_no(db, "S-vs")
+    _seed_order_facts(db, "S-vs", status="退款中", task_id=task.id)
+    cs.upsert_fact(
+        db,
+        "S-vs",
+        "order.refund_status",
+        "退款处理中",
+        source_type="tool",
+        source_ref="order:8821",
+    )
+    db.flush()
+    state = _verify_state(
+        db, "S-vs", task, {"order_no": "8821", "fields": ["status", "refund_status"]}
+    )
+    result = nodes.verify_node(state, db)
+    assert result["verify_passed"] is True
+    # 退款中状态入口字段进入 allowed_fields
+    assert "refund_status" in result["material_pack"]["allowed_fields"]
+    assert result["material_pack"]["facts"]["refund_status"] == "退款处理中"
+
+
+def test_verify_anomaly_short_circuit_and_contract(db):
+    task = _task_with_order_no(db, "S-va")
+    _seed_order_facts(db, "S-va", task_id=task.id)
+    db.flush()
+    valid = {
+        **_state(db, "S-va", "查订单", task_id=task.id),
+        "think_decision": "reply",
+        "reply_intent": {"order_no": None, "fields": [], "anomaly": "not_found"},
+    }
+    result = nodes.verify_node(valid, db)
+    assert result["verify_passed"] is True
+    pack = result["material_pack"]
+    assert pack["anomaly"] == "not_found"
+    assert pack["facts"] == {}
+    assert pack["allowed_fields"] == []
+    assert pack["reply_intent"] == {"order_no": None, "fields": []}
+
+    for index, anomaly in enumerate(["bad_code", "not_found"]):
+        intent = {"order_no": None, "fields": [], "anomaly": anomaly}
+        if anomaly == "not_found":
+            intent = {"order_no": "8821", "fields": ["status"], "anomaly": anomaly}
+        state = {
+            **_state(db, f"S-va{index}", "查订单", task_id=task.id),
+            "think_decision": "reply",
+            "reply_intent": intent,
+        }
+        result = nodes.verify_node(state, db)
+        assert result["verify_passed"] is False
+        problem = next(
+            item for item in result["problems"] if item["code"] == "anomaly_contract"
+        )
+        _assert_problem_shape(problem)
+        assert problem["check"] == "anomaly"
 
 
 def test_verify_dispatches_declared_sop_checks_and_rejects_unknown(db, monkeypatch):
     from app.agent.core.sops import SOP, SOPS
 
-    # order_query 的核对项来自注册项声明
-    assert SOPS["order_query"].checks == (
-        "whitelist",
-        "fact_backed",
-        "order_identity",
-        "customer_source",
-    )
     monkeypatch.setitem(
         SOPS,
         "broken_sop",
@@ -766,6 +1107,35 @@ def test_verify_dispatches_declared_sop_checks_and_rejects_unknown(db, monkeypat
     result = nodes.verify_node(state, db)
     assert result["verify_passed"] is False
     assert [item["code"] for item in result["problems"]] == ["unknown_check"]
+    _assert_problem_shape(result["problems"][0])
+    assert result["problems"][0]["check"] == "no_such_check"
+
+
+def test_verify_config_missing_hands_off(db, monkeypatch):
+    from app.agent.core.sops import SOP, SOPS
+
+    monkeypatch.setitem(
+        SOPS,
+        "broken_config",
+        SOP(
+            id="broken_config",
+            goal="测试配置缺失",
+            tools=("get_order",),
+            allowed_fields=(),
+        ),
+    )
+    task = cs.create_task(db, "S-vc", "broken_config")
+    db.flush()
+    state = {
+        **_state(db, "S-vc", "查订单", task_id=task.id),
+        "think_decision": "reply",
+        "reply_intent": {"order_no": "8821", "fields": ["status"]},
+    }
+    result = nodes.verify_node(state, db)
+    assert result["verify_passed"] is False
+    assert result["handoff"] is True
+    assert result["handoff_reason"] == "config_invalid"
+    assert result["verify_result"]["problems"] == []
 
 
 def test_verify_rejects_order_without_customer_source(db):
@@ -778,7 +1148,9 @@ def test_verify_rejects_order_without_customer_source(db):
     )
     result = nodes.verify_node(state, db)
     assert result["verify_passed"] is False
-    assert "order_no_no_source" in [item["code"] for item in result["problems"]]
+    assert "order_no_no_customer_source" in [
+        item["code"] for item in result["problems"]
+    ]
 
 
 def test_verify_rejects_field_outside_whitelist(db):
@@ -790,7 +1162,10 @@ def test_verify_rejects_field_outside_whitelist(db):
     )
     result = nodes.verify_node(state, db)
     assert result["verify_passed"] is False
-    assert "field_not_allowed" in [item["code"] for item in result["problems"]]
+    problem = next(
+        item for item in result["problems"] if item["code"] == "field_not_allowed"
+    )
+    assert problem["check"] == "whitelist"
 
 
 def test_verify_rejects_missing_fact(db):
@@ -802,18 +1177,10 @@ def test_verify_rejects_missing_fact(db):
     )
     result = nodes.verify_node(state, db)
     assert result["verify_passed"] is False
-    assert "fact_missing" in [item["code"] for item in result["problems"]]
-
-
-def test_verify_allows_anomaly_without_detail(db):
-    state = {
-        **_state(db, "S-v5", "查订单"),
-        "think_decision": "reply",
-        "reply_intent": {"order_no": None, "fields": [], "anomaly": "not_found"},
-    }
-    result = nodes.verify_node(state, db)
-    assert result["verify_passed"] is True
-    assert result["material_pack"]["anomaly"] == "not_found"
+    problem = next(
+        item for item in result["problems"] if item["code"] == "fact_missing"
+    )
+    assert problem["check"] == "fact_backed"
 
 
 def test_verify_bounce_limit_requests_handoff(db):
@@ -832,6 +1199,10 @@ def test_verify_bounce_limit_requests_handoff(db):
     assert result["verify_bounces"] == nodes.MAX_VERIFY_BOUNCES
     assert result["handoff"] is True
     assert result["handoff_reason"] == "verify_bounce_limit"
+    event = db.query(AgentEvent).filter(
+        AgentEvent.session_id == "S-v6", AgentEvent.type == "verify"
+    ).one()
+    assert event.payload["bounce_count"] == nodes.MAX_VERIFY_BOUNCES
 
 
 # --- respond ---
@@ -848,20 +1219,23 @@ def test_respond_reply_uses_material_pack_only(db):
         "S-resp",
         think_decision="reply",
         material_pack={
-            "reply_intent": {"order_no": "8821", "fields": ["status"], "anomaly": None},
+            "reply_intent": {"order_no": "8821", "fields": ["status"]},
             "facts": {"status": "已支付未使用"},
             "anomaly": None,
+            "task": {"id": 1, "sop": "order_query", "stage": "replying"},
+            "allowed_fields": ["status"],
         },
     )
     result = nodes.respond_node(state, db, fake)
     assert result["reply"] == "查到订单 8821，当前状态是已支付未使用。"
     assert result["reply_mode"] == "reply"
     content = fake.calls[0]["messages"][1]["content"]
-    assert "material_pack" in content
     payload = json.loads(content)
-    # respond 只拿到 material_pack，不直接读事实本
-    assert set(payload) == {"material_pack"}
+    # 新设计：respond 收到 message / recent_turns / material_pack，不直接读事实本
+    assert set(payload) == {"message", "recent_turns", "material_pack"}
     assert payload["material_pack"]["facts"] == {"status": "已支付未使用"}
+    assert "anomaly" in payload["material_pack"]
+    assert "goal" not in (payload["material_pack"]["task"] or {})
 
 
 def test_respond_reply_falls_back_to_minimal_facts(db):
@@ -871,7 +1245,7 @@ def test_respond_reply_falls_back_to_minimal_facts(db):
         "S-resp-fail",
         think_decision="reply",
         material_pack={
-            "reply_intent": {"order_no": "8821", "fields": ["status"], "anomaly": None},
+            "reply_intent": {"order_no": "8821", "fields": ["status"]},
             "facts": {"status": "已支付未使用"},
             "anomaly": None,
         },
@@ -970,6 +1344,11 @@ def test_conditional_routes():
     assert nodes.think_route({"think_decision": "handoff"}) == "handoff"
     assert nodes.verify_route({"verify_passed": True}) == "respond"
     assert nodes.verify_route({"verify_passed": False, "verify_bounces": 1}) == "think"
+    # 配置缺失 / 内部异常：节点已置 handoff，条件边必须直接转 handoff。
+    assert (
+        nodes.verify_route({"verify_passed": False, "verify_bounces": 0, "handoff": True})
+        == "handoff"
+    )
     assert (
         nodes.verify_route(
             {"verify_passed": False, "verify_bounces": nodes.MAX_VERIFY_BOUNCES}

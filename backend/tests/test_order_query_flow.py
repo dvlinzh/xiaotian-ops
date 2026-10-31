@@ -46,6 +46,16 @@ ROUTE_SLOW = json.dumps(
     },
     ensure_ascii=False,
 )
+ROUTE_FAST = json.dumps(
+    {
+        "route": "fast",
+        "confidence": 0.95,
+        "reason": "文档可答",
+        "risk_flags": [],
+        "doc_query": "营业时间",
+    },
+    ensure_ascii=False,
+)
 ASK_REPLY = "麻烦您把订单号发我一下，我帮您查～"
 
 
@@ -352,9 +362,42 @@ def test_order_no_only_replies_status_and_travel_time(db, seeded):
     assert "route_decision" in types
     assert types.count("think_decision") == 2
     assert "tool_call" in types and "tool_result" in types
+    route_event = last_agent_event(db, result["session_id"], "route_decision")
+    assert route_event is not None
+    assert "forced_slow" in (route_event.payload or {}), "route_decision 需带 forced_slow"
+    assert (route_event.payload or {})["forced_slow"] is False
     verify_event = last_agent_event(db, result["session_id"], "verify")
     assert verify_event is not None
     assert (verify_event.payload or {}).get("passed") is True
+
+
+def test_route_fast_is_forced_slow(db, seeded):
+    """routing spec：本变更不接线 fast，模型给 fast 也必须强制降级为 slow。"""
+    order = seeded.order_full
+    result, _fake = run_turn(
+        db,
+        None,
+        f"帮我查下订单 {order.order_no}",
+        route=[ROUTE_FAST],
+        think=[
+            think_tool(
+                "get_order",
+                {"order_no": order.order_no},
+                slots=[slot("order_no", order.order_no, order.order_no)],
+            ),
+            think_reply(order.order_no, ["status", "travel_time", "product_name"]),
+        ],
+        respond=[
+            f"查到订单 {order.order_no}，状态：{order.status}，"
+            f"出行时间 {travel_day(order)}。"
+        ],
+    )
+
+    assert result["route"] == "slow"
+    route_event = last_agent_event(db, result["session_id"], "route_decision")
+    assert route_event is not None
+    assert (route_event.payload or {}).get("forced_slow") is True, route_event.payload
+    assert single_task(db, result["session_id"]).status == "done"
 
 
 # --- 5.2 缺标识追问、短回答绑定与 asked_count ---
@@ -875,8 +918,9 @@ def test_status_returns_matching_fact_fields(db, seeded, case):
     if case["fact_key"] is not None:
         assert case["fact_key"] in facts
     if case["status"] == "已取消":
-        assert "order.travel_time" not in facts
-        assert "order.product_name" not in facts
+        # 07 §2.1/§2.4：确认订单后基础字段恒写；已取消订单也有出行时间与产品名。
+        assert travel_day(order) in str(facts["order.travel_time"])
+        assert facts["order.product_name"] == product_name
 
     assert single_task(db, result["session_id"]).status == "done"
 
@@ -901,7 +945,11 @@ def test_verify_rejects_unconfirmed_order_detail_and_think_asks(db, seeded):
     verify_event = last_agent_event(db, session_id, "verify")
     assert verify_event is not None
     assert (verify_event.payload or {}).get("passed") is False
-    assert (verify_event.payload or {}).get("problems")
+    problems = (verify_event.payload or {}).get("problems")
+    assert problems
+    for problem in problems:
+        # verify 打回项契约：固定四键，不给建议 / 自由文本。
+        assert set(problem) == {"code", "check", "expected", "actual"}, problem
 
     assert "8821" not in result["reply"], "verify 打回后不得把无来源订单号发给顾客"
     tasks = session_tasks(db, session_id)

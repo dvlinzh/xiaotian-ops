@@ -21,7 +21,13 @@ from .. import screening
 from ..toolbox import ORDER_ANOMALY_CODES, call_tool
 from . import contracts, prompts
 from .llm_config import NodeDisabled
-from .sops import DISPLAY_FACT_KEYS, SOPS, get_sop, reply_fields_for, sop_prompt_lines
+from .sops import (
+    DISPLAY_FACT_KEYS,
+    SOPS,
+    get_sop,
+    sop_for_tool,
+    status_fields_for,
+)
 from .state import AgentState, THINK_ACTIONS
 
 # 一轮内工具调用与 verify 打回上限（设计 03）。
@@ -363,30 +369,21 @@ def safety_node(state: AgentState, db: Session, complete) -> AgentState:
 
 
 def route_node(state: AgentState, db: Session, complete) -> AgentState:
-    """按能力分流；本变更一律强制 slow，fast 记审计后降级。"""
+    """按能力分流；本阶段一律输出 slow，模型判 fast 只记强制降级审计。"""
     session_id = state["session_id"]
     loaded = _load(db, state)
     open_tasks = [
         {
             "sop": task.sop,
-            "goal": task.goal,
             "status": task.status,
             "pending_question": cs.pending_for(task) or None,
         }
         for task in loaded.open_tasks()
     ]
-    finished = cs.load_state(db, session_id, include_finished=True).tasks
-    closed_tasks = [
-        {"sop": task.sop, "goal": task.goal, "status": task.status}
-        for task in finished
-        if task.status in ("done", "closed")
-    ][-3:]
     payload = {
         "message": str(state.get("message") or ""),
-        "recent_turns": _recent_turns(state, limit=10),
+        "recent_turns": _recent_turns(state, limit=8),
         "open_tasks": open_tasks,
-        "closed_tasks": closed_tasks,
-        "kb_topics": [],
     }
     model_route: str | None = None
     confidence: float | None = None
@@ -409,15 +406,14 @@ def route_node(state: AgentState, db: Session, complete) -> AgentState:
     except Exception as exc:  # noqa: BLE001 - 快路径是可选优化，失败按 slow
         reason = f"route_error:{type(exc).__name__}"
 
+    # 本阶段 fast 不接线：模型给 fast 也强制按 slow，只记审计供后续接入准备。
+    forced_slow = model_route == "fast"
     assessment = {
-        "route": "slow",
-        "model_route": model_route,
         "confidence": confidence,
         "reason": reason,
         "risk_flags": risk_flags,
         "doc_query": doc_query,
-        # 本变更未接线 fast 文档路径：模型给 fast 也一律降级为 slow。
-        "downgraded": model_route == "fast",
+        "forced_slow": forced_slow,
     }
     cs.record_event(
         db,
@@ -425,9 +421,18 @@ def route_node(state: AgentState, db: Session, complete) -> AgentState:
         task_id=state.get("task_id"),
         type="route_decision",
         summary=f"route=slow（模型：{model_route or 'unavailable'}）",
-        payload=assessment,
+        payload={
+            "route": "slow",
+            "confidence": confidence,
+            "reason": reason,
+            "risk_flags": risk_flags,
+            "doc_query": doc_query,
+            "forced_slow": forced_slow,
+        },
     )
-    return _result(state, _task_by_id(db, state.get("task_id")), route="slow", route_assessment=assessment)
+    return _result(
+        state, _task_by_id(db, state.get("task_id")), route="slow", route_assessment=assessment
+    )
 
 
 # --- think ---
@@ -526,13 +531,16 @@ def think_node(state: AgentState, db: Session, complete) -> AgentState:
                 "id": sop.id,
                 "goal": sop.goal,
                 "tools": list(sop.tools),
-                "display_fields": list(sop.allowed_fields),
+                "allowed_fields": list(sop.allowed_fields),
                 "status_fields": list(sop.status_fields),
+                "status_field_map": {
+                    status: list(fields)
+                    for status, fields in (sop.status_field_map or {}).items()
+                },
                 "max_candidates": sop.max_candidates,
             }
             for sop in SOPS.values()
         ],
-        "sop_notes": sop_prompt_lines(),
     }
     try:
         text = complete(
@@ -574,16 +582,20 @@ def _apply_think(
         return _think_handoff(
             state, db, task, prompts.REASON_INVALID_THINK, f"非法 action：{action!r}"
         )
-    sop_id = str(raw.get("sop") or "").strip()
-    if sop_id and sop_id not in SOPS:
+    # 模型不再输出 sop：这里只兜底校验；SOP 选择由工具 / 当前任务推导。
+    model_sop = str(raw.get("sop") or "").strip()
+    if model_sop and model_sop not in SOPS:
         return _think_handoff(
-            state, db, task, prompts.REASON_UNSUPPORTED_SOP, f"未注册 SOP：{sop_id}"
+            state, db, task, prompts.REASON_UNSUPPORTED_SOP, f"未注册 SOP：{model_sop}"
         )
     plan_raw = raw.get("plan") if isinstance(raw.get("plan"), dict) else {}
     tool = str(plan_raw.get("tool") or "").strip()
-    if not sop_id and tool and any(tool in sop.tools for sop in SOPS.values()):
-        sop_id = "order_query"
-    sop = get_sop(sop_id) or (get_sop(task.sop) if task is not None else None)
+    # 本阶段动作需要订单能力时恒用 order_query；tool 动作从工具反推 SOP。
+    sop = (
+        sop_for_tool(tool)
+        if action == "tool"
+        else (get_sop(task.sop) if task is not None else get_sop("order_query"))
+    )
 
     # action=tool 只允许当前 SOP 的工具；具体参数在槽位落库后再解析。
     if action == "tool" and (sop is None or tool not in sop.tools):
@@ -592,7 +604,25 @@ def _apply_think(
             db,
             task,
             prompts.REASON_INVALID_THINK,
-            f"越权工具：{tool!r}（sop={sop_id or 'none'}）",
+            f"越权工具：{tool!r}（sop={sop.id if sop is not None else 'none'}）",
+        )
+
+    # verify 打回项里的代码强制规则：不得原样再 reply。
+    problem_codes = {
+        str(item.get("code"))
+        for item in (state.get("problems") or [])
+        if isinstance(item, dict)
+    }
+    if action == "reply" and problem_codes & {
+        "order_no_no_customer_source",
+        "fact_missing",
+    }:
+        return _think_handoff(
+            state,
+            db,
+            task,
+            prompts.REASON_INVALID_THINK,
+            "verify 打回项禁止继续 reply",
         )
 
     # slot 校验：quote 必须来自对话；候选确认必须是本轮的肯定选择。
@@ -644,29 +674,30 @@ def _apply_think(
             source = "customer"
         validated.append({"slot": slot, "value": str(value), "quote": quote, "source": source})
 
-    # 需要订单能力的动作必须落到 order_query 任务上。
+    # 需要订单能力的动作必须落到 order_query 任务上；新任务目标取 SOP.goal。
     if (
         task is None
         and action in ("tool", "ask", "reply")
         and (sop is not None or validated)
     ):
-        goal = str(raw.get("goal") or (sop.goal if sop is not None else ""))
+        target_sop = sop or get_sop("order_query")
         task = cs.create_task(
             db,
             session_id,
-            (sop.id if sop is not None else "order_query"),
-            scenario=(sop.id if sop is not None else "order_query"),
-            goal=goal,
+            target_sop.id,
+            scenario=target_sop.id,
+            goal=target_sop.goal,
             stage="collecting",
         )
     if task is None and action == "ask":
         # 没有任何任务时也可以先追问订单标识（只注册了订单查询）。
+        target_sop = sop or get_sop("order_query")
         task = cs.create_task(
             db,
             session_id,
-            "order_query",
-            scenario="order_query",
-            goal=str(raw.get("goal") or "查询订单"),
+            target_sop.id,
+            scenario=target_sop.id,
+            goal=target_sop.goal,
             stage="collecting",
         )
 
@@ -911,7 +942,16 @@ def act_node(state: AgentState, db: Session) -> AgentState:
     facts_written: list[str] = []
     if result.ok:
         if tool == "list_orders":
-            value = list(result.data or [])
+            # 候选摘要只写订单号、产品名、状态，供追问渲染；候选详情不进事实本。
+            value = [
+                {
+                    "order_no": str(item.get("order_no") or ""),
+                    "product_name": str(item.get("product_name") or ""),
+                    "status": str(item.get("status") or ""),
+                }
+                for item in (result.data or [])
+                if isinstance(item, dict)
+            ]
             cs.upsert_fact(
                 db,
                 session_id,
@@ -991,135 +1031,278 @@ def act_node(state: AgentState, db: Session) -> AgentState:
 # --- verify ---
 
 # SOP 注册项声明的命名核对项；新增 SOP 只声明 checks，不改 verify 代码。
-def _check_whitelist(ctx: dict) -> list[dict]:
+# problems 每项固定四键 {code, check, expected, actual}，不给建议。
+def _problem(code: str, check: str, expected, actual) -> dict:
+    return {"code": code, "check": check, "expected": expected, "actual": actual}
+
+
+def _check_order_identity(ctx: dict) -> list[dict]:
+    order_no = ctx["order_no"]
+    if not order_no:
+        return [
+            _problem(
+                "order_no_missing",
+                "order_identity",
+                "2-50 位字母数字与连字符",
+                None,
+            )
+        ]
+    if not ORDER_NO_RE.fullmatch(order_no):
+        return [
+            _problem(
+                "order_no_invalid",
+                "order_identity",
+                "2-50 位字母数字与连字符",
+                order_no,
+            )
+        ]
+    problems = []
+    slot_order_no = str(ctx["slots"].get("order_no") or "")
+    if slot_order_no != order_no:
+        problems.append(
+            _problem(
+                "order_no_not_in_slots",
+                "order_identity",
+                slot_order_no or None,
+                order_no,
+            )
+        )
+    fact_order_no = str(ctx["facts"].get("order.order_no") or "")
+    if fact_order_no != order_no:
+        problems.append(
+            _problem(
+                "order_no_fact_mismatch",
+                "order_identity",
+                fact_order_no or None,
+                order_no,
+            )
+        )
+    return problems
+
+
+def _check_customer_source(ctx: dict) -> list[dict]:
+    if not ctx["order_no"]:
+        return []
+    evidence = ctx["evidence"] or {}
+    source = evidence.get("source")
+    quote = evidence.get("quote") or ""
+    if source in ("customer", "candidate") and quote:
+        return []
     return [
-        {"code": "field_not_allowed", "detail": field}
+        _problem(
+            "order_no_no_customer_source",
+            "customer_source",
+            "slot_evidence.order_no.source=customer|candidate 且 quote 非空",
+            {"source": source, "quote": quote},
+        )
+    ]
+
+
+def _check_whitelist(ctx: dict) -> list[dict]:
+    fields = ctx["fields"]
+    if not fields:
+        return [_problem("fields_empty", "whitelist", "非空字符串数组", fields)]
+    allowed = ctx["allowed_base"] + ctx["entry_all"]
+    return [
+        _problem("field_not_allowed", "whitelist", list(allowed), field)
+        for field in fields
+        if field not in allowed
+    ]
+
+
+def _check_status_fields(ctx: dict) -> list[dict]:
+    return [
+        _problem(
+            "field_not_allowed_for_status",
+            "status_fields",
+            list(ctx["status_allowed"]),
+            field,
+        )
         for field in ctx["fields"]
-        if field not in ctx["allowed"]
+        if field in ctx["entry_all"] and field not in ctx["status_allowed"]
     ]
 
 
 def _check_fact_backed(ctx: dict) -> list[dict]:
     problems = []
     for field in ctx["fields"]:
-        if field not in ctx["allowed"]:
-            continue  # 白名单已由 whitelist 检查报错
         key = DISPLAY_FACT_KEYS.get(field)
-        if key is None or key not in ctx["facts"]:
-            problems.append({"code": "fact_missing", "detail": field})
+        value = ctx["facts"].get(key) if key is not None else None
+        if key is None or value in (None, ""):
+            problems.append(_problem("fact_missing", "fact_backed", key, value))
     return problems
 
 
-def _check_order_identity(ctx: dict) -> list[dict]:
-    if not (ctx["fields"] or ctx["order_no"]):
-        return []
-    order_no = ctx["order_no"]
-    if not order_no:
-        return [{"code": "order_no_missing", "detail": "回复引用了订单事实但没有订单号"}]
-    slot_order_no = str(ctx["slots"].get("order_no") or "")
-    if slot_order_no != order_no:
-        return [
-            {
-                "code": "order_no_not_confirmed",
-                "detail": f"slots={slot_order_no or '无'}，回复={order_no}",
-            }
-        ]
-    fact_order_no = str(ctx["facts"].get("order.order_no") or "")
-    if fact_order_no != order_no:
-        return [
-            {
-                "code": "order_no_mismatch",
-                "detail": f"事实本={fact_order_no or '无'}",
-            }
-        ]
-    return []
-
-
-def _check_customer_source(ctx: dict) -> list[dict]:
-    if not ctx["order_no"]:
-        return []
-    if ctx["evidence"].get("source") not in ("customer", "candidate"):
-        return [{"code": "order_no_no_source", "detail": "订单号没有顾客来源"}]
-    return []
-
-
 VERIFY_CHECKS = {
-    "whitelist": _check_whitelist,
-    "fact_backed": _check_fact_backed,
     "order_identity": _check_order_identity,
     "customer_source": _check_customer_source,
+    "whitelist": _check_whitelist,
+    "status_fields": _check_status_fields,
+    "fact_backed": _check_fact_backed,
 }
 
 
-def verify_node(state: AgentState, db: Session) -> AgentState:
-    """纯代码核对；不调模型、不读对话；按 SOP 注册项的 checks 逐个执行。"""
+def _build_material_pack(
+    task: ConversationTask | None,
+    order_no: str,
+    fields: list[str],
+    facts: dict,
+    anomaly: str | None,
+) -> dict:
+    """按被引用字段组装素材包；facts 只放字段引用到的 key/value。"""
+    pack_facts: dict = {}
+    for field in fields:
+        key = DISPLAY_FACT_KEYS.get(field)
+        if key is not None and key in facts:
+            pack_facts[field] = facts[key]
+    allowed: list[str] = []
+    if anomaly is None:
+        sop = get_sop(task.sop) if task is not None else None
+        if sop is not None:
+            status = str(facts.get("order.status") or "").strip()
+            allowed = sorted(
+                set(sop.allowed_fields) | set(status_fields_for(sop, status))
+            )
+    return {
+        "reply_intent": {
+            "order_no": order_no or None,
+            "fields": list(fields),
+        },
+        "facts": pack_facts,
+        "anomaly": anomaly,
+        "task": (
+            {"id": task.id, "sop": task.sop, "stage": task.stage}
+            if task is not None
+            else None
+        ),
+        "allowed_fields": allowed,
+    }
+
+
+def _verify_impl(state: AgentState, db: Session) -> AgentState:
     task = _task_by_id(db, state.get("task_id"))
     facts = _fact_map(_load(db, state))
-    sop = get_sop(task.sop if task is not None else "order_query") or get_sop("order_query")
-    allowed = set(reply_fields_for(sop)) if sop is not None else set()
     intent = state.get("reply_intent") or {}
     order_no = str(intent.get("order_no") or "").strip()
     anomaly = str(intent.get("anomaly") or "").strip() or None
     fields = [str(field) for field in (intent.get("fields") or [])]
-    slots = dict(task.slots or {}) if task is not None else {}
-    evidence = cs.slot_evidence_for(task, "order_no")
+    bounce_count = int(state.get("verify_bounces") or 0)
+    sop = get_sop(task.sop) if task is not None else None
+    checks_log: list[dict] = []
     problems: list[dict] = []
 
-    context = {
-        "fields": fields,
-        "order_no": order_no,
-        "anomaly": anomaly,
-        "facts": facts,
-        "slots": slots,
-        "evidence": evidence,
-        "allowed": allowed,
-    }
-    for check_name in (sop.checks if sop is not None else ()):
-        handler = VERIFY_CHECKS.get(check_name)
-        if handler is None:
-            problems.append({"code": "unknown_check", "detail": check_name})
-            continue
-        problems.extend(handler(context))
-
-    if anomaly is not None and anomaly not in ORDER_ANOMALY_CODES:
-        problems.append({"code": "bad_anomaly", "detail": anomaly})
-    if anomaly is not None and (fields or order_no):
-        problems.append({"code": "anomaly_with_detail", "detail": "异常状态不返回订单详情"})
-
-    referenced = {
-        field: facts[DISPLAY_FACT_KEYS[field]]
-        for field in fields
-        if field in allowed
-        and DISPLAY_FACT_KEYS.get(field) in facts
-    }
-    passed = not problems
-    verify_result = {"passed": passed, "problems": problems}
-    if passed:
-        material_pack = {
-            "reply_intent": {
-                "order_no": order_no or None,
-                "fields": fields,
-                "anomaly": anomaly,
-            },
-            "facts": referenced,
-            "anomaly": anomaly,
-            "task": (
-                {"id": task.id, "sop": task.sop, "stage": task.stage, "goal": task.goal}
-                if task is not None
-                else None
-            ),
-            "allowed_fields": sorted(allowed),
+    # SOP 配置缺失：不猜着放行，直接转人工。
+    if (
+        sop is None
+        or not sop.allowed_fields
+        or not sop.status_fields
+        or not sop.status_field_map
+    ):
+        verify_result = {
+            "passed": False,
+            "checks": [],
+            "problems": [],
+            "bounce_count": bounce_count,
         }
+        _audit(
+            db,
+            state,
+            "verify",
+            task_id=task.id if task is not None else None,
+            summary="配置缺失：config_invalid",
+            payload={**verify_result, "error": "config_invalid"},
+        )
+        return _result(
+            state,
+            task,
+            verify_result=verify_result,
+            verify_passed=False,
+            problems=[],
+            material_pack={},
+            verify_bounces=bounce_count,
+            handoff=True,
+            handoff_reason="config_invalid",
+        )
+
+    material_pack: dict = {}
+    if anomaly is not None:
+        # 3.1 异常码短路：先查契约，合法异常直接产出空事实素材包。
+        contract_ok = anomaly in ORDER_ANOMALY_CODES and not order_no and not fields
+        checks_log.append(
+            {"name": "anomaly", "ok": contract_ok, "detail": anomaly}
+        )
+        if contract_ok:
+            material_pack = _build_material_pack(task, "", [], {}, anomaly)
+        else:
+            problems.append(
+                _problem(
+                    "anomaly_contract",
+                    "anomaly",
+                    "anomaly 仅与空 order_no/fields 同时出现",
+                    {"order_no": order_no or None, "fields": fields, "anomaly": anomaly},
+                )
+            )
     else:
-        material_pack = {}
-    bounces = int(state.get("verify_bounces") or 0) + 1 if not passed else 0
+        status = str(facts.get("order.status") or "").strip()
+        context = {
+            "fields": fields,
+            "order_no": order_no,
+            "anomaly": anomaly,
+            "facts": facts,
+            "slots": dict(task.slots or {}) if task is not None else {},
+            "evidence": cs.slot_evidence_for(task, "order_no"),
+            "allowed_base": tuple(sop.allowed_fields),
+            "entry_all": tuple(sop.status_fields),
+            "status_allowed": status_fields_for(sop, status),
+        }
+        for check_name in sop.checks:
+            handler = VERIFY_CHECKS.get(check_name)
+            if handler is None:
+                problems.append(
+                    _problem("unknown_check", check_name, "已定义的核对项", check_name)
+                )
+                checks_log.append(
+                    {"name": check_name, "ok": False, "detail": "unknown_check"}
+                )
+                continue
+            found = handler(context)
+            checks_log.append(
+                {
+                    "name": check_name,
+                    "ok": not found,
+                    "detail": "" if not found else "、".join(item["code"] for item in found),
+                }
+            )
+            problems.extend(found)
+        if not problems:
+            material_pack = _build_material_pack(
+                task, order_no, fields, facts, anomaly
+            )
+
+    passed = not problems
+    bounces = bounce_count if passed else bounce_count + 1
+    verify_result = {
+        "passed": passed,
+        "checks": checks_log,
+        "problems": problems,
+        "bounce_count": bounces,
+    }
     _audit(
         db,
         state,
         "verify",
         task_id=task.id if task is not None else None,
-        summary="通过" if passed else "打回：" + "、".join(item["code"] for item in problems),
-        payload=verify_result,
+        summary=(
+            "通过"
+            if passed
+            else "打回：" + "、".join(item["code"] for item in problems)
+        ),
+        payload={
+            **verify_result,
+            "order_no": order_no or None,
+            "fields": fields,
+            "anomaly": anomaly,
+        },
     )
     updates: dict = {
         "verify_result": verify_result,
@@ -1135,6 +1318,44 @@ def verify_node(state: AgentState, db: Session) -> AgentState:
             "handoff_reason": prompts.REASON_VERIFY_BOUNCE_LIMIT,
         }
     return _result(state, task, **updates)
+
+
+def verify_node(state: AgentState, db: Session) -> AgentState:
+    """纯代码核对；不调模型、不读对话；按 SOP 注册项的 checks 逐个执行。
+
+    配置缺失与内部异常都不放行未核内容，直接转人工。
+    """
+    try:
+        return _verify_impl(state, db)
+    except Exception as exc:  # noqa: BLE001 - 内部异常不放行未核内容
+        task = _task_by_id(db, state.get("task_id"))
+        verify_result = {
+            "passed": False,
+            "checks": [],
+            "problems": [],
+            "bounce_count": int(state.get("verify_bounces") or 0),
+        }
+        try:
+            _audit(
+                db,
+                state,
+                "verify",
+                task_id=task.id if task is not None else None,
+                summary="内部异常：internal_verify_error",
+                payload={**verify_result, "error": type(exc).__name__},
+            )
+        except Exception:  # noqa: BLE001 - 审计失败不影响转人工
+            pass
+        return _result(
+            state,
+            task,
+            verify_result=verify_result,
+            verify_passed=False,
+            problems=[],
+            material_pack={},
+            handoff=True,
+            handoff_reason="internal_verify_error",
+        )
 
 
 # --- respond ---
@@ -1195,6 +1416,8 @@ def _ask_reply(state: AgentState, db: Session, complete) -> str:
         return _format_candidates(ask_intent)
     task = _task_by_id(db, state.get("task_id"))
     payload = {
+        "message": str(state.get("message") or ""),
+        "recent_turns": _recent_turns(state, limit=8),
         "ask_intent": {
             "type": ask_intent.get("type"),
             "slot": ask_intent.get("slot"),
@@ -1216,7 +1439,11 @@ def _ask_reply(state: AgentState, db: Session, complete) -> str:
 
 def _material_reply(state: AgentState, db: Session, complete) -> str:
     material_pack = state.get("material_pack") or {}
-    payload = {"material_pack": material_pack}
+    payload = {
+        "message": str(state.get("message") or ""),
+        "recent_turns": _recent_turns(state, limit=8),
+        "material_pack": material_pack,
+    }
     try:
         text = complete(
             db,
@@ -1327,6 +1554,9 @@ def think_route(state: AgentState) -> str:
 def verify_route(state: AgentState) -> str:
     if state.get("verify_passed"):
         return "respond"
+    # config_invalid / internal_verify_error / verify_bounce_limit 都已在节点内置 handoff。
+    if state.get("handoff"):
+        return "handoff"
     if int(state.get("verify_bounces") or 0) >= MAX_VERIFY_BOUNCES:
         return "handoff"
     return "think"

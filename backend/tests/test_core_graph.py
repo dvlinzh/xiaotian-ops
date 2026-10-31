@@ -186,8 +186,8 @@ def test_run_chat_route_fast_is_downgraded_to_slow(db, seeded):
     event = db.query(AgentEvent).filter(
         AgentEvent.session_id == "S-fast", AgentEvent.type == "route_decision"
     ).one()
-    assert event.payload["model_route"] == "fast"
-    assert event.payload["downgraded"] is True
+    assert event.payload["forced_slow"] is True
+    assert event.payload["doc_query"] == "营业时间"
 
 
 # --- 多轮：缺标识追问 → 补订单号 ---
@@ -434,7 +434,29 @@ def test_run_chat_tool_loop_limit_hands_off(db, seeded):
 
 
 def test_run_chat_verify_bounce_limit_hands_off(db):
-    # reply_intent 合法，但订单号没有顾客来源、事实也不存在 → verify 连续打回。
+    # 前置任务：slots.order_no=9914（有顾客来源），事实本 order_no=8821；
+    # think 反复回 8821 → verify 只报 order_no_not_in_slots（非强制 handoff 码），
+    # 第二轮打回后触发 verify_bounce_limit。
+    task = cs.create_task(db, "S-bounce", "order_query")
+    cs.bind_slot(
+        task,
+        slot="order_no",
+        value="9914",
+        quote="订单 9914",
+        source="customer",
+    )
+    for key, value in (("order.order_no", "8821"), ("order.status", "已支付未使用")):
+        cs.upsert_fact(
+            db,
+            "S-bounce",
+            key,
+            value,
+            source_type="tool",
+            source_ref="order:8821",
+            task_id=task.id,
+        )
+    db.commit()
+
     fake = GraphFake(
         safety=[SAFE_PASS],
         route=[ROUTE_SLOW],
@@ -462,7 +484,10 @@ def test_run_chat_verify_bounce_limit_hands_off(db):
     assert all(event.payload["passed"] is False for event in verify_events)
     # verify 打回时任务保持未结，第二次 think 仍能读到它（不会因先收口而丢槽位）
     problems = verify_events[0].payload["problems"]
-    assert "order_no_not_confirmed" in [item["code"] for item in problems]
+    assert [item["code"] for item in problems] == ["order_no_not_in_slots"]
+    assert all(
+        set(item) == {"code", "check", "expected", "actual"} for item in problems
+    )
 
 
 # --- 构图入口 ---

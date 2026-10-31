@@ -112,11 +112,10 @@ ORDER_ANOMALY_CODES = frozenset(
     {"not_found", "data_inconsistent", "payment_anomaly", "tool_error"}
 )
 PAID_UNUSED_STATUSES = ("已支付未使用", "已支付", "待出行")
-# 状态事实（设计 07 §2.4）：每种状态只返回对应可读事实，异常状态只返回异常码。
-STATUS_FACT_FIELDS = {
+# 状态入口字段（设计 07 §2.4）：确认订单后按状态追加；基础字段恒写。
+STATUS_ENTRY_FIELDS = {
     "待支付": ("pay_entry",),
     "已完成": ("after_sale_entry",),
-    "已取消": (),
     "退款中": ("refund_status",),
     "已退款": ("refund_status",),
 }
@@ -157,35 +156,32 @@ def _order_data(order: Order) -> dict:
     }
 
 
-def _status_fields(order: Order) -> tuple[str, ...]:
-    if order.status in PAID_UNUSED_STATUSES:
-        return ("travel_time", "product_name")
-    return STATUS_FACT_FIELDS.get(order.status, ())
-
-
 def _order_facts(order: Order) -> list[dict]:
-    """写事实本：恒写标识 + 白名单内的基础字段，再追加该状态的可读事实。
+    """写事实本：基础字段能取到就写，再按状态追加状态入口字段。
 
-    ``quantity`` 在订单表没有字段，无法给出真实值时从事实里省略（不固定假 1）。
+    ``quantity`` 在订单表没有字段，不属于基础事实，也不进白名单。
     """
     ref = f"order:{order.order_no}"
     product = order.product
     facts = [
         _fact("order.order_no", order.order_no, ref, order.order_no),
         _fact("order.status", order.status, ref),
-        _fact("order.amount", round(float(order.paid_amount or 0), 2), ref),
         _fact("order.booking_date", _booking_date(order), ref),
+        _fact("order.amount", round(float(order.paid_amount or 0), 2), ref),
         _fact("order.customer_name", order.customer_name, ref),
+        _fact(
+            "order.product_name",
+            product.name if product is not None else "",
+            ref,
+        ),
+        _fact(
+            "order.travel_time",
+            order.travel_time.isoformat() if order.travel_time else "",
+            ref,
+        ),
     ]
-    for field in _status_fields(order):
-        if field == "travel_time":
-            facts.append(
-                _fact("order.travel_time", order.travel_time.isoformat(), ref)
-            )
-        elif field == "product_name":
-            name = product.name if product is not None else ""
-            facts.append(_fact("order.product_name", name, ref))
-        elif field in STATUS_ENTRY_TEXT:
+    for field in STATUS_ENTRY_FIELDS.get(order.status, ()):
+        if field in STATUS_ENTRY_TEXT:
             facts.append(_fact(f"order.{field}", STATUS_ENTRY_TEXT[field], ref))
         elif field == "refund_status":
             value = "退款处理中" if order.status == "退款中" else "已退款"
