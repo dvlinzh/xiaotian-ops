@@ -49,7 +49,10 @@ ROUTE_SLOW = _json(
 
 
 def _think(action: str, **payload) -> str:
-    return _json({"action": action, **payload})
+    """复用节点测试的 think-v3 构造器，保证 debug fake 契约一致。"""
+    from tests.test_core_nodes import _think as build_think
+
+    return build_think(action, **payload)
 
 
 def _order_query_fake() -> FakeModel:
@@ -132,6 +135,14 @@ def test_demo_session_records_nodes_and_model_calls(db, seeded):
     assert snapshots["think_decision"] == "reply"
     assert snapshots["reply_mode"] == "reply"
     assert snapshots["verify_result"]["passed"] is True
+    # 本轮 ReAct 运行状态随 trace 归档：理解/计划/观察/完成度
+    turn_run = snapshots["turn_run"]
+    assert turn_run["understanding"]["intent"] == "order_query"
+    assert turn_run["plan"]["steps"] == ["get_order"]
+    assert [obs["tool"] for obs in turn_run["observations"]] == ["get_order"]
+    assert turn_run["attempts"] == 1
+    assert turn_run["ready_to_reply"] is True
+    assert snapshots["understanding"]["capabilities_needed"] == ["order_query"]
 
     assert [task["sop"] for task in payload["tasks"]] == ["order_query"]
     facts = {fact["key"]: fact["value"] for fact in payload["facts"]}

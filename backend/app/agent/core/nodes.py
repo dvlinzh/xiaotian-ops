@@ -68,44 +68,6 @@ CANDIDATE_POSITIVE_WORDS = (
     "第二个",
     "第三个",
 )
-# 纯寒暄/致谢/身份询问：整句精确匹配（去标点、小写后）。
-SMALL_TALK_WORDS = frozenset(
-    {
-        "你好",
-        "您好",
-        "在吗",
-        "在么",
-        "在不在",
-        "有人吗",
-        "哈喽",
-        "嗨",
-        "hi",
-        "hello",
-        "hey",
-        "早上好",
-        "中午好",
-        "下午好",
-        "晚上好",
-        "早安",
-        "晚安",
-        "谢谢",
-        "多谢",
-        "感谢",
-        "辛苦了",
-        "thanks",
-        "thankyou",
-        "3q",
-        "你是谁",
-        "你叫什么",
-        "你叫什么名字",
-        "你们是谁",
-        "你是机器人吗",
-        "你是真人吗",
-        "你是人工吗",
-        "你是ai吗",
-    }
-)
-_SMALL_TALK_PUNCT = re.compile(r"[\s，。！？!?,.~～…、；;：:]+")
 
 
 # --- 公共小工具 ---
@@ -636,10 +598,36 @@ def _auto_reuse_order_no(
     }
 
 
-def _is_small_talk(message: str) -> bool:
-    """纯寒暄/致谢/身份询问的确定性判断（只认短句整句，避免误伤带诉求的话）。"""
-    text = _SMALL_TALK_PUNCT.sub("", str(message or "").lower())
-    return bool(text) and text in SMALL_TALK_WORDS
+def _merge_plan(old: object, model_plan: dict) -> dict:
+    """合并模型给出的计划与本轮已执行进度：模型可修订 steps，已执行 done 保留。"""
+    old = old if isinstance(old, dict) else {}
+    steps = [str(item) for item in (model_plan.get("steps") or []) if str(item or "").strip()]
+    try:
+        current = int(model_plan.get("current") or 0)
+    except (TypeError, ValueError):
+        current = 0
+    old_steps = [str(item) for item in (old.get("steps") or []) if str(item or "").strip()]
+    done = [str(item) for item in (old.get("done") or []) if str(item or "").strip()]
+    if steps != old_steps:
+        done = done[:current]
+    if not steps and old_steps:
+        steps = old_steps
+        try:
+            current = int(old.get("current") or 0)
+        except (TypeError, ValueError):
+            current = 0
+    return {"steps": steps, "current": max(0, min(current, len(steps))), "done": done}
+
+
+def _turn_run_prompt(turn_run: dict) -> dict:
+    """注入 think 的 turn_run：只放模型需要的理解/计划/观察/完成度。"""
+    return {
+        "understanding": turn_run.get("understanding"),
+        "plan": turn_run.get("plan") or {"steps": [], "current": 0, "done": []},
+        "observations": turn_run.get("observations") or [],
+        "attempts": turn_run.get("attempts") or 0,
+        "ready_to_reply": bool(turn_run.get("ready_to_reply")),
+    }
 
 
 def think_node(state: AgentState, db: Session, complete) -> AgentState:
@@ -649,51 +637,17 @@ def think_node(state: AgentState, db: Session, complete) -> AgentState:
     task = _select_task(state, loaded)
     pending = cs.pending_for(task)
     tasks_payload = [cs.serialize_task(item) for item in loaded.open_tasks()]
+    turn_run = contracts.normalize_turn_run(state.get("turn_run"))
+    turn_run["attempts"] = max(turn_run["attempts"], int(state.get("act_count") or 0))
     base = _result(
         state,
         task,
         tasks=tasks_payload,
         facts=_serialized_facts(loaded),
         pending_question=pending,
+        turn_run=turn_run,
     )
     base["handoff"] = False
-    # 确定性兜底：纯寒暄且没有未结任务/待答问题时，先问需求；不建订单任务、不写 pending。
-    if task is None and not pending and _is_small_talk(str(state.get("message") or "")):
-        ask_intent = {
-            "type": "ask_need",
-            "slot": "intent",
-            "question_hint": prompts.SMALL_TALK_REPLY,
-            "options": [],
-            "fixed_reply": prompts.SMALL_TALK_REPLY,
-        }
-        _audit(
-            db,
-            state,
-            "think_decision",
-            payload={
-                "action": "ask",
-                "sop": None,
-                "slots": {},
-                "dropped_slots": [],
-                "plan_tool": None,
-                "ask_type": "ask_need",
-                "reply_fields": None,
-                "handoff_reason": None,
-                "validated": True,
-                "forced_small_talk": True,
-            },
-        )
-        return _result(
-            state,
-            None,
-            tasks=tasks_payload,
-            facts=_serialized_facts(loaded),
-            pending_question={},
-            think_decision="ask",
-            ask_intent=ask_intent,
-            task_id=None,
-            active_task_id=None,
-        )
     payload = {
         "message": str(state.get("message") or ""),
         "history": _recent_turns(state, limit=20),
@@ -701,9 +655,8 @@ def think_node(state: AgentState, db: Session, complete) -> AgentState:
         "selected_task_id": task.id if task is not None else None,
         "facts": [{"key": key, "value": value} for key, value in facts.items()],
         "pending_question": pending or None,
-        "last_tool_result": state.get("tool_result") or None,
         "previous_problems": state.get("problems") or [],
-        "sops": [
+        "skills": [
             {
                 "id": sop.id,
                 "goal": sop.goal,
@@ -717,6 +670,7 @@ def think_node(state: AgentState, db: Session, complete) -> AgentState:
             }
             for sop in SOPS.values()
         ],
+        "turn_run": _turn_run_prompt(turn_run),
     }
     try:
         text = complete(
@@ -736,12 +690,16 @@ def think_node(state: AgentState, db: Session, complete) -> AgentState:
             prompts.REASON_MODEL_UNAVAILABLE,
             f"think 调用失败：{type(exc).__name__}",
         )
-    raw = contracts.parse_think(text)
-    if not raw:
+    decision = contracts.parse_think_decision(text)
+    if decision is None:
         return _think_handoff(
-            base, db, task, prompts.REASON_INVALID_THINK, "think 输出不是合法 JSON"
+            base,
+            db,
+            task,
+            prompts.REASON_INVALID_THINK,
+            "think 输出不符合契约（understanding/thought/action/plan）",
         )
-    return _apply_think(base, db, raw, task, pending, facts)
+    return _apply_think(base, db, decision, task, pending, facts, turn_run)
 
 
 def _apply_think(
@@ -751,37 +709,172 @@ def _apply_think(
     task: ConversationTask | None,
     pending: dict,
     facts: dict,
+    turn_run: dict,
 ) -> AgentState:
     session_id = state["session_id"]
-    action = str(raw.get("action") or "").strip().lower()
-    if action not in THINK_ACTIONS:
-        return _think_handoff(
-            state, db, task, prompts.REASON_INVALID_THINK, f"非法 action：{action!r}"
-        )
-    # 模型不再输出 sop：这里只兜底校验；SOP 选择由工具 / 当前任务推导。
-    model_sop = str(raw.get("sop") or "").strip()
-    if model_sop and model_sop not in SOPS:
-        return _think_handoff(
-            state, db, task, prompts.REASON_UNSUPPORTED_SOP, f"未注册 SOP：{model_sop}"
-        )
-    plan_raw = raw.get("plan") if isinstance(raw.get("plan"), dict) else {}
-    tool = str(plan_raw.get("tool") or "").strip()
-    # 本阶段动作需要订单能力时恒用 order_query；tool 动作从工具反推 SOP。
-    sop = (
-        sop_for_tool(tool)
-        if action == "tool"
-        else (get_sop(task.sop) if task is not None else get_sop("order_query"))
-    )
-
-    # action=tool 只允许当前 SOP 的工具；具体参数在槽位落库后再解析。
-    if action == "tool" and (sop is None or tool not in sop.tools):
+    action = raw["action"]
+    understanding = raw["understanding"]
+    thought = raw["thought"]
+    model_plan = raw["plan"]
+    ready = bool(raw["ready_to_reply"])
+    plan_step = raw.get("plan_step") or {}
+    tool = str(plan_step.get("tool") or "").strip()
+    capabilities = list(understanding.get("capabilities_needed") or [])
+    intent = understanding.get("intent")
+    missing = list(understanding.get("missing") or [])
+    plan = _merge_plan(turn_run.get("plan"), model_plan)
+    turn_run["understanding"] = understanding
+    turn_run["plan"] = plan
+    turn_run["ready_to_reply"] = ready
+    unknown_caps = [name for name in capabilities if name not in SOPS]
+    if unknown_caps:
         return _think_handoff(
             state,
             db,
             task,
-            prompts.REASON_INVALID_THINK,
-            f"越权工具：{tool!r}（sop={sop.id if sop is not None else 'none'}）",
+            prompts.REASON_UNSUPPORTED_SOP,
+            f"未注册能力：{unknown_caps}",
         )
+
+    def handoff(reason: str, detail: str) -> AgentState:
+        audit = {
+            "action": "handoff",
+            "reason": reason,
+            "detail": detail,
+            "validated": False,
+            "understanding": understanding,
+            "thought": thought,
+            "plan": plan,
+            "observations": turn_run.get("observations") or [],
+            "ready_to_reply": ready,
+            "turn_run": turn_run,
+        }
+        _audit(
+            db,
+            state,
+            "think_decision",
+            task_id=task.id if task is not None else None,
+            payload=audit,
+        )
+        if task is not None and task.status in cs.OPEN_TASK_STATUSES:
+            cs.finish_task(db, task, status="closed", reason=reason)
+        return _result(
+            state,
+            task,
+            think_decision="handoff",
+            handoff=True,
+            handoff_reason=reason,
+            reply_mode="handoff",
+            understanding=understanding,
+            thought=thought,
+            plan=plan,
+            turn_run=turn_run,
+        )
+
+    # 能力门禁：没有能力不得调工具；工具必须属于所选 skill。
+    if action == "tool":
+        if not capabilities:
+            return handoff(
+                prompts.REASON_INVALID_THINK,
+                "capabilities_needed 为空却要求调工具",
+            )
+        if intent in ("greeting", "unknown"):
+            return handoff(
+                prompts.REASON_INVALID_THINK,
+                f"意图 {intent} 却要求调工具",
+            )
+        if not tool or tool not in contracts.capabilities_tools(capabilities):
+            return handoff(
+                prompts.REASON_INVALID_THINK,
+                f"越权工具：{tool!r}（capabilities={capabilities}）",
+            )
+
+    # 完成度门禁：ready=true + missing 为空 + 计划完成，缺一不可 reply。
+    if action == "reply":
+        if not ready:
+            return handoff(prompts.REASON_INVALID_THINK, "ready_to_reply=false 却要求回复")
+        if missing:
+            return handoff(
+                prompts.REASON_INVALID_THINK,
+                f"missing 未清空却要求回复：{missing}",
+            )
+        if not contracts.plan_is_complete(plan):
+            return handoff(
+                prompts.REASON_INVALID_THINK,
+                f"计划未完成却要求回复：{plan.get('steps')}",
+            )
+
+    # 顾客否定当前候选：模型仍要 tool/reply 时由代码改成重列候选，不回详情。
+    candidate_kind = (
+        _candidate_reply_kind(state, facts)
+        if pending.get("type") == "confirm_candidate"
+        else None
+    )
+    rejected_candidate = (
+        candidate_kind == "reject"
+        and pending.get("type") == "confirm_candidate"
+        and pending.get("slot") == "candidate"
+    )
+    if rejected_candidate and action in ("tool", "reply"):
+        action = "ask"
+        raw = {
+            **raw,
+            "action": "ask",
+            "ask_intent": {"type": "confirm_candidate", "slot": "candidate"},
+        }
+
+    # 候选门禁：list_orders 后尚未确认订单号时，不允许直接 reply/tool 绕过确认；
+    # 但顾客本轮明确从候选里选了订单号（即将 get_order）时放行。
+    raw_order_no = ""
+    for item in raw.get("slots") or []:
+        if isinstance(item, dict) and item.get("slot") == "order_no":
+            raw_order_no = str(item.get("value") or "").strip()
+            break
+    candidate_confirmed = (
+        candidate_kind == "confirm"
+        and raw_order_no
+        and _is_candidate_value(facts, raw_order_no)
+    )
+    if (
+        action in ("reply", "tool")
+        and _candidates(facts)
+        and not str(facts.get("order.order_no") or "").strip()
+        and not candidate_confirmed
+    ):
+        action = "ask"
+        raw = {
+            **raw,
+            "action": "ask",
+            "ask_intent": {"type": "confirm_candidate", "slot": "candidate"},
+        }
+
+    ask = raw.get("ask_intent") if isinstance(raw.get("ask_intent"), dict) else {}
+    ask_type = str(ask.get("type") or "").strip()
+    ask_slot = str(ask.get("slot") or "").strip()
+    if not ask_slot:
+        # 模型偶尔只给 type：按追问类型补默认槽位，避免边界场景直接转人工。
+        ask_slot = {
+            "ask_need": "intent",
+            "ask_identifier": "order_no",
+            "confirm_candidate": "candidate",
+            "confirm_detail": "order_no",
+        }.get(ask_type, "")
+    if ask_type == "confirm_candidate":
+        ask_slot = "candidate"
+    elif ask_type == "ask_need":
+        ask_slot = "intent"
+    if action == "ask":
+        if ask_type not in cs.PENDING_TYPES or ask_slot not in cs.PENDING_SLOTS:
+            return handoff(
+                prompts.REASON_INVALID_THINK,
+                f"非法追问：{ask_type}/{ask_slot}",
+            )
+        if ask_type != "ask_need" and ask_slot != "intent" and not capabilities:
+            return handoff(
+                prompts.REASON_INVALID_THINK,
+                f"追问 {ask_type}/{ask_slot} 缺少所需能力",
+            )
+    ask_need = action == "ask" and ask_type == "ask_need"
 
     # verify 打回项里的代码强制规则：不得原样再 reply。
     problem_codes = {
@@ -793,13 +886,27 @@ def _apply_think(
         "order_no_no_customer_source",
         "fact_missing",
     }:
-        return _think_handoff(
-            state,
+        return handoff(prompts.REASON_INVALID_THINK, "verify 打回项禁止继续 reply")
+
+    # 任务创建：意图清楚且需要能力才建；ask_need / 零能力不建任务。
+    request_capability = bool(capabilities) and intent not in ("greeting", "unknown")
+    if (
+        task is None
+        and not ask_need
+        and request_capability
+        and action in ("tool", "ask", "reply")
+    ):
+        target_sop = SOPS.get(capabilities[0]) or get_sop("order_query")
+        task = cs.create_task(
             db,
-            task,
-            prompts.REASON_INVALID_THINK,
-            "verify 打回项禁止继续 reply",
+            session_id,
+            target_sop.id,
+            scenario=target_sop.id,
+            goal=str(understanding.get("goal") or target_sop.goal),
+            stage="collecting",
         )
+    if action == "tool" and task is None:
+        return handoff(prompts.REASON_INVALID_THINK, "需要工具但没有可推进的任务")
 
     # slot 校验：quote 必须来自对话；候选确认必须是本轮的肯定选择。
     candidate_kind = (
@@ -855,41 +962,8 @@ def _apply_think(
             source = "fact_reuse"
         else:
             source = "customer"
-        validated.append({"slot": slot, "value": str(value), "quote": quote, "source": source})
-
-    # 寒暄先问需求：ask_need 不落到订单任务、不追问订单号。
-    model_ask = raw.get("ask_intent") if isinstance(raw.get("ask_intent"), dict) else {}
-    model_ask_type = (
-        str(model_ask.get("type") or "").strip() if action == "ask" else ""
-    )
-    skip_order_task = action == "ask" and model_ask_type == "ask_need"
-
-    # 需要订单能力的动作必须落到 order_query 任务上；新任务目标取 SOP.goal。
-    if (
-        task is None
-        and not skip_order_task
-        and action in ("tool", "ask", "reply")
-        and (sop is not None or validated)
-    ):
-        target_sop = sop or get_sop("order_query")
-        task = cs.create_task(
-            db,
-            session_id,
-            target_sop.id,
-            scenario=target_sop.id,
-            goal=target_sop.goal,
-            stage="collecting",
-        )
-    if task is None and action == "ask" and not skip_order_task:
-        # 已表达订单意图但还没有任务时，先追问订单标识（只注册了订单查询）。
-        target_sop = sop or get_sop("order_query")
-        task = cs.create_task(
-            db,
-            session_id,
-            target_sop.id,
-            scenario=target_sop.id,
-            goal=target_sop.goal,
-            stage="collecting",
+        validated.append(
+            {"slot": slot, "value": str(value), "quote": quote, "source": source}
         )
 
     answered_slot: str | None = None
@@ -919,24 +993,9 @@ def _apply_think(
     stage = str(updates.get("stage") or "").strip()
     next_step = str(updates.get("next_step") or "").strip()
 
-    # 顾客否定当前候选：清掉待确认，退回重列候选 / 追问订单号，不回详情。
-    rejected_candidate = (
-        candidate_kind == "reject"
-        and pending.get("type") == "confirm_candidate"
-        and pending.get("slot") == "candidate"
-    )
+    # 顾客否定当前候选：清掉库里的待确认，保留本轮 pending 的 cursor 供下一批接续。
     if rejected_candidate and task is not None:
-        # 清掉库里的待确认，但保留本轮 pending 的 cursor 供下一批候选接续。
         cs.clear_pending_question(task)
-    if rejected_candidate and action in ("tool", "reply"):
-        action = "ask"
-        tool = ""
-        plan_raw = {}
-        raw = {
-            **raw,
-            "action": "ask",
-            "ask_intent": {"type": "confirm_candidate", "slot": "candidate"},
-        }
 
     # 跨轮复用：事实本已有订单号时自动补 fact_reuse 槽位（无需顾客重复提供）。
     reused_slot = _auto_reuse_order_no(state, task, facts, action, tool, raw)
@@ -945,18 +1004,14 @@ def _apply_think(
 
     resolved_args: dict = {}
     if action == "tool":
-        resolved_args = _resolve_tool_args(tool, plan_raw.get("args"), task, facts)
+        resolved_args = _resolve_tool_args(tool, plan_step.get("args"), task, facts)
         if not resolved_args:
-            return _think_handoff(
-                state, db, task, prompts.REASON_INVALID_THINK, f"工具参数不足：{tool}"
-            )
+            return handoff(prompts.REASON_INVALID_THINK, f"工具参数不足：{tool}")
 
     decision: AgentState = {}
     if action == "tool":
         if int(state.get("act_count") or 0) >= MAX_ACT_CALLS:
-            return _think_handoff(
-                state, db, task, prompts.REASON_TOOL_LOOP_LIMIT, "工具调用已达上限"
-            )
+            return handoff(prompts.REASON_TOOL_LOOP_LIMIT, "工具调用已达上限")
         assert task is not None
         cs.touch_task(
             task,
@@ -966,46 +1021,25 @@ def _apply_think(
         )
         decision = {
             "think_decision": "tool",
-            "plan": {"tool": tool, "args": resolved_args},
+            "plan": plan,
+            "plan_step": {"tool": tool, "args": resolved_args},
         }
     elif action == "ask":
-        ask = raw.get("ask_intent") if isinstance(raw.get("ask_intent"), dict) else {}
-        ask_type = str(ask.get("type") or "").strip()
-        ask_slot = str(ask.get("slot") or "").strip()
-        if ask_type not in cs.PENDING_TYPES or ask_slot not in cs.PENDING_SLOTS:
-            return _think_handoff(
-                state,
-                db,
-                task,
-                prompts.REASON_INVALID_THINK,
-                f"非法追问：{ask_type}/{ask_slot}",
-            )
+        sop = get_sop(task.sop) if task is not None else None
         if ask_type == "ask_need":
             # 先问需求：不建订单任务、不写 pending_question、不推进任务。
             question_hint = str(ask.get("question_hint") or "").strip()
-            fixed_reply = (
-                str(ask.get("fixed_reply") or "").strip()
-                or prompts.SMALL_TALK_REPLY
-            )
             decision = {
                 "think_decision": "ask",
                 "ask_intent": {
                     "type": "ask_need",
                     "slot": "intent",
-                    "question_hint": question_hint or fixed_reply,
+                    "question_hint": question_hint or None,
                     "options": [],
-                    "fixed_reply": fixed_reply,
+                    "fixed_reply": None,
                 },
             }
         else:
-            if task is None:
-                return _think_handoff(
-                    state,
-                    db,
-                    task,
-                    prompts.REASON_INVALID_THINK,
-                    f"缺少任务但要求追问：{ask_type}/{ask_slot}",
-                )
             question_hint = str(ask.get("question_hint") or "").strip()
             cursor = 0
             if pending and pending.get("type") == ask_type and pending.get("slot") == ask_slot:
@@ -1021,13 +1055,16 @@ def _apply_think(
                     cursor = 0
                     if len(_candidates(facts)) >= limit:
                         fixed_reply = prompts.CANDIDATE_LIMIT_REPLY
-            cs.set_pending_question(db, task, type=ask_type, slot=ask_slot, cursor=cursor)
-            cs.touch_task(
-                task,
-                stage=stage or "collecting",
-                next_step=next_step or f"等待顾客回答 {ask_slot}",
-                status="active",
-            )
+            if task is not None:
+                cs.set_pending_question(
+                    db, task, type=ask_type, slot=ask_slot, cursor=cursor
+                )
+                cs.touch_task(
+                    task,
+                    stage=stage or "collecting",
+                    next_step=next_step or f"等待顾客回答 {ask_slot}",
+                    status="active",
+                )
             decision = {
                 "think_decision": "ask",
                 "ask_intent": {
@@ -1039,12 +1076,8 @@ def _apply_think(
                 },
             }
     elif action == "reply":
-        # reply_intent 契约：dict；要么是异常码回复（无详情），要么带合法订单号与非空字段。
-        reply_raw = raw.get("reply_intent")
-        if not isinstance(reply_raw, dict):
-            return _think_handoff(
-                state, db, task, prompts.REASON_INVALID_THINK, "缺少 reply_intent"
-            )
+        # reply_intent 契约：要么是异常码回复（无详情），要么带合法订单号与非空字段。
+        reply_raw = raw.get("reply_intent") or {}
         fields = [
             str(field)
             for field in (reply_raw.get("fields") or [])
@@ -1052,47 +1085,28 @@ def _apply_think(
         ]
         anomaly = str(reply_raw.get("anomaly") or "").strip() or None
         order_no = str(reply_raw.get("order_no") or "").strip() or None
+        sop = get_sop(task.sop) if task is not None else None
         if anomaly is not None:
             if anomaly not in ORDER_ANOMALY_CODES:
-                return _think_handoff(
-                    state, db, task, prompts.REASON_INVALID_THINK, f"非法异常码：{anomaly}"
-                )
+                return handoff(prompts.REASON_INVALID_THINK, f"非法异常码：{anomaly}")
             if fields or order_no:
-                return _think_handoff(
-                    state,
-                    db,
-                    task,
-                    prompts.REASON_INVALID_THINK,
-                    "异常码回复不得带订单详情",
+                return handoff(
+                    prompts.REASON_INVALID_THINK, "异常码回复不得带订单详情"
                 )
         else:
             if not fields:
-                return _think_handoff(
-                    state,
-                    db,
-                    task,
-                    prompts.REASON_INVALID_THINK,
-                    "reply_intent.fields 为空",
-                )
+                return handoff(prompts.REASON_INVALID_THINK, "reply_intent.fields 为空")
             doc_fields = tuple(getattr(sop, "document_fields", ()) or ())
             narrative_only = not order_no and bool(fields) and all(
                 field in doc_fields for field in fields
             )
             if not order_no and not narrative_only:
-                return _think_handoff(
-                    state,
-                    db,
-                    task,
-                    prompts.REASON_INVALID_THINK,
-                    "reply_intent.order_no 缺失",
+                return handoff(
+                    prompts.REASON_INVALID_THINK, "reply_intent.order_no 缺失"
                 )
             if order_no and not ORDER_NO_RE.fullmatch(order_no):
-                return _think_handoff(
-                    state,
-                    db,
-                    task,
-                    prompts.REASON_INVALID_THINK,
-                    f"订单号形状非法：{order_no}",
+                return handoff(
+                    prompts.REASON_INVALID_THINK, f"订单号形状非法：{order_no}"
                 )
         reply_intent = {
             "order_no": order_no,
@@ -1106,9 +1120,10 @@ def _apply_think(
                 stage=stage or "replying",
                 next_step=next_step or "等待事实核对",
             )
+        turn_run["ready_to_reply"] = True
         decision = {"think_decision": "reply", "reply_intent": reply_intent}
     else:  # handoff
-        reason = str(raw.get("handoff_reason") or prompts.REASON_UNSUPPORTED_SOP).strip()
+        reason = raw.get("handoff_reason") or prompts.REASON_UNSUPPORTED_SOP
         if task is not None:
             cs.finish_task(db, task, status="closed", reason=reason)
         decision = {
@@ -1118,6 +1133,15 @@ def _apply_think(
             "reply_mode": "handoff",
         }
 
+    decision.update(
+        {
+            "understanding": understanding,
+            "thought": thought,
+            "plan": plan,
+            "ready_to_reply": turn_run["ready_to_reply"],
+            "turn_run": turn_run,
+        }
+    )
     _audit(
         db,
         state,
@@ -1125,14 +1149,22 @@ def _apply_think(
         task_id=task.id if task is not None else None,
         payload={
             "action": action,
-            "sop": sop.id if sop is not None else None,
+            "intent": intent,
+            "understanding": understanding,
+            "thought": thought,
+            "capabilities_needed": capabilities,
+            "plan": plan,
+            "plan_step_tool": tool or None,
+            "observations": turn_run.get("observations") or [],
+            "attempts": turn_run.get("attempts") or 0,
+            "ready_to_reply": turn_run["ready_to_reply"],
             "slots": {item["slot"]: item["value"] for item in validated},
             "dropped_slots": dropped,
-            "plan_tool": tool or None,
             "ask_type": decision.get("ask_intent", {}).get("type"),
             "reply_fields": decision.get("reply_intent", {}).get("fields"),
             "handoff_reason": decision.get("handoff_reason"),
             "validated": action != "handoff",
+            "turn_run": turn_run,
         },
     )
     return _result(state, task, **decision)
@@ -1142,11 +1174,22 @@ def _apply_think(
 
 
 def act_node(state: AgentState, db: Session) -> AgentState:
-    plan = state.get("plan") or {}
-    tool = str(plan.get("tool") or "")
-    args = dict(plan.get("args") or {})
+    """执行 think 指定的一个 plan_step：只写事实与 observation，不做决策。"""
+    step = state.get("plan_step") if isinstance(state.get("plan_step"), dict) else {}
+    tool = str(step.get("tool") or "")
+    args = dict(step.get("args") or {})
+    turn_run = contracts.normalize_turn_run(state.get("turn_run"))
+    if not turn_run["plan"]["steps"] and isinstance(state.get("plan"), dict):
+        # 兼容直接给 state["plan"] 的调用（节点单测 / 旧入口）。
+        fallback = contracts.normalize_turn_run({"plan": state["plan"]})["plan"]
+        if fallback["steps"]:
+            turn_run["plan"] = fallback
     session_id = state["session_id"]
     task = _task_by_id(db, state.get("task_id"))
+    if not tool:
+        return _think_handoff(
+            state, db, task, prompts.REASON_INVALID_THINK, "act 缺少 plan_step"
+        )
     act_count = int(state.get("act_count") or 0) + 1
     _audit(
         db,
@@ -1242,6 +1285,29 @@ def act_node(state: AgentState, db: Session) -> AgentState:
             "facts": [],
             "act_count": act_count,
         }
+    observation = {
+        "step": act_count,
+        "tool": tool,
+        "args_summary": dict(args),
+        "ok": tool_result["ok"],
+        "anomaly": tool_result["anomaly"],
+        "facts": facts_written,
+        "summary": dict(tool_result["data"] or {})
+        if tool_result["ok"]
+        else {"error": (tool_result["error"] or {}).get("code")},
+    }
+    turn_run["observations"].append(observation)
+    turn_run["attempts"] = len(turn_run["observations"])
+    plan = turn_run.get("plan") or {"steps": [], "current": 0, "done": []}
+    try:
+        current = int(plan.get("current") or 0)
+    except (TypeError, ValueError):
+        current = 0
+    plan["current"] = current + 1
+    plan["done"] = list(plan.get("done") or []) + [tool]
+    turn_run["plan"] = plan
+    # 新观察回来后，完成度由下一次 think 重新判断。
+    turn_run["ready_to_reply"] = False
     _audit(
         db,
         state,
@@ -1255,6 +1321,9 @@ def act_node(state: AgentState, db: Session) -> AgentState:
             "error": tool_result["error"],
             "anomaly": tool_result["anomaly"],
             "facts": facts_written,
+            "step": act_count,
+            "plan": plan,
+            "attempts": turn_run["attempts"],
         },
     )
     return _result(
@@ -1262,6 +1331,9 @@ def act_node(state: AgentState, db: Session) -> AgentState:
         task,
         tool_result=tool_result,
         act_count=act_count,
+        turn_run=turn_run,
+        observations=turn_run["observations"],
+        plan=plan,
     )
 
 
@@ -1606,6 +1678,9 @@ def verify_node(state: AgentState, db: Session) -> AgentState:
 
 def _fallback_ask_reply(ask_intent: dict) -> str:
     slot = str(ask_intent.get("slot") or "")
+    if slot == "intent":
+        # ask_need 的问句由 respond 模型生成；这里只是模型不可用时的降级。
+        return "您好，请问有什么可以帮您？"
     return prompts.ASK_FALLBACKS.get(slot) or prompts.FALLBACK_REPLY
 
 

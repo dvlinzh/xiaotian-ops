@@ -34,7 +34,12 @@ _DEBUG_SNAPSHOT_KEYS = (
     "route",
     "route_assessment",
     "think_decision",
+    "understanding",
+    "thought",
     "plan",
+    "plan_step",
+    "ready_to_reply",
+    "turn_run",
     "ask_intent",
     "reply_intent",
     "tool_result",
@@ -343,4 +348,5 @@ def run_chat(
         "verify_result": result.get("verify_result") or {},
         "think_decision": result.get("think_decision"),
         "tool_result": result.get("tool_result") or {},
+        "turn_run": result.get("turn_run") or {},
     }

@@ -11,7 +11,7 @@ from datetime import datetime, timedelta
 
 from app.agent.graph import run_chat
 from app.demo import runner
-from app.models import ChatSession, ConversationTask, PlatformRule, Ticket
+from app.models import AgentTrace, ChatSession, ConversationTask, PlatformRule, Ticket
 
 PHONE = "13800008821"
 TARGET_DATE = (datetime.now() + timedelta(days=5)).date().isoformat()
@@ -91,42 +91,130 @@ def slot(name: str, value: object, quote: str) -> dict:
     return {"slot": name, "value": value, "quote": quote}
 
 
-def think_tool(tool: str, args: dict, *, slots=(), stage="looking_up") -> str:
+def understanding(
+    intent: str = "order_query",
+    *,
+    goal: str = "帮顾客查订单并回答售后信息",
+    entities=None,
+    missing=(),
+    capabilities=("order_query",),
+    ambiguity=None,
+    confidence: float = 0.9,
+    reason: str = "顾客明确表达订单/售后诉求",
+) -> dict:
+    """think-v3 的 understanding 契约（02.5 §4.1）。"""
+    return {
+        "intent": intent,
+        "goal": goal,
+        "entities": dict(entities or {}),
+        "missing": list(missing),
+        "ambiguity": ambiguity,
+        "capabilities_needed": list(capabilities),
+        "confidence": confidence,
+        "reason": reason,
+    }
+
+
+def think_tool(
+    tool: str,
+    args: dict,
+    *,
+    slots=(),
+    stage="looking_up",
+    plan_steps=None,
+    step_index: int = 0,
+    thought: str = "",
+    understanding_payload: dict | None = None,
+) -> str:
+    """action=tool：一步一个 plan_step，plan 给当前步。"""
     return json_text(
         {
+            "understanding": understanding_payload or understanding(),
+            "thought": thought or f"需要调用 {tool} 取订单事实",
             "action": "tool",
+            "plan": {
+                "steps": list(plan_steps or [tool]),
+                "current": step_index,
+            },
+            "ready_to_reply": False,
+            "plan_step": {"tool": tool, "args": args},
             "slots": list(slots),
             "task_updates": {"stage": stage, "next_step": f"调用 {tool}"},
-            "plan": {"tool": tool, "args": args},
         }
     )
 
 
-def think_ask(question_type: str, slot_name: str, hint: str, *, stage="collecting") -> str:
+def think_ask(
+    question_type: str,
+    slot_name: str,
+    hint: str,
+    *,
+    stage="collecting",
+    thought: str = "",
+    understanding_payload: dict | None = None,
+) -> str:
+    """action=ask：追问一个槽位（ask_identifier / ask_need / confirm_candidate）。"""
     return json_text(
         {
+            "understanding": understanding_payload
+            or understanding(
+                missing=[slot_name] if slot_name in ("order_no", "phone") else [],
+            ),
+            "thought": thought or "信息不足，先向顾客追问",
             "action": "ask",
+            "plan": {"steps": [], "current": 0},
+            "ready_to_reply": False,
+            "plan_step": None,
+            "ask_intent": {
+                "type": question_type,
+                "slot": slot_name,
+                "question_hint": hint,
+            },
             "task_updates": {"stage": stage, "next_step": "等待顾客补充信息"},
-            "ask_intent": {"type": question_type, "slot": slot_name, "question_hint": hint},
         }
     )
 
 
-def think_reply(order_no: str, fields, *, slots=()) -> str:
+def think_reply(
+    order_no: str,
+    fields,
+    *,
+    slots=(),
+    thought: str = "",
+    understanding_payload: dict | None = None,
+) -> str:
+    """action=reply：ready_to_reply=true，且计划已完成（空计划视为单步直答）。"""
     return json_text(
         {
+            "understanding": understanding_payload or understanding(),
+            "thought": thought or "事实已齐，可以回复",
             "action": "reply",
+            "plan": {"steps": [], "current": 0},
+            "ready_to_reply": True,
+            "plan_step": None,
+            "reply_intent": {"order_no": order_no, "fields": list(fields), "anomaly": None},
             "slots": list(slots),
             "task_updates": {"stage": "replying", "next_step": "回复顾客"},
-            "reply_intent": {"order_no": order_no, "fields": list(fields)},
         }
     )
 
 
-def think_handoff(reason: str) -> str:
+def think_handoff(reason: str, *, thought: str = "", understanding_payload: dict | None = None) -> str:
+    """action=handoff：办理类/未注册能力转人工（capabilities_needed 为空）。"""
     return json_text(
         {
+            "understanding": understanding_payload
+            or understanding(
+                intent="apply_refund",
+                goal="顾客要求办理退款",
+                capabilities=(),
+                reason="退款办理类写操作，本阶段只读，需转人工",
+            ),
+            "thought": thought or "办理类诉求超出只读能力，转人工处理",
             "action": "handoff",
+            "plan": {"steps": [], "current": 0},
+            "ready_to_reply": False,
+            "plan_step": None,
             "handoff_reason": reason,
             "task_updates": {"stage": "replying", "next_step": "转人工"},
         }
@@ -441,6 +529,47 @@ def test_failed_assertion_stops_at_current_step(db, seeded, monkeypatch):
     assert result["ok"] is False
     assert "expected_tools" in failed_names(result)
     assert result["done"] is False
+
+
+def test_demo_trace_contains_turn_run_for_panel(db, seeded, monkeypatch):
+    """演示步骤的 debug 轨迹要带 turn_run（理解 / 计划 / 观察），供过程面板展示。"""
+    install_run_chat(
+        monkeypatch,
+        [
+            FakeModel(
+                think=[
+                    think_tool(
+                        "list_orders",
+                        {"phone": PHONE},
+                        slots=[slot("phone", PHONE, PHONE)],
+                    ),
+                    think_ask("confirm_candidate", "candidate", "请确认是哪一笔"),
+                ],
+            )
+        ],
+    )
+    session_id = runner.reset_run(db, "order-full-flow")["session_id"]
+    result = runner.run_step(db, "order-full-flow", session_id, 0)
+    assert result["ok"] is True
+
+    trace = (
+        db.query(AgentTrace)
+        .filter(AgentTrace.session_id == session_id)
+        .order_by(AgentTrace.id.desc())
+        .first()
+    )
+    assert trace is not None
+    debug = (trace.reply_meta or {}).get("debug") or {}
+    turn_run = (debug.get("snapshots") or {}).get("turn_run") or debug.get("turn_run")
+    assert turn_run, debug.keys()
+    assert turn_run["understanding"]["intent"] == "order_query"
+    assert turn_run["understanding"]["goal"]
+    assert turn_run["plan"]["steps"] == ["list_orders"]
+    observations = turn_run["observations"]
+    assert observations and observations[0]["tool"] == "list_orders"
+    assert observations[0]["ok"] is True
+    assert turn_run["attempts"] == 1
+    assert turn_run["ready_to_reply"] is False
 
 
 def test_step_rejects_out_of_order(db, seeded):

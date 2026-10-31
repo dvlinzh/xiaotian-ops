@@ -84,8 +84,78 @@ def _route(route="slow", confidence=0.9, flags=None) -> str:
     )
 
 
+def _understanding(
+    intent="order_query",
+    *,
+    caps=None,
+    missing=None,
+    goal="查订单",
+    entities=None,
+    ambiguity=None,
+    confidence=0.9,
+    reason="按消息与上下文判断",
+) -> dict:
+    return {
+        "intent": intent,
+        "goal": goal,
+        "entities": dict(entities or {}),
+        "missing": list(missing or []),
+        "ambiguity": ambiguity,
+        "capabilities_needed": list(caps or []),
+        "confidence": confidence,
+        "reason": reason,
+    }
+
+
 def _think(action: str, **payload) -> str:
-    return _json({"action": action, "sop": payload.pop("sop", "order_query"), **payload})
+    """构造 think-v3 输出：未显式给的 understanding/plan/ready 按 action 补默认。"""
+    payload.pop("sop", None)
+    plan_step = payload.pop("plan_step", None)
+    plan = payload.pop("plan", None)
+    if isinstance(plan, dict) and "tool" in plan:
+        # 兼容旧写法：{"tool": ..., "args": {...}} → plan_step。
+        plan_step = plan
+        plan = None
+    if plan_step is not None:
+        plan_step = {
+            "tool": str(plan_step.get("tool") or ""),
+            "args": dict(plan_step.get("args") or {}),
+        }
+    understanding = payload.pop("understanding", None)
+    ask_intent = payload.get("ask_intent") or {}
+    ask_type = str(ask_intent.get("type") or "") if isinstance(ask_intent, dict) else ""
+    if understanding is None:
+        if action == "tool":
+            understanding = _understanding(caps=["order_query"])
+        elif action == "ask" and ask_type == "ask_need":
+            understanding = _understanding(intent="greeting", caps=[], goal="问顾客要办什么")
+        elif action == "ask":
+            understanding = _understanding(missing=["order_no"], caps=["order_query"])
+        elif action == "reply":
+            understanding = _understanding(caps=["order_query"])
+        else:
+            understanding = _understanding(intent="unknown", caps=[], goal="转人工")
+    if plan is None:
+        steps = [plan_step["tool"]] if plan_step else []
+        plan = {"steps": steps, "current": 0}
+    ready = payload.pop("ready_to_reply", None)
+    if ready is None:
+        ready = action == "reply"
+    body = {
+        "understanding": understanding,
+        "thought": payload.pop("thought", "根据上下文执行本步"),
+        "action": action,
+        "plan": plan,
+        "ready_to_reply": ready,
+        "plan_step": plan_step,
+        "ask_intent": ask_intent or None,
+        "reply_intent": payload.pop("reply_intent", None),
+        "handoff_reason": payload.pop("handoff_reason", None),
+        "slots": payload.pop("slots", []),
+        "task_updates": payload.pop("task_updates", {}),
+        **payload,
+    }
+    return _json(body)
 
 
 def _seed_order_facts(db, session_id: str, *, status="已支付未使用", task_id=None):
@@ -293,7 +363,11 @@ def test_think_tool_decision_writes_task_slots_plan(db):
     )
     state = nodes.think_node(_state(db, "S-th", "帮我查订单 8821"), db, fake)
     assert state["think_decision"] == "tool"
-    assert state["plan"] == {"tool": "get_order", "args": {"order_no": "8821"}}
+    assert state["plan_step"] == {"tool": "get_order", "args": {"order_no": "8821"}}
+    assert state["plan"]["steps"] == ["get_order"]
+    assert state["turn_run"]["plan"]["current"] == 0
+    assert state["understanding"]["intent"] == "order_query"
+    assert state["thought"]
     assert state["task_id"]
     task = db.get(ConversationTask, state["task_id"])
     assert task.sop == "order_query"
@@ -314,7 +388,17 @@ def test_think_invalid_json_hands_off(db):
 
 
 def test_think_unregistered_sop_hands_off(db):
-    fake = FakeModel({"think": [_json({"action": "tool", "sop": "refund_apply"})]})
+    fake = FakeModel(
+        {
+            "think": [
+                _think(
+                    "tool",
+                    understanding=_understanding(caps=["refund_apply"], goal="退款"),
+                    plan_step={"tool": "get_order", "args": {"order_no": "8821"}},
+                )
+            ]
+        }
+    )
     state = nodes.think_node(_state(db, "S-sop", "我要退款"), db, fake)
     assert state["think_decision"] == "handoff"
     assert state["handoff_reason"] == "unsupported_sop"
@@ -390,6 +474,10 @@ def test_think_ask_identifier_writes_pending_question(db):
     }
     assert state["ask_intent"]["question_hint"] == "方便提供订单号吗？"
     assert state["ask_intent"]["options"] == []
+    # 缺信息只追问、不调工具
+    assert (
+        db.query(AgentEvent).filter(AgentEvent.type == "tool_call").count() == 0
+    )
 
 
 def test_think_ask_reask_increments_asked_count(db):
@@ -415,25 +503,49 @@ def test_think_ask_reask_increments_asked_count(db):
 
 @pytest.mark.parametrize("message", ["你好", "您好！", "在吗？", "谢谢", "你是谁"])
 def test_think_small_talk_asks_need_without_order_task(db, message):
-    """纯寒暄先问需求：不建订单任务、不写 pending、不调模型、不问订单号。"""
-    fake = FakeModel()  # 一旦调用模型就抛错，证明走确定性兜底
+    """寒暄/致谢/身份询问：ask_need、零能力、不建任务、不写 pending。"""
+    fake = FakeModel(
+        {
+            "think": [
+                _think(
+                    "ask",
+                    understanding=_understanding(
+                        intent="greeting", caps=[], goal="确认顾客要办什么"
+                    ),
+                    ask_intent={
+                        "type": "ask_need",
+                        "slot": "intent",
+                        "question_hint": "您好，请问有什么可以帮您？",
+                    },
+                )
+            ]
+        }
+    )
     state = nodes.think_node(_state(db, "S-hi", message), db, fake)
 
-    assert fake.calls == []
     assert state["think_decision"] == "ask"
     assert state["ask_intent"]["type"] == "ask_need"
     assert state["ask_intent"]["slot"] == "intent"
-    assert state["ask_intent"]["fixed_reply"] == "您好，请问有什么可以帮您？"
-    assert "有什么可以帮您" in state["ask_intent"]["question_hint"]
+    assert state["ask_intent"]["fixed_reply"] is None  # 问句交 respond 模型生成
+    assert state["understanding"]["capabilities_needed"] == []
     assert state["task_id"] is None
     assert state["pending_question"] == {}
     assert db.query(ConversationTask).count() == 0
-    event = db.query(AgentEvent).filter(AgentEvent.type == "think_decision").one()
-    assert event.payload["forced_small_talk"] is True
 
 
 def test_think_small_talk_then_order_intent_creates_task(db):
-    nodes.think_node(_state(db, "S-hi2", "你好"), db, FakeModel())
+    greeting = FakeModel(
+        {
+            "think": [
+                _think(
+                    "ask",
+                    understanding=_understanding(intent="greeting", caps=[]),
+                    ask_intent={"type": "ask_need", "slot": "intent"},
+                )
+            ]
+        }
+    )
+    nodes.think_node(_state(db, "S-hi2", "你好"), db, greeting)
     assert db.query(ConversationTask).count() == 0
 
     fake = FakeModel(
@@ -454,12 +566,13 @@ def test_think_small_talk_then_order_intent_creates_task(db):
 
 
 def test_think_model_ask_need_without_task_does_not_create_task(db):
-    """模型判 ask_need 时也不建订单任务（覆盖非精确寒暄的兜底）。"""
+    """模型判 ask_need 时也不建订单任务、不写 pending。"""
     fake = FakeModel(
         {
             "think": [
                 _think(
                     "ask",
+                    understanding=_understanding(intent="unknown", caps=[]),
                     ask_intent={
                         "type": "ask_need",
                         "slot": "intent",
@@ -472,9 +585,56 @@ def test_think_model_ask_need_without_task_does_not_create_task(db):
     state = nodes.think_node(_state(db, "S-need", "你们在不在呀"), db, fake)
     assert state["think_decision"] == "ask"
     assert state["ask_intent"]["type"] == "ask_need"
-    assert state["ask_intent"]["fixed_reply"] == "您好，请问有什么可以帮您？"
+    assert state["ask_intent"]["question_hint"] == "在的，请问您想咨询什么？"
     assert db.query(ConversationTask).count() == 0
     assert state["pending_question"] == {}
+
+
+def test_think_zero_capability_cannot_call_tool(db):
+    fake = FakeModel(
+        {
+            "think": [
+                _think(
+                    "tool",
+                    understanding=_understanding(intent="greeting", caps=[]),
+                    plan_step={"tool": "get_order", "args": {"order_no": "8821"}},
+                )
+            ]
+        }
+    )
+    state = nodes.think_node(_state(db, "S-zero", "你好"), db, fake)
+    assert state["think_decision"] == "handoff"
+    assert state["handoff_reason"] == "invalid_think"
+
+
+def test_think_reply_requires_ready_and_plan_complete(db):
+    task = _task_with_order_no(db, "S-ready")
+    db.flush()
+    cases = [
+        _think(
+            "reply",
+            ready_to_reply=False,
+            reply_intent={"order_no": "8821", "fields": ["order.status"]},
+        ),
+        _think(
+            "reply",
+            understanding=_understanding(missing=["order_no"], caps=["order_query"]),
+            reply_intent={"order_no": "8821", "fields": ["order.status"]},
+        ),
+        _think(
+            "reply",
+            plan={"steps": ["get_order", "quote_refund"], "current": 0},
+            reply_intent={"order_no": "8821", "fields": ["order.status"]},
+        ),
+    ]
+    for index, raw in enumerate(cases):
+        state = nodes.think_node(
+            _state(db, f"S-ready{index}", "查订单 8821", task_id=task.id),
+            db,
+            FakeModel({"think": [raw]}),
+        )
+        assert state["think_decision"] == "handoff", index
+        assert state["handoff_reason"] == "invalid_think", index
 
 
 def test_think_confirm_candidate_batches_with_cursor(db):
@@ -601,7 +761,7 @@ def test_think_candidate_confirmation_binds_order_no_as_candidate_source(db):
     state = nodes.think_node(
         _state(db, "S-confirm", "第一笔", task_id=task.id), db, fake
     )
-    assert state["plan"] == {"tool": "get_order", "args": {"order_no": "8821"}}
+    assert state["plan_step"] == {"tool": "get_order", "args": {"order_no": "8821"}}
     loaded = db.get(ConversationTask, task.id)
     assert loaded.slots == {"order_no": "8821"}
     assert loaded.slot_evidence["order_no"] == {"quote": "第一笔", "source": "candidate"}
@@ -693,14 +853,16 @@ def test_think_reply_forced_handoff_after_customer_source_or_fact_problem(db):
         assert state["handoff_reason"] == "invalid_think", code
 
 
-def test_think_task_goal_comes_from_sop_not_model(db):
+def test_think_task_goal_comes_from_understanding_not_model_sop(db):
     fake = FakeModel(
         {
             "think": [
                 _think(
                     "tool",
-                    goal="模型编的目标",
-                    plan={"tool": "list_orders", "args": {"phone": "13800008821"}},
+                    understanding=_understanding(
+                        goal="列出这个手机号下的订单", caps=["order_query"]
+                    ),
+                    plan_step={"tool": "list_orders", "args": {"phone": "13800008821"}},
                 )
             ]
         }
@@ -710,37 +872,24 @@ def test_think_task_goal_comes_from_sop_not_model(db):
     )
     task = db.get(ConversationTask, state["task_id"])
     assert task.sop == "order_query"
-    assert task.goal == sops.SOPS["order_query"].goal
+    assert task.goal == "列出这个手机号下的订单"
 
 
-def test_think_ignores_model_sop_but_rejects_unregistered(db):
-    # 本阶段模型不再输出 sop；带 order_query 也不影响选择
+def test_think_ignores_unknown_top_level_sop_field(db):
+    # 模型不再输出 sop；旧字段被忽略；未注册能力必须走 unsupported_sop。
     fake = FakeModel(
-        {
-            "think": [
-                _json(
-                    {
-                        "action": "ask",
-                        "sop": "order_query",
-                        "ask_intent": {"type": "ask_identifier", "slot": "order_no"},
-                    }
-                )
-            ]
-        }
+        {"think": [_think("ask", ask_intent={"type": "ask_identifier", "slot": "order_no"})]}
     )
-    state = nodes.think_node(_state(db, "S-sop-ok", "你好"), db, fake)
+    state = nodes.think_node(_state(db, "S-sop-ok", "查订单"), db, fake)
     assert state["think_decision"] == "ask"
 
-    # 模型硬塞未注册 SOP → unsupported_sop
     fake2 = FakeModel(
         {
             "think": [
-                _json(
-                    {
-                        "action": "tool",
-                        "sop": "refund_apply",
-                        "plan": {"tool": "get_order", "args": {"order_no": "8821"}},
-                    }
+                _think(
+                    "tool",
+                    understanding=_understanding(caps=["refund_apply"], goal="退款"),
+                    plan_step={"tool": "get_order", "args": {"order_no": "8821"}},
                 )
             ]
         }
@@ -764,9 +913,9 @@ def test_think_payload_does_not_inject_sop_notes(db):
     nodes.think_node(_state(db, "S-notes", "我想查订单"), db, fake)
     payload = json.loads(fake.calls[0]["messages"][1]["content"])
     assert "sop_notes" not in payload
-    assert payload["sops"][0]["status_field_map"]["退款中"] == ["order.refund_status"]
-    # 白名单以四组结构化注入，使用完整事实键
-    display = payload["sops"][0]["display"]
+    assert payload["skills"][0]["status_field_map"]["退款中"] == ["order.refund_status"]
+    # 白名单以结构化能力清单注入，使用完整事实键
+    display = payload["skills"][0]["display"]
     assert "order.status" in display["base"]
     assert "refund.can_refund" in display["policy"]
     assert "refund_ticket.status_text" in display["progress"]
@@ -856,7 +1005,7 @@ def test_think_get_product_uses_product_id_from_facts(db):
     )
     state = nodes.think_node(_state(db, "S-tp", "这个怎么入园？"), db, fake)
     assert state["think_decision"] == "tool"
-    assert state["plan"] == {"tool": "get_product", "args": {"product_id": 7}}
+    assert state["plan_step"] == {"tool": "get_product", "args": {"product_id": 7}}
 
 
 def test_think_quote_refund_reuses_order_no_from_facts(db):
@@ -872,7 +1021,7 @@ def test_think_quote_refund_reuses_order_no_from_facts(db):
     )
     state = nodes.think_node(_state(db, "S-tq", "这个能退吗？"), db, fake)
     assert state["think_decision"] == "tool"
-    assert state["plan"] == {"tool": "quote_refund", "args": {"order_no": "8821"}}
+    assert state["plan_step"] == {"tool": "quote_refund", "args": {"order_no": "8821"}}
     task = db.get(ConversationTask, state["task_id"])
     assert task.slot_evidence["order_no"]["source"] == "fact_reuse"
     assert task.slots["order_no"] == "8821"
@@ -897,7 +1046,7 @@ def test_think_quote_reschedule_passes_target_date(db):
     )
     state = nodes.think_node(_state(db, "S-tr", "能改到 11 月 5 日吗？"), db, fake)
     assert state["think_decision"] == "tool"
-    assert state["plan"] == {
+    assert state["plan_step"] == {
         "tool": "quote_reschedule",
         "args": {"order_no": "8821", "target_date": "2026-11-05"},
     }
@@ -924,7 +1073,7 @@ def test_act_get_order_writes_facts(db, seeded):
     db.flush()
     state = {
         **_state(db, "S-act", "订单 8821", task_id=task.id),
-        "plan": {"tool": "get_order", "args": {"order_no": "8821"}},
+        "plan_step": {"tool": "get_order", "args": {"order_no": "8821"}},
     }
     result = nodes.act_node(state, db)
     assert result["tool_result"]["ok"] is True
@@ -952,7 +1101,7 @@ def test_act_get_order_writes_facts(db, seeded):
 def test_act_not_found_reports_anomaly(db):
     state = {
         **_state(db, "S-act-miss", "订单 0000", task_id=None),
-        "plan": {"tool": "get_order", "args": {"order_no": "0000"}},
+        "plan_step": {"tool": "get_order", "args": {"order_no": "0000"}},
     }
     result = nodes.act_node(state, db)
     assert result["tool_result"]["ok"] is False
@@ -964,7 +1113,7 @@ def test_act_not_found_reports_anomaly(db):
 def test_act_list_orders_writes_candidates_summary(db, seeded):
     state = {
         **_state(db, "S-act-list", "手机号 13800008821", task_id=None),
-        "plan": {"tool": "list_orders", "args": {"phone": "13800008821"}},
+        "plan_step": {"tool": "list_orders", "args": {"phone": "13800008821"}},
     }
     result = nodes.act_node(state, db)
     assert result["tool_result"]["ok"] is True
@@ -982,7 +1131,7 @@ def test_act_get_order_writes_base_facts_for_any_status(db, seeded):
     db.flush()
     state = {
         **_state(db, "S-act-base", "订单 8821", task_id=None),
-        "plan": {"tool": "get_order", "args": {"order_no": "8821"}},
+        "plan_step": {"tool": "get_order", "args": {"order_no": "8821"}},
     }
     nodes.act_node(state, db)
     facts = {
@@ -1008,7 +1157,7 @@ def test_act_tool_exception_becomes_tool_error(db, monkeypatch):
     monkeypatch.setitem(toolbox.TOOL_SPECS, "get_order", toolbox.ToolSpec("get_order", "read", boom))
     state = {
         **_state(db, "S-act-err", "订单 8821", task_id=None),
-        "plan": {"tool": "get_order", "args": {"order_no": "8821"}},
+        "plan_step": {"tool": "get_order", "args": {"order_no": "8821"}},
     }
     result = nodes.act_node(state, db)
     assert result["tool_result"]["ok"] is False
@@ -1018,7 +1167,7 @@ def test_act_tool_exception_becomes_tool_error(db, monkeypatch):
 def test_act_overwrites_fact_and_audits(db, seeded):
     state = {
         **_state(db, "S-act-overwrite", "订单 8821", task_id=None),
-        "plan": {"tool": "get_order", "args": {"order_no": "8821"}},
+        "plan_step": {"tool": "get_order", "args": {"order_no": "8821"}},
     }
     nodes.act_node(state, db)
     db.get(type(seeded.order_full), seeded.order_full.id).status = "退款中"
@@ -1037,7 +1186,7 @@ def test_act_overwrites_fact_and_audits(db, seeded):
 def _act(db, session_id: str, tool: str, args: dict, task_id=None):
     state = {
         **_state(db, session_id, "查订单", task_id=task_id),
-        "plan": {"tool": tool, "args": args},
+        "plan_step": {"tool": tool, "args": args},
     }
     return nodes.act_node(state, db)
 
@@ -1222,6 +1371,131 @@ def test_think_narrative_reply_can_omit_order_no(db):
     )
     assert state["think_decision"] == "reply"
     assert state["reply_intent"] == {"order_no": None, "fields": ["doc.answer"], "anomaly": None}
+
+
+# --- ReAct 循环：observation 累积 / 多步 / 完成度 ---
+
+
+def test_act_appends_observation_and_advances_plan(db, seeded):
+    task = cs.create_task(db, "S-loop", "order_query")
+    db.flush()
+    state = {
+        **_state(db, "S-loop", "订单 8821", task_id=task.id),
+        "plan_step": {"tool": "get_order", "args": {"order_no": "8821"}},
+        "plan": {"steps": ["get_order", "quote_refund"], "current": 0, "done": []},
+    }
+    result = nodes.act_node(state, db)
+
+    turn_run = result["turn_run"]
+    assert len(turn_run["observations"]) == 1
+    obs = turn_run["observations"][0]
+    assert obs["step"] == 1
+    assert obs["tool"] == "get_order"
+    assert obs["ok"] is True
+    assert obs["anomaly"] is None
+    assert "order.order_no" in obs["facts"]
+    assert obs["args_summary"] == {"order_no": "8821"}
+    assert turn_run["attempts"] == 1
+    assert turn_run["plan"]["current"] == 1
+    assert turn_run["plan"]["done"] == ["get_order"]
+    assert turn_run["ready_to_reply"] is False
+
+
+def test_act_failure_writes_observation_anomaly(db):
+    state = {
+        **_state(db, "S-loop-miss", "订单 0000"),
+        "plan_step": {"tool": "get_order", "args": {"order_no": "0000"}},
+        "plan": {"steps": ["get_order"], "current": 0, "done": []},
+    }
+    result = nodes.act_node(state, db)
+    obs = result["turn_run"]["observations"][0]
+    assert obs["ok"] is False
+    assert obs["anomaly"] == "not_found"
+    assert obs["summary"] == {"error": "not_found"}
+
+
+def test_think_after_act_reads_observations_and_can_reply(db, seeded):
+    task = cs.create_task(db, "S-loop2", "order_query")
+    db.flush()
+    first_state = {
+        **_state(db, "S-loop2", "查订单 8821", task_id=task.id),
+        "plan_step": {"tool": "get_order", "args": {"order_no": "8821"}},
+        "plan": {"steps": ["get_order"], "current": 0, "done": []},
+    }
+    after_act = nodes.act_node(first_state, db)
+    # 第二次 think 看到 observation 与计划进度，判断完成度后 reply。
+    fake = FakeModel(
+        {
+            "think": [
+                _think(
+                    "reply",
+                    plan={"steps": ["get_order"], "current": 1},
+                    reply_intent={"order_no": "8821", "fields": ["order.status"]},
+                )
+            ]
+        }
+    )
+    after_think = nodes.think_node(after_act, db, fake)
+    payload = json.loads(fake.calls[0]["messages"][1]["content"])
+    assert payload["turn_run"]["observations"][0]["tool"] == "get_order"
+    assert payload["turn_run"]["plan"]["current"] == 1
+    assert after_think["think_decision"] == "reply"
+    assert after_think["turn_run"]["ready_to_reply"] is True
+    assert after_think["ready_to_reply"] is True
+
+
+def test_think_reply_blocked_until_plan_complete(db):
+    task = cs.create_task(db, "S-loop3", "order_query")
+    db.flush()
+    fake = FakeModel(
+        {
+            "think": [
+                _think(
+                    "reply",
+                    plan={"steps": ["get_order", "quote_refund"], "current": 1},
+                    reply_intent={"order_no": "8821", "fields": ["order.status"]},
+                )
+            ]
+        }
+    )
+    state = nodes.think_node(
+        _state(db, "S-loop3", "查订单 8821", task_id=task.id), db, fake
+    )
+    assert state["think_decision"] == "handoff"
+    assert state["handoff_reason"] == "invalid_think"
+
+
+def test_think_after_tool_failure_redirects_to_ask(db):
+    """工具失败后 think 读 observation 改道追问，不重复同一次失败调用。"""
+    task = cs.create_task(db, "S-redirect", "order_query")
+    db.flush()
+    failed = nodes.act_node(
+        {
+            **_state(db, "S-redirect", "订单 0000", task_id=task.id),
+            "plan_step": {"tool": "get_order", "args": {"order_no": "0000"}},
+            "plan": {"steps": ["get_order"], "current": 0, "done": []},
+        },
+        db,
+    )
+    assert failed["turn_run"]["observations"][0]["anomaly"] == "not_found"
+
+    fake = FakeModel(
+        {
+            "think": [
+                _think(
+                    "ask",
+                    ask_intent={"type": "ask_identifier", "slot": "order_no"},
+                )
+            ]
+        }
+    )
+    state = nodes.think_node(failed, db, fake)
+    payload = json.loads(fake.calls[0]["messages"][1]["content"])
+    assert payload["turn_run"]["observations"][0]["anomaly"] == "not_found"
+    assert state["think_decision"] == "ask"
+    assert state["ask_intent"]["type"] == "ask_identifier"
+    # 本轮只改变了追问，没有再次执行工具
+    assert db.query(AgentEvent).filter(AgentEvent.type == "tool_call").count() == 1
 
 
 # --- verify ---

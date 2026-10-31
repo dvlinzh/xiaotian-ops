@@ -443,6 +443,45 @@ export interface DebugFact {
   source_ref?: string;
 }
 
+/* ReAct 循环（think+act）本轮运行状态，随 debug 轨迹快照返回。 */
+
+export interface DebugUnderstanding {
+  intent?: string;
+  goal?: string;
+  entities?: Record<string, unknown>;
+  missing?: string[];
+  ambiguity?: string | null;
+  capabilities_needed?: string[];
+  confidence?: number;
+  reason?: string;
+}
+
+export interface DebugPlanState {
+  steps?: string[];
+  current?: number;
+  done?: string[];
+}
+
+export interface DebugObservation {
+  step?: number;
+  tool?: string;
+  args_summary?: Record<string, unknown>;
+  args?: Record<string, unknown>;
+  ok?: boolean;
+  anomaly?: string | null;
+  facts?: unknown;
+  summary?: unknown;
+}
+
+export interface DebugTurnRun {
+  understanding?: DebugUnderstanding | null;
+  thought?: string;
+  plan?: DebugPlanState;
+  observations?: DebugObservation[];
+  attempts?: number;
+  ready_to_reply?: boolean;
+}
+
 export interface DebugTurn {
   session_id?: string;
   message_id?: number | null;
@@ -458,6 +497,7 @@ export interface DebugTurn {
   nodes?: DebugNodeStep[];
   model_calls?: DebugModelCall[];
   snapshots?: Record<string, unknown>;
+  turn_run?: DebugTurnRun;
   tasks?: Record<string, unknown>[];
   facts?: DebugFact[];
   events?: DebugEvent[];

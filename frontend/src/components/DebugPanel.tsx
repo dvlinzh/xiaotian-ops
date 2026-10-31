@@ -6,7 +6,10 @@ import type {
   ChatDebugResponse,
   DebugEvent,
   DebugModelCall,
+  DebugObservation,
   DebugTurn,
+  DebugTurnRun,
+  DebugUnderstanding,
   DemoCheck,
   DemoScenarioTurn,
 } from "../types";
@@ -23,10 +26,11 @@ interface Props {
   demoReply: string;
 }
 
-type TabId = "run" | "assert" | "think" | "tools" | "state" | "raw";
+type TabId = "run" | "loop" | "assert" | "think" | "tools" | "state" | "raw";
 
 const TABS: { id: TabId; label: string }[] = [
   { id: "run", label: "运行" },
+  { id: "loop", label: "推理" },
   { id: "assert", label: "断言" },
   { id: "think", label: "think" },
   { id: "tools", label: "工具" },
@@ -55,6 +59,7 @@ const NODE_LABELS: Record<string, string> = {
 };
 
 const SNAPSHOT_KEYS = [
+  "turn_run",
   "think_decision",
   "reply_intent",
   "ask_intent",
@@ -111,6 +116,22 @@ function snapshotOf(turn: DebugTurn | null, keys: string[]): { key: string; valu
     if (snapshots[key] !== undefined) return { key, value: snapshots[key] };
   }
   return null;
+}
+
+function turnRunOf(turn: DebugTurn | null): DebugTurnRun | null {
+  const snapshot = turn?.snapshots?.turn_run;
+  if (snapshot && typeof snapshot === "object" && !Array.isArray(snapshot)) {
+    return snapshot as DebugTurnRun;
+  }
+  if (turn?.turn_run && typeof turn.turn_run === "object") {
+    return turn.turn_run;
+  }
+  return null;
+}
+
+function confidenceText(value: number | undefined): string {
+  if (typeof value !== "number" || Number.isNaN(value)) return "—";
+  return `${Math.round(Math.max(0, Math.min(1, value)) * 100)}%`;
 }
 
 function expectedFor(name: string, turn: DemoScenarioTurn | null): string {
@@ -363,6 +384,218 @@ function ThinkTab({ turn }: { turn: DebugTurn | null }) {
         </details>
       ) : null}
     </>
+  );
+}
+
+function ToolChip({ name }: { name: string }) {
+  return <span className="debug-tool-chip">{name || "—"}</span>;
+}
+
+function LoopTab({ turn }: { turn: DebugTurn | null }) {
+  const run = turnRunOf(turn);
+  if (!run) {
+    return (
+      <Hint>
+        本轮没有 ReAct 运行快照（理解 / 计划 / 观察）。旧轨迹或后端未开启
+        turn_run 时会出现该状态。
+      </Hint>
+    );
+  }
+  const understanding: DebugUnderstanding | null = run.understanding ?? null;
+  const plan = run.plan ?? {};
+  const steps = Array.isArray(plan.steps) ? plan.steps : [];
+  const current = typeof plan.current === "number" ? plan.current : -1;
+  const done = new Set(Array.isArray(plan.done) ? plan.done : []);
+  const observations: DebugObservation[] = run.observations ?? [];
+  const thinkEvent = eventOf(turn, ["think_decision"]);
+  const thought =
+    run.thought ||
+    String(
+      ((thinkEvent?.payload as Record<string, unknown> | undefined)?.thought as
+        | string
+        | undefined) ?? "",
+    );
+  return (
+    <>
+      <section className="debug-section">
+        <SectionTitle
+          meta={
+            run.ready_to_reply ? (
+              <span className="debug-badge ok">已就绪</span>
+            ) : (
+              <span className="debug-badge info">循环中</span>
+            )
+          }
+        >
+          理解
+        </SectionTitle>
+        {understanding ? (
+          <>
+            <div className="debug-loop-grid">
+              <div className="debug-loop-kv">
+                <span>意图</span>
+                <b className="debug-badge indigo">{understanding.intent || "—"}</b>
+              </div>
+              <div className="debug-loop-kv">
+                <span>置信度</span>
+                <b>{confidenceText(understanding.confidence)}</b>
+              </div>
+            </div>
+            <p className="debug-loop-goal">{understanding.goal || "—"}</p>
+            <div className="debug-chips">
+              <span className="debug-chips-label">缺失</span>
+              {Array.isArray(understanding.missing) && understanding.missing.length ? (
+                understanding.missing.map((item) => (
+                  <span key={item} className="debug-badge fail">
+                    {item}
+                  </span>
+                ))
+              ) : (
+                <span className="debug-badge slate">无</span>
+              )}
+            </div>
+            <div className="debug-chips">
+              <span className="debug-chips-label">能力</span>
+              {Array.isArray(understanding.capabilities_needed) &&
+              understanding.capabilities_needed.length ? (
+                understanding.capabilities_needed.map((item) => (
+                  <span key={item} className="debug-badge ok">
+                    {item}
+                  </span>
+                ))
+              ) : (
+                <span className="debug-badge slate">无（不调工具）</span>
+              )}
+            </div>
+            {understanding.ambiguity ? <Hint>歧义：{understanding.ambiguity}</Hint> : null}
+            <details className="debug-fold">
+              <summary>实体与判断依据</summary>
+              <JsonBlock
+                value={{
+                  entities: understanding.entities ?? {},
+                  reason: understanding.reason ?? "",
+                }}
+              />
+            </details>
+          </>
+        ) : (
+          <Hint>本轮缺少 understanding。</Hint>
+        )}
+        {thought ? <p className="debug-thought">思考：{thought}</p> : null}
+      </section>
+
+      <section className="debug-section">
+        <SectionTitle
+          meta={`${steps.length ? Math.min(current + 1, steps.length) : 0}/${steps.length} 步`}
+        >
+          计划
+        </SectionTitle>
+        {steps.length ? (
+          <ol className="debug-plan">
+            {steps.map((step, index) => {
+              const isCurrent = index === current;
+              const isDone = done.has(step) || index < current;
+              return (
+                <li
+                  key={`${step}-${index}`}
+                  className={isCurrent ? "current" : isDone ? "done" : ""}
+                >
+                  <span className="debug-plan-index">{index + 1}</span>
+                  <ToolChip name={step} />
+                  <span className="debug-plan-state">
+                    {isCurrent ? "当前" : isDone ? "完成" : "待办"}
+                  </span>
+                </li>
+              );
+            })}
+          </ol>
+        ) : (
+          <Hint>本轮没有显式多步计划（单步或模型未给 plan.steps）。</Hint>
+        )}
+        <p className="debug-loop-meta">
+          attempts {run.attempts ?? 0} · ready_to_reply {String(run.ready_to_reply ?? false)}
+        </p>
+      </section>
+
+      <section className="debug-section">
+        <SectionTitle meta={`${observations.length} 条`}>观察</SectionTitle>
+        {observations.length ? (
+          <ol className="debug-observations">
+            {observations.map((item, index) => {
+              const failed = item.ok === false || Boolean(item.anomaly);
+              return (
+                <li key={`${item.tool ?? "step"}-${index}`} className={failed ? "fail" : ""}>
+                  <header>
+                    <span className="debug-plan-index">{item.step ?? index + 1}</span>
+                    <ToolChip name={item.tool ?? ""} />
+                    <span className={`debug-badge ${failed ? "fail" : "ok"}`}>
+                      {failed ? "失败" : "成功"}
+                    </span>
+                    {item.anomaly ? (
+                      <span className="debug-badge fail">{String(item.anomaly)}</span>
+                    ) : null}
+                  </header>
+                  <JsonBlock
+                    value={{
+                      args: item.args_summary ?? item.args,
+                      facts: item.facts,
+                      summary: item.summary,
+                    }}
+                  />
+                </li>
+              );
+            })}
+          </ol>
+        ) : (
+          <Hint>还没有执行工具步骤（本轮无需取数或已从事实本复用）。</Hint>
+        )}
+      </section>
+    </>
+  );
+}
+
+function LoopOverview({ run }: { run: DebugTurnRun }) {
+  const understanding = run.understanding ?? null;
+  const plan = run.plan ?? {};
+  const steps = Array.isArray(plan.steps) ? plan.steps : [];
+  const current = typeof plan.current === "number" ? plan.current : -1;
+  const observations = run.observations ?? [];
+  return (
+    <section className="debug-section">
+      <SectionTitle
+        meta={
+          run.ready_to_reply ? (
+            <span className="debug-badge ok">已就绪</span>
+          ) : (
+            <span className="debug-badge info">循环中</span>
+          )
+        }
+      >
+        本轮 ReAct
+      </SectionTitle>
+      <p className="debug-loop-goal">
+        {understanding
+          ? `${understanding.intent || "—"} · ${understanding.goal || "—"}`
+          : "没有理解快照"}
+      </p>
+      {steps.length ? (
+        <div className="debug-plan-strip">
+          {steps.map((step, index) => (
+            <span
+              key={`${step}-${index}`}
+              className={`debug-plan-strip-item${
+                index === current ? " current" : index < current ? " done" : ""
+              }`}
+            >
+              {index + 1}. {step}
+            </span>
+          ))}
+        </div>
+      ) : null}
+      <p className="debug-loop-meta">
+        {observations.length} 条观察 · attempts {run.attempts ?? 0}
+      </p>
+    </section>
   );
 }
 
@@ -688,6 +921,8 @@ export default function DebugPanel({
       );
     }
     switch (tab) {
+      case "loop":
+        return <LoopTab turn={selectedTurn} />;
       case "think":
         return <ThinkTab turn={selectedTurn} />;
       case "tools":
@@ -711,6 +946,7 @@ export default function DebugPanel({
               <SectionTitle>节点时间线</SectionTitle>
               <Timeline turn={selectedTurn ?? {}} />
             </section>
+            {turnRunOf(selectedTurn) ? <LoopOverview run={turnRunOf(selectedTurn)!} /> : null}
             {selectedTurn?.snapshots?.problems ? (
               <section className="debug-section">
                 <SectionTitle>verify 打回原因</SectionTitle>

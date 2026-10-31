@@ -10,6 +10,16 @@ from typing import TypedDict
 
 # think 唯一允许的四种裁决，代码校验，模型不能自造。
 THINK_ACTIONS = ("tool", "ask", "reply", "handoff")
+# understanding.intent 枚举（设计 02.5）。
+THINK_INTENTS = (
+    "greeting",
+    "order_query",
+    "after_sales_info",
+    "apply_refund",
+    "apply_reschedule",
+    "unknown",
+    "multi",
+)
 
 
 class AgentState(TypedDict, total=False):
@@ -34,9 +44,17 @@ class AgentState(TypedDict, total=False):
     route: str  # 本变更恒为 slow
     route_assessment: dict
 
+    # 本轮 ReAct 运行状态：{understanding, plan{steps,current,done}, observations, attempts, ready_to_reply}
+    turn_run: dict
+    observations: list[dict]
+
     # think
     think_decision: str  # tool / ask / reply / handoff
-    plan: dict  # {"tool": str, "args": dict}
+    understanding: dict
+    thought: str
+    plan: dict  # {"steps": [工具名], "current": int, "done": [已执行工具名]}
+    plan_step: dict  # {"tool": str, "args": dict}，act 只执行这一步
+    ready_to_reply: bool
     ask_intent: dict  # {type, slot, question_hint, options}
     reply_intent: dict  # {order_no, fields, anomaly}
     handoff_reason: str

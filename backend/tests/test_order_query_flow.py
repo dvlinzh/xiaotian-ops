@@ -19,6 +19,7 @@ from datetime import datetime, timedelta
 import pytest
 
 from app.agent import persona, toolbox
+from app.agent.core import prompts as core_prompts
 from app.agent.graph import run_chat
 from app.models import (
     AgentEvent,
@@ -104,6 +105,12 @@ class FakeComplete:
 
 
 # --- think / safety / route 的模型输出构造 ---
+#
+# think-react-loop 契约（设计源 02.5）：每次 think 输出
+# understanding + thought + action + plan{steps,current} + ready_to_reply + plan_step
+# + ask_intent / reply_intent / handoff_reason；slots 与 task_updates 仍保留。
+# plan.steps 是工具名字符串数组，current 是下一步待执行下标（0 起）。
+# 只有 action=reply 时才 ready_to_reply=true；reply 且 ready=false 会被代码转 invalid_think。
 
 
 def _json(payload: dict) -> str:
@@ -114,50 +121,206 @@ def slot(name: str, value: object, quote: str) -> dict:
     return {"slot": name, "value": value, "quote": quote}
 
 
-def think_tool(tool: str, args: dict, *, slots=(), stage="looking_up") -> str:
+def make_understanding(
+    intent: str = "order_query",
+    *,
+    goal: str = "查询订单并回答售后问题",
+    entities: dict | None = None,
+    missing=(),
+    ambiguity=None,
+    capabilities=("order_query",),
+    confidence: float = 0.9,
+    reason: str = "顾客有明确的订单查询诉求",
+) -> dict:
+    """understanding 必填字段（intent 枚举见设计源 02.5）。"""
+    return {
+        "intent": intent,
+        "goal": goal,
+        "entities": dict(entities or {}),
+        "missing": list(missing),
+        "ambiguity": ambiguity,
+        "capabilities_needed": list(capabilities),
+        "confidence": confidence,
+        "reason": reason,
+    }
+
+
+def _think_output(
+    *,
+    action: str,
+    understanding: dict,
+    thought: str,
+    slots=(),
+    plan_steps=(),
+    current: int = 0,
+    ready_to_reply: bool = False,
+    plan_step: dict | None = None,
+    ask_intent: dict | None = None,
+    reply_intent: dict | None = None,
+    handoff_reason: str | None = None,
+    stage: str = "collecting",
+    next_step: str = "",
+) -> str:
     return _json(
         {
-            "action": "tool",
+            "understanding": understanding,
+            "thought": thought,
+            "action": action,
             "slots": list(slots),
-            "task_updates": {"stage": stage, "next_step": "读取订单信息"},
-            "plan": {"tool": tool, "args": args},
+            "task_updates": {"stage": stage, "next_step": next_step},
+            "plan": {"steps": list(plan_steps), "current": current},
+            "ready_to_reply": ready_to_reply,
+            "plan_step": plan_step,
+            "ask_intent": ask_intent,
+            "reply_intent": reply_intent,
+            "handoff_reason": handoff_reason,
         }
+    )
+
+
+def think_tool(
+    tool: str,
+    args: dict,
+    *,
+    slots=(),
+    stage="looking_up",
+    plan_steps=(),
+    current: int = 0,
+    understanding: dict | None = None,
+    thought: str | None = None,
+) -> str:
+    steps = list(plan_steps or [tool])
+    return _think_output(
+        action="tool",
+        understanding=understanding or make_understanding(),
+        thought=thought or f"执行 {tool} 获取所需事实",
+        slots=slots,
+        plan_steps=steps,
+        current=current,
+        ready_to_reply=False,
+        plan_step={"tool": tool, "args": args},
+        stage=stage,
+        next_step=f"调用 {tool}",
     )
 
 
 def think_ask(
-    question_type: str, slot_name: str, hint: str, *, slots=(), stage="collecting"
+    question_type: str,
+    slot_name: str,
+    hint: str,
+    *,
+    slots=(),
+    stage="collecting",
+    understanding: dict | None = None,
+    thought: str | None = None,
+    options=None,
 ) -> str:
-    return _json(
-        {
-            "action": "ask",
-            "slots": list(slots),
-            "task_updates": {"stage": stage, "next_step": "等待顾客补充信息"},
-            "ask_intent": {"type": question_type, "slot": slot_name, "question_hint": hint},
-        }
+    if understanding is None:
+        if question_type == "ask_need":
+            understanding = make_understanding(
+                intent="greeting",
+                goal="回应寒暄并了解顾客需求",
+                capabilities=(),
+                missing=(),
+                reason="寒暄/没有明确诉求",
+            )
+        elif question_type == "confirm_candidate":
+            understanding = make_understanding(goal="确认顾客要查哪一笔订单")
+        else:
+            understanding = make_understanding(
+                missing=(slot_name,), goal="补齐定位订单所需信息"
+            )
+    ask_intent = {"type": question_type, "slot": slot_name, "question_hint": hint}
+    if options:
+        ask_intent["options"] = list(options)
+    return _think_output(
+        action="ask",
+        understanding=understanding,
+        thought=thought or "缺少必要信息，先追问顾客",
+        slots=slots,
+        stage=stage,
+        next_step="等待顾客补充信息",
+        ask_intent=ask_intent,
     )
 
 
-def think_reply(order_no: str, fields, *, slots=()) -> str:
+def think_reply(
+    order_no: str,
+    fields,
+    *,
+    slots=(),
+    plan_steps=(),
+    current: int | None = None,
+    ready_to_reply: bool = True,
+    understanding: dict | None = None,
+    thought: str | None = None,
+) -> str:
     """reply_intent.fields 用完整事实键（如 order.status、refund.can_refund）。"""
-    return _json(
-        {
-            "action": "reply",
-            "slots": list(slots),
-            "task_updates": {"stage": "replying", "next_step": "回复订单信息"},
-            "reply_intent": {"order_no": order_no, "fields": list(fields)},
-        }
+    steps = list(plan_steps)
+    return _think_output(
+        action="reply",
+        understanding=understanding
+        or make_understanding(goal="回复已核实的订单/售后事实"),
+        thought=thought or "所需事实已齐，可以回复顾客",
+        slots=slots,
+        plan_steps=steps,
+        current=len(steps) if current is None else current,
+        ready_to_reply=ready_to_reply,
+        reply_intent={"order_no": order_no, "fields": list(fields)},
+        stage="replying",
+        next_step="回复订单信息",
     )
 
 
-def think_handoff(reason: str, *, slots=()) -> str:
-    return _json(
-        {
-            "action": "handoff",
-            "slots": list(slots),
-            "task_updates": {"stage": "replying", "next_step": "转人工"},
-            "handoff_reason": reason,
-        }
+def think_reply_anomaly(
+    anomaly: str,
+    *,
+    understanding: dict | None = None,
+    thought: str | None = None,
+    plan_steps=(),
+) -> str:
+    """工具异常后的降级回复：ready=true，只带 anomaly，不带订单详情。"""
+    steps = list(plan_steps)
+    return _think_output(
+        action="reply",
+        understanding=understanding
+        or make_understanding(
+            goal="按异常码说明当前情况",
+            reason=f"工具返回异常码 {anomaly}，不能返回订单详情",
+        ),
+        thought=thought or f"工具返回 {anomaly}，按异常码降级回复，不展示订单详情",
+        plan_steps=steps,
+        current=len(steps),
+        ready_to_reply=True,
+        reply_intent={"order_no": None, "fields": [], "anomaly": anomaly},
+        stage="replying",
+        next_step="回复异常说明",
+    )
+
+
+def think_handoff(
+    reason: str,
+    *,
+    slots=(),
+    ready_to_reply: bool = False,
+    understanding: dict | None = None,
+    thought: str | None = None,
+) -> str:
+    return _think_output(
+        action="handoff",
+        understanding=understanding
+        or make_understanding(
+            intent="unknown",
+            goal="转人工处理当前无法完成的诉求",
+            capabilities=(),
+            reason="办理类/未注册能力，只读工具无法完成",
+        ),
+        thought=thought or "当前诉求无法由只读能力完成，转人工",
+        slots=slots,
+        ready_to_reply=ready_to_reply,
+        handoff_reason=reason,
+        stage="replying",
+        next_step="转人工",
     )
 
 
@@ -319,6 +482,21 @@ def assert_tool_error_code(db, session_id: str, code: str):
         (payload.get("error") or {}).get("code"),
     }
     assert code in observed, payload
+
+
+def turn_run_of(result: dict) -> dict:
+    """think-react-loop：run_chat 返回值带本轮 turn_run 快照。"""
+    turn_run = result.get("turn_run")
+    assert isinstance(turn_run, dict), (
+        "run_chat 返回值缺少 turn_run 快照（think-react-loop 契约）"
+    )
+    return turn_run
+
+
+def think_decision_payloads(db, session_id: str) -> list[dict]:
+    return [
+        event.payload or {} for event in agent_events(db, session_id, "think_decision")
+    ]
 
 
 def tool_call_names(db, session_id: str) -> list[str]:
@@ -811,7 +989,7 @@ def test_order_no_phone_mismatch_returns_not_found_without_details(db, seeded):
     assert_pending(task, type_="ask_identifier", slot_="order_no")
 
 
-def test_tool_failure_surfaces_tool_error_and_hands_off(db, seeded, monkeypatch):
+def test_tool_failure_returns_anomaly_reply_without_details(db, seeded, monkeypatch):
     def timeout_handler(db, **kwargs):
         del db, kwargs
         raise TimeoutError("订单服务超时")
@@ -832,23 +1010,26 @@ def test_tool_failure_surfaces_tool_error_and_hands_off(db, seeded, monkeypatch)
                 {"order_no": "8821"},
                 slots=[slot("order_no", "8821", "8821")],
             ),
-            think_handoff("tool_error"),
+            think_reply_anomaly("tool_error"),
         ],
+        # respond 模型失败时走确定性异常话术；这里刻意让模型失败，断言固定降级文本。
+        respond=[RuntimeError("respond unavailable")],
     )
 
     session_id = result["session_id"]
-    assert_handoff(result)
-    assert result["reply"] == persona.handoff_pending()
-    assert result["handoff_reason"] == "tool_error"
-    task = single_task(db, session_id)
-    assert task.status == "closed"
-    assert dict(task.pending_question or {}) == {}
+    assert result["handoff"] is False
+    assert result["handling_mode"] == "ai"
+    assert result["reply"] == core_prompts.ANOMALY_REPLIES["tool_error"]
+    assert result["verify_result"]["passed"] is True  # 异常短路不核对事实
+    observations = turn_run_of(result)["observations"]
+    assert observations[0]["ok"] is False
+    assert observations[0]["anomaly"] == "tool_error"
     assert_tool_error_code(db, session_id, "tool_error")
-    assert "handoff" in event_types(db, session_id)
     assert "order.order_no" not in fact_map(db, session_id)
+    assert single_task(db, session_id).status == "done"
 
 
-def test_data_inconsistent_hands_off(db, seeded, monkeypatch):
+def test_data_inconsistent_returns_anomaly_reply(db, seeded, monkeypatch):
     def fail_handler(db, **kwargs):
         del db, kwargs
         return toolbox.ToolResult(
@@ -873,15 +1054,18 @@ def test_data_inconsistent_hands_off(db, seeded, monkeypatch):
                 {"order_no": "8821"},
                 slots=[slot("order_no", "8821", "8821")],
             ),
-            think_handoff("data_inconsistent"),
+            think_reply_anomaly("data_inconsistent"),
         ],
+        respond=[RuntimeError("respond unavailable")],
     )
 
     session_id = result["session_id"]
-    assert_handoff(result)
-    assert result["reply"] == persona.handoff_pending()
-    assert result["handoff_reason"] == "data_inconsistent"
-    assert single_task(db, session_id).status == "closed"
+    assert result["handoff"] is False
+    assert result["reply"] == core_prompts.ANOMALY_REPLIES["data_inconsistent"]
+    assert result["verify_result"]["passed"] is True
+    observations = turn_run_of(result)["observations"]
+    assert observations[0]["ok"] is False
+    assert observations[0]["anomaly"] == "data_inconsistent"
     assert_tool_error_code(db, session_id, "data_inconsistent")
     assert "order.order_no" not in fact_map(db, session_id)
 
@@ -906,15 +1090,18 @@ def test_payment_anomaly_does_not_return_details(db, seeded):
                 {"order_no": order.order_no},
                 slots=[slot("order_no", order.order_no, order.order_no)],
             ),
-            think_handoff("payment_anomaly"),
+            think_reply_anomaly("payment_anomaly"),
         ],
+        respond=[RuntimeError("respond unavailable")],
     )
 
     session_id = result["session_id"]
-    assert_handoff(result)
-    assert result["reply"] == persona.handoff_pending()
-    assert result["handoff_reason"] == "payment_anomaly"
-    assert single_task(db, session_id).status == "closed"
+    assert result["handoff"] is False
+    assert result["reply"] == core_prompts.ANOMALY_REPLIES["payment_anomaly"]
+    assert result["reply"] != persona.handoff_pending()
+    assert result["verify_result"]["passed"] is True
+    observations = turn_run_of(result)["observations"]
+    assert observations[0]["anomaly"] == "payment_anomaly"
     assert_tool_error_code(db, session_id, "payment_anomaly")
     facts = fact_map(db, session_id)
     assert "order.order_no" not in facts
@@ -1448,3 +1635,255 @@ def test_safety_semantic_failure_hands_off(db, seeded):
     )
     assert "handoff" in event_types(db, session_id)
     assert "route_decision" not in event_types(db, session_id)
+
+
+# --- 5.4 ReAct 循环：零能力 / 多步 / 缺信息 / ready 门禁 / 失败改道 ---
+#
+# think-react-loop 契约（设计源 02.5）：每轮 turn_run 只活在 state 与 trace，
+# run_chat 返回值带 result["turn_run"]；think_decision 审计每步一条。
+# 寒暄 ask_need 不建任务/不写 pending；ready_to_reply=false 的 reply 直接 invalid_think。
+
+
+def test_greeting_asks_need_without_order_task(db, seeded):
+    result, _fake = run_turn(
+        db,
+        None,
+        "你好",
+        think=[
+            think_ask(
+                "ask_need",
+                "intent",
+                "先回应寒暄，再自然询问顾客想咨询什么",
+                understanding=make_understanding(
+                    intent="greeting",
+                    goal="回应寒暄并了解顾客需求",
+                    capabilities=(),
+                    missing=(),
+                    reason="寒暄，没有明确诉求",
+                ),
+                thought="顾客在打招呼，没有诉求；先问需求，不查订单",
+            )
+        ],
+        respond=["您好呀，我是天天周末的智能客服，您想咨询哪方面的内容？"],
+    )
+
+    session_id = result["session_id"]
+    assert result["handoff"] is False
+    assert result["handling_mode"] == "ai"
+    assert result["reply"]
+    assert "订单号" not in result["reply"]
+    # 零能力轮次：不建订单任务、不写 pending、不调工具、不写订单事实。
+    assert session_tasks(db, session_id) == []
+    assert tool_call_names(db, session_id) == []
+    assert "order.order_no" not in fact_map(db, session_id)
+
+    turn_run = turn_run_of(result)
+    assert turn_run["understanding"]["intent"] == "greeting"
+    assert turn_run["understanding"]["capabilities_needed"] == []
+    assert turn_run["plan"]["steps"] == []
+    assert turn_run["observations"] == []
+    assert turn_run["ready_to_reply"] is False
+
+    payloads = think_decision_payloads(db, session_id)
+    assert len(payloads) == 1
+    assert payloads[0]["action"] == "ask"
+    assert payloads[0]["understanding"]["capabilities_needed"] == []
+
+
+def test_single_turn_multi_request_plans_and_accumulates_observations(db, seeded):
+    add_after_sales_seed(db, seeded)
+    order = seeded.order_full
+    steps = ["get_order", "quote_refund", "get_ticket_status"]
+    multi_understanding = make_understanding(
+        intent="multi",
+        goal="查订单详情、退款金额与退款进度",
+        capabilities=["order_query"],
+        reason="一句话包含三个诉求",
+    )
+    reply_text = (
+        f"订单 {order.order_no} 状态已查到；可退 128.00 元；"
+        f"退款单 {TICKET_NO} 处理中。"
+    )
+
+    result, _fake = run_turn(
+        db,
+        None,
+        f"帮我查订单 {order.order_no}，能退多少？退款到哪一步了？",
+        think=[
+            think_tool(
+                "get_order",
+                {"order_no": order.order_no},
+                slots=[slot("order_no", order.order_no, order.order_no)],
+                plan_steps=steps,
+                current=0,
+                understanding=multi_understanding,
+            ),
+            think_tool(
+                "quote_refund",
+                {"order_no": order.order_no},
+                plan_steps=steps,
+                current=1,
+                understanding=multi_understanding,
+            ),
+            think_tool(
+                "get_ticket_status",
+                {"order_no": order.order_no},
+                plan_steps=steps,
+                current=2,
+                understanding=multi_understanding,
+            ),
+            think_reply(
+                order.order_no,
+                [
+                    "order.status",
+                    "refund.refundable_amount",
+                    "refund_ticket.ticket_no",
+                    "refund_ticket.status_text",
+                ],
+                plan_steps=steps,
+                current=3,
+                understanding=multi_understanding,
+            ),
+        ],
+        respond=[reply_text],
+    )
+
+    session_id = result["session_id"]
+    assert result["handoff"] is False
+    assert result["verify_result"]["passed"] is True
+    assert tool_call_names(db, session_id) == steps
+
+    turn_run = turn_run_of(result)
+    assert turn_run["plan"]["steps"] == steps
+    observed_tools = [item["tool"] for item in turn_run["observations"]]
+    assert observed_tools == steps
+    assert all(item["ok"] for item in turn_run["observations"])
+    assert turn_run["attempts"] == len(steps)
+    assert turn_run["ready_to_reply"] is True
+
+    facts = fact_map(db, session_id)
+    assert facts["refund.refundable_amount"] == 128.0
+    assert facts["refund_ticket.ticket_no"] == TICKET_NO
+    assert "128.00" in result["reply"]
+    assert TICKET_NO in result["reply"]
+
+    payloads = think_decision_payloads(db, session_id)
+    assert [item["action"] for item in payloads] == ["tool", "tool", "tool", "reply"]
+    assert [len(item.get("observations") or []) for item in payloads] == [0, 1, 2, 3]
+
+
+def test_refund_question_without_order_no_asks_identifier_without_tools(db, seeded):
+    result, _fake = run_turn(
+        db,
+        None,
+        "我想问下退款",
+        think=[
+            think_ask(
+                "ask_identifier",
+                "order_no",
+                "先要订单号才能查退款规则",
+                understanding=make_understanding(
+                    intent="after_sales_info",
+                    goal="回答退款规则，先定位订单",
+                    capabilities=["order_query"],
+                    missing=["order_no"],
+                    reason="退款询问但缺少订单号",
+                ),
+            )
+        ],
+        respond=[ASK_REPLY],
+    )
+
+    session_id = result["session_id"]
+    assert result["handoff"] is False
+    assert tool_call_names(db, session_id) == []
+    assert "order.order_no" not in fact_map(db, session_id)
+
+    task = latest_task(db, session_id)
+    assert task.status == "active"
+    assert_pending(task, type_="ask_identifier", slot_="order_no")
+    assert "订单号" in result["reply"]
+
+    turn_run = turn_run_of(result)
+    assert turn_run["understanding"]["missing"] == ["order_no"]
+    assert turn_run["observations"] == []
+    assert turn_run["ready_to_reply"] is False
+
+
+def test_reply_without_ready_to_reply_is_rejected_as_invalid_think(db, seeded):
+    order = seeded.order_full
+    result, _fake = run_turn(
+        db,
+        None,
+        f"帮我查订单 {order.order_no}",
+        think=[
+            think_reply(
+                order.order_no,
+                ["order.status", "order.paid_amount"],
+                ready_to_reply=False,
+                understanding=make_understanding(
+                    goal="回复订单详情",
+                    missing=["order_no"],
+                    reason="事实未齐，还不该回复",
+                ),
+                thought="想直接回复，但事实还没取到",
+            )
+        ],
+    )
+
+    session_id = result["session_id"]
+    assert_handoff(result)
+    assert result["handoff_reason"] == "invalid_think"
+    assert result["reply"] == persona.handoff_pending()
+    assert tool_call_names(db, session_id) == []
+    assert "verify" not in event_types(db, session_id)
+    assert "order.order_no" not in fact_map(db, session_id)
+    assert turn_run_of(result)["ready_to_reply"] is False
+
+
+def test_tool_failure_records_observation_and_redirects(db, seeded):
+    result, _fake = run_turn(
+        db,
+        None,
+        "查一下订单 999999，能退多少",
+        think=[
+            think_tool(
+                "get_order",
+                {"order_no": "999999"},
+                slots=[slot("order_no", "999999", "999999")],
+                plan_steps=["get_order", "quote_refund"],
+                current=0,
+                understanding=make_understanding(goal="查订单并算退款金额"),
+            ),
+            think_ask(
+                "ask_identifier",
+                "order_no",
+                "没查到这笔订单，请核对订单号",
+                understanding=make_understanding(
+                    goal="换标识重新定位订单",
+                    missing=["order_no"],
+                    reason="get_order 返回 not_found，需要换问法",
+                ),
+            ),
+        ],
+        respond=[ASK_REPLY],
+    )
+
+    session_id = result["session_id"]
+    assert result["handoff"] is False
+    assert tool_call_names(db, session_id) == ["get_order"]
+    assert "order.order_no" not in fact_map(db, session_id)
+
+    turn_run = turn_run_of(result)
+    observations = turn_run["observations"]
+    assert len(observations) == 1
+    assert observations[0]["tool"] == "get_order"
+    assert observations[0]["ok"] is False
+    assert observations[0]["anomaly"] == "not_found"
+
+    task = latest_task(db, session_id)
+    assert task.status == "active"
+    assert_pending(task, type_="ask_identifier", slot_="order_no")
+
+    payloads = think_decision_payloads(db, session_id)
+    assert [item["action"] for item in payloads] == ["tool", "ask"]

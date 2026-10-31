@@ -74,7 +74,10 @@ ROUTE_FAST = _json(
 
 
 def _think(action: str, **payload) -> str:
-    return _json({"action": action, "sop": payload.pop("sop", "order_query"), **payload})
+    """复用节点测试的 think-v3 构造器，保证两套 fake 契约一致。"""
+    from tests.test_core_nodes import _think as build_think
+
+    return build_think(action, **payload)
 
 
 def _tool_think(slots, plan) -> str:
@@ -650,10 +653,11 @@ def test_run_chat_semantic_prohibited_blocks_via_model(db):
 
 
 def test_run_chat_tool_loop_limit_hands_off(db, seeded):
+    # 用 get_order 制造工具循环：list_orders 会被候选确认门禁拦下，不适合测循环上限。
     tools = [
         _tool_think(
-            [{"slot": "phone", "value": "13800008821", "quote": "13800008821"}],
-            {"tool": "list_orders", "args": {"phone": "13800008821"}},
+            [{"slot": "order_no", "value": "8821", "quote": "8821"}],
+            {"tool": "get_order", "args": {"order_no": "8821"}},
         )
         for _ in range(6)
     ]
@@ -662,7 +666,7 @@ def test_run_chat_tool_loop_limit_hands_off(db, seeded):
         route=[ROUTE_SLOW],
         think=tools,
     )
-    result = run_chat(db, "S-loop", "手机号 13800008821", complete=fake)
+    result = run_chat(db, "S-loop", "订单 8821", complete=fake)
     assert result["handoff"] is True
     assert result["handoff_reason"] == "tool_loop_limit"
     assert fake.calls.count("think") == 6
@@ -741,16 +745,41 @@ def _tasks_of(db, session_id: str) -> list[ConversationTask]:
 
 
 def test_run_chat_greeting_asks_need_without_order_task(db, seeded):
-    fake = GraphFake(safety=[SAFE_PASS], route=[ROUTE_SLOW])
+    fake = GraphFake(
+        safety=[SAFE_PASS],
+        route=[ROUTE_SLOW],
+        think=[
+            _think(
+                "ask",
+                understanding={
+                    "intent": "greeting",
+                    "goal": "确认顾客要办什么",
+                    "entities": {},
+                    "missing": [],
+                    "ambiguity": None,
+                    "capabilities_needed": [],
+                    "confidence": 0.95,
+                    "reason": "纯问候，无业务诉求",
+                },
+                ask_intent={
+                    "type": "ask_need",
+                    "slot": "intent",
+                    "question_hint": "您好，请问有什么可以帮您？",
+                },
+            )
+        ],
+        respond=["您好，请问有什么可以帮您？"],
+    )
     result = run_chat(db, "S-hi", "你好", complete=fake)
 
     assert result["reply"] == "您好，请问有什么可以帮您？"
     assert "订单号" not in result["reply"]
-    # 确定性兜底：think/respond 都不调模型
-    assert fake.calls == ["safety", "route"]
+    assert "think" in fake.calls and "respond" in fake.calls
     assert _tasks_of(db, "S-hi") == []
     assert result["think_decision"] == "ask"
     assert result["task_id"] is None
+    assert result["turn_run"]["understanding"]["capabilities_needed"] == []
+    assert result["turn_run"]["ready_to_reply"] is False
 
 
 def test_run_chat_greeting_then_order_intent_creates_task(db, seeded):
@@ -758,7 +787,27 @@ def test_run_chat_greeting_then_order_intent_creates_task(db, seeded):
         db,
         "S-hi2",
         "在吗",
-        complete=GraphFake(safety=[SAFE_PASS], route=[ROUTE_SLOW]),
+        complete=GraphFake(
+            safety=[SAFE_PASS],
+            route=[ROUTE_SLOW],
+            think=[
+                _think(
+                    "ask",
+                    understanding={
+                        "intent": "greeting",
+                        "goal": "确认顾客要办什么",
+                        "entities": {},
+                        "missing": [],
+                        "ambiguity": None,
+                        "capabilities_needed": [],
+                        "confidence": 0.95,
+                        "reason": "纯问候",
+                    },
+                    ask_intent={"type": "ask_need", "slot": "intent"},
+                )
+            ],
+            respond=["您好，请问有什么可以帮您？"],
+        ),
     )
     assert _tasks_of(db, "S-hi2") == []
 
@@ -783,6 +832,64 @@ def test_run_chat_greeting_then_order_intent_creates_task(db, seeded):
     assert len(tasks) == 1
     assert tasks[0].sop == "order_query"
     assert tasks[0].pending_question["type"] == "ask_identifier"
+
+
+# --- ReAct 循环：多步与观察累积 ---
+
+
+def test_run_chat_multi_step_accumulates_observations(db, seeded):
+    plan = {"steps": ["get_order", "quote_refund"], "current": 0}
+    fake = GraphFake(
+        safety=[SAFE_PASS],
+        route=[ROUTE_SLOW],
+        think=[
+            _think(
+                "tool",
+                slots=[{"slot": "order_no", "value": "8821", "quote": "订单 8821"}],
+                plan=plan,
+                plan_step={"tool": "get_order", "args": {}},
+            ),
+            _think(
+                "tool",
+                plan={"steps": ["get_order", "quote_refund"], "current": 1},
+                plan_step={"tool": "quote_refund", "args": {}},
+            ),
+            _think(
+                "reply",
+                plan={"steps": ["get_order", "quote_refund"], "current": 2},
+                reply_intent={
+                    "order_no": "8821",
+                    "fields": [
+                        "order.status",
+                        "refund.can_refund",
+                        "refund.refundable_amount",
+                    ],
+                },
+            ),
+        ],
+        respond=["订单 8821 当前状态是待出行，可退 128 元。"],
+    )
+    result = run_chat(
+        db, "S-multi", "查下订单 8821，能退多少", complete=fake
+    )
+
+    assert result["handoff"] is False
+    assert "128" in result["reply"]
+    turn_run = result["turn_run"]
+    assert turn_run["plan"]["steps"] == ["get_order", "quote_refund"]
+    assert turn_run["plan"]["current"] == 2
+    assert turn_run["plan"]["done"] == ["get_order", "quote_refund"]
+    assert turn_run["attempts"] == 2
+    assert [obs["tool"] for obs in turn_run["observations"]] == [
+        "get_order",
+        "quote_refund",
+    ]
+    assert all(obs["ok"] for obs in turn_run["observations"])
+    assert turn_run["ready_to_reply"] is True
+    assert result["tool_result"]["tool"] == "quote_refund"
+    assert result["verify_result"]["passed"] is True
+    task = _latest_task(db, "S-multi")
+    assert task.status == "done"
 
 
 # --- 构图入口 ---
