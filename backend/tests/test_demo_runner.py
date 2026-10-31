@@ -297,7 +297,24 @@ def full_flow_fakes(seeded) -> list[FakeModel]:
             ],
             respond=["查到订单 8821：市动物园成人票 2 张，实付 128 元，明天出行。"],
         ),
-        # 3) 这个能退吗 → 退款规则与可退性
+        # 3) 之前提交的退款到哪一步 → 退款进度
+        FakeModel(
+            think=[
+                think_tool(
+                    "get_ticket_status", {"order_no": ORDER_NO}, slots=ORDER_SLOT
+                ),
+                think_reply(
+                    ORDER_NO,
+                    [
+                        "refund_ticket.ticket_no",
+                        "refund_ticket.status_text",
+                        "refund_ticket.updated_at",
+                    ],
+                ),
+            ],
+            respond=["退款单 T-TEST-8821 目前在处理中。"],
+        ),
+        # 4) 按规则还能不能退 → 退款规则与可退性
         FakeModel(
             think=[
                 think_tool("quote_refund", {"order_no": ORDER_NO}, slots=ORDER_SLOT),
@@ -354,23 +371,6 @@ def full_flow_fakes(seeded) -> list[FakeModel]:
                 ),
             ],
             respond=["刷身份证入园，不需要预约。"],
-        ),
-        # 7) 退款进度
-        FakeModel(
-            think=[
-                think_tool(
-                    "get_ticket_status", {"order_no": ORDER_NO}, slots=ORDER_SLOT
-                ),
-                think_reply(
-                    ORDER_NO,
-                    [
-                        "refund_ticket.ticket_no",
-                        "refund_ticket.status_text",
-                        "refund_ticket.updated_at",
-                    ],
-                ),
-            ],
-            respond=["退款单 T-TEST-8821 目前在处理中。"],
         ),
         # 8) 办理类 → 转人工
         FakeModel(think=[think_handoff("unsupported_sop")]),

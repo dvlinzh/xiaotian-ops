@@ -672,25 +672,31 @@ def think_node(state: AgentState, db: Session, complete) -> AgentState:
         ],
         "turn_run": _turn_run_prompt(turn_run),
     }
-    try:
-        text = complete(
-            db,
-            _messages(prompts.THINK_SYSTEM, payload),
-            response_format={"type": "json_object"},
-        )
-    except NodeDisabled:
-        return _think_handoff(
-            base, db, task, prompts.REASON_MODEL_UNAVAILABLE, "think 节点已停用"
-        )
-    except Exception as exc:  # noqa: BLE001 - think 失败直接转人工
-        return _think_handoff(
-            base,
-            db,
-            task,
-            prompts.REASON_MODEL_UNAVAILABLE,
-            f"think 调用失败：{type(exc).__name__}",
-        )
-    decision = contracts.parse_think_decision(text)
+    decision = None
+    for _attempt in range(2):
+        try:
+            text = complete(
+                db,
+                _messages(prompts.THINK_SYSTEM, payload),
+                response_format={"type": "json_object"},
+            )
+        except NodeDisabled:
+            return _think_handoff(
+                base, db, task, prompts.REASON_MODEL_UNAVAILABLE, "think 节点已停用"
+            )
+        except Exception as exc:  # noqa: BLE001 - think 失败直接转人工
+            return _think_handoff(
+                base,
+                db,
+                task,
+                prompts.REASON_MODEL_UNAVAILABLE,
+                f"think 调用失败：{type(exc).__name__}",
+            )
+        if contracts.extract_json(text) is None:
+            # 只有「抽不出 JSON」才重试；合法 JSON 但语义不合契约直接转人工。
+            continue
+        decision = contracts.parse_think_decision(text)
+        break
     if decision is None:
         return _think_handoff(
             base,

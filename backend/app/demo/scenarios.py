@@ -77,7 +77,18 @@ SCENARIO_LIST = (
                 workbench_events=("tool_call", "verify"),
             ),
             Turn(
-                message="这票我临时有事去不了了，之前提交过退款，现在还能退吗？",
+                message="我之前提交过退款，现在到哪一步了？",
+                expect_tools=("get_ticket_status",),
+                expect_handoff=False,
+                expect_facts=(
+                    "refund_ticket.ticket_no",
+                    "refund_ticket.status_text",
+                    "refund_ticket.updated_at",
+                ),
+                workbench_events=("tool_call", "verify"),
+            ),
+            Turn(
+                message="那按你们的规则，这单还能退吗？",
                 expect_tools=("quote_refund",),
                 expect_handoff=False,
                 expect_facts=("refund.can_refund", "refund.rule_text", "refund.window_hours"),
@@ -111,17 +122,6 @@ SCENARIO_LIST = (
                 expect_tools=("get_product",),
                 expect_handoff=False,
                 expect_facts=("product.entry_method", "product.needs_reservation"),
-                workbench_events=("tool_call", "verify"),
-            ),
-            Turn(
-                message="我之前提交的退款现在到哪一步了？",
-                expect_tools=("get_ticket_status",),
-                expect_handoff=False,
-                expect_facts=(
-                    "refund_ticket.ticket_no",
-                    "refund_ticket.status_text",
-                    "refund_ticket.updated_at",
-                ),
                 workbench_events=("tool_call", "verify"),
             ),
             Turn(

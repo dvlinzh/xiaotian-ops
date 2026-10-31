@@ -381,7 +381,9 @@ def test_think_tool_decision_writes_task_slots_plan(db):
 
 def test_think_invalid_json_hands_off(db):
     state = nodes.think_node(
-        _state(db, "S-bad", "查订单"), db, FakeModel({"think": ["不是 JSON"]})
+        _state(db, "S-bad", "查订单"),
+        db,
+        FakeModel({"think": ["不是 JSON", "还不是 JSON"]}),
     )
     assert state["think_decision"] == "handoff"
     assert state["handoff_reason"] == "invalid_think"
