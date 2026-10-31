@@ -550,7 +550,7 @@ export default function DebugPanel({
         if (cancelled) return;
         setTurns([]);
         setEnabled(false);
-        setLoadError("调试轨迹接口未就绪");
+        setLoadError("过程轨迹接口未就绪");
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -667,12 +667,12 @@ export default function DebugPanel({
       const title = loadError
         ? loadError
         : disabled
-          ? "当前会话未开启调试轨迹"
+          ? "过程记录已关闭"
           : "等待本轮轨迹";
       const desc = loadError
-        ? "后端调试接口接入后这里会自动显示节点、think、工具与状态；演示断言仍可查看。"
+        ? "后端过程接口接入后这里会自动显示节点、think、工具与状态；演示断言仍可查看。"
         : disabled
-          ? "普通顾客视图不返回轨迹；演示会话或 DEBUG_CONSOLE=1 时可用。"
+          ? "后端以 DEBUG_CONSOLE=0 启动时不记录过程轨迹。"
           : "发送一条消息或演示步骤完成后，右侧会出现本轮轨迹。";
       return (
         <section className="debug-empty">
@@ -725,14 +725,14 @@ export default function DebugPanel({
   return (
     <aside
       className={`debug-panel${open ? " open" : ""}`}
-      aria-label="调试面板"
+      aria-label="对话过程面板"
       aria-hidden={!open}
     >
       <header className="debug-head">
         <div className="debug-brand">
           <span className="debug-pulse" />
           <div>
-            <strong>调试台</strong>
+            <strong>对话过程</strong>
             <small>
               {turns.length ? `${turns.length} 轮轨迹` : "等待轨迹"}
               {demoStep ? ` · 演示第 ${demoStep} 步` : ""}
@@ -758,7 +758,7 @@ export default function DebugPanel({
           <button
             type="button"
             className="debug-icon-button debug-close"
-            title="关闭调试面板"
+            title="收起过程面板"
             onClick={onClose}
           >
             ×
@@ -811,7 +811,7 @@ export default function DebugPanel({
       ) : null}
 
       {demoActive || turns.length ? (
-        <nav className="debug-tabs" aria-label="调试分区">
+        <nav className="debug-tabs" aria-label="过程分区">
           {tabs.map((item) => (
             <button
               key={item.id}
@@ -831,7 +831,7 @@ export default function DebugPanel({
       <div className="debug-body">{renderBody()}</div>
       <footer className="debug-foot">
         <span>只读 · 最近 10 轮</span>
-        <span>{enabled ? "演示会话调试" : "普通会话（只读）"}</span>
+        <span>{demoActive ? "演示会话" : "普通会话"}</span>
       </footer>
     </aside>
   );

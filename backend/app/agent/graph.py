@@ -12,7 +12,6 @@ from datetime import datetime
 
 from sqlalchemy.orm import Session
 
-from ..config import settings
 from ..models import (
     AgentEvent,
     ChatSession,
@@ -191,7 +190,7 @@ def run_chat(
         "act_count": 0,
         "verify_bounces": 0,
     }
-    # 调试轨迹：演示会话恒开；普通会话仅在 DEBUG_CONSOLE 开启时采集（否则零开销）。
+    # 过程展示：默认常驻采集（所有会话）；DEBUG_CONSOLE=0 时零开销关闭。
     since_row = (
         db.query(AgentEvent.id)
         .filter(AgentEvent.session_id == session_id)
@@ -199,9 +198,7 @@ def run_chat(
         .first()
     )
     since_event_id = int(since_row[0]) if since_row else 0
-    debug_on = session_id.startswith("S-demo-run-") or bool(
-        getattr(settings, "debug_console", False)
-    )
+    debug_on = core_debug.debug_enabled_for(session_id)
     recorder, recorder_token = core_debug.new_turn_recorder(enabled=debug_on)
     try:
         result = run_core(db, initial, complete=complete)

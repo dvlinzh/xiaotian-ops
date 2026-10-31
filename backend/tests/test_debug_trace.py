@@ -172,23 +172,24 @@ def test_demo_session_records_model_error(db, seeded):
     assert node_names == ["safety", "handoff"]
 
 
-def test_ordinary_session_without_console_has_no_debug_payload(db, seeded, monkeypatch):
+def test_ordinary_session_records_debug_by_default(db, seeded):
+    """过程展示常驻：普通会话默认也采集轨迹（无需演示会话前缀）。"""
+    result = _run(db, "S-normal-default")
+    assert result["reply"]
+    payload = _debug_of_last_trace(db, "S-normal-default")
+    assert payload is not None
+    assert payload["message"] == "帮我查订单 8821"
+    assert payload["nodes"]
+    assert payload["model_calls"]
+
+
+def test_ordinary_session_with_console_disabled_has_no_debug_payload(db, seeded, monkeypatch):
     from app.config import settings
 
     monkeypatch.setattr(settings, "debug_console", False)
     result = _run(db, "S-normal-off")
     assert result["reply"]
     assert _debug_of_last_trace(db, "S-normal-off") is None
-
-
-def test_ordinary_session_with_console_records_debug(db, seeded, monkeypatch):
-    from app.config import settings
-
-    monkeypatch.setattr(settings, "debug_console", True)
-    _run(db, "S-normal-on")
-    payload = _debug_of_last_trace(db, "S-normal-on")
-    assert payload is not None
-    assert payload["nodes"]
 
 
 # --- 调试接口 ---
@@ -234,10 +235,19 @@ def test_debug_api_ordinary_session_disabled_returns_empty(client, db, seeded, m
     assert body["turns"] == []
 
 
-def test_debug_api_ordinary_session_enabled(client, db, seeded, monkeypatch):
+def test_debug_api_disabled_even_for_demo_session(client, db, seeded, monkeypatch):
+    """DEBUG_CONSOLE=0 统一关闭，演示会话也不返回轨迹。"""
     from app.config import settings
 
-    monkeypatch.setattr(settings, "debug_console", True)
+    monkeypatch.setattr(settings, "debug_console", False)
+    _run(db, "S-demo-run-order-query-off")
+    response = client.get("/api/chat/S-demo-run-order-query-off/debug")
+    body = response.json()
+    assert body["enabled"] is False
+    assert body["turns"] == []
+
+
+def test_debug_api_ordinary_session_enabled_by_default(client, db, seeded):
     _run(db, "S-normal-enabled")
     response = client.get("/api/chat/S-normal-enabled/debug")
     assert response.status_code == 200

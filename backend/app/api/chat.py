@@ -27,8 +27,7 @@ from ..services.tickets import transition_ticket
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/chat", tags=["chat"])
 
-# 演示会话（含场景前缀）天然允许调试接口，无需环境开关。
-DEMO_SESSION_PREFIX = "S-demo-run-"
+# 过程展示（对话轨迹）默认常驻；DEBUG_CONSOLE=0 统一关闭。
 DEBUG_DEFAULT_LIMIT = 10
 DEBUG_MAX_LIMIT = 50
 _PHONE_RE = re.compile(r"1[3-9]\d{9}")
@@ -102,12 +101,11 @@ def debug_trace(
     limit: int = DEBUG_DEFAULT_LIMIT,
     db: Session = Depends(get_db),
 ):
-    """调试轨迹：演示会话始终可查；普通会话需 DEBUG_CONSOLE 开启。
+    """过程轨迹：默认对所有会话开放；DEBUG_CONSOLE=0 时整体关闭。
 
     返回 ``{enabled, turns, reason?}``；turns 按时间倒序（最新在前），最多 ``limit`` 轮。
     """
-    is_demo = session_id.startswith(DEMO_SESSION_PREFIX)
-    enabled = is_demo or bool(getattr(settings, "debug_console", False))
+    enabled = bool(getattr(settings, "debug_console", True))
     if not enabled:
         return {"enabled": False, "turns": [], "reason": "debug_disabled"}
     if db.get(ChatSession, session_id) is None:

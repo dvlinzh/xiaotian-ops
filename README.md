@@ -83,15 +83,15 @@ JEV_MODEL=jev-latest
 
 也可走 OpenRouter：`JEV_BASE_URL=https://openrouter.ai`、`JEV_PATH=/api/alpha/decisions`、`JEV_MODEL=typesafe/jev-1.13`。Jev 只写 `judge_status`，不覆盖程序校验、不阻止人工批准；不可用时标 `judge_unavailable`。
 
-### 演示调试面板
+### 对话过程面板（常驻）
 
-调试阶段顾客端可看每轮运行轨迹：
+顾客对话页固定两栏：左边聊天、右边过程展示，不依赖演示模式：
 
-- **演示模式自动打开**：进入「演示」后左对话、右调试面板（420px，窄屏变抽屉），不影响输入区。
-- **普通会话手动打开**：URL 加 `?debug=1`，或前端 `VITE_DEBUG_CONSOLE=1` + 后端 `DEBUG_CONSOLE=1`；演示会话（`S-demo-run-`）不受开关限制。
-- **面板内容**：节点时间线与耗时；`think` 决策、`plan`、`ask_intent`、`reply_intent`；工具调用与结果；`verify` 通过/打回；任务本、事实本、审计事件；模型输入/原始输出（折叠）；演示脚本每步断言的 expected/actual。
+- **常驻显示**：普通对话和演示都显示；桌面默认展开（420px，独立滚动），窄屏变抽屉，可手动收起为「过程」浮标，不影响输入区。
+- **面板内容**：节点时间线与耗时；`think` 决策、`plan`、`ask_intent`、`reply_intent`；工具调用与结果；`verify` 通过/打回；任务本、事实本、审计事件；模型输入/原始输出（折叠）。
+- **演示额外项**：只有演示模式才显示脚本每步断言 expected/actual，普通对话只看过程。
 - **复制/下载**：面板右上可复制或下载当前轮轨迹 JSON。
-- 轨迹只保留最近 10 轮，手机号打码、密钥字段抹除；普通顾客视图不显示面板。
+- 轨迹只保留最近 10 轮，手机号打码、密钥字段抹除；需要关闭采集时后端用 `DEBUG_CONSOLE=0` 启动。
 
 ## 架构
 

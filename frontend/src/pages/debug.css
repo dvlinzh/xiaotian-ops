@@ -1,15 +1,22 @@
 /* ---------- 调试模式：两栏布局 + 调试面板（demo-debug-console） ---------- */
 
-.chat-layout {
-  height: 100%;
-}
-
 .debug-layout {
   height: 100%;
   display: grid;
   grid-template-columns: minmax(0, 1fr) 420px;
+  overflow: hidden;
   transition: grid-template-columns 0.26s ease;
   background: var(--bg);
+}
+
+.debug-layout.debug-collapsed {
+  grid-template-columns: minmax(0, 1fr) 0;
+}
+
+.debug-layout.debug-collapsed > .debug-panel {
+  opacity: 0;
+  pointer-events: none;
+  border-left-width: 0;
 }
 
 .debug-layout > .customer-page {
@@ -52,6 +59,7 @@
   box-shadow: -16px 0 40px -32px rgba(16, 24, 40, 0.45);
   font-size: 13px;
   z-index: 30;
+  transition: opacity 0.2s ease;
 }
 
 .debug-head {
@@ -140,7 +148,7 @@
 }
 
 .debug-close {
-  display: none;
+  display: inline-flex;
   padding: 2px 8px;
   font-size: 16px;
 }
@@ -963,16 +971,34 @@
 }
 
 .debug-fab {
-  display: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  position: fixed;
+  right: 16px;
+  bottom: 96px;
+  z-index: 60;
+  padding: 8px 14px;
+  border: none;
+  border-radius: 999px;
+  background: #101828;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+  box-shadow: 0 12px 26px -12px rgba(16, 24, 40, 0.6);
+}
+
+.debug-fab::before {
+  content: "◉";
+  font-size: 10px;
+  color: #6ee7b7;
 }
 
 @media (min-width: 1100px) {
   .debug-panel {
     grid-column: 2;
-  }
-
-  .debug-close {
-    display: none;
   }
 }
 
@@ -1001,10 +1027,6 @@
     transform: translateX(0);
   }
 
-  .debug-close {
-    display: inline-flex;
-  }
-
   .debug-scrim {
     display: block;
     position: fixed;
@@ -1014,29 +1036,4 @@
     z-index: 69;
   }
 
-  .debug-fab {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    position: fixed;
-    right: 16px;
-    bottom: 96px;
-    z-index: 60;
-    padding: 8px 14px;
-    border: none;
-    border-radius: 999px;
-    background: #101828;
-    color: #fff;
-    font-size: 12px;
-    font-weight: 600;
-    letter-spacing: 0.02em;
-    cursor: pointer;
-    box-shadow: 0 12px 26px -12px rgba(16, 24, 40, 0.6);
-  }
-
-  .debug-fab::before {
-    content: "◉";
-    font-size: 10px;
-    color: #6ee7b7;
-  }
 }

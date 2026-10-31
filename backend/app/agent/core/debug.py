@@ -1,10 +1,10 @@
-"""调试轨迹采集：一轮对话内的节点耗时、模型调用与关键快照。
+"""过程轨迹采集：一轮对话内的节点耗时、模型调用与关键快照。
 
 设计见 openspec/changes/demo-debug-console/design.md：
 - ``TurnRecorder`` 保存 ``nodes`` / ``model_calls`` / ``snapshots``；
 - ``run_chat`` 在一轮开始时 ``new_turn_recorder()`` 并设置 contextvar，图执行完
   由 ``run_chat`` 汇总写入 ``agent_traces.reply_meta["debug"]``；
-- 普通会话（未开调试、非演示会话）不创建 recorder，零额外开销。
+- 过程展示默认常驻：所有会话默认采集；``DEBUG_CONSOLE=0`` 关闭时零额外开销。
 
 contextvar 在同一线程的同步调用链内共享；``current_recorder()`` 供 graph 埋点读取。
 """
@@ -14,6 +14,8 @@ from __future__ import annotations
 from contextvars import ContextVar, Token
 from dataclasses import dataclass, field
 from time import perf_counter
+
+from ...config import settings
 
 # 单条文本（模型输入/输出）落库前的截断长度；完整内容前端可用下载兜底。
 TEXT_LIMIT = 6000
@@ -118,12 +120,12 @@ def dump() -> dict:
     return recorder.to_dict() if recorder is not None else {}
 
 
-def debug_enabled_for(session_id: str | None, *, force: bool = False) -> bool:
-    """调试采集开关：演示会话恒开，普通会话看 settings.debug_console。"""
+def debug_enabled_for(session_id: str | None = None, *, force: bool = False) -> bool:
+    """过程展示采集开关：默认常驻（所有会话）；DEBUG_CONSOLE=0 统一关闭。
+
+    ``session_id`` 保留为接口参数，便于后续按会话灰度；当前所有会话行为一致。
+    """
+    del session_id
     if force:
         return True
-    if session_id and str(session_id).startswith("S-demo-run-"):
-        return True
-    from ..config import settings
-
-    return bool(getattr(settings, "debug_console", False))
+    return bool(getattr(settings, "debug_console", True))

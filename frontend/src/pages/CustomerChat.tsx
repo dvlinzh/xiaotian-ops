@@ -12,12 +12,6 @@ const SESSION_KEY = "ttzm_chat_session";
 const POLL_MS = 2000;
 
 const DEMO_CATEGORY_ORDER = ["order_query"];
-
-function envDebugEnabled(): boolean {
-  const env = (import.meta as unknown as { env?: Record<string, string | undefined> }).env;
-  return env?.VITE_DEBUG_CONSOLE === "1";
-}
-
 interface LocalMessage {
   id?: number;
   role: string;
@@ -71,17 +65,13 @@ export default function CustomerChat() {
   const [demoIndex, setDemoIndex] = useState(0);
   const [demoResult, setDemoResult] = useState<DemoStepResult | null>(null);
   const [demoBusy, setDemoBusy] = useState(false);
-  const [demoPanelOpen, setDemoPanelOpen] = useState(false);
   const [demoText, setDemoText] = useState("");
 
-  // 调试面板：演示会话、?debug=1 或 VITE_DEBUG_CONSOLE=1 时开启。
-  const [debugOpen, setDebugOpen] = useState(true);
-  const [debugTick, setDebugTick] = useState(0);
-  const queryDebug = useMemo(
-    () => new URLSearchParams(window.location.search).get("debug") === "1",
-    [],
+  // 过程面板：普通对话与演示都常驻显示；桌面默认展开，窄屏默认收起为抽屉。
+  const [processOpen, setProcessOpen] = useState(
+    () => window.matchMedia("(min-width: 1100px)").matches,
   );
-  const envDebug = useMemo(envDebugEnabled, []);
+  const [processTick, setProcessTick] = useState(0);
 
   const bottomRef = useRef<HTMLDivElement>(null);
   const lastIdRef = useRef(0);
@@ -90,7 +80,6 @@ export default function CustomerChat() {
   const previewsRef = useRef(new Map<string, string>());
 
   const demoMode = demoSessionId !== null;
-  const debugMode = demoMode || queryDebug || envDebug;
   const currentDemoTurn =
     demoMode && demoScenario && demoResult && demoResult.index >= 0
       ? demoScenario.turns[demoResult.index] ?? null
@@ -191,6 +180,7 @@ export default function CustomerChat() {
           })),
         );
         setHandlingMode(poll.handling_mode);
+        setProcessTick((tick) => tick + 1);
       })
       .catch(() => undefined);
   }, []);
@@ -249,8 +239,8 @@ export default function CustomerChat() {
   }, [demoPickerOpen]);
 
   useEffect(() => {
-    if (debugMode) setDebugOpen(true);
-  }, [debugMode]);
+    if (demoMode) setProcessOpen(true);
+  }, [demoMode]);
 
   const push = (message: Omit<LocalMessage, "created_at"> & { created_at?: string }) => {
     setMessages((prev) => [
@@ -290,7 +280,7 @@ export default function CustomerChat() {
       }
       return next;
     });
-    setDebugTick((tick) => tick + 1);
+    setProcessTick((tick) => tick + 1);
   };
 
   const send = async (text: string) => {
@@ -335,9 +325,8 @@ export default function CustomerChat() {
       setDemoSessionId(run.session_id);
       setDemoIndex(0);
       setDemoResult(emptyDemoResult(state));
-      setDemoPanelOpen(false);
       setDemoText(scenario.turns[0]?.message ?? "");
-      setDebugTick((tick) => tick + 1);
+      setProcessTick((tick) => tick + 1);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "演示启动失败，请稍后再试");
     } finally {
@@ -352,7 +341,7 @@ export default function CustomerChat() {
     try {
       const data = await api.runDemoStep(demoScenario.id, demoSessionId, demoIndex);
       setDemoResult(data);
-      setDebugTick((tick) => tick + 1);
+      setProcessTick((tick) => tick + 1);
       if (!data.ok) {
         // 断言失败停在当前步，清空台词避免重复发送；重置后从第一句重跑。
         setDemoText("");
@@ -383,7 +372,6 @@ export default function CustomerChat() {
     setDemoScenario(null);
     setDemoResult(null);
     setDemoIndex(0);
-    setDemoPanelOpen(false);
     setDemoPickerOpen(false);
     setDemoText("");
     setError("");
@@ -437,7 +425,7 @@ export default function CustomerChat() {
   };
 
   return (
-    <div className={debugMode ? "debug-layout" : "chat-layout"}>
+    <div className={processOpen ? "debug-layout" : "debug-layout debug-collapsed"}>
       <div className="customer-page">
           <header className="customer-head">
             <div>
@@ -447,7 +435,7 @@ export default function CustomerChat() {
               </span>
             </div>
             <div className="customer-head-actions">
-              {debugMode ? <span className="debug-mode-pill">调试模式</span> : null}
+              <span className="debug-mode-pill">对话过程</span>
               {demoMode ? (
                 <button type="button" className="ghost-button demo-button" onClick={exitDemo}>
                   退出演示
@@ -516,68 +504,6 @@ export default function CustomerChat() {
           <div ref={bottomRef} />
         </div>
 
-        {demoMode && demoPanelOpen && demoResult && !debugMode ? (
-          <aside className="customer-demo-panel">
-            <h3>演示状态</h3>
-            <section>
-              <h4>任务</h4>
-              <p>
-                阶段：{String(demoResult.task?.stage || "无")} · 状态：
-                {String(demoResult.task?.status || "无")} · SOP：
-                {String(demoResult.task?.sop || "无")}
-              </p>
-              <p>
-                待答：
-                {String((demoResult.workbench?.pending_question || {}).type || "无")}
-                {String((demoResult.workbench?.pending_question || {}).slot || "")}
-              </p>
-            </section>
-            <section>
-              <h4>事实本</h4>
-              {demoResult.facts.length === 0 ? (
-                <p className="demo-muted">暂无事实</p>
-              ) : (
-                <ul className="demo-facts">
-                  {demoResult.facts.map((fact) => (
-                    <li key={fact.key}>
-                      <code>{fact.key}</code>
-                      <span>
-                        {typeof fact.value === "object" && fact.value !== null
-                          ? JSON.stringify(fact.value)
-                          : String(fact.value)}
-                      </span>
-                      <small>{fact.source_type}</small>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </section>
-            <section>
-              <h4>工作台审计</h4>
-              <ol className="demo-events">
-                {demoResult.events.slice(-12).map((event) => (
-                  <li key={event.id}>
-                    <span className="demo-event-type">{event.type}</span>
-                    <span>{event.summary || event.after}</span>
-                  </li>
-                ))}
-              </ol>
-            </section>
-            <section>
-              <h4>本步断言</h4>
-              <ul className="demo-checks">
-                {demoChecks.map((check, index) => (
-                  <li key={`${check.name}-${index}`} className={check.ok ? "ok" : "fail"}>
-                    <span className="demo-check-mark">{check.ok ? "通过" : "未通过"}</span>
-                    <span className="demo-check-name">{check.name}</span>
-                    <span className="demo-check-detail">{check.detail}</span>
-                  </li>
-                ))}
-              </ul>
-            </section>
-          </aside>
-        ) : null}
-
         <footer className="customer-footer">
           {demoMode ? (
             <div className="customer-demo-strip">
@@ -607,23 +533,13 @@ export default function CustomerChat() {
                 >
                   重置
                 </button>
-                {debugMode ? (
-                  <button
-                    type="button"
-                    className="ghost-button"
-                    onClick={() => setDebugOpen((open) => !open)}
-                  >
-                    {debugOpen ? "收起调试" : "调试面板"}
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    className="ghost-button"
-                    onClick={() => setDemoPanelOpen((open) => !open)}
-                  >
-                    {demoPanelOpen ? "收起状态" : "查看状态"}
-                  </button>
-                )}
+                <button
+                  type="button"
+                  className="ghost-button"
+                  onClick={() => setProcessOpen((open) => !open)}
+                >
+                  {processOpen ? "收起过程" : "过程面板"}
+                </button>
               </div>
             </div>
           ) : null}
@@ -677,28 +593,24 @@ export default function CustomerChat() {
         ) : null}
       </div>
 
-      {debugMode ? (
-        <>
-          {debugOpen ? (
-            <div className="debug-scrim" onClick={() => setDebugOpen(false)} />
-          ) : null}
-          <DebugPanel
-            open={debugOpen}
-            onClose={() => setDebugOpen(false)}
-            sessionId={demoMode ? demoSessionId : sessionId}
-            refreshToken={debugTick}
-            demoChecks={demoMode ? demoChecks : []}
-            demoTurn={demoMode ? currentDemoTurn : null}
-            demoStep={demoMode && demoResult ? demoResult.index + 1 : null}
-            demoMessage={demoResult?.message ?? ""}
-            demoReply={demoResult?.reply ?? ""}
-          />
-          {!debugOpen ? (
-            <button type="button" className="debug-fab" onClick={() => setDebugOpen(true)}>
-              调试
-            </button>
-          ) : null}
-        </>
+      {processOpen ? (
+        <div className="debug-scrim" onClick={() => setProcessOpen(false)} />
+      ) : null}
+      <DebugPanel
+        open={processOpen}
+        onClose={() => setProcessOpen(false)}
+        sessionId={demoMode ? demoSessionId : sessionId}
+        refreshToken={processTick}
+        demoChecks={demoMode ? demoChecks : []}
+        demoTurn={demoMode ? currentDemoTurn : null}
+        demoStep={demoMode && demoResult ? demoResult.index + 1 : null}
+        demoMessage={demoResult?.message ?? ""}
+        demoReply={demoResult?.reply ?? ""}
+      />
+      {!processOpen ? (
+        <button type="button" className="debug-fab" onClick={() => setProcessOpen(true)}>
+          过程
+        </button>
       ) : null}
     </div>
   );
