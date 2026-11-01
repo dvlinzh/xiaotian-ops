@@ -122,15 +122,10 @@ SCENARIO_LIST = (
                 workbench_events=("verify",),
             ),
             Turn(
-                message="如果退款还要等，能不能直接改到 11 月 8 日？改期要补多少钱？",
-                expect_tools=("check_availability",),
+                message="如果退款还要等，改期是不是只能退了重新买？",
+                expect_tools=(),
                 expect_handoff=False,
-                expect_facts=(
-                    "product.available",
-                    "product.target_date",
-                ),
-                expect_fact_values=(("product.available", True),),
-                workbench_events=("tool_call", "verify"),
+                workbench_events=("verify",),
             ),
             Turn(
                 message="行，我先考虑下。对了，如果换到新日期，到时候怎么入园？需要提前预约吗？",
