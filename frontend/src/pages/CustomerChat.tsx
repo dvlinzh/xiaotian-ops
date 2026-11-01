@@ -11,7 +11,32 @@ import "./debug.css";
 const SESSION_KEY = "ttzm_chat_session";
 const POLL_MS = 2000;
 
-const DEMO_CATEGORY_ORDER = ["order_query"];
+const DEMO_CATEGORY_ORDER = ["order_query", "refund_apply"];
+const EVIDENCE_ACCEPT = "image/jpeg,image/png,image/webp,image/gif,application/pdf";
+
+type EvidenceState = "uploaded" | "extracted" | "provided" | "failed";
+
+interface EvidenceNote {
+  fileName: string;
+  state: EvidenceState;
+  text?: string;
+  hint?: string;
+}
+
+const EVIDENCE_STATE_LABEL: Record<EvidenceState, string> = {
+  uploaded: "已上传",
+  extracted: "待确认",
+  provided: "已确认",
+  failed: "需重传",
+};
+
+const EVIDENCE_STATE_COLOR: Record<EvidenceState, string> = {
+  uploaded: "#9a5b00",
+  extracted: "#175cd3",
+  provided: "#157347",
+  failed: "#b42318",
+};
+
 interface LocalMessage {
   id?: number;
   role: string;
@@ -66,6 +91,7 @@ export default function CustomerChat() {
   const [demoResult, setDemoResult] = useState<DemoStepResult | null>(null);
   const [demoBusy, setDemoBusy] = useState(false);
   const [demoText, setDemoText] = useState("");
+  const [evidenceNote, setEvidenceNote] = useState<EvidenceNote | null>(null);
 
   // 过程面板：普通对话与演示都常驻显示；桌面默认展开，窄屏默认收起为抽屉。
   const [processOpen, setProcessOpen] = useState(
@@ -286,6 +312,11 @@ export default function CustomerChat() {
   const send = async (text: string) => {
     const tempId = nextTempId();
     push({ id: tempId, role: "user", content: text });
+    if (evidenceNote?.state === "extracted" && /确认|正确|没问题|对的|是的|好的/.test(text)) {
+      setEvidenceNote((current) =>
+        current ? { ...current, state: "provided", hint: "已确认材料文字，等待建单。" } : current,
+      );
+    }
     setBusy(true);
     setError("");
     try {
@@ -318,6 +349,7 @@ export default function CustomerChat() {
     setDemoPickerOpen(false);
     setDemoBusy(true);
     setError("");
+    setEvidenceNote(null);
     try {
       const run = await api.resetDemoScenario(scenario.id);
       const state = await api.demoState(scenario.id, run.session_id);
@@ -374,43 +406,79 @@ export default function CustomerChat() {
     setDemoIndex(0);
     setDemoPickerOpen(false);
     setDemoText("");
+    setEvidenceNote(null);
     setError("");
   };
 
-  const pickImage = async (file: File) => {
+  const pickEvidence = async (file: File) => {
     if (!sessionId) {
-      push({
-        role: "bot",
-        content: "麻烦先把手机号和订单号发我一下，我帮您查到订单后再发材料哦。",
-      });
+      setError("请先发一条文字消息开始会话，再上传材料。");
       return;
     }
     if (handlingMode === "closed") {
-      setError("本次对话已结束，请先发送文字消息重新开启会话，再发送图片。");
+      setError("本次对话已结束，请先发送文字消息重新开启会话，再上传材料。");
       return;
     }
-    const content = `[图片：${file.name}]`;
-    const previewUrl = URL.createObjectURL(file);
-    previewsRef.current.set(content, previewUrl);
+    const isImage = file.type.startsWith("image/");
+    const content = isImage ? `[图片：${file.name}]` : `[文件：${file.name}]`;
+    const previewUrl = isImage ? URL.createObjectURL(file) : undefined;
+    if (previewUrl) previewsRef.current.set(content, previewUrl);
     const tempId = nextTempId();
     push({ id: tempId, role: "user", content, imageUrl: previewUrl });
+    setEvidenceNote({ fileName: file.name, state: "uploaded", hint: "正在上传并识别材料…" });
     setBusy(true);
     setError("");
     let result: Awaited<ReturnType<typeof api.uploadEvidence>>;
     try {
       result = await api.uploadEvidence(sessionId, file);
     } catch (err) {
-      const message = err instanceof ApiError ? err.message : "图片发送失败，请稍后再试";
+      const message = err instanceof ApiError ? err.message : "材料上传失败，请稍后再试";
       setError(message);
-      previewsRef.current.delete(content);
-      URL.revokeObjectURL(previewUrl);
+      if (previewUrl) {
+        previewsRef.current.delete(content);
+        URL.revokeObjectURL(previewUrl);
+      }
       setMessages((prev) => prev.filter((item) => item.id !== tempId));
-      push({ role: "bot", content: `图片没有发成功：${message}。您可以再发一次，或者直接告诉我情况。` });
+      setEvidenceNote({ fileName: file.name, state: "failed", hint: message });
+      push({ role: "bot", content: `材料没有上传成功：${message}。您可以再上传一次。` });
       setBusy(false);
       return;
     }
-    if (result.reply) {
-      push({ role: "bot", content: result.reply });
+    const failed = Boolean(result.retry_required) || result.ok === false;
+    const extracted = (result.evidence_text || "").trim();
+    const fileName = result.file_name || file.name;
+    if (failed) {
+      setEvidenceNote({
+        fileName,
+        state: "failed",
+        hint: result.message || "材料没有识别清楚，请重传更清晰的照片或文件。",
+      });
+    } else if (result.material_status === "provided" || (result.needs_confirm === false && extracted)) {
+      setEvidenceNote({
+        fileName,
+        state: "provided",
+        text: extracted || undefined,
+        hint: result.message || "材料已确认。",
+      });
+    } else if (extracted || result.needs_confirm) {
+      setEvidenceNote({
+        fileName,
+        state: "extracted",
+        text: extracted || undefined,
+        hint:
+          result.message ||
+          "已识别材料文字，请确认内容是否正确；如有误请重新上传或直接告诉我更正内容。",
+      });
+    } else {
+      setEvidenceNote({
+        fileName,
+        state: "uploaded",
+        hint: result.message || "材料已上传。",
+      });
+    }
+    const replyText = result.reply || result.message || "";
+    if (replyText) {
+      push({ role: "bot", content: replyText });
     }
     try {
       const poll = await api.history(sessionId, lastIdRef.current);
@@ -418,7 +486,7 @@ export default function CustomerChat() {
       setMessages((prev) => mergeServer(prev, poll.messages));
       setHandlingMode(poll.handling_mode);
     } catch {
-      setError("图片已发送，消息刷新稍后自动恢复");
+      setError("材料已上传，消息刷新稍后自动恢复");
     } finally {
       setBusy(false);
     }
@@ -431,7 +499,7 @@ export default function CustomerChat() {
             <div>
               <strong>天天周末客服</strong>
               <span className="muted small">
-                {demoMode && demoScenario ? demoScenario.title : "在线 · 订单查询"}
+                {demoMode && demoScenario ? demoScenario.title : "在线 · 订单查询 / 退款办理"}
               </span>
             </div>
             <div className="customer-head-actions">
@@ -486,6 +554,66 @@ export default function CustomerChat() {
               imageUrl={message.imageUrl}
             />
           ))}
+          {evidenceNote ? (
+            <div
+              className="chat-evidence-note"
+              style={{
+                alignSelf: "center",
+                width: "100%",
+                maxWidth: 560,
+                background: "#fff",
+                border: "1px solid var(--border)",
+                borderRadius: 12,
+                boxShadow: "var(--shadow)",
+                padding: "10px 14px",
+              }}
+            >
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 8,
+                }}
+              >
+                <span style={{ fontSize: 13, fontWeight: 600, wordBreak: "break-all" }}>
+                  {evidenceNote.fileName}
+                </span>
+                <span
+                  style={{
+                    flexShrink: 0,
+                    fontSize: 11,
+                    fontWeight: 600,
+                    padding: "1px 8px",
+                    borderRadius: 999,
+                    background: "#f4f5f7",
+                    color: EVIDENCE_STATE_COLOR[evidenceNote.state],
+                  }}
+                >
+                  {EVIDENCE_STATE_LABEL[evidenceNote.state]}
+                </span>
+              </div>
+              {evidenceNote.text ? (
+                <p
+                  style={{
+                    margin: "8px 0 0",
+                    fontSize: 12.5,
+                    lineHeight: 1.6,
+                    whiteSpace: "pre-wrap",
+                    wordBreak: "break-word",
+                    color: "var(--text)",
+                  }}
+                >
+                  {evidenceNote.text}
+                </p>
+              ) : null}
+              {evidenceNote.hint ? (
+                <p className="muted small" style={{ margin: "6px 0 0" }}>
+                  {evidenceNote.hint}
+                </p>
+              ) : null}
+            </div>
+          ) : null}
           {busy || demoBusy ? <ChatMessage role="bot" content="正在输入…" pending /> : null}
           {connectionLost ? <div className="chat-reconnect">网络不稳定，正在重连…</div> : null}
           {error ? <div className="inline-error">{error}</div> : null}
@@ -545,9 +673,10 @@ export default function CustomerChat() {
           ) : null}
           <ChatInput
             onSend={demoMode ? runDemoStep : send}
-            onPickImage={demoMode ? undefined : pickImage}
+            onPickFile={demoMode ? undefined : pickEvidence}
+            accept={EVIDENCE_ACCEPT}
             disabled={demoMode ? demoBusy || demoDone || demoStopped : busy}
-            imageDisabled={handlingMode === "closed"}
+            fileDisabled={handlingMode === "closed"}
             text={demoMode ? demoText : undefined}
             onTextChange={demoMode ? setDemoText : undefined}
             readOnly={demoMode}
@@ -560,7 +689,7 @@ export default function CustomerChat() {
             <div className="demo-picker-overlay" onClick={() => setDemoPickerOpen(false)} />
             <aside className="demo-picker" role="dialog" aria-modal="true" aria-label="选择演示场景">
               <header>
-                <h3>订单查询演示</h3>
+                <h3>选择演示场景</h3>
                 <button type="button" className="ghost-button" onClick={() => setDemoPickerOpen(false)}>
                   关闭
                 </button>

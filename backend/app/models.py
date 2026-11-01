@@ -336,6 +336,12 @@ class ConversationTask(Base):
     # 槽位来源：{slot: {quote, source}}，供 verify 判断顾客来源
     slot_evidence: Mapped[dict] = mapped_column(JSON, default=dict)
     pending_question: Mapped[dict] = mapped_column(JSON, default=dict)
+    # 退款/改期办理：kind 区分类型；确认状态只进任务本，不写事实本。
+    kind: Mapped[str] = mapped_column(String(30), default="")
+    confirmation: Mapped[dict] = mapped_column(JSON, default=dict)
+    cancel_confirmation: Mapped[dict] = mapped_column(JSON, default=dict)
+    material_status: Mapped[str] = mapped_column(String(20), default="none")
+    customer_statement: Mapped[str] = mapped_column(Text, default="")
     plan: Mapped[list] = mapped_column(JSON, default=list)
     next_step: Mapped[str] = mapped_column(String(200), default="")
     ticket_ids: Mapped[list] = mapped_column(JSON, default=list)

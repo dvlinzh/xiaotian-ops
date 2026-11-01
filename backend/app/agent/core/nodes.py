@@ -11,11 +11,13 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 
 from sqlalchemy.orm import Session
 
-from ...models import ConversationTask
+from ...config import settings
+from ...models import ChatSession, ConversationTask, Order, Ticket, User
 from ...services import conversation_state as cs
 from .. import screening
 from ..toolbox import ORDER_ANOMALY_CODES, call_tool
@@ -37,6 +39,31 @@ MAX_VERIFY_BOUNCES = 2
 
 # 订单号形状（进程内校验用）：字母数字与连字符，2-50 位。
 ORDER_NO_RE = re.compile(r"[A-Za-z0-9-]{2,50}")
+# 退款办理的确定性门禁：只认明确表达，模糊肯定（行/可以/嗯）不写确认。
+APPLY_CONFIRM_WORDS = (
+    "确认退款",
+    "确认申请",
+    "确认办理",
+    "确认退",
+    "确认要退",
+    "同意退款",
+    "同意申请",
+    "同意退",
+    "确定退款",
+    "确定退",
+    "申请退款",
+    "办理退款",
+    "退吧",
+)
+CANCEL_EXPLICIT_WORDS = (
+    "取消退款",
+    "确认撤回",
+    "确认取消",
+    "撤回申请",
+    "取消申请",
+    "取消这笔退款",
+)
+CANCEL_CONFIRM_ANSWER_WORDS = ("确认", "是的", "撤回", "取消")
 # 候选确认的确定性门禁：先看否定，再看肯定；判断对象只有本轮顾客消息。
 CANDIDATE_NEGATIVE_WORDS = (
     "都不是",
@@ -440,7 +467,11 @@ def route_node(state: AgentState, db: Session, complete) -> AgentState:
 
 
 def _resolve_tool_args(
-    tool: str, raw_args: object, task: ConversationTask | None, facts: dict
+    tool: str,
+    raw_args: object,
+    task: ConversationTask | None,
+    facts: dict,
+    message: str = "",
 ) -> dict:
     """把模型参数与任务槽位 / 事实本合并成工具参数；缺必填参数返回空。"""
     args = (
@@ -478,7 +509,13 @@ def _resolve_tool_args(
             return {"product_id": int(product_id)}
         except (TypeError, ValueError):
             return {}
-    if tool in ("quote_refund", "quote_reschedule", "get_ticket_status"):
+    if tool in (
+        "quote_refund",
+        "quote_reschedule",
+        "get_ticket_status",
+        "create_refund_ticket",
+        "cancel_refund_ticket",
+    ):
         if not order_no:
             return {}
         resolved = {"order_no": order_no}
@@ -486,6 +523,38 @@ def _resolve_tool_args(
             resolved["target_date"] = str(args["target_date"])
         if tool == "get_ticket_status" and args.get("ticket_no"):
             resolved["ticket_no"] = str(args["ticket_no"])
+        if tool == "create_refund_ticket":
+            confirmation = dict(getattr(task, "confirmation", None) or {})
+            request_text = str(
+                args.get("customer_request")
+                or confirmation.get("text")
+                or message
+                or ""
+            ).strip()
+            if not request_text:
+                return {}
+            resolved["customer_request"] = request_text
+            for source_key in ("evidence_notes", "evidence_text"):
+                value = args.get(source_key)
+                if value not in (None, ""):
+                    resolved[source_key] = str(value)
+            evidence_items = args.get("evidence_items")
+            if isinstance(evidence_items, list) and evidence_items:
+                resolved["evidence_items"] = evidence_items
+            if not resolved.get("evidence_text"):
+                fact_text = str(facts.get("refund.evidence_text") or "").strip()
+                if fact_text:
+                    resolved["evidence_text"] = fact_text
+            if not resolved.get("evidence_items"):
+                fact_files = facts.get("refund.evidence_files")
+                if isinstance(fact_files, list) and fact_files:
+                    resolved["evidence_items"] = fact_files
+        if tool == "cancel_refund_ticket":
+            ticket_no = args.get("ticket_no") or facts.get(
+                "after_sales_ticket.ticket_no"
+            ) or facts.get("refund_ticket.ticket_no")
+            if ticket_no:
+                resolved["ticket_no"] = str(ticket_no)
         return resolved
     if tool == "search_knowledge":
         query = str(args.get("query") or "").strip()
@@ -578,6 +647,8 @@ def _auto_reuse_order_no(
         "quote_refund",
         "quote_reschedule",
         "get_ticket_status",
+        "create_refund_ticket",
+        "cancel_refund_ticket",
     ):
         need = True
     elif action == "reply":
@@ -595,6 +666,165 @@ def _auto_reuse_order_no(
         "value": fact_order_no,
         "quote": quote,
         "source": "fact_reuse",
+    }
+
+
+def _apply_confirmation_text(state: AgentState, text: str, words: tuple[str, ...]) -> str:
+    """确认原话必须出现在本轮顾客消息里，且含明确确认词；不明确返回空。"""
+    message = str(state.get("message") or "").strip()
+    if not message:
+        return ""
+    if not any(word in message for word in words):
+        return ""
+    quoted = str(text or "").strip()
+    if quoted and (quoted in message or message in quoted):
+        return quoted
+    return message
+
+
+def _cancel_confirmation_text(
+    state: AgentState, text: str, pending: dict
+) -> str:
+    """取消确认：明确取消词直接撤；pending 为 confirm_cancel 时接受「确认/是的」答复。"""
+    message = str(state.get("message") or "").strip()
+    if not message:
+        return ""
+    if any(word in message for word in CANCEL_EXPLICIT_WORDS):
+        return message[:200]
+    if pending.get("type") == "confirm_cancel" and any(
+        word in message for word in CANCEL_CONFIRM_ANSWER_WORDS
+    ):
+        return message[:200]
+    return ""
+
+
+def _apply_refund_task_updates(
+    db: Session,
+    state: AgentState,
+    task: ConversationTask | None,
+    updates: dict,
+    pending: dict,
+) -> dict:
+    """把 think 给的办理确认/材料字段写入任务本（只写任务本，不写事实本）。"""
+    if task is None or task.sop != "refund_apply":
+        return pending
+    confirmation = updates.get("confirmation")
+    if isinstance(confirmation, dict) and confirmation.get("confirmed"):
+        text = _apply_confirmation_text(
+            state, str(confirmation.get("text") or ""), APPLY_CONFIRM_WORDS
+        )
+        if text:
+            cs.record_confirmation(task, text=text)
+            if pending.get("type") == "confirm_apply":
+                cs.mark_pending_answered(
+                    db, task, slot="apply_confirm", value=True, quote=text
+                )
+                pending = {}
+            cs.touch_task(
+                task, stage="submitting", next_step="提交退款申请", status="active"
+            )
+    cancel_confirmation = updates.get("cancel_confirmation")
+    if isinstance(cancel_confirmation, dict) and cancel_confirmation.get("confirmed"):
+        text = _cancel_confirmation_text(
+            state, str(cancel_confirmation.get("text") or ""), pending
+        )
+        if text:
+            cs.record_cancel_confirmation(task, text=text)
+            if pending.get("type") == "confirm_cancel":
+                cs.mark_pending_answered(
+                    db, task, slot="cancel_confirm", value=True, quote=text
+                )
+                pending = {}
+            cs.touch_task(
+                task, stage="cancelling", next_step="撤回退款申请", status="active"
+            )
+    material_status = str(updates.get("material_status") or "").strip()
+    if material_status in cs.MATERIAL_STATUSES:
+        cs.set_material_status(task, material_status)
+        if material_status == "provided" and pending.get("type") == "ask_material":
+            cs.mark_pending_answered(
+                db, task, slot="material", value="provided", quote=state.get("message") or ""
+            )
+            pending = {}
+    statement = str(updates.get("customer_statement") or "").strip()
+    if statement:
+        cs.set_customer_statement(task, statement)
+    return pending
+
+
+def _has_existing_refund_ticket(
+    db: Session, task: ConversationTask | None, facts: dict
+) -> bool:
+    """同订单是否已有退款工单（未关闭）：已有工单时进度/追问不再强制 confirm_apply。"""
+    order_no = str(
+        (task.slots or {}).get("order_no") if task is not None else ""
+    ).strip() or str(facts.get("order.order_no") or "").strip()
+    if not order_no:
+        return False
+    order = db.query(Order).filter(Order.order_no == order_no).first()
+    if order is None:
+        return False
+    return (
+        db.query(Ticket)
+        .filter(
+            Ticket.order_id == order.id,
+            Ticket.intent == "refund",
+            Ticket.status != "closed",
+        )
+        .first()
+        is not None
+    )
+
+
+def _refund_confirm_hint(facts: dict) -> str:
+    """报价后的确认问句提示：金额/手续费/退款去向来自已核事实，不编造。"""
+    parts: list[str] = []
+    amount = facts.get("refund.refundable_amount")
+    fee = facts.get("refund.fee_amount")
+    destination = (
+        str(facts.get("refund.destination_text") or "").strip()
+        or str(facts.get("refund.arrival_text") or "").strip()
+    )
+    if amount is not None:
+        parts.append(f"可退金额 {amount} 元")
+    if fee is not None:
+        parts.append(f"手续费 {fee} 元")
+    if destination:
+        parts.append(f"退款去向：{destination}")
+    prefix = "，".join(parts)
+    if prefix:
+        return f"{prefix}，确认帮您提交退款申请吗？"
+    return "确认帮您提交退款申请吗？"
+
+
+def _queue_snapshot(db: Session) -> dict:
+    """转人工排队快照（08 §9.1）：等待会话数 / 在线客服数 / 位置 / 预计等待。"""
+    waiting_count = (
+        db.query(ChatSession)
+        .filter(ChatSession.handling_mode == "waiting_human")
+        .count()
+    )
+    online_agents = (
+        db.query(User)
+        .filter(User.role == "agent", User.status == "online")
+        .count()
+    )
+    average_minutes = max(
+        1, int(getattr(settings, "sla_first_response_minutes", 10) or 10)
+    )
+    data_available = waiting_count > 0 and online_agents > 0
+    estimated = (
+        math.ceil(waiting_count / max(online_agents, 1)) * average_minutes
+        if data_available
+        else None
+    )
+    return {
+        "waiting_count": waiting_count,
+        "online_agents": online_agents,
+        "position": waiting_count,
+        "estimated_wait_minutes": estimated,
+        "average_handle_minutes": average_minutes,
+        "data_available": data_available,
     }
 
 
@@ -810,6 +1040,39 @@ def _apply_think(
                 f"计划未完成却要求回复：{plan.get('steps')}",
             )
 
+    # 报价后门禁：退款任务已报价、未确认、无工单时，reply 不得代替 confirm_apply 追问。
+    forced_confirm_apply = False
+    if action == "reply" and task is not None:
+        reply_raw = raw.get("reply_intent")
+        reply_raw = reply_raw if isinstance(reply_raw, dict) else {}
+        confirmation = dict(getattr(task, "confirmation", None) or {})
+        if (
+            intent == "apply_refund"
+            and task.sop == "refund_apply"
+            and not confirmation.get("confirmed")
+            and not task.ticket_ids
+            and not str(facts.get("after_sales_ticket.ticket_no") or "").strip()
+            and not _has_existing_refund_ticket(db, task, facts)
+            and facts.get("refund.can_refund") is True
+            and not reply_raw.get("anomaly")
+        ):
+            action = "ask"
+            tool = ""
+            forced_confirm_apply = True
+            raw = {
+                **raw,
+                "action": "ask",
+                "ask_intent": {
+                    "type": "confirm_apply",
+                    "slot": "apply_confirm",
+                    "question_hint": _refund_confirm_hint(facts),
+                },
+                "task_updates": {
+                    "stage": "confirming",
+                    "next_step": "等待顾客确认退款",
+                },
+            }
+
     # 顾客否定当前候选：模型仍要 tool/reply 时由代码改成重列候选，不回详情。
     candidate_kind = (
         _candidate_reply_kind(state, facts)
@@ -864,6 +1127,9 @@ def _apply_think(
             "ask_identifier": "order_no",
             "confirm_candidate": "candidate",
             "confirm_detail": "order_no",
+            "confirm_apply": "apply_confirm",
+            "ask_material": "material",
+            "confirm_cancel": "cancel_confirm",
         }.get(ask_type, "")
     if ask_type == "confirm_candidate":
         ask_slot = "candidate"
@@ -875,7 +1141,12 @@ def _apply_think(
                 prompts.REASON_INVALID_THINK,
                 f"非法追问：{ask_type}/{ask_slot}",
             )
-        if ask_type != "ask_need" and ask_slot != "intent" and not capabilities:
+        if (
+            ask_type != "ask_need"
+            and ask_slot != "intent"
+            and not capabilities
+            and not forced_confirm_apply
+        ):
             return handoff(
                 prompts.REASON_INVALID_THINK,
                 f"追问 {ask_type}/{ask_slot} 缺少所需能力",
@@ -902,14 +1173,19 @@ def _apply_think(
         and request_capability
         and action in ("tool", "ask", "reply")
     ):
-        target_sop = SOPS.get(capabilities[0]) or get_sop("order_query")
+        target_sop = (
+            SOPS.get("refund_apply")
+            if "refund_apply" in capabilities
+            else SOPS.get(capabilities[0]) or get_sop("order_query")
+        )
         task = cs.create_task(
             db,
             session_id,
             target_sop.id,
             scenario=target_sop.id,
             goal=str(understanding.get("goal") or target_sop.goal),
-            stage="collecting",
+            stage="cancelling" if intent == "cancel_refund" else "collecting",
+            kind="refund" if target_sop.id == "refund_apply" else "",
         )
     if action == "tool" and task is None:
         return handoff(prompts.REASON_INVALID_THINK, "需要工具但没有可推进的任务")
@@ -998,6 +1274,7 @@ def _apply_think(
     updates = raw.get("task_updates") if isinstance(raw.get("task_updates"), dict) else {}
     stage = str(updates.get("stage") or "").strip()
     next_step = str(updates.get("next_step") or "").strip()
+    pending = _apply_refund_task_updates(db, state, task, updates, pending)
 
     # 顾客否定当前候选：清掉库里的待确认，保留本轮 pending 的 cursor 供下一批接续。
     if rejected_candidate and task is not None:
@@ -1010,7 +1287,28 @@ def _apply_think(
 
     resolved_args: dict = {}
     if action == "tool":
-        resolved_args = _resolve_tool_args(tool, plan_step.get("args"), task, facts)
+        # 退款写工具的前置：任务本确认状态必须已写（工具本身还会再校验）。
+        if tool == "create_refund_ticket":
+            confirmation = dict(getattr(task, "confirmation", None) or {})
+            if not confirmation.get("confirmed"):
+                return handoff(
+                    prompts.REASON_INVALID_THINK, "顾客尚未明确确认退款，不得建单"
+                )
+        if tool == "cancel_refund_ticket":
+            cancel_confirmation = dict(
+                getattr(task, "cancel_confirmation", None) or {}
+            )
+            if not cancel_confirmation.get("confirmed"):
+                return handoff(
+                    prompts.REASON_INVALID_THINK, "顾客尚未确认撤回，不得撤销"
+                )
+        resolved_args = _resolve_tool_args(
+            tool,
+            plan_step.get("args"),
+            task,
+            facts,
+            message=str(state.get("message") or ""),
+        )
         if not resolved_args:
             return handoff(prompts.REASON_INVALID_THINK, f"工具参数不足：{tool}")
 
@@ -1019,9 +1317,16 @@ def _apply_think(
         if int(state.get("act_count") or 0) >= MAX_ACT_CALLS:
             return handoff(prompts.REASON_TOOL_LOOP_LIMIT, "工具调用已达上限")
         assert task is not None
+        default_stage = (
+            "submitting"
+            if tool == "create_refund_ticket"
+            else "cancelling"
+            if tool == "cancel_refund_ticket"
+            else "looking_up"
+        )
         cs.touch_task(
             task,
-            stage=stage or "looking_up",
+            stage=stage or default_stage,
             next_step=next_step or f"调用 {tool}",
             status="active",
         )
@@ -1169,6 +1474,7 @@ def _apply_think(
             "ask_type": decision.get("ask_intent", {}).get("type"),
             "reply_fields": decision.get("reply_intent", {}).get("fields"),
             "handoff_reason": decision.get("handoff_reason"),
+            "forced_confirm_apply": forced_confirm_apply,
             "validated": action != "handoff",
             "turn_run": turn_run,
         },
@@ -1733,6 +2039,9 @@ def _fallback_reply(material_pack: dict) -> str:
         "refund.destination_text",
         "reschedule.can_reschedule",
         "reschedule.fee_amount",
+        "after_sales_ticket.ticket_no",
+        "after_sales_ticket.kind_text",
+        "after_sales_ticket.status_text",
         "refund_ticket.ticket_no",
         "refund_ticket.status_text",
     ):
@@ -1828,16 +2137,20 @@ def respond_node(state: AgentState, db: Session, complete) -> AgentState:
 # --- handoff ---
 
 
-def handoff_node(state: AgentState, db: Session) -> AgentState:
+def handoff_node(
+    state: AgentState, db: Session, complete=None
+) -> AgentState:
     session_id = state["session_id"]
     reason = str(state.get("handoff_reason") or "unsupported").strip()
     task = _task_by_id(db, state.get("task_id"))
     if task is not None and task.status in cs.OPEN_TASK_STATUSES:
         cs.finish_task(db, task, status="closed", reason=reason)
     all_tasks = cs.load_state(db, session_id, include_finished=True)
+    queue_snapshot = _queue_snapshot(db)
     packet = {
         "reason": reason,
         "blocker": reason,
+        "queue_snapshot": queue_snapshot,
         "task": cs.serialize_task(task) if task is not None else None,
         "tasks": [cs.serialize_task(item) for item in all_tasks.tasks],
         "facts": {fact.key: fact.value for fact in all_tasks.facts},
@@ -1852,11 +2165,11 @@ def handoff_node(state: AgentState, db: Session) -> AgentState:
         summary=reason,
         payload=packet,
     )
-    reply = (
-        prompts.SAFETY_ERROR_REPLY
-        if reason == prompts.REASON_SEMANTIC_UNAVAILABLE
-        else prompts.HANDOFF_REPLY
-    )
+    if reason == prompts.REASON_SEMANTIC_UNAVAILABLE:
+        # 语义不可用是安全兜底：保留最简固定句。
+        reply = prompts.SAFETY_ERROR_REPLY
+    else:
+        reply = _handoff_reply(state, db, packet, complete)
     return _result(
         state,
         task,
@@ -1865,6 +2178,39 @@ def handoff_node(state: AgentState, db: Session) -> AgentState:
         reply=reply,
         reply_mode="handoff",
     )
+
+
+def _handoff_reply(
+    state: AgentState, db: Session, packet: dict, complete
+) -> str:
+    """转人工话术交 respond 生成；模型失败才用最简中性降级句。"""
+    if complete is None:
+        return prompts.HANDOFF_FALLBACK_REPLY
+    facts = packet.get("facts") or {}
+    payload = {
+        "message": str(state.get("message") or ""),
+        "recent_turns": _recent_turns(state, limit=6),
+        "handoff": {
+            "reason": packet.get("reason"),
+            "blocker": packet.get("blocker"),
+            "queue_snapshot": packet.get("queue_snapshot") or {},
+        },
+        "facts": {
+            key: facts[key]
+            for key in ("order.order_no", "refund.can_refund")
+            if key in facts
+        },
+    }
+    try:
+        text = complete(db, _messages(prompts.HANDOFF_SYSTEM, payload))
+        reply = str(text or "").strip()
+        if reply:
+            return reply
+    except NodeDisabled:
+        pass
+    except Exception:  # noqa: BLE001 - 转人工话术降级为最简句
+        pass
+    return prompts.HANDOFF_FALLBACK_REPLY
 
 
 # --- 条件边 ---

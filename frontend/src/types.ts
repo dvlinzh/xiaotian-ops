@@ -267,6 +267,7 @@ export interface Ticket {
   conversation_id: string | null;
   full_context_link: string | null;
   closed_at: string | null;
+  close_reason?: string | null;
   created_at: string;
   updated_at: string;
   events: TicketEvent[];
@@ -290,10 +291,22 @@ export interface ChatResult {
 
 export interface EvidenceUploadResult {
   ok: boolean;
-  ticket_id: number;
+  /** true 表示尚无工单，按会话暂存，建单时再绑定。 */
+  staged?: boolean;
+  ticket_id?: number | null;
   file_id: string;
-  evidence_status: string;
-  reply: string;
+  file_name?: string;
+  mime?: string;
+  size?: number;
+  evidence_status?: string;
+  /** 视觉模型从图片/文件提取出的文字。 */
+  evidence_text?: string;
+  /** none / uploaded / extracted / provided / missing */
+  material_status?: string;
+  needs_confirm?: boolean;
+  retry_required?: boolean;
+  message?: string;
+  reply?: string;
 }
 
 export interface ModelSettings {

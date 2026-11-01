@@ -615,16 +615,26 @@ def test_run_chat_safety_error_hands_off_and_stops_ai(db):
 # --- 转人工出口 ---
 
 
-def test_run_chat_unsupported_request_hands_off(db):
+def test_run_chat_unsupported_request_hands_off(db, seeded):
+    handoff_reply = (
+        "您的情况我已经整理好了，这边帮您转人工客服，前面还有 0 位，预计等待很快。"
+    )
     fake = GraphFake(
         safety=[SAFE_PASS],
         route=[ROUTE_SLOW],
         think=[_think("handoff", sop=None, handoff_reason="unsupported_sop")],
+        respond=[handoff_reply],
     )
     result = run_chat(db, "S-handoff", "我要退款", complete=fake)
     assert result["handoff"] is True
     assert result["handoff_reason"] == "unsupported_sop"
-    assert result["reply"] == persona.handoff_pending()
+    # 转人工话术由 respond 生成，不再用旧固定模板
+    assert result["reply"] == handoff_reply
+    queue = result["handoff_packet"]["queue_snapshot"]
+    assert queue["waiting_count"] == 0
+    assert queue["online_agents"] == 1
+    assert queue["estimated_wait_minutes"] is None
+    assert queue["data_available"] is False
     assert result["handling_mode"] == "waiting_human"
     assert "handoff" in _event_types(db, "S-handoff")
     conversation_events = (
@@ -890,6 +900,367 @@ def test_run_chat_multi_step_accumulates_observations(db, seeded):
     assert result["verify_result"]["passed"] is True
     task = _latest_task(db, "S-multi")
     assert task.status == "done"
+
+
+# --- refund_apply：办理与撤回（真实 toolbox + 假模型） ---
+
+
+def test_run_chat_refund_apply_then_cancel(db, seeded):
+    refund_fake = GraphFake(
+        safety=[SAFE_PASS],
+        route=[ROUTE_SLOW],
+        think=[
+            _think(
+                "tool",
+                understanding={
+                    "intent": "apply_refund",
+                    "goal": "申请退款",
+                    "entities": {"order_no": "8821"},
+                    "missing": [],
+                    "ambiguity": None,
+                    "capabilities_needed": ["refund_apply"],
+                    "confidence": 0.95,
+                    "reason": "顾客明确要申请退款",
+                },
+                slots=[{"slot": "order_no", "value": "8821", "quote": "订单 8821"}],
+                plan={"steps": ["get_order", "quote_refund"], "current": 0},
+                plan_step={"tool": "get_order", "args": {}},
+            ),
+            _think(
+                "tool",
+                plan={"steps": ["get_order", "quote_refund"], "current": 1},
+                plan_step={"tool": "quote_refund", "args": {}},
+            ),
+            _think(
+                "ask",
+                plan={"steps": ["get_order", "quote_refund"], "current": 2},
+                ask_intent={
+                    "type": "confirm_apply",
+                    "slot": "apply_confirm",
+                    "question_hint": "可退 128 元，退款原路退回，确认申请吗？",
+                },
+            ),
+        ],
+        respond=["可退 128 元，退款会原路退回，确认申请退款吗？"],
+    )
+    first = run_chat(
+        db, "S-refund", "订单 8821 我要申请退款", complete=refund_fake
+    )
+    assert first["think_decision"] == "ask"
+    assert "128" in first["reply"]
+    task = _latest_task(db, "S-refund")
+    assert task.sop == "refund_apply"
+    assert task.kind == "refund"
+    assert task.pending_question["type"] == "confirm_apply"
+
+    confirm_fake = GraphFake(
+        safety=[SAFE_PASS],
+        route=[ROUTE_SLOW],
+        think=[
+            _think(
+                "tool",
+                understanding={
+                    "intent": "apply_refund",
+                    "goal": "提交退款申请",
+                    "entities": {"order_no": "8821"},
+                    "missing": [],
+                    "ambiguity": None,
+                    "capabilities_needed": ["refund_apply"],
+                    "confidence": 0.98,
+                    "reason": "顾客明确确认申请",
+                },
+                plan={"steps": ["create_refund_ticket"], "current": 0},
+                plan_step={"tool": "create_refund_ticket", "args": {}},
+                task_updates={"confirmation": {"confirmed": True, "text": "确认退款"}},
+            ),
+            _think(
+                "reply",
+                plan={"steps": ["create_refund_ticket"], "current": 1},
+                reply_intent={
+                    "order_no": "8821",
+                    "fields": [
+                        "after_sales_ticket.ticket_no",
+                        "after_sales_ticket.status_text",
+                        "order.status",
+                    ],
+                },
+            ),
+        ],
+        respond=["已经帮您提交退款申请，工作人员会尽快处理，审核通过后按原支付渠道退回。"],
+    )
+    second = run_chat(db, "S-refund", "确认退款", complete=confirm_fake)
+    assert second["handoff"] is False
+    assert "提交退款申请" in second["reply"]
+    ticket = (
+        db.query(Ticket)
+        .filter(Ticket.session_id == "S-refund")
+        .order_by(Ticket.id.desc())
+        .first()
+    )
+    assert ticket is not None
+    assert ticket.intent == "refund"
+    assert ticket.status == "new"
+    facts = _facts(db, "S-refund")
+    assert facts["after_sales_ticket.ticket_no"] == ticket.ticket_no
+    assert facts["after_sales_ticket.status_text"]
+    assert _latest_task(db, "S-refund").status == "done"
+
+    cancel_fake = GraphFake(
+        safety=[SAFE_PASS],
+        route=[ROUTE_SLOW],
+        think=[
+            _think(
+                "tool",
+                understanding={
+                    "intent": "cancel_refund",
+                    "goal": "撤回退款申请",
+                    "entities": {"order_no": "8821"},
+                    "missing": [],
+                    "ambiguity": None,
+                    "capabilities_needed": ["refund_apply"],
+                    "confidence": 0.95,
+                    "reason": "顾客明确取消退款",
+                },
+                plan={"steps": ["get_ticket_status", "cancel_refund_ticket"], "current": 0},
+                plan_step={"tool": "get_ticket_status", "args": {}},
+            ),
+            _think(
+                "tool",
+                understanding={
+                    "intent": "cancel_refund",
+                    "goal": "撤回退款申请",
+                    "entities": {"order_no": "8821"},
+                    "missing": [],
+                    "ambiguity": None,
+                    "capabilities_needed": ["refund_apply"],
+                    "confidence": 0.95,
+                    "reason": "顾客明确取消退款",
+                },
+                plan={"steps": ["get_ticket_status", "cancel_refund_ticket"], "current": 1},
+                plan_step={"tool": "cancel_refund_ticket", "args": {}},
+                task_updates={
+                    "cancel_confirmation": {"confirmed": True, "text": "取消退款"}
+                },
+            ),
+            _think(
+                "reply",
+                plan={"steps": ["get_ticket_status", "cancel_refund_ticket"], "current": 2},
+                reply_intent={
+                    "order_no": "8821",
+                    "fields": [
+                        "after_sales_ticket.ticket_no",
+                        "after_sales_ticket.status_text",
+                    ],
+                },
+            ),
+        ],
+        respond=["已经帮您取消退款申请，之后需要的话可以重新申请。"],
+    )
+    third = run_chat(db, "S-refund", "取消退款", complete=cancel_fake)
+    assert third["handoff"] is False, {
+        key: third.get(key)
+        for key in ("handoff_reason", "reply", "think_decision", "tool_result")
+    }
+    assert "取消" in third["reply"]
+    db.refresh(ticket)
+    assert ticket.status == "closed"
+    assert ticket.close_reason == "customer_withdrew"
+    assert _facts(db, "S-refund")["after_sales_ticket.status_text"] == "已取消"
+
+
+def test_run_chat_quote_reply_forced_to_confirm_apply(db, seeded):
+    """报价后模型想直接 reply：图内强制转 confirm_apply 追问。"""
+    from app.services import conversation_state as cs
+
+    task = cs.create_task(db, "S-force", "refund_apply", kind="refund", stage="confirming")
+    cs.bind_slot(
+        task, slot="order_no", value="8821", quote="订单 8821", source="customer"
+    )
+    for key, value in (
+        ("order.order_no", "8821"),
+        ("order.status", "待出行"),
+        ("refund.can_refund", True),
+        ("refund.refundable_amount", 128.0),
+        ("refund.fee_amount", 0.0),
+        ("refund.destination_text", "原路退回至支付账户"),
+    ):
+        cs.upsert_fact(
+            db,
+            "S-force",
+            key,
+            value,
+            source_type="rule" if key.startswith("refund.") else "tool",
+            source_ref="rule:1" if key.startswith("refund.") else "order:8821",
+            task_id=task.id,
+        )
+    db.flush()
+    fake = GraphFake(
+        safety=[SAFE_PASS],
+        route=[ROUTE_SLOW],
+        think=[
+            _think(
+                "reply",
+                understanding={
+                    "intent": "apply_refund",
+                    "goal": "申请退款",
+                    "entities": {"order_no": "8821"},
+                    "missing": [],
+                    "ambiguity": None,
+                    "capabilities_needed": ["refund_apply"],
+                    "confidence": 0.9,
+                    "reason": "已报价",
+                },
+                reply_intent={
+                    "order_no": "8821",
+                    "fields": [
+                        "refund.can_refund",
+                        "refund.refundable_amount",
+                        "refund.destination_text",
+                    ],
+                },
+            )
+        ],
+        respond=["可退 128 元，退款原路退回，需要我帮您提交退款申请吗？"],
+    )
+    result = run_chat(db, "S-force", "这单能退多少？", complete=fake)
+    assert result["think_decision"] == "ask"
+    assert fake.calls == ["safety", "route", "think", "respond"]
+    loaded = _latest_task(db, "S-force")
+    assert loaded.pending_question["type"] == "confirm_apply"
+    assert loaded.pending_question["slot"] == "apply_confirm"
+    assert loaded.stage == "confirming"
+
+
+def test_run_chat_cancel_intent_not_forced_to_confirm_apply(db, seeded):
+    """取消意图即使已报价，也不会被门禁改成 confirm_apply 追问。"""
+    from app.services import conversation_state as cs
+
+    task = cs.create_task(
+        db, "S-cancel-force", "refund_apply", kind="refund", stage="cancelling"
+    )
+    cs.bind_slot(
+        task, slot="order_no", value="8821", quote="订单 8821", source="customer"
+    )
+    for key, value in (
+        ("order.order_no", "8821"),
+        ("order.status", "待出行"),
+        ("refund.can_refund", True),
+        ("refund.refundable_amount", 128.0),
+        ("refund.fee_amount", 0.0),
+        ("refund.destination_text", "原路退回至支付账户"),
+    ):
+        cs.upsert_fact(
+            db,
+            "S-cancel-force",
+            key,
+            value,
+            source_type="rule" if key.startswith("refund.") else "tool",
+            source_ref="rule:1" if key.startswith("refund.") else "order:8821",
+            task_id=task.id,
+        )
+    db.flush()
+    fake = GraphFake(
+        safety=[SAFE_PASS],
+        route=[ROUTE_SLOW],
+        think=[
+            _think(
+                "reply",
+                understanding={
+                    "intent": "cancel_refund",
+                    "goal": "取消退款",
+                    "entities": {"order_no": "8821"},
+                    "missing": [],
+                    "ambiguity": None,
+                    "capabilities_needed": ["refund_apply"],
+                    "confidence": 0.9,
+                    "reason": "顾客明确取消",
+                },
+                reply_intent={
+                    "order_no": "8821",
+                    "fields": ["order.status", "refund.can_refund"],
+                },
+            )
+        ],
+        respond=["这笔退款申请还没有被处理，我帮您取消。"],
+    )
+    result = run_chat(
+        db, "S-cancel-force", "算了，不退了，帮我取消退款", complete=fake
+    )
+    assert result["think_decision"] == "reply"
+    loaded = _latest_task(db, "S-cancel-force")
+    assert loaded.pending_question == {}  # 没有被改成 confirm_apply
+    assert "取消" in result["reply"]
+
+
+def test_run_chat_existing_ticket_progress_reply_not_forced(db, seeded):
+    """已有退款工单后查进度：apply_refund 意图 reply 不被强制 confirm_apply，正常 verify/respond。"""
+    from app.services import conversation_state as cs
+
+    task = cs.create_task(
+        db, "S-progress", "refund_apply", kind="refund", stage="submitted"
+    )
+    cs.bind_slot(
+        task, slot="order_no", value="8821", quote="订单 8821", source="customer"
+    )
+    for key, value, source_type, ref in (
+        ("order.order_no", "8821", "tool", "order:8821"),
+        ("order.status", "待出行", "tool", "order:8821"),
+        ("refund.can_refund", True, "rule", "rule:1"),
+        ("after_sales_ticket.ticket_no", "T-REFUND-9", "ticket", "ticket:T-REFUND-9"),
+        ("after_sales_ticket.status_text", "审核中", "ticket", "ticket:T-REFUND-9"),
+    ):
+        cs.upsert_fact(
+            db,
+            "S-progress",
+            key,
+            value,
+            source_type=source_type,
+            source_ref=ref,
+            task_id=task.id,
+        )
+    db.add(
+        Ticket(
+            order_id=seeded.order_full.id,
+            ticket_no="T-REFUND-9",
+            status="in_review",
+            intent="refund",
+        )
+    )
+    db.flush()
+    fake = GraphFake(
+        safety=[SAFE_PASS],
+        route=[ROUTE_SLOW],
+        think=[
+            _think(
+                "reply",
+                understanding={
+                    "intent": "apply_refund",
+                    "goal": "查询退款进度",
+                    "entities": {"order_no": "8821"},
+                    "missing": [],
+                    "ambiguity": None,
+                    "capabilities_needed": ["refund_apply"],
+                    "confidence": 0.9,
+                    "reason": "已有退款工单，查进度",
+                },
+                reply_intent={
+                    "order_no": "8821",
+                    "fields": [
+                        "after_sales_ticket.ticket_no",
+                        "after_sales_ticket.status_text",
+                    ],
+                },
+            )
+        ],
+        respond=["您的退款申请 T-REFUND-9 正在审核中。"],
+    )
+    result = run_chat(db, "S-progress", "退款到哪了？", complete=fake)
+    assert result["handoff"] is False
+    assert result["think_decision"] == "reply"
+    assert result["verify_result"]["passed"] is True
+    assert result["reply"] == "您的退款申请 T-REFUND-9 正在审核中。"
+    loaded = _latest_task(db, "S-progress")
+    assert loaded.pending_question == {}
 
 
 # --- 构图入口 ---

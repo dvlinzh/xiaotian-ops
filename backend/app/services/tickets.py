@@ -40,6 +40,38 @@ CLOSE_REASONS = (
     "other",
 )
 
+# 对客文案：申请类型与状态中文（08 §6）；closed+customer_withdrew 对客说「已取消」。
+INTENT_LABELS = {
+    "refund": "退款申请",
+    "reschedule": "改期申请",
+    "complaint": "投诉",
+    "invoice": "发票申请",
+    "inquiry": "咨询",
+    "other": "其他申请",
+}
+STATUS_LABELS = {
+    "new": "待处理",
+    "in_review": "处理中",
+    "evidence_needed": "待补材料",
+    "escalated": "已升级",
+    "refund_pending": "待退款",
+    "refunded": "已退款",
+    "rejected": "已拒绝",
+    "closed": "已关闭",
+    "invalidated": "已失效",
+    "needs_review": "待复核",
+}
+
+
+def ticket_kind_text(ticket: "Ticket") -> str:
+    return INTENT_LABELS.get(ticket.intent or "", "其他申请")
+
+
+def ticket_status_text(ticket: "Ticket") -> str:
+    if ticket.status == "closed" and ticket.close_reason == "customer_withdrew":
+        return "已取消"
+    return STATUS_LABELS.get(ticket.status or "", ticket.status or "")
+
 ALLOWED_TRANSITIONS = {
     "assign": {"new"},
     "open": {"new"},
@@ -49,8 +81,8 @@ ALLOWED_TRANSITIONS = {
     # bot 建单走状态机（缺口 #9）：system 角色从 new 出发，不直写终态。
     "bot_escalate": {"new"},
     "bot_request_evidence": {"new"},
-    # 顾客在对话中明确撤回，且工单尚未被客服打开。
-    "bot_withdraw": {"new"},
+    # 顾客撤回：客服还没做决定前都可撤（08 §4.1）；是否已决策由条件更新再判一次。
+    "bot_withdraw": {"new", "in_review", "evidence_needed"},
     "approve": {"in_review", "escalated"},
     # refund_pending → rejected（缺口 #8）：执行失败或顾客撤回。
     "reject": {"in_review", "escalated", "refund_pending"},
@@ -335,6 +367,8 @@ def create_ticket(
     summary: str = "",
     key_facts: list | None = None,
     evidence_status: str = "none",
+    evidence_items: list | None = None,
+    evidence_notes: str = "",
     status: str = "new",
     priority: str | None = None,
     intent: str = "other",
@@ -392,6 +426,8 @@ def create_ticket(
         summary=summary,
         key_facts=key_facts or [],
         evidence_status=evidence_status,
+        evidence_items=list(evidence_items or []),
+        evidence_notes=evidence_notes,
         handoff_summary=handoff_summary,
         # SLA 可配置（缺口 #12）。
         first_response_due_at=now + timedelta(minutes=settings.sla_first_response_minutes),
@@ -532,6 +568,46 @@ def transition_ticket(
         raise HTTPException(status_code=400, detail="只有已退款工单可以使用已退款关闭原因")
 
     before = ticket.status
+    if action == "bot_withdraw":
+        # 顾客撤回（08 §4.1）：条件更新保证并发安全——客服恰好已做决定时 rowcount=0，
+        # 以先落库的一方为准，撤回失败由工具转 cancel_not_allowed。
+        now = datetime.utcnow()
+        updated = (
+            db.query(Ticket)
+            .filter(
+                Ticket.id == ticket.id,
+                Ticket.status.in_(tuple(allowed)),
+                Ticket.decision.is_(None),
+                Ticket.approved_at.is_(None),
+                Ticket.executed_at.is_(None),
+            )
+            .update(
+                {
+                    Ticket.status: "closed",
+                    Ticket.close_reason: "customer_withdrew",
+                    Ticket.open_order_id: None,
+                    Ticket.closed_at: now,
+                    Ticket.updated_at: now,
+                },
+                synchronize_session=False,
+            )
+        )
+        if not updated:
+            db.expire(ticket)
+            raise HTTPException(
+                status_code=409, detail="工单已被客服处理，不能撤回，需要转人工"
+            )
+        db.refresh(ticket)
+        add_event(
+            db,
+            ticket,
+            actor,
+            action,
+            before,
+            ticket.status,
+            note or "顾客在对话中撤回退款申请",
+        )
+        return ticket
     if action == "open":
         ticket.status = "in_review"
         if ticket.assignee_id is None:
@@ -557,12 +633,6 @@ def transition_ticket(
         # bot 建单转待补材料（缺口 #9）：system 角色专用。
         ticket.status = "evidence_needed"
         ticket.evidence_status = "requested"
-    elif action == "bot_withdraw":
-        # 顾客明确撤回且工单仍为 new：系统代顾客关闭并留审计。
-        ticket.status = "closed"
-        ticket.close_reason = "customer_withdrew"
-        ticket.closed_at = datetime.utcnow()
-        ticket.close_note = note or "顾客在对话中撤回退款申请"
     elif action == "assign":
         if ticket.assignee_id is None:
             ticket.assignee_id = actor.id

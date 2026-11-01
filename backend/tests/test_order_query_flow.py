@@ -64,6 +64,7 @@ ROUTE_FAST = json.dumps(
     ensure_ascii=False,
 )
 ASK_REPLY = "麻烦您把订单号发我一下，我帮您查～"
+HANDOFF_REPLY_TEXT = "您的情况我整理好了，帮您转人工客服跟进，前面还有 0 位，预计很快。"
 
 
 # --- fake complete：按节点出队 ---
@@ -1513,18 +1514,20 @@ def test_write_action_hands_off_without_read_tools(db, seeded):
     result, _fake = run_turn(
         db,
         session_id,
-        "那帮我退了吧",
+        "那帮我改期到明天吧",
         think=[think_handoff("unsupported_sop")],
+        respond=[HANDOFF_REPLY_TEXT],
     )
 
     assert_handoff(result)
-    assert result["reply"] == persona.handoff_pending()
+    assert result["reply"] == HANDOFF_REPLY_TEXT
     assert result["handoff_reason"] == "unsupported_sop"
     # 办理类不得靠只读工具假装办理：工具调用与事实本都不变。
     assert tool_call_names(db, session_id) == calls_before
     assert set(fact_map(db, session_id)) == facts_before
     assert chat_session(db, session_id).handling_mode == "waiting_human"
     assert last_agent_event(db, session_id, "handoff") is not None
+    assert result["handoff_packet"].get("queue_snapshot")
     for task in session_tasks(db, session_id):
         assert dict(task.pending_question or {}) == {}
 
@@ -1571,8 +1574,8 @@ def test_verify_rejects_unconfirmed_order_detail_and_think_asks(db, seeded):
 
 @pytest.mark.parametrize(
     "message",
-    ["订单 8821 我要退款", "订单 8821 帮我改期到明天"],
-    ids=["refund", "reschedule"],
+    ["订单 8821 帮我开张发票", "订单 8821 帮我改期到明天"],
+    ids=["invoice", "reschedule"],
 )
 def test_unsupported_request_hands_off_with_fixed_reply(db, seeded, message):
     result, _fake = run_turn(
@@ -1580,12 +1583,13 @@ def test_unsupported_request_hands_off_with_fixed_reply(db, seeded, message):
         None,
         message,
         think=[think_handoff("unsupported_sop")],
+        respond=[HANDOFF_REPLY_TEXT],
     )
 
     session_id = result["session_id"]
     assert result["route"] == "slow"
     assert_handoff(result)
-    assert result["reply"] == persona.handoff_pending()
+    assert result["reply"] == HANDOFF_REPLY_TEXT
     assert result["handoff_reason"] == "unsupported_sop"
     assert chat_session(db, session_id).handling_mode == "waiting_human"
     assert last_bot_message(db, session_id) is not None
@@ -1829,12 +1833,13 @@ def test_reply_without_ready_to_reply_is_rejected_as_invalid_think(db, seeded):
                 thought="想直接回复，但事实还没取到",
             )
         ],
+        respond=[HANDOFF_REPLY_TEXT],
     )
 
     session_id = result["session_id"]
     assert_handoff(result)
     assert result["handoff_reason"] == "invalid_think"
-    assert result["reply"] == persona.handoff_pending()
+    assert result["reply"] == HANDOFF_REPLY_TEXT
     assert tool_call_names(db, session_id) == []
     assert "verify" not in event_types(db, session_id)
     assert "order.order_no" not in fact_map(db, session_id)

@@ -101,6 +101,26 @@ def ensure_schema() -> None:
                 "slot_evidence",
                 "ALTER TABLE conversation_tasks ADD COLUMN slot_evidence JSON",
             ),
+            (
+                "kind",
+                "ALTER TABLE conversation_tasks ADD COLUMN kind VARCHAR(30) DEFAULT ''",
+            ),
+            (
+                "confirmation",
+                "ALTER TABLE conversation_tasks ADD COLUMN confirmation JSON",
+            ),
+            (
+                "cancel_confirmation",
+                "ALTER TABLE conversation_tasks ADD COLUMN cancel_confirmation JSON",
+            ),
+            (
+                "material_status",
+                "ALTER TABLE conversation_tasks ADD COLUMN material_status VARCHAR(20) DEFAULT 'none'",
+            ),
+            (
+                "customer_statement",
+                "ALTER TABLE conversation_tasks ADD COLUMN customer_statement TEXT DEFAULT ''",
+            ),
         ):
             if column_name in task_columns:
                 continue

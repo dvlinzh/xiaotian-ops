@@ -228,11 +228,22 @@ class AgentOut(BaseModel):
 
 
 class EvidenceUploadResponse(BaseModel):
-    ok: bool
-    ticket_id: int
+    """材料上传结果：建单前 staged=True（按会话暂存），识别结果供顾客确认。"""
+
+    ok: bool = True
+    staged: bool = False
+    ticket_id: int | None = None
     file_id: str
-    evidence_status: str
-    reply: str
+    file_name: str = ""
+    mime: str = ""
+    size: int = 0
+    evidence_text: str = ""
+    material_status: str = "none"
+    needs_confirm: bool = False
+    retry_required: bool = False
+    message: str = ""
+    evidence_status: str = "none"
+    reply: str = ""
 
 
 class TicketActionRequest(BaseModel):

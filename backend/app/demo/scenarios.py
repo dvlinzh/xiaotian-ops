@@ -1,4 +1,4 @@
-"""演示场景目录：只保留一个「订单查询与售后信息问答」多轮场景。
+"""演示场景目录：订单查询问答、退款办理两个多轮场景。
 
 断言只检查工具调用、任务本、事实本与审计事件，不比对模型具体措辞；
 演示时任一断言失败，演示器停在当前步骤。
@@ -16,6 +16,7 @@ class Turn:
     expect_handoff: bool | None = None
     expect_handling_mode: str | None = None
     expect_facts: tuple[str, ...] = ()
+    expect_fact_values: tuple[tuple[str, object], ...] = ()
     expect_tool_anomaly: str | None = None
     expect_pending_slot: str | None = None
     expect_pending_type: str | None = None
@@ -38,12 +39,19 @@ class Scenario:
 
 CATEGORY_LABELS = {
     "order_query": "订单查询",
+    "refund_apply": "退款办理",
 }
 
 STANDARD_SEED = (
     "手机号 13800008821 名下有 3 笔订单：8821 市动物园成人票 2 张（明天出行，实付 128 元）、"
     "8831 海洋馆亲子票、8832 美术馆双人票；8821 已提交过一笔退款申请，正在处理中；"
     "平台规则包含退款到账时长与退回方式。"
+)
+
+REFUND_SEED = (
+    "手机号 13800008821 名下有订单 8831（海洋馆亲子票，实付 158 元，未出行）与 8821、8832；"
+    "8831 目前没有未结退款申请，可按产品退款规则线上申请退款；"
+    "退款规则与到账/退回方式已入库。"
 )
 
 SCENARIO_LIST = (
@@ -81,9 +89,9 @@ SCENARIO_LIST = (
                 expect_tools=("get_ticket_status",),
                 expect_handoff=False,
                 expect_facts=(
-                    "refund_ticket.ticket_no",
-                    "refund_ticket.status_text",
-                    "refund_ticket.updated_at",
+                    "after_sales_ticket.ticket_no",
+                    "after_sales_ticket.status_text",
+                    "after_sales_ticket.updated_at",
                 ),
                 workbench_events=("tool_call", "verify"),
             ),
@@ -137,6 +145,85 @@ SCENARIO_LIST = (
         final_assertions=(
             "8 轮覆盖候选、详情、退款、改期、使用、进度与催办",
             "最后一步办理类转人工并置 waiting_human",
+            "bot 不执行资金操作",
+        ),
+    ),
+    Scenario(
+        id="refund-apply-flow",
+        title="退款办理与撤回全流程",
+        category="refund_apply",
+        goal="顾客申请退款：报价、确认、建退款申请单、查进度，最后在客服处理前撤销申请",
+        seed=REFUND_SEED,
+        turns=(
+            Turn(
+                message="我临时有事，之前买的海洋馆亲子票去不了了，想申请退款。",
+                expect_tools=(),
+                expect_handoff=False,
+                expect_pending_type="ask_identifier",
+                workbench_events=("pending_question_set",),
+            ),
+            Turn(
+                message="手机号 13800008821，订单号 8831。",
+                expect_tools=("get_order", "quote_refund"),
+                expect_handoff=False,
+                expect_facts=(
+                    "order.order_no",
+                    "refund.can_refund",
+                    "refund.refundable_amount",
+                    "refund.fee_amount",
+                    "refund.arrival_text",
+                    "refund.destination_text",
+                ),
+                expect_pending_type="confirm_apply",
+                workbench_events=("tool_call",),
+            ),
+            Turn(
+                message="确认退款，就按这个金额帮我提交申请吧。",
+                expect_tools=("create_refund_ticket",),
+                expect_handoff=False,
+                expect_facts=(
+                    "after_sales_ticket.ticket_no",
+                    "after_sales_ticket.kind_text",
+                    "after_sales_ticket.status_text",
+                ),
+                workbench_events=("tool_call", "verify"),
+            ),
+            Turn(
+                message="这个退款申请现在处理到哪一步了？",
+                expect_tools=("get_ticket_status",),
+                expect_handoff=False,
+                expect_facts=(
+                    "after_sales_ticket.ticket_no",
+                    "after_sales_ticket.status_text",
+                    "after_sales_ticket.updated_at",
+                ),
+                workbench_events=("tool_call", "verify"),
+            ),
+            Turn(
+                message="算了，我不退了，帮我确认取消退款吧。",
+                expect_tools=("cancel_refund_ticket",),
+                expect_handoff=False,
+                expect_facts=(
+                    "after_sales_ticket.ticket_no",
+                    "after_sales_ticket.status_text",
+                ),
+                expect_fact_values=(("after_sales_ticket.status_text", "已取消"),),
+                workbench_events=("tool_call", "verify"),
+            ),
+            Turn(
+                message="确定已经取消了吗？再帮我确认一下申请状态。",
+                expect_tools=("get_ticket_status",),
+                expect_handoff=False,
+                expect_facts=("after_sales_ticket.ticket_no", "after_sales_ticket.status_text"),
+                expect_fact_values=(("after_sales_ticket.status_text", "已取消"),),
+                reply_excludes=("保证", "一定能退"),
+                workbench_events=("tool_call", "verify"),
+            ),
+        ),
+        workbench=("任务确认", "退款申请单", "退款进度", "工单状态"),
+        final_assertions=(
+            "6 轮覆盖申请、报价、确认、建单、进度与撤回",
+            "撤回后工单置 closed、close_reason=customer_withdrew",
             "bot 不执行资金操作",
         ),
     ),

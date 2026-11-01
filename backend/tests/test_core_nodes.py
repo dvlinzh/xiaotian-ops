@@ -16,13 +16,16 @@ from app.agent.core import nodes, sops
 from app.agent.core.llm_config import NodeDisabled
 from app.models import (
     AgentEvent,
+    ChatSession,
     ConversationFact,
     ConversationTask,
     PlatformRule,
     ScreeningEvent,
     Ticket,
+    User,
 )
 from app.services import conversation_state as cs
+from app.services import conversations as conversation_service
 
 
 class FakeModel:
@@ -395,13 +398,13 @@ def test_think_unregistered_sop_hands_off(db):
             "think": [
                 _think(
                     "tool",
-                    understanding=_understanding(caps=["refund_apply"], goal="退款"),
+                    understanding=_understanding(caps=["reschedule_apply"], goal="改期"),
                     plan_step={"tool": "get_order", "args": {"order_no": "8821"}},
                 )
             ]
         }
     )
-    state = nodes.think_node(_state(db, "S-sop", "我要退款"), db, fake)
+    state = nodes.think_node(_state(db, "S-sop", "我要改期"), db, fake)
     assert state["think_decision"] == "handoff"
     assert state["handoff_reason"] == "unsupported_sop"
 
@@ -890,7 +893,7 @@ def test_think_ignores_unknown_top_level_sop_field(db):
             "think": [
                 _think(
                     "tool",
-                    understanding=_understanding(caps=["refund_apply"], goal="退款"),
+                    understanding=_understanding(caps=["reschedule_apply"], goal="改期"),
                     plan_step={"tool": "get_order", "args": {"order_no": "8821"}},
                 )
             ]
@@ -2098,15 +2101,33 @@ def test_handoff_packages_task_and_facts_and_closes_task(db):
         "think_decision": "handoff",
         "handoff_reason": "unsupported_sop",
     }
-    result = nodes.handoff_node(state, db)
+    reply = "您的情况我已经整理好了，这边帮您转人工同事跟进。"
+    result = nodes.handoff_node(
+        state, db, complete=FakeModel({"respond": [reply]})
+    )
     assert result["handoff"] is True
-    assert result["reply"] == persona.handoff_pending()
+    assert result["reply"] == reply
     packet = result["handoff_packet"]
     assert packet["reason"] == "unsupported_sop"
     assert packet["facts"]["order.order_no"] == "8821"
+    queue = packet["queue_snapshot"]
+    assert queue["waiting_count"] == 0
+    assert queue["online_agents"] == 0
+    assert queue["data_available"] is False
     assert db.get(ConversationTask, task.id).status == "closed"
     event = db.query(AgentEvent).filter(AgentEvent.type == "handoff").one()
     assert event.payload["reason"] == "unsupported_sop"
+    assert event.payload["queue_snapshot"]["waiting_count"] == 0
+
+
+def test_handoff_reply_falls_back_when_model_unavailable(db):
+    state = {
+        **_state(db, "S-h-fb", "我要投诉"),
+        "handoff_reason": "unsupported_sop",
+    }
+    result = nodes.handoff_node(state, db, complete=None)
+    assert result["reply"] == nodes.prompts.HANDOFF_FALLBACK_REPLY
+    assert result["handoff_packet"]["queue_snapshot"]["data_available"] is False
 
 
 def test_handoff_semantic_unavailable_uses_busy_reply(db):
@@ -2116,6 +2137,550 @@ def test_handoff_semantic_unavailable_uses_busy_reply(db):
     }
     result = nodes.handoff_node(state, db)
     assert result["reply"] == "系统繁忙，请稍后再试"
+
+
+# --- refund_apply：退款办理契约 ---
+
+
+def _refund_task(db, session_id: str, *, stage="confirming"):
+    task = cs.create_task(
+        db, session_id, "refund_apply", kind="refund", stage=stage
+    )
+    cs.bind_slot(
+        task, slot="order_no", value="8821", quote="订单 8821", source="customer"
+    )
+    db.flush()
+    return task
+
+
+def _after_sales_facts(db, session_id: str, *, task_id=None):
+    for key, value in (
+        ("after_sales_ticket.ticket_no", "T-REFUND-1"),
+        ("after_sales_ticket.kind_text", "退款申请"),
+        ("after_sales_ticket.status_text", "审核中"),
+        ("after_sales_ticket.updated_at", "2026-11-01T10:00:00"),
+        ("after_sales_ticket.kind", "refund"),
+        ("after_sales_ticket.status", "in_review"),
+    ):
+        cs.upsert_fact(
+            db,
+            session_id,
+            key,
+            value,
+            source_type="tool",
+            source_ref="ticket:T-REFUND-1",
+            task_id=task_id,
+        )
+
+
+def test_think_apply_refund_creates_refund_apply_task(db):
+    fake = FakeModel(
+        {
+            "think": [
+                _think(
+                    "tool",
+                    understanding=_understanding(
+                        intent="apply_refund", caps=["refund_apply"], goal="申请退款"
+                    ),
+                    slots=[{"slot": "order_no", "value": "8821", "quote": "订单 8821"}],
+                    plan_step={"tool": "quote_refund", "args": {}},
+                )
+            ]
+        }
+    )
+    state = nodes.think_node(
+        _state(db, "S-ref", "订单 8821 我要申请退款"), db, fake
+    )
+    assert state["think_decision"] == "tool"
+    assert state["plan_step"]["tool"] == "quote_refund"
+    task = db.get(ConversationTask, state["task_id"])
+    assert task.sop == "refund_apply"
+    assert task.kind == "refund"
+    assert task.slots == {"order_no": "8821"}
+
+
+def test_think_refund_create_blocked_without_explicit_confirmation(db):
+    task = _refund_task(db, "S-ref-u")
+    fake = FakeModel(
+        {
+            "think": [
+                _think(
+                    "tool",
+                    understanding=_understanding(
+                        intent="apply_refund", caps=["refund_apply"], goal="申请退款"
+                    ),
+                    plan_step={"tool": "create_refund_ticket", "args": {}},
+                    task_updates={
+                        "confirmation": {"confirmed": True, "text": "可以"}
+                    },
+                )
+            ]
+        }
+    )
+    state = nodes.think_node(
+        _state(db, "S-ref-u", "可以", task_id=task.id), db, fake
+    )
+    assert state["think_decision"] == "handoff"
+    assert state["handoff_reason"] == "invalid_think"
+    assert dict(db.get(ConversationTask, task.id).confirmation) == {}
+
+
+def test_think_refund_explicit_confirmation_writes_task_and_allows_create(db):
+    task = _refund_task(db, "S-ref-c")
+    fake = FakeModel(
+        {
+            "think": [
+                _think(
+                    "tool",
+                    understanding=_understanding(
+                        intent="apply_refund", caps=["refund_apply"], goal="申请退款"
+                    ),
+                    plan_step={"tool": "create_refund_ticket", "args": {}},
+                    task_updates={
+                        "confirmation": {"confirmed": True, "text": "确认退款"}
+                    },
+                )
+            ]
+        }
+    )
+    state = nodes.think_node(
+        _state(db, "S-ref-c", "确认退款", task_id=task.id), db, fake
+    )
+    assert state["think_decision"] == "tool"
+    loaded = db.get(ConversationTask, task.id)
+    assert loaded.confirmation["confirmed"] is True
+    assert loaded.confirmation["text"] == "确认退款"
+    assert loaded.confirmation["at"]
+    assert loaded.stage == "submitting"
+    assert state["plan_step"]["tool"] == "create_refund_ticket"
+    assert state["plan_step"]["args"]["order_no"] == "8821"
+    assert state["plan_step"]["args"]["customer_request"] == "确认退款"
+    # 确认只写任务本，不写事实本
+    assert (
+        db.query(ConversationFact)
+        .filter(ConversationFact.key.like("confirmation%"))
+        .count()
+        == 0
+    )
+
+
+def test_think_refund_cancel_explicit_writes_cancel_confirmation(db):
+    task = _refund_task(db, "S-ref-x")
+    _after_sales_facts(db, "S-ref-x", task_id=task.id)
+    db.flush()
+    fake = FakeModel(
+        {
+            "think": [
+                _think(
+                    "tool",
+                    understanding=_understanding(
+                        intent="cancel_refund", caps=["refund_apply"], goal="取消退款"
+                    ),
+                    plan_step={"tool": "cancel_refund_ticket", "args": {}},
+                    task_updates={
+                        "cancel_confirmation": {
+                            "confirmed": True,
+                            "text": "取消退款",
+                        }
+                    },
+                )
+            ]
+        }
+    )
+    state = nodes.think_node(
+        _state(db, "S-ref-x", "取消退款", task_id=task.id), db, fake
+    )
+    assert state["think_decision"] == "tool"
+    loaded = db.get(ConversationTask, task.id)
+    assert loaded.cancel_confirmation["confirmed"] is True
+    assert loaded.cancel_confirmation["text"] == "取消退款"
+    assert loaded.stage == "cancelling"
+    assert state["plan_step"]["args"] == {
+        "order_no": "8821",
+        "ticket_no": "T-REFUND-1",
+    }
+
+
+def test_think_refund_cancel_vague_asks_confirmation(db):
+    task = _refund_task(db, "S-ref-v", stage="cancelling")
+    fake = FakeModel(
+        {
+            "think": [
+                _think(
+                    "ask",
+                    understanding=_understanding(
+                        intent="cancel_refund", caps=["refund_apply"], goal="取消退款"
+                    ),
+                    ask_intent={
+                        "type": "confirm_cancel",
+                        "slot": "cancel_confirm",
+                        "question_hint": "取消后这笔退款申请会关闭，确认取消吗？",
+                    },
+                )
+            ]
+        }
+    )
+    state = nodes.think_node(
+        _state(db, "S-ref-v", "算了", task_id=task.id), db, fake
+    )
+    assert state["think_decision"] == "ask"
+    assert state["ask_intent"]["type"] == "confirm_cancel"
+    loaded = db.get(ConversationTask, task.id)
+    assert loaded.pending_question["type"] == "confirm_cancel"
+    assert loaded.pending_question["slot"] == "cancel_confirm"
+    assert dict(loaded.cancel_confirmation) == {}
+
+
+def test_think_refund_material_and_statement_write_task(db):
+    task = _refund_task(db, "S-ref-m")
+    fake = FakeModel(
+        {
+            "think": [
+                _think(
+                    "ask",
+                    understanding=_understanding(
+                        intent="apply_refund", caps=["refund_apply"], goal="申请退款"
+                    ),
+                    ask_intent={
+                        "type": "ask_material",
+                        "slot": "material",
+                        "question_hint": "请上传发票照片。",
+                    },
+                    task_updates={
+                        "material_status": "provided",
+                        "customer_statement": "发票号 123456",
+                    },
+                )
+            ]
+        }
+    )
+    state = nodes.think_node(
+        _state(db, "S-ref-m", "发票号 123456", task_id=task.id), db, fake
+    )
+    assert state["think_decision"] == "ask"
+    loaded = db.get(ConversationTask, task.id)
+    assert loaded.material_status == "provided"
+    assert loaded.customer_statement == "发票号 123456"
+    assert loaded.pending_question["type"] == "ask_material"
+
+
+def test_think_material_confirmed_marks_provided_and_clears_pending(db):
+    """上传后 material_status=extracted，顾客确认提取内容 → 任务置 provided，允许建单。"""
+    task = _refund_task(db, "S-ref-mc")
+    task.material_status = "extracted"
+    cs.set_pending_question(db, task, type="ask_material", slot="material")
+    db.flush()
+    fake = FakeModel(
+        {
+            "think": [
+                _think(
+                    "tool",
+                    understanding=_understanding(
+                        intent="apply_refund", caps=["refund_apply"], goal="申请退款"
+                    ),
+                    plan_step={"tool": "create_refund_ticket", "args": {}},
+                    task_updates={
+                        "material_status": "provided",
+                        "confirmation": {"confirmed": True, "text": "确认退款"},
+                    },
+                )
+            ]
+        }
+    )
+    state = nodes.think_node(
+        _state(db, "S-ref-mc", "确认退款", task_id=task.id), db, fake
+    )
+    assert state["think_decision"] == "tool"
+    loaded = db.get(ConversationTask, task.id)
+    assert loaded.material_status == "provided"
+    assert loaded.pending_question == {}
+    assert loaded.confirmation["confirmed"] is True
+
+
+def _quoted_refund_task(db, session_id: str):
+    """退款任务 + 已报价事实（可用于验证报价后强制确认）。"""
+    task = _refund_task(db, session_id, stage="confirming")
+    for key, value in (
+        ("refund.can_refund", True),
+        ("refund.refundable_amount", 128.0),
+        ("refund.fee_amount", 0.0),
+        ("refund.destination_text", "原路退回至支付账户"),
+        ("refund.rule_text", "出行前 24 小时可退"),
+        ("refund.calculated_at", "2026-11-01T10:00:00"),
+        ("refund.rule_version", "v1"),
+        ("refund.rule_id", 1),
+    ):
+        cs.upsert_fact(
+            db,
+            session_id,
+            key,
+            value,
+            source_type="rule",
+            source_ref="rule:1",
+            task_id=task.id,
+        )
+    db.flush()
+    return task
+
+
+def test_think_reply_after_quote_forced_to_confirm_apply(db):
+    """报价后模型用 reply 代替确认：代码强制转 ask confirm_apply。"""
+    task = _quoted_refund_task(db, "S-forced")
+    fake = FakeModel(
+        {
+            "think": [
+                _think(
+                    "reply",
+                    understanding=_understanding(
+                        intent="apply_refund", caps=["refund_apply"], goal="申请退款"
+                    ),
+                    reply_intent={
+                        "order_no": "8821",
+                        "fields": [
+                            "refund.can_refund",
+                            "refund.refundable_amount",
+                            "refund.destination_text",
+                        ],
+                    },
+                )
+            ]
+        }
+    )
+    state = nodes.think_node(
+        _state(db, "S-forced", "这单能退多少？", task_id=task.id), db, fake
+    )
+    assert state["think_decision"] == "ask"
+    assert state["ask_intent"]["type"] == "confirm_apply"
+    assert state["ask_intent"]["slot"] == "apply_confirm"
+    hint = state["ask_intent"]["question_hint"]
+    assert "128" in hint and "原路退回" in hint
+    loaded = db.get(ConversationTask, task.id)
+    assert loaded.pending_question["type"] == "confirm_apply"
+    assert loaded.pending_question["slot"] == "apply_confirm"
+    assert loaded.stage == "confirming"
+    event = db.query(AgentEvent).filter(AgentEvent.type == "think_decision").one()
+    assert event.payload["forced_confirm_apply"] is True
+
+
+def test_think_reply_not_forced_when_confirmed_or_ticketed_or_unrefundable(db):
+    cases = ("confirmed", "ticketed", "unrefundable")
+    for index, case in enumerate(cases):
+        session_id = f"S-noforce{index}"
+        task = _quoted_refund_task(db, session_id)
+        if case == "confirmed":
+            cs.record_confirmation(task, text="确认退款")
+        elif case == "ticketed":
+            task.ticket_ids = [1]
+        elif case == "unrefundable":
+            cs.upsert_fact(
+                db,
+                session_id,
+                "refund.can_refund",
+                False,
+                source_type="rule",
+                source_ref="rule:1",
+                task_id=task.id,
+            )
+        db.flush()
+        fake = FakeModel(
+            {
+                "think": [
+                    _think(
+                        "reply",
+                        understanding=_understanding(
+                            intent="apply_refund",
+                            caps=["refund_apply"],
+                            goal="申请退款",
+                        ),
+                        reply_intent={
+                            "order_no": "8821",
+                            "fields": ["refund.can_refund"],
+                        },
+                    )
+                ]
+            }
+        )
+        state = nodes.think_node(
+            _state(db, session_id, "能退吗", task_id=task.id), db, fake
+        )
+        assert state["think_decision"] == "reply", case
+
+
+def test_think_cancel_intent_never_forced_to_confirm_apply(db):
+    """取消意图即使已有可退款事实，也不被强制改 confirm_apply。"""
+    task = _quoted_refund_task(db, "S-cancel-nf")
+    reply_fake = FakeModel(
+        {
+            "think": [
+                _think(
+                    "reply",
+                    understanding=_understanding(
+                        intent="cancel_refund", caps=["refund_apply"], goal="取消退款"
+                    ),
+                    reply_intent={"order_no": "8821", "fields": ["refund.can_refund"]},
+                )
+            ]
+        }
+    )
+    state = nodes.think_node(
+        _state(db, "S-cancel-nf", "算了不退了", task_id=task.id), db, reply_fake
+    )
+    assert state["think_decision"] == "reply"
+    assert state["reply_intent"]["fields"] == ["refund.can_refund"]
+    assert dict(db.get(ConversationTask, task.id).pending_question) == {}
+
+    ask_fake = FakeModel(
+        {
+            "think": [
+                _think(
+                    "ask",
+                    understanding=_understanding(
+                        intent="cancel_refund", caps=["refund_apply"], goal="取消退款"
+                    ),
+                    ask_intent={
+                        "type": "confirm_cancel",
+                        "slot": "cancel_confirm",
+                        "question_hint": "取消后申请会关闭，确认取消吗？",
+                    },
+                )
+            ]
+        }
+    )
+    state2 = nodes.think_node(
+        _state(db, "S-cancel-nf", "先这样吧", task_id=task.id), db, ask_fake
+    )
+    assert state2["think_decision"] == "ask"
+    assert state2["ask_intent"]["type"] == "confirm_cancel"
+
+
+def test_think_existing_ticket_not_forced_to_confirm_apply(db, seeded):
+    """已有退款工单（事实或数据库）后查进度：apply_refund 意图 reply 不被强制。"""
+    # 情形 1：事实本已有 after_sales_ticket.ticket_no（没有 task.ticket_ids）
+    task = _quoted_refund_task(db, "S-ticket-nf1")
+    cs.upsert_fact(
+        db,
+        "S-ticket-nf1",
+        "after_sales_ticket.ticket_no",
+        "T-REFUND-1",
+        source_type="ticket",
+        source_ref="ticket:T-REFUND-1",
+        task_id=task.id,
+    )
+    db.flush()
+    fake = FakeModel(
+        {
+            "think": [
+                _think(
+                    "reply",
+                    understanding=_understanding(
+                        intent="apply_refund", caps=["refund_apply"], goal="查退款进度"
+                    ),
+                    reply_intent={
+                        "order_no": "8821",
+                        "fields": [
+                            "after_sales_ticket.ticket_no",
+                            "after_sales_ticket.status_text",
+                        ],
+                    },
+                )
+            ]
+        }
+    )
+    state = nodes.think_node(
+        _state(db, "S-ticket-nf1", "退款到哪了？", task_id=task.id), db, fake
+    )
+    assert state["think_decision"] == "reply"
+    assert dict(db.get(ConversationTask, task.id).pending_question) == {}
+
+    # 情形 2：数据库已有同订单未关闭退款工单
+    task2 = _quoted_refund_task(db, "S-ticket-nf2")
+    db.add(
+        Ticket(
+            order_id=seeded.order_full.id,
+            ticket_no="T-REFUND-2",
+            status="in_review",
+            intent="refund",
+        )
+    )
+    db.flush()
+    fake2 = FakeModel(
+        {
+            "think": [
+                _think(
+                    "reply",
+                    understanding=_understanding(
+                        intent="apply_refund", caps=["refund_apply"], goal="查退款进度"
+                    ),
+                    reply_intent={
+                        "order_no": "8821",
+                        "fields": [
+                            "after_sales_ticket.ticket_no",
+                            "after_sales_ticket.status_text",
+                        ],
+                    },
+                )
+            ]
+        }
+    )
+    state2 = nodes.think_node(
+        _state(db, "S-ticket-nf2", "退款到哪了？", task_id=task2.id), db, fake2
+    )
+    assert state2["think_decision"] == "reply"
+    assert dict(db.get(ConversationTask, task2.id).pending_question) == {}
+
+
+def test_verify_accepts_after_sales_ticket_fields(db):
+    task = _refund_task(db, "S-ref-vr")
+    _seed_order_facts(db, "S-ref-vr", task_id=task.id)
+    _after_sales_facts(db, "S-ref-vr", task_id=task.id)
+    db.flush()
+    state = {
+        **_verify_state(
+            db,
+            "S-ref-vr",
+            task,
+            {
+                "order_no": "8821",
+                "fields": [
+                    "after_sales_ticket.ticket_no",
+                    "after_sales_ticket.status_text",
+                ],
+            },
+        )
+    }
+    result = nodes.verify_node(state, db)
+    assert result["verify_passed"] is True
+
+
+def test_handoff_queue_snapshot_counts_waiting_and_agents(db, seeded):
+    for index in (1, 2):
+        waiting = conversation_service.create_session(db, f"S-wait-{index}")
+        waiting.handling_mode = "waiting_human"
+    db.add(
+        User(
+            email="agent2@test.local",
+            password_hash="x",
+            name="小陈",
+            role="agent",
+            status="online",
+        )
+    )
+    db.flush()
+    state = {
+        **_state(db, "S-hq", "帮我转人工"),
+        "handoff_reason": "unsupported_sop",
+    }
+    reply = "您的情况我已经整理好了，这边帮您转人工客服，前面还有 2 位，预计等待 10 分钟左右。"
+    result = nodes.handoff_node(
+        state, db, complete=FakeModel({"respond": [reply]})
+    )
+    assert result["reply"] == reply
+    queue = result["handoff_packet"]["queue_snapshot"]
+    assert queue["waiting_count"] == 2
+    assert queue["online_agents"] == 2
+    assert queue["position"] == 2
+    assert queue["estimated_wait_minutes"] == 10
+    assert queue["data_available"] is True
 
 
 # --- 条件边 ---

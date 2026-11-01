@@ -1,16 +1,18 @@
-"""SOP 注册表：只声明能力契约（工具、展示白名单四组、状态字段、核对项、候选上限）。
+"""SOP 注册表：只声明能力契约（工具、展示白名单五组、状态字段、核对项、候选上限）。
 
-本阶段只注册 ``order_query``（订单查询与售后信息问答）：只读工具 7 个，白名单分
-基础 / 使用 / 政策 / 进度四组，``reply_intent.fields`` 直接使用完整事实键。
-``verify`` 按注册项的 ``checks`` 逐个执行命名检查，并按 ``status_field_map``
-判断当前订单状态允许引用的状态入口事实。
+注册 `order_query`（只读查询）与 `refund_apply`（退款办理/撤回）两个 skill：
+- `order_query`：只读工具 7 个，白名单分基础 / 使用 / 政策 / 进度四组；
+- `refund_apply`：复用只读工具，另注册写工具 `create_refund_ticket` /
+  `cancel_refund_ticket`；退款确认与材料状态只写任务本，事实本只写工具产出。
+`verify` 按注册项的 ``checks`` 执行命名检查，并按 ``status_field_map`` 判断当前
+订单状态允许引用的状态入口事实。
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-# 工具：定位订单 + 只读售后问答；办理类不注册工具（think 转人工）。
+# 工具：定位订单 + 只读售后问答；办理类不注册只读 SOP 的写工具。
 ORDER_QUERY_TOOLS = (
     "get_order",
     "list_orders",
@@ -19,6 +21,14 @@ ORDER_QUERY_TOOLS = (
     "quote_reschedule",
     "get_ticket_status",
     "search_knowledge",
+)
+# 退款办理 skill：读复用 + 两个写工具（撤回/建单）。
+REFUND_APPLY_TOOLS = (
+    "get_order",
+    "quote_refund",
+    "get_ticket_status",
+    "create_refund_ticket",
+    "cancel_refund_ticket",
 )
 
 # 白名单（07 §5.2，完整事实键）。
@@ -61,10 +71,17 @@ ORDER_QUERY_POLICY_FIELDS = (
     "reschedule.remaining",
 )
 ORDER_QUERY_PROGRESS_FIELDS = (
+    # 工单事实统一 after_sales_ticket.*（05 §2.5）；refund_ticket.* 为旧前缀兼容。
+    "after_sales_ticket.ticket_no",
+    "after_sales_ticket.kind_text",
+    "after_sales_ticket.status_text",
+    "after_sales_ticket.updated_at",
     "refund_ticket.ticket_no",
     "refund_ticket.status_text",
     "refund_ticket.updated_at",
 )
+# 退款办理额外展示：材料提取/转写文字摘要给顾客确认（05 §2.5 / 08 §6.1）。
+REFUND_APPLY_POLICY_FIELDS = ORDER_QUERY_POLICY_FIELDS + ("refund.evidence_text",)
 # 叙述类问答：知识库命中片段拼成一条固定事实，供对客引用。
 ORDER_QUERY_DOCUMENT_FIELDS = ("doc.answer",)
 # 内部字段：可写事实本、不可对客展示、不在白名单内。
@@ -74,9 +91,13 @@ ORDER_QUERY_INTERNAL_FIELDS = (
     "refund.rule_version",
     "refund.reason_text",
     "refund.calculated_at",
+    "refund.quote_at",
+    "refund.evidence_files",
     "reschedule.rule_id",
     "reschedule.reason_text",
     "refund_ticket.status",
+    "after_sales_ticket.kind",
+    "after_sales_ticket.status",
 )
 ORDER_QUERY_ALLOWED_FIELDS = (
     ORDER_QUERY_BASE_FIELDS
@@ -144,6 +165,14 @@ SOPS: dict[str, SOP] = {
         id="order_query",
         goal="定位订单，并回答订单、产品、退款/改期规则与退款进度的只读询问",
         tools=ORDER_QUERY_TOOLS,
+        checks=ORDER_QUERY_CHECKS,
+        max_candidates=15,
+    ),
+    "refund_apply": SOP(
+        id="refund_apply",
+        goal="协助顾客提交退款申请，或在客服未决策前撤回退款申请",
+        tools=REFUND_APPLY_TOOLS,
+        policy_fields=REFUND_APPLY_POLICY_FIELDS,
         checks=ORDER_QUERY_CHECKS,
         max_candidates=15,
     ),

@@ -1,10 +1,14 @@
 import { useRef, useState } from "react";
 
+const DEFAULT_ACCEPT = "image/jpeg,image/png,image/webp,image/gif,application/pdf";
+
 interface Props {
   onSend: (text: string) => Promise<void>;
-  onPickImage?: (file: File) => void;
+  onPickFile?: (file: File) => void;
+  /** 可上传的材料类型，默认图片 + PDF。 */
+  accept?: string;
   disabled?: boolean;
-  imageDisabled?: boolean;
+  fileDisabled?: boolean;
   /** 传入即受控（演示模式自动填词）；不传时组件自己维护输入内容。 */
   text?: string;
   onTextChange?: (text: string) => void;
@@ -13,9 +17,10 @@ interface Props {
 
 export default function ChatInput({
   onSend,
-  onPickImage,
+  onPickFile,
+  accept = DEFAULT_ACCEPT,
   disabled,
-  imageDisabled,
+  fileDisabled,
   text,
   onTextChange,
   readOnly,
@@ -42,16 +47,16 @@ export default function ChatInput({
 
   return (
     <div className="chat-input">
-      {onPickImage ? (
+      {onPickFile ? (
         <>
           <input
             ref={fileRef}
             type="file"
-            accept="image/jpeg,image/png,image/webp,image/gif"
+            accept={accept}
             hidden
             onChange={(event) => {
               const file = event.target.files?.[0];
-              if (file) onPickImage(file);
+              if (file) onPickFile(file);
               event.target.value = "";
             }}
           />
@@ -59,11 +64,11 @@ export default function ChatInput({
             type="button"
             className="ghost-button"
             onClick={() => fileRef.current?.click()}
-            disabled={disabled || imageDisabled}
-            aria-label="发送图片"
-            title={imageDisabled ? "请先发送文字消息重新开启会话" : "发送证明材料图片"}
+            disabled={disabled || fileDisabled}
+            aria-label="上传证明材料"
+            title={fileDisabled ? "请先发送文字消息重新开启会话" : "上传证明材料（图片或 PDF）"}
           >
-            图片
+            材料
           </button>
         </>
       ) : null}

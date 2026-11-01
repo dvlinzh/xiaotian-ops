@@ -46,7 +46,7 @@ npm run dev
 
 打开 `http://localhost:5173`。前端开发端口通过 Vite 代理把 `/api` 转发到后端 `8000`。
 
-- 顾客聊天：无需登录，直接进入；右上角「演示」在会话页左侧弹出 1 个「订单查询全流程」多轮场景，台词按真实顾客口吻写，逐句发送，覆盖查单、退款金额与到账、改期、入园、退款进度与催办转人工。
+- 顾客聊天：无需登录，直接进入；右上角「演示」在会话页左侧弹出「订单查询全流程」「退款办理流程」两个多轮场景，台词按真实顾客口吻写，逐句发送。订单查询覆盖查单、退款金额与到账、改期、入园、退款进度；退款办理覆盖报价、确认、建单、查进度与撤回。
 - 客服工作台：`http://localhost:5173/login`（登录后进入 `/workbench`）。
 - 客服账号：`agent@demo.local` / `demo1234`（第二客服 `agent2@demo.local`）
 - 主管：`supervisor@demo.local` / `demo1234`
@@ -95,7 +95,7 @@ JEV_MODEL=jev-latest
 
 ## 架构
 
-- **单一主链**：`safety → route → think ⇄ act → verify → respond`，另有追问与 `handoff` 出口。`think + act` 组成 ReAct 循环：think 每步先理解顾客意图、维护本轮计划与观察，再决定调一个工具/追问/回复/转人工；act 只执行一步并写事实；观察回传后 think 判断完成度，够了才进 verify。本阶段实现「订单查询 + 只读售后问答」（退款规则/改期规则/使用信息/退款进度），办理退款、改期、开票、联系人变更与投诉统一转人工。
+- **单一主链**：`safety → route → think ⇄ act → verify → respond`，另有追问与 `handoff` 出口。`think + act` 组成 ReAct 循环：think 每步先理解顾客意图、维护本轮计划与观察，再决定调一个工具/追问/回复/转人工；act 只执行一步并写事实；观察回传后 think 判断完成度，够了才进 verify。本阶段实现「订单查询 + 退款办理」：询问类只读回答（退款/改期规则、金额、到账、使用信息、退款进度），退款办理与撤回走 `refund_apply`；改期、开票、联系人变更与投诉仍转人工。
 - **本轮运行状态**：`understanding`、`plan`、`observations`、`ready_to_reply` 随图 state 走，只用于本轮推理与调试轨迹，不写任务本；任务本记录 SOP/阶段/槽位与 `pending_question`；事实跨任务复用，任务结束后保留。
 - **模型优先、事实固定**：订单号、状态、出行时间、金额与产品信息逐字来自工具与事实本；模型只组织措辞，不编造事实、不做承诺；模型失败回落最小事实句。
 - **展示白名单**：分基础（订单号、状态、下单/出行时间、产品名、实付金额、数量、姓名）、使用（产品类型、说明、票面价、链接、入园方式、预约要求）、政策（退款/改期规则原文、金额、到账/退回方式）、进度（退款单号、状态）与文档五组；手机号、证件号、产品/规则内部 id 一律不展示。
@@ -123,7 +123,7 @@ python scripts/eval_gate.py
 
 ## 目录
 
-- `backend/`：FastAPI、SQLAlchemy/SQLite、LangGraph Agent（单一新主链，当前仅订单查询）、模型设置、pytest
+- `backend/`：FastAPI、SQLAlchemy/SQLite、LangGraph Agent（单一新主链，当前支持订单查询与退款办理）、模型设置、pytest
 - `frontend/`：React + Vite + TypeScript（顾客聊天、工作台、设置、产品页）
 - `../ttzmchatbot-eval/`：评测机（独立仓库：YAML 测试集、白盒跑批、规则 + Jev + 人工评审、校准、CLI 门禁）
 - `docs/runtime-execution-steps.md`：新主链运行时步骤

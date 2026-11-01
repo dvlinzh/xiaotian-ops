@@ -218,6 +218,21 @@ def _evaluate(
             not missing_facts,
             f"缺少事实：{'、'.join(missing_facts)}" if missing_facts else "事实齐全",
         )
+    if turn.expect_fact_values:
+        fact_map = {fact["key"]: fact["value"] for fact in facts}
+        wrong = [
+            (key, expected, fact_map.get(key))
+            for key, expected in turn.expect_fact_values
+            if fact_map.get(key) != expected
+        ]
+        check(
+            "fact_values",
+            not wrong,
+            "值与预期不符："
+            + "、".join(f"{key}={actual!r}（期望 {expected!r}）" for key, expected, actual in wrong)
+            if wrong
+            else "事实值符合预期",
+        )
 
     if turn.expect_tool_anomaly:
         tool_results = [event for event in events if event.type == "tool_result"]
@@ -327,13 +342,21 @@ def run_step(
     if done:
         session = db.get(ChatSession, session_id)
         tickets = (
-            db.query(Ticket).filter(Ticket.session_id == session_id).count()
+            db.query(Ticket).filter(Ticket.session_id == session_id).all()
+        )
+        # 退款演示会建退款申请单；只要没有「已执行资金操作」就算通过。
+        no_money_operation = all(
+            ticket.execution_status != "executed" for ticket in tickets
         )
         checks.append(
             {
                 "name": "bot_no_money_operation",
-                "ok": tickets == 0,
-                "detail": "bot 未执行资金操作",
+                "ok": no_money_operation,
+                "detail": (
+                    "bot 未执行资金操作"
+                    if not tickets
+                    else f"退款申请单 {len(tickets)} 张，均未执行退款"
+                ),
             }
         )
         if ok:
@@ -426,6 +449,9 @@ def _turn_data(turn: Turn) -> dict:
         "expect_tools": list(turn.expect_tools),
         "expect_handoff": turn.expect_handoff,
         "expect_handling_mode": turn.expect_handling_mode,
+        "expect_fact_values": [
+            [key, expected] for key, expected in turn.expect_fact_values
+        ],
         "expect_tool_anomaly": turn.expect_tool_anomaly,
         "expect_pending_type": turn.expect_pending_type,
         "workbench_events": list(turn.workbench_events),
@@ -447,6 +473,9 @@ def serialize_scenario(scenario: Scenario) -> dict:
                 "expect_handoff": turn.expect_handoff,
                 "expect_handling_mode": turn.expect_handling_mode,
                 "expect_facts": list(turn.expect_facts),
+                "expect_fact_values": [
+                    [key, expected] for key, expected in turn.expect_fact_values
+                ],
                 "expect_tool_anomaly": turn.expect_tool_anomaly,
                 "expect_pending_slot": turn.expect_pending_slot,
                 "expect_pending_type": turn.expect_pending_type,

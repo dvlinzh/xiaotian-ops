@@ -1,4 +1,4 @@
-"""演示器：单一多轮订单查询场景、逐句执行的接口、断言失败停在当前步、重置清理。
+"""演示器：订单查询 / 退款办理两个多轮场景、逐句执行的接口、断言失败停在当前步、重置清理。
 
 演示器内部调用 ``agent.graph.run_chat``；测试通过 monkeypatch ``runner.run_chat``
 注入 fake complete（节点级脚本），不访问外部模型。
@@ -11,7 +11,14 @@ from datetime import datetime, timedelta
 
 from app.agent.graph import run_chat
 from app.demo import runner
-from app.models import AgentTrace, ChatSession, ConversationTask, PlatformRule, Ticket
+from app.models import (
+    AgentTrace,
+    ChatSession,
+    ConversationTask,
+    Order,
+    PlatformRule,
+    Ticket,
+)
 
 PHONE = "13800008821"
 TARGET_DATE = (datetime.now() + timedelta(days=5)).date().isoformat()
@@ -125,8 +132,12 @@ def think_tool(
     step_index: int = 0,
     thought: str = "",
     understanding_payload: dict | None = None,
+    task_updates: dict | None = None,
 ) -> str:
-    """action=tool：一步一个 plan_step，plan 给当前步。"""
+    """action=tool：一步一个 plan_step，plan 给当前步；task_updates 可带退款确认字段。"""
+    updates = {"stage": stage, "next_step": f"调用 {tool}"}
+    if task_updates:
+        updates.update(task_updates)
     return json_text(
         {
             "understanding": understanding_payload or understanding(),
@@ -139,7 +150,7 @@ def think_tool(
             "ready_to_reply": False,
             "plan_step": {"tool": tool, "args": args},
             "slots": list(slots),
-            "task_updates": {"stage": stage, "next_step": f"调用 {tool}"},
+            "task_updates": updates,
         }
     )
 
@@ -222,6 +233,7 @@ def think_handoff(reason: str, *, thought: str = "", understanding_payload: dict
 
 
 ORDER_SLOT = [slot("order_no", ORDER_NO, f"订单 {ORDER_NO}")]
+REFUND_ORDER_NO = "8831"
 
 
 def failed_names(result: dict) -> set[str]:
@@ -392,24 +404,233 @@ def run_full_flow(db, seeded, monkeypatch) -> list[dict]:
     return results
 
 
+# --- 退款办理流程 ---
+
+
+def add_refund_order(db, seeded) -> None:
+    """补退款演示用的订单 8831（测试库按需创建）。"""
+    add_after_sales_seed(db, seeded)
+    db.add(
+        Order(
+            order_no=REFUND_ORDER_NO,
+            product_id=seeded.zoo.id,
+            customer_name="张女士",
+            customer_phone=PHONE,
+            travel_time=datetime.now() + timedelta(days=3),
+            paid_amount=158.0,
+            ticket_count=1,
+            status="待出行",
+        )
+    )
+    db.commit()
+
+
+def refund_flow_fakes() -> list[FakeModel]:
+    """退款办理 6 轮：申请→报价确认→建单→进度→取消→确认已取消。"""
+    apply_understanding = understanding(
+        intent="apply_refund",
+        goal="帮顾客提交海洋馆亲子票退款申请",
+        capabilities=("refund_apply",),
+        reason="顾客明确表达退款办理意图",
+    )
+    cancel_understanding = understanding(
+        intent="cancel_refund",
+        goal="帮顾客撤回未处理的退款申请",
+        capabilities=("refund_apply",),
+        reason="顾客明确要求取消退款",
+    )
+    return [
+        # 1) 申请退款但没给订单标识 → 追问
+        FakeModel(
+            think=[
+                think_ask(
+                    "ask_identifier",
+                    "order_no",
+                    "请问要退哪一笔订单？提供手机号或订单号都可以。",
+                    understanding_payload=understanding(
+                        intent="apply_refund",
+                        goal="帮顾客提交退款申请",
+                        capabilities=("refund_apply",),
+                        missing=("order_no",),
+                    ),
+                )
+            ],
+            respond=["好的，麻烦提供下单手机号或订单号，我帮您核对退款规则。"],
+        ),
+        # 2) 提供手机号 + 订单 → 查订单 → 报价 → 请顾客确认
+        FakeModel(
+            think=[
+                think_tool(
+                    "get_order",
+                    {"order_no": REFUND_ORDER_NO},
+                    slots=[
+                        slot("phone", PHONE, PHONE),
+                        slot("order_no", REFUND_ORDER_NO, "订单号 8831"),
+                    ],
+                    plan_steps=("get_order", "quote_refund"),
+                    step_index=0,
+                    understanding_payload=apply_understanding,
+                ),
+                think_tool(
+                    "quote_refund",
+                    {"order_no": REFUND_ORDER_NO},
+                    plan_steps=("get_order", "quote_refund"),
+                    step_index=1,
+                    understanding_payload=apply_understanding,
+                ),
+                think_ask(
+                    "confirm_apply",
+                    "apply_confirm",
+                    "按规则可退 158 元、手续费 0 元，确认提交退款申请吗？",
+                    understanding_payload=apply_understanding,
+                    thought="规则与金额已取到，先说明再请顾客确认",
+                ),
+            ],
+            respond=[
+                "查到了，这笔按规则可以退，可退 158 元、手续费 0 元；"
+                "确认后我帮您提交退款申请。"
+            ],
+        ),
+        # 3) 明确确认 → 建单 → 回复申请编号
+        FakeModel(
+            think=[
+                think_tool(
+                    "create_refund_ticket",
+                    {
+                        "order_no": REFUND_ORDER_NO,
+                        "customer_request": "确认退款，就按这个金额帮我提交申请吧。",
+                    },
+                    plan_steps=("create_refund_ticket",),
+                    step_index=0,
+                    understanding_payload=apply_understanding,
+                    task_updates={
+                        "confirmation": {
+                            "confirmed": True,
+                            "text": "确认退款，就按这个金额帮我提交申请吧。",
+                        }
+                    },
+                    thought="顾客已明确确认金额，提交退款申请",
+                ),
+                think_reply(
+                    REFUND_ORDER_NO,
+                    [
+                        "after_sales_ticket.ticket_no",
+                        "after_sales_ticket.kind_text",
+                        "after_sales_ticket.status_text",
+                    ],
+                    understanding_payload=apply_understanding,
+                    thought="退款申请已提交，告知申请编号与后续流程",
+                ),
+            ],
+            respond=["退款申请已经提交，申请编号和当前状态同步给您；后续由工作人员审核处理。"],
+        ),
+        # 4) 查退款进度
+        FakeModel(
+            think=[
+                think_tool(
+                    "get_ticket_status",
+                    {"order_no": REFUND_ORDER_NO},
+                    plan_steps=("get_ticket_status",),
+                    step_index=0,
+                    understanding_payload=apply_understanding,
+                ),
+                think_reply(
+                    REFUND_ORDER_NO,
+                    [
+                        "after_sales_ticket.ticket_no",
+                        "after_sales_ticket.status_text",
+                        "after_sales_ticket.updated_at",
+                    ],
+                    understanding_payload=apply_understanding,
+                ),
+            ],
+            respond=["您的退款申请目前在待处理状态，工作人员会尽快跟进。"],
+        ),
+        # 5) 明确取消 → 撤回未决策申请
+        FakeModel(
+            think=[
+                think_tool(
+                    "cancel_refund_ticket",
+                    {"order_no": REFUND_ORDER_NO},
+                    plan_steps=("cancel_refund_ticket",),
+                    step_index=0,
+                    understanding_payload=cancel_understanding,
+                    task_updates={
+                        "cancel_confirmation": {
+                            "confirmed": True,
+                            "text": "算了，我不退了，帮我确认取消退款吧。",
+                        }
+                    },
+                    thought="顾客明确取消，撤回未决策的退款申请",
+                ),
+                think_reply(
+                    REFUND_ORDER_NO,
+                    ["after_sales_ticket.ticket_no", "after_sales_ticket.status_text"],
+                    understanding_payload=cancel_understanding,
+                ),
+            ],
+            respond=["已经帮您撤回这笔退款申请，订单状态不受影响；需要时随时可以重新申请。"],
+        ),
+        # 6) 确认已取消
+        FakeModel(
+            think=[
+                think_tool(
+                    "get_ticket_status",
+                    {"order_no": REFUND_ORDER_NO},
+                    plan_steps=("get_ticket_status",),
+                    step_index=0,
+                    understanding_payload=cancel_understanding,
+                ),
+                think_reply(
+                    REFUND_ORDER_NO,
+                    [
+                        "after_sales_ticket.ticket_no",
+                        "after_sales_ticket.status_text",
+                    ],
+                    understanding_payload=cancel_understanding,
+                ),
+            ],
+            respond=["确认了一下，这笔退款申请已经取消。"],
+        ),
+    ]
+
+
+def run_refund_flow(db, seeded, monkeypatch) -> list[dict]:
+    add_refund_order(db, seeded)
+    install_run_chat(monkeypatch, refund_flow_fakes())
+    scenario = runner.SCENARIOS["refund-apply-flow"]
+    session_id = runner.reset_run(db, "refund-apply-flow")["session_id"]
+    results = []
+    for index in range(len(scenario.turns)):
+        result = runner.run_step(db, "refund-apply-flow", session_id, index)
+        results.append(result)
+        assert result["ok"] is True, [
+            check for check in result["checks"] if not check["ok"]
+        ]
+    return results
+
+
 # --- 场景目录 ---
 
 
-def test_scenario_catalog_has_single_full_flow():
+def test_scenario_catalog_has_two_flows():
     scenarios = runner.list_scenarios()
-    assert [item["id"] for item in scenarios] == ["order-full-flow"]
-    assert {item["category"] for item in scenarios} == {"order_query"}
+    assert [item["id"] for item in scenarios] == ["order-full-flow", "refund-apply-flow"]
+    assert {item["category"] for item in scenarios} == {"order_query", "refund_apply"}
     assert scenarios[0]["category_label"] == "订单查询"
+    assert scenarios[1]["category_label"] == "退款办理"
     assert len(scenarios[0]["turns"]) == 8
+    assert len(scenarios[1]["turns"]) == 6
 
 
 def test_demo_api_scenarios_and_reset(client, seeded):
     listing = client.get("/api/demo/scenarios")
     assert listing.status_code == 200
     scenarios = listing.json()["scenarios"]
-    assert len(scenarios) == 1
-    assert scenarios[0]["id"] == "order-full-flow"
+    assert len(scenarios) == 2
+    assert [item["id"] for item in scenarios] == ["order-full-flow", "refund-apply-flow"]
     assert len(scenarios[0]["turns"]) == 8
+    assert len(scenarios[1]["turns"]) == 6
 
     reset = client.post("/api/demo/scenarios/order-full-flow/reset")
     assert reset.status_code == 200
@@ -509,6 +730,51 @@ def test_demo_api_step_returns_ui_snapshot(client, seeded, db, monkeypatch):
         assert key in payload
     assert [message["role"] for message in payload["messages"]] == ["user", "bot"]
     assert set(payload["workbench"]) == {"stage", "status", "pending_question"}
+
+
+# --- 退款办理演示 ---
+
+
+def test_refund_apply_flow_six_turns(db, seeded, monkeypatch):
+    results = run_refund_flow(db, seeded, monkeypatch)
+    assert [result["done"] for result in results] == [False] * 5 + [True]
+    session_id = results[0]["session_id"]
+
+    # 第 2 步已报价并进入确认；第 3 步建单
+    assert results[1]["task"]["pending_question"]["type"] == "confirm_apply"
+    facts_after_create = {
+        fact["key"]: fact["value"] for fact in results[2]["facts"]
+    }
+    ticket_no = facts_after_create["after_sales_ticket.ticket_no"]
+    assert ticket_no
+
+    # 最后一步已取消：工单 closed + customer_withdrew，事实状态「已取消」
+    facts = {fact["key"]: fact["value"] for fact in results[-1]["facts"]}
+    assert facts["after_sales_ticket.status_text"] == "已取消"
+    assert facts["after_sales_ticket.ticket_no"] == ticket_no
+    assert facts["order.order_no"] == REFUND_ORDER_NO
+
+    tickets = db.query(Ticket).filter(Ticket.session_id == session_id).all()
+    assert len(tickets) == 1
+    ticket = tickets[0]
+    assert ticket.intent == "refund"
+    assert ticket.status == "closed"
+    assert ticket.close_reason == "customer_withdrew"
+    assert ticket.execution_status != "executed"
+    assert ticket.evidence_notes == ""
+
+
+def test_refund_apply_flow_reset_cleans_session(db, seeded, monkeypatch):
+    results = run_refund_flow(db, seeded, monkeypatch)
+    old_session = results[0]["session_id"]
+    again = runner.reset_run(db, "refund-apply-flow")
+    assert again["session_id"] != old_session
+    assert (
+        db.query(ChatSession)
+        .filter(ChatSession.session_id == old_session)
+        .count()
+        == 0
+    )
 
 
 # --- 失败与顺序 ---

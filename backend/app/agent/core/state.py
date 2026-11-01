@@ -16,6 +16,7 @@ THINK_INTENTS = (
     "order_query",
     "after_sales_info",
     "apply_refund",
+    "cancel_refund",
     "apply_reschedule",
     "unknown",
     "multi",

@@ -352,6 +352,20 @@ def evidence_recorded() -> str:
     return "收到，材料已经记在您的退款申请里了，核对时会一起看。"
 
 
+def evidence_extracted(text: str) -> str:
+    return (
+        f"材料收到了，我识别出的文字是：{text}。"
+        "麻烦您核对一下，没问题回复「确认」；有内容要改直接告诉我。"
+    )
+
+
+def evidence_blurry() -> str:
+    return (
+        "这份材料有点模糊，关键信息没识别清楚。"
+        "麻烦您重拍一张清晰的照片，或者换成截图/文件再发我一次。"
+    )
+
+
 def evidence_not_received() -> str:
     return (
         "我这边还没有收到图片哦，麻烦点输入框旁边的「图片」把材料发给我；"
@@ -431,7 +445,7 @@ def evidence_no_ticket() -> str:
 
 
 def evidence_bad_type() -> str:
-    return "只支持 JPG / PNG / WebP / GIF 图片，麻烦换一张再发。"
+    return "只支持 JPG / PNG / WebP / GIF 图片和 PDF 文件，麻烦换一张再发。"
 
 
 def evidence_empty() -> str:

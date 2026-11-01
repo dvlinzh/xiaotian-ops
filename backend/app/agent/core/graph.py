@@ -124,7 +124,11 @@ def build_core_graph(db: Session, complete=None):
         ),
     )
     graph.add_node(
-        "handoff", _timed_node("handoff", partial(nodes.handoff_node, db=db))
+        "handoff",
+        _timed_node(
+            "handoff",
+            partial(nodes.handoff_node, db=db, complete=completes["respond"]),
+        ),
     )
 
     graph.add_edge(START, "safety")

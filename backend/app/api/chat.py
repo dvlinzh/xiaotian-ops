@@ -12,7 +12,12 @@ from ..agent.graph import run_chat
 from ..agent.llm import ModelNotConfigured
 from ..config import settings
 from ..db import get_db
-from ..models import AgentTrace, ChatSession, ConversationMessage
+from ..models import (
+    AgentTrace,
+    ChatSession,
+    ConversationMessage,
+    ConversationTask,
+)
 from ..schemas import (
     ChatPollOut,
     ChatRequest,
@@ -20,9 +25,12 @@ from ..schemas import (
     EvidenceUploadResponse,
     MessageOut,
 )
+from ..services import conversation_state
 from ..services import conversations as conversation_service
-from ..services.evidence import EvidenceError, save_evidence
-from ..services.tickets import transition_ticket
+from ..services import evidence as evidence_service
+from ..services.conversation_state import OPEN_TASK_STATUSES
+from ..services.evidence import EvidenceError
+from ..services.tickets import OPEN_STATUSES, transition_ticket
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/chat", tags=["chat"])
@@ -139,21 +147,66 @@ def history(
     )
 
 
+def _refund_task(db: Session, session_id: str) -> ConversationTask | None:
+    """当前会话的退款办理任务：上传材料要写它的 material_status。"""
+    tasks = (
+        db.query(ConversationTask)
+        .filter(
+            ConversationTask.session_id == session_id,
+            ConversationTask.status.in_(OPEN_TASK_STATUSES),
+        )
+        .order_by(ConversationTask.created_at.desc(), ConversationTask.id.desc())
+        .all()
+    )
+    for task in tasks:
+        if task.sop == "refund_apply" or task.kind == "refund":
+            return task
+    return None
+
+
+def _record_staged_facts(
+    db: Session, session_id: str, task: ConversationTask | None, item: dict
+) -> None:
+    """把已暂存材料的文字与文件引用写进事实本，供建单校验与对客确认。"""
+    session = db.get(ChatSession, session_id)
+    items = evidence_service.staged_items(session)
+    texts = [str(row.get("evidence_text") or "").strip() for row in items]
+    refs = [str(row.get("storage_ref") or "") for row in items if row.get("storage_ref")]
+    source_ref = f"evidence:{item['file_id']}"
+    task_id = task.id if task is not None else None
+    conversation_state.upsert_fact(
+        db,
+        session_id,
+        "refund.evidence_text",
+        "\n".join(text for text in texts if text),
+        source_type="document",
+        source_ref=source_ref,
+        task_id=task_id,
+    )
+    conversation_state.upsert_fact(
+        db,
+        session_id,
+        "refund.evidence_files",
+        refs,
+        source_type="document",
+        source_ref=source_ref,
+        task_id=task_id,
+    )
+
+
 @router.post("/{session_id}/evidence", response_model=EvidenceUploadResponse)
 async def upload_evidence(
     session_id: str,
     file: UploadFile = File(...),
     db: Session = Depends(get_db),
 ):
-    """顾客发证明材料图片：本地落盘、记到工单并在消息流里留痕。"""
+    """顾客发证明材料：视觉模型转文字；建单前按 session 暂存，建单时再绑定工单。"""
     session = db.get(ChatSession, session_id)
-    if session is not None and session.handling_mode == "closed":
-        raise HTTPException(
-            status_code=409, detail=persona.session_closed()
-        )
     ticket = conversation_service.latest_open_ticket(db, session_id)
-    if ticket is None:
-        raise HTTPException(status_code=404, detail=persona.evidence_no_ticket())
+    if session is None and ticket is None:
+        raise HTTPException(status_code=404, detail=persona.session_missing())
+    if session is not None and session.handling_mode == "closed":
+        raise HTTPException(status_code=409, detail=persona.session_closed())
     data = await file.read(settings.evidence_max_bytes + 1)
     if len(data) > settings.evidence_max_bytes:
         raise HTTPException(
@@ -161,16 +214,58 @@ async def upload_evidence(
             detail=persona.evidence_too_large(settings.evidence_max_bytes // (1024 * 1024)),
         )
     try:
-        item = save_evidence(
-            db,
-            ticket,
+        item = evidence_service.store_evidence(
             filename=file.filename or "evidence",
             content_type=file.content_type,
             data=data,
+            ticket_no=ticket.ticket_no if ticket is not None else "",
+            session_id=session_id,
         )
     except EvidenceError as exc:
         db.rollback()
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    extraction = evidence_service.extract_evidence(db, item)
+    item["evidence_text"] = extraction.text
+    item["extraction_status"] = extraction.status
+    task = _refund_task(db, session_id)
+    staged = ticket is None
+    if staged:
+        evidence_service.stage_evidence(session, item)
+        material_status = "extracted" if extraction.ok else "uploaded"
+        if task is not None:
+            task.material_status = material_status
+        if extraction.ok:
+            _record_staged_facts(db, session_id, task, item)
+    else:
+        # 工单已存在（客服要求补材料）：材料挂原工单，沿用旧流程。
+        ticket.evidence_items = list(ticket.evidence_items or []) + [
+            evidence_service.evidence_ref(item)
+        ]
+        material_status = ticket.evidence_status
+        if extraction.ok:
+            text = f"材料文字：{extraction.text}"
+            ticket.evidence_notes = (
+                f"{ticket.evidence_notes}\n{text}" if ticket.evidence_notes else text
+            )
+            ticket.evidence_status = "provided"
+            material_status = "provided"
+        elif extraction.status == "unavailable":
+            # 模型不可用不阻塞人工核对：文件先归档，文字由人工看。
+            ticket.evidence_status = "provided"
+            material_status = "provided"
+        if ticket.status == "evidence_needed" and material_status == "provided":
+            transition_ticket(db, ticket, "evidence_provided", None, note="顾客已上传证明材料")
+    if extraction.ok:
+        message = (
+            persona.evidence_extracted(extraction.text)
+            if staged
+            else persona.evidence_recorded()
+        )
+    elif extraction.status == "unclear":
+        message = persona.evidence_blurry()
+    else:
+        message = persona.evidence_received()
 
     db.add(
         ConversationMessage(
@@ -178,19 +273,13 @@ async def upload_evidence(
         )
     )
     ai_mode = session is not None and session.handling_mode == "ai"
-    if ticket.status == "evidence_needed":
-        # 状态机：evidence_needed → in_review（材料补齐）；是否升级由人工决定。
-        transition_ticket(db, ticket, "evidence_provided", None, note="顾客已上传证明材料")
-        reply = persona.evidence_received()
-    else:
-        reply = persona.evidence_recorded()
     if ai_mode:
-        db.add(ConversationMessage(session_id=session_id, role="bot", content=reply))
+        db.add(ConversationMessage(session_id=session_id, role="bot", content=message))
     else:
-        reply = ""
+        message = ""
     if session is not None:
         session.last_message_at = datetime.utcnow()
-        if ai_mode:
+        if ai_mode and not staged:
             # 材料已通过上传接口收到，会话状态同步结束，避免下一条消息再次触发升级。
             state = dict(session.state or {})
             state["mode"] = "done"
@@ -205,8 +294,17 @@ async def upload_evidence(
         raise HTTPException(status_code=500, detail=persona.evidence_save_failed()) from exc
     return EvidenceUploadResponse(
         ok=True,
-        ticket_id=ticket.id,
+        staged=staged,
+        ticket_id=ticket.id if ticket is not None else None,
         file_id=item["file_id"],
-        evidence_status=ticket.evidence_status,
-        reply=reply,
+        file_name=item["file_name"],
+        mime=item["mime"],
+        size=item["size"],
+        evidence_text=extraction.text,
+        material_status=material_status,
+        needs_confirm=extraction.ok,
+        retry_required=extraction.retryable,
+        message=message,
+        evidence_status=(ticket.evidence_status if ticket is not None else material_status),
+        reply=message,
     )

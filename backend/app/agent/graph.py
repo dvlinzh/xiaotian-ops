@@ -48,6 +48,7 @@ _DEBUG_SNAPSHOT_KEYS = (
     "material_pack",
     "reply_mode",
     "handoff_reason",
+    "handoff_packet",
 )
 
 
@@ -349,4 +350,5 @@ def run_chat(
         "think_decision": result.get("think_decision"),
         "tool_result": result.get("tool_result") or {},
         "turn_run": result.get("turn_run") or {},
+        "handoff_packet": result.get("handoff_packet") or {},
     }

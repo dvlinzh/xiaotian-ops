@@ -37,8 +37,27 @@ FACT_SOURCE_TYPES = (
 )
 
 # pending_question 契约（设计 06）：字段固定，不塞其他键。
-PENDING_TYPES = ("ask_identifier", "confirm_candidate", "confirm_detail", "ask_need")
-PENDING_SLOTS = ("order_no", "phone", "candidate", "intent")
+PENDING_TYPES = (
+    "ask_identifier",
+    "confirm_candidate",
+    "confirm_detail",
+    "ask_need",
+    "confirm_apply",
+    "ask_material",
+    "confirm_cancel",
+)
+PENDING_SLOTS = (
+    "order_no",
+    "phone",
+    "candidate",
+    "intent",
+    "apply_confirm",
+    "material",
+    "cancel_confirm",
+)
+# 退款办理任务字段（设计 06 §2.1 / 08 §5）。
+MATERIAL_STATUSES = ("none", "uploaded", "extracted", "provided", "missing")
+TASK_KINDS = ("refund", "")
 
 # agent_events 类型白名单：节点只能写这里列出的事件。
 AUDIT_EVENT_TYPES = frozenset(
@@ -152,9 +171,15 @@ def create_task(
     priority: int = 60,
     slots: dict | None = None,
     slot_evidence: dict | None = None,
+    kind: str = "",
+    material_status: str = "none",
 ) -> ConversationTask:
     if status not in TASK_STATUSES:
         raise ValueError(f"未知任务状态：{status}")
+    if kind not in TASK_KINDS:
+        raise ValueError(f"未知任务类型：{kind}")
+    if material_status not in MATERIAL_STATUSES:
+        raise ValueError(f"未知材料状态：{material_status}")
     task = ConversationTask(
         session_id=session_id,
         scenario=scenario,
@@ -165,10 +190,51 @@ def create_task(
         priority=priority,
         slots=dict(slots or {}),
         slot_evidence=dict(slot_evidence or {}),
+        kind=kind,
+        material_status=material_status,
+        confirmation={},
+        cancel_confirmation={},
+        customer_statement="",
     )
     db.add(task)
     db.flush()
     return task
+
+
+def _confirmation(text: str, at: datetime | None = None) -> dict:
+    text = str(text or "").strip()
+    if not text:
+        raise ValueError("确认原话不能为空")
+    return {"confirmed": True, "text": text, "at": (at or utcnow()).isoformat()}
+
+
+def record_confirmation(
+    task: ConversationTask, *, text: str, at: datetime | None = None
+) -> dict:
+    """顾客明确确认办理：只写任务本（原话+时间），不写事实本。"""
+    task.confirmation = _confirmation(text, at)
+    return task.confirmation
+
+
+def record_cancel_confirmation(
+    task: ConversationTask, *, text: str, at: datetime | None = None
+) -> dict:
+    """顾客明确确认撤回：只写任务本（原话+时间）。"""
+    task.cancel_confirmation = _confirmation(text, at)
+    return task.cancel_confirmation
+
+
+def set_material_status(task: ConversationTask, status: str) -> str:
+    if status not in MATERIAL_STATUSES:
+        raise ValueError(f"未知材料状态：{status}")
+    task.material_status = status
+    return status
+
+
+def set_customer_statement(task: ConversationTask, text: str) -> str:
+    """顾客口述：只作陈述，不能替代关键证据。"""
+    task.customer_statement = str(text or "").strip()
+    return task.customer_statement
 
 
 def touch_task(
@@ -497,6 +563,11 @@ def serialize_task(task: ConversationTask) -> dict:
         "slots": dict(task.slots or {}),
         "slot_evidence": dict(task.slot_evidence or {}),
         "pending_question": dict(task.pending_question or {}),
+        "kind": task.kind,
+        "confirmation": dict(task.confirmation or {}),
+        "cancel_confirmation": dict(task.cancel_confirmation or {}),
+        "material_status": task.material_status,
+        "customer_statement": task.customer_statement,
         "plan": list(task.plan or []),
         "ticket_ids": list(task.ticket_ids or []),
         "eta": task.eta,

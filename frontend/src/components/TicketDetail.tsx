@@ -15,6 +15,10 @@ const CLOSE_REASONS: { value: string; label: string }[] = [
   { value: "other", label: "其他" },
 ];
 
+const CLOSE_REASON_LABELS: Record<string, string> = Object.fromEntries(
+  CLOSE_REASONS.map((item) => [item.value, item.label]),
+);
+
 const EVIDENCE_LABELS: Record<string, string> = {
   none: "无需材料",
   requested: "材料待补",
@@ -69,6 +73,23 @@ export default function TicketDetail({
     ticket.status === "refunded"
       ? CLOSE_REASONS
       : CLOSE_REASONS.filter((item) => item.value !== "refunded");
+  // 顾客撤回/关闭后展示关闭原因：优先工单字段，其次审计事件。
+  const closedEvent = [...(ticket.events || [])]
+    .reverse()
+    .find(
+      (event) =>
+        event.action === "close" ||
+        event.action === "bot_withdraw" ||
+        event.after === "closed",
+    );
+  const closeReasonText =
+    CLOSE_REASON_LABELS[ticket.close_reason ?? ""] ??
+    CLOSE_REASON_LABELS[closedEvent?.note ?? ""] ??
+    (closedEvent?.action === "bot_withdraw"
+      ? closedEvent.note?.trim()
+        ? `顾客撤回 · ${closedEvent.note.trim()}`
+        : "顾客撤回"
+      : closedEvent?.note || "");
 
   const submit = (action: string) => {
     onAction({
@@ -153,6 +174,15 @@ export default function TicketDetail({
       </header>
 
       {error ? <div className="callout danger">{error}</div> : null}
+
+      {ticket.status === "closed" ? (
+        <div className="callout">
+          <strong>工单已关闭</strong>
+          {closeReasonText ? ` · ${closeReasonText}` : ""}
+          {ticket.closed_at ? ` · ${formatTime(ticket.closed_at)}` : ""}
+          <div className="muted small">订单未受影响，如需办理可重新提交退款申请。</div>
+        </div>
+      ) : null}
 
       <div className="sla-strip">
         <span>
@@ -254,13 +284,22 @@ export default function TicketDetail({
 
       <section className="panel">
         <h3>证明材料</h3>
+        {ticket.evidence_notes ? (
+          <div className="callout">
+            <strong>提取文字 / 顾客补充</strong>
+            <pre className="pre-wrap">{ticket.evidence_notes}</pre>
+          </div>
+        ) : null}
         {ticket.evidence_items.length === 0 ? (
           <p className="muted">暂无材料</p>
         ) : (
           <ul className="evidence-list">
             {ticket.evidence_items.map((item, index) => (
               <li key={item.file_id ?? index}>
-                <span>{item.file_name ?? item.note ?? "材料"}</span>
+                <span>
+                  {item.file_name ?? item.note ?? "材料"}
+                  {item.note && item.file_name ? `（${item.note}）` : ""}
+                </span>
                 {item.file_id ? (
                   <button
                     type="button"

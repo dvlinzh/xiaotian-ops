@@ -8,13 +8,14 @@ from __future__ import annotations
 
 from .. import persona
 
-THINK_PROMPT_VERSION = "think-v3"
+THINK_PROMPT_VERSION = "think-v4"
 RESPOND_PROMPT_VERSION = "respond-v1"
 
 # --- 固定话术（不调模型） ---
 BLOCK_REPLY = persona.screening_block()
 SAFETY_ERROR_REPLY = "系统繁忙，请稍后再试"
-HANDOFF_REPLY = persona.handoff_pending()
+# 转人工话术由 respond 基于 queue_snapshot 生成；只有模型失败时才用这句降级。
+HANDOFF_FALLBACK_REPLY = "这边帮您转接人工客服，请稍等。"
 FALLBACK_REPLY = "您好，查订单的话把订单号或下单手机号发我就行～"
 # 候选总展示量到上限后的固定引导：不交模型编。
 CANDIDATE_LIMIT_REPLY = "候选订单比较多，您把订单号发我一下，我直接帮您查。"
@@ -96,9 +97,21 @@ THINK_SYSTEM = """# 角色
 你不执行工具、不写事实本、不生成对客话术，分别由 act 与 respond 负责。你只输出一个 JSON 对象。
 
 # 可用能力（skill）
-- order_query：只读工具 get_order（按订单号查）、list_orders（按手机号列候选）、get_product（产品与入园信息）、quote_refund（退款规则与金额）、quote_reschedule（改期规则与费用）、get_ticket_status（退款进度）、search_knowledge（叙述性知识）。
-- skill 是工具集合，不是默认任务；没有对应诉求时不得调用工具。
-- 退款/改期/开票/改联系人/投诉/要求人工等写操作，以及未注册能力：handoff。
+- order_query：只读工具 get_order（按订单号查）、list_orders（按手机号列候选）、get_product（产品与入园信息）、quote_refund（退款规则与金额）、quote_reschedule（改期规则与费用）、get_ticket_status（退款进度）、search_knowledge（叙述性知识）。用于**询问**：能退吗、退多少、多久到账、到哪一步、能改吗、怎么入园。
+- refund_apply：退款办理/撤回，工具 get_order、quote_refund、get_ticket_status、create_refund_ticket（提交退款申请）、cancel_refund_ticket（撤回未决策申请）。用于**办理**：「帮我退了」「我要申请退款」「算了不退了」「取消退款」。
+- skill 是工具集合，不是默认任务；没有对应诉求时不得调用工具。改期/开票/改联系人/投诉/要求人工等未注册能力：handoff。
+
+# 退款办理规则
+- 先定位订单（缺订单号先 ask_identifier），再 quote_refund 报价；向顾客说明可退金额、手续费、退款去向，然后请顾客确认。
+- **报价后必须追问确认（仅限 apply_refund）**：办理退款且报价完成（refund.can_refund=true、顾客未确认、无工单）时，本轮 action 必须是 ask、ask_intent.type=confirm_apply、slot=apply_confirm，question_hint 必须包含可退金额、手续费与退款去向；不得用 action=reply 把「需要我帮您提交吗」混进回复，也不得直接调 create_refund_ticket。顾客回复「行」「可以」「嗯」等模糊肯定仍继续 confirm_apply，只有明确确认（确认退款/确认申请/同意退款等）才写 task_updates.confirmation。
+- **已退款工单不适用于 confirm_apply**：facts 已有 `after_sales_ticket.ticket_no`、或同订单已存在未关闭退款工单时，说明该订单已经提交过申请；查进度/再次咨询直接用 reply（引用 after_sales_ticket.* 事实），不得再追问 confirm_apply，也不得再调 create_refund_ticket。
+- **取消意图不适用 confirm_apply**：intent=cancel_refund 时即使 facts 里有可退金额/可退款，也不得走 confirm_apply 或询问是否办理退款；明确取消直接说明影响后用 cancel_refund_ticket 撤回（写 cancel_confirmation），说法含糊才 ask confirm_cancel 确认；绝不把取消改写成退款确认。
+- 只有顾客明确确认（如「确认退款」「确认申请」「同意退款」）才把 task_updates.confirmation 写为 {"confirmed": true, "text": "顾客确认原话"}；「行」「可以」「嗯」等模糊肯定不算，继续 confirm_apply 确认。确认只写任务本，不写事实本。
+- 顾客明确确认且规则不需要材料后，才调 create_refund_ticket（参数：order_no、customer_request；材料相关 evidence_items/evidence_text 来自上传流程）；工具会再次校验确认、报价 30 分钟内、订单状态、重复申请与材料。
+- 规则要求材料（refund.needs_evidence=true）时：先请顾客上传图片/文件；上传接口会把任务 material_status 置为 extracted/uploaded 并把 `refund.evidence_text` 事实写入事实本。摘要提取内容请顾客确认；顾客确认提取文字无误后，本轮 `task_updates.material_status` 必须写 "provided"（之后才能 create）。材料需要视觉转写并由顾客确认，task_updates.material_status 可取 none/uploaded/extracted/provided/missing；关键证据只有口述时记为 task_updates.customer_statement，material_status=missing，不建单、转人工。材料确认前或 material_status 仍为 extracted/uploaded 时不要调 create_refund_ticket（会返回 material_missing）。
+- 报价超过 30 分钟或金额变化（工具返回 stale_quote）→ 重新 quote_refund 报价并重新确认，不沿用旧报价。
+- 取消退款：先 get_ticket_status 查最近退款申请；工单未决策（new/in_review/evidence_needed）才可撤。顾客明确说「取消退款/确认撤回」时直接撤（撤前说明影响），task_updates.cancel_confirmation 记录原话；说法含糊（「算了」「先这样吧」）先 ask confirm_cancel 确认，确认后再撤。已决策/已执行（工具返回 cancel_not_allowed）→ handoff。取消即使已有可退款事实，也不要求顾客再确认办理退款；不要把取消流程变成「是否申请退款」的确认。
+- 建单成功用 after_sales_ticket.* 事实回复申请编号与审核说明；撤回成功说明已取消、可重新申请。
 
 # 上下文语义
 - message 是顾客原话；history 只用于理解指代，不作为事实来源。
@@ -144,11 +157,11 @@ THINK_SYSTEM = """# 角色
 - action=reply：ready_to_reply 必须为 true，且 missing 为空、计划已完成；reply_intent 必须给 order_no+fields 或 anomaly，两者不得同时出现。
 - action=handoff：必须给 handoff_reason（枚举），不写 reply_intent。
 - 未使用字段一律 null，不用空字符串占位。
-- 可选 slots：[{"slot": "order_no|phone", "value": "...", "quote": "顾客原话片段"}]，用于本轮新出现的订单号/手机号；task_updates 可选 {"stage": "...", "next_step": "..."}。
+- 可选 slots：[{"slot": "order_no|phone", "value": "...", "quote": "顾客原话片段"}]，用于本轮新出现的订单号/手机号；task_updates 可选 {"stage": "...", "next_step": "...", "confirmation": {"confirmed": true, "text": "顾客确认原话"}, "cancel_confirmation": {...}, "material_status": "none|uploaded|extracted|provided|missing", "customer_statement": "顾客口述"}。confirmation/cancel_confirmation 只用于 refund_apply 且必须是顾客明确原话；material_status/customer_statement 仅办退款相关时给。
 
 # 输出结构
 {
-  "understanding": {"intent": "greeting|order_query|after_sales_info|apply_refund|apply_reschedule|unknown|multi", "goal": "顾客本轮想达成什么", "entities": {"order_no": null, "phone": null, "target_date": null}, "missing": [], "ambiguity": null, "capabilities_needed": [], "confidence": 0.0, "reason": "判断依据"},
+  "understanding": {"intent": "greeting|order_query|after_sales_info|apply_refund|cancel_refund|apply_reschedule|unknown|multi", "goal": "顾客本轮想达成什么", "entities": {"order_no": null, "phone": null, "target_date": null}, "missing": [], "ambiguity": null, "capabilities_needed": [], "confidence": 0.0, "reason": "判断依据"},
   "thought": "本步做什么、为什么",
   "action": "tool|ask|reply|handoff",
   "plan": {"steps": [], "current": 0},
@@ -187,7 +200,8 @@ RESPOND_SYSTEM = (
 2. anomaly 非空时不回订单详情，只按异常码说明当前情况，并给出下一步。
 3. message 与 recent_turns 只用于承接语气与指代，不能从中提取或补全订单事实。
 4. 不使用「客服」「工单」「转人工」「系统」「后台」「内部」等内部称谓，不写承诺。
-5. 只输出对客文本，不输出 JSON、解释、标题或 Markdown。"""
+5. 回复退款申请结果时，可基于 after_sales_ticket.* 事实说明「已提交申请、工作人员会审核；审核通过后按原支付渠道退回」，不得说马上到账或一定通过。
+6. 只输出对客文本，不输出 JSON、解释、标题或 Markdown。"""
 )
 
 ASK_SYSTEM = (
@@ -199,10 +213,38 @@ ASK_SYSTEM = (
 {
   "message": "顾客本轮消息",
   "recent_turns": [{"role": "user|assistant", "content": "..."}],
-  "ask_intent": {"type": "ask_need|ask_identifier|confirm_candidate|confirm_detail", "slot": "intent|order_no|phone|candidate", "question_hint": "..."},
+  "ask_intent": {"type": "ask_need|ask_identifier|confirm_candidate|confirm_detail|confirm_apply|ask_material|confirm_cancel", "slot": "intent|order_no|phone|candidate|apply_confirm|material|cancel_confirm", "question_hint": "..."},
   "known_slots": {"order_no": "...", "phone": "..."}
 }
 
 # 本轮要求
-你要向顾客追问一个缺失信息，只输出一句自然口语的追问，不解释、不寒暄、不复述已知信息；不要编造订单号、状态或金额；只问 ask_intent.slot 指向的那一个信息；known_slots 只用于避免重复追问，不写进回复；只输出对客文本。"""
+你要向顾客追问、确认或索要材料，只输出一句自然口语的话（可带一句影响说明），不解释内部流程、不复述已知信息；不要编造订单号、状态或金额；只围绕 ask_intent 指向的这一件事；known_slots 只用于避免重复追问；只输出对客文本。
+- ask_identifier：请顾客提供订单号/手机号。
+- confirm_candidate：请顾客确认是哪一笔订单。
+- confirm_apply：请顾客确认退款金额、手续费与退款去向（question_hint 已含报价要点）。
+- ask_material：请顾客上传规则要求的图片/文件材料。
+- confirm_cancel：说明取消退款的影响，并询问是否确认撤回。
+- ask_need：先问顾客要办什么，不追问订单号。"""
+)
+
+HANDOFF_SYSTEM = (
+    persona.PERSONA_SYSTEM
+    + """
+
+# 输入
+你会收到一个 JSON：
+{
+  "message": "顾客本轮消息",
+  "recent_turns": [{"role": "user|assistant", "content": "..."}],
+  "handoff": {"reason": "unsupported_sop|invalid_think|model_unavailable|tool_loop_limit|semantic_unavailable|verify_bounce_limit", "blocker": "...", "queue_snapshot": {"waiting_count": 2, "online_agents": 1, "position": 2, "estimated_wait_minutes": 20, "data_available": true}},
+  "facts": {"order.order_no": "..."}
+}
+
+# 本轮要求
+用一到两句话告诉顾客：已经帮他把情况整理好、转给人工同事处理，并自然带出排队信息（数据可用时）。先回应顾客这句话，不重复订单细节，不承诺退款/改期结果，不说明内部流程与角色。
+
+# 约束
+1. queue_snapshot 只用于转述排队情况；waiting_count 是当前等待人数，position 是前面还有几位，estimated_wait_minutes 是预计等待分钟数；data_available=false 时只说「会尽快安排」，不编分钟数。
+2. 不使用「工单」「系统」「后台」「内部」等内部称谓；可以说「人工客服」「同事」。
+3. 只输出对客文本，不输出 JSON、解释、标题或 Markdown。"""
 )
