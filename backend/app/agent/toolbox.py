@@ -336,6 +336,103 @@ def check_availability(db: Session, product_id: int, date: str) -> ToolResult:
     return _ok("check_availability", data, facts)
 
 
+# --- 售前产品检索 ---
+
+
+def _wanted_list(value: object) -> list[str]:
+    if isinstance(value, (list, tuple)):
+        return [str(item).strip() for item in value if str(item or "").strip()]
+    text = str(value or "").strip()
+    return [text] if text else []
+
+
+def search_products(
+    db: Session,
+    city: str = "",
+    category: str = "",
+    max_price: float | None = None,
+    suitable_for: object = "",
+    tags: object = "",
+    limit: int = 5,
+) -> ToolResult:
+    """售前候选检索：按城市/分类/预算/适合人群/标签筛选，只读。"""
+    query = db.query(Product).filter(Product.city != "")
+    city = str(city or "").strip()
+    category = str(category or "").strip()
+    if city:
+        query = query.filter(Product.city.contains(city))
+    if category:
+        query = query.filter(Product.category == category)
+    if max_price is not None:
+        try:
+            price = float(max_price)
+        except (TypeError, ValueError):
+            return _fail("search_products", "invalid_input", "预算必须是数字")
+        query = query.filter(Product.price <= price)
+    wanted_suit = set(_wanted_list(suitable_for))
+    wanted_tags = set(_wanted_list(tags))
+    try:
+        limit = max(1, min(int(limit or 5), 5))
+    except (TypeError, ValueError):
+        limit = 5
+
+    scored: list[tuple[int, float, Product]] = []
+    for product in query.all():
+        suit = set(product.suitable_for or [])
+        product_tags = set(product.tags or [])
+        if wanted_suit and not (wanted_suit & suit):
+            continue
+        if wanted_tags and not (wanted_tags & product_tags):
+            continue
+        score = len(wanted_suit & suit) * 2 + len(wanted_tags & product_tags)
+        scored.append((-score, float(product.price or 0), product))
+    scored.sort(key=lambda item: (item[0], item[1]))
+
+    candidates = [
+        {
+            "name": product.name,
+            "city": product.city or "",
+            "area": product.area or "",
+            "category": product.category or "",
+            "description": product.description or "",
+            "list_price": round(float(product.price or 0), 2),
+            "page_url": product.customer_page_url or "",
+            "entry_method": product.entry_method or "",
+            "needs_reservation": bool(product.needs_reservation),
+            "indoor": product.indoor,
+            "suitable_for": list(product.suitable_for or []),
+            "tags": list(product.tags or []),
+        }
+        for _, _, product in scored[:limit]
+    ]
+    ref = f"search_products:{city or '*'}:{category or '*'}"
+    facts = [
+        _fact("product.candidates", candidates, ref),
+        _fact("product.candidate_count", len(candidates), ref),
+        _fact("product.candidate_ids", [product.id for _, _, product in scored[:limit]], ref),
+    ]
+    if candidates:
+        # 兼容模型直接引用首个候选的字段；多候选列表仍以 product.candidates 为准。
+        first = candidates[0]
+        facts.extend(
+            [
+                _fact("product.product_name", first["name"], ref),
+                _fact("product.category", first["category"], ref),
+                _fact("product.description", first["description"], ref),
+                _fact("product.list_price", first["list_price"], ref),
+                _fact("product.page_url", first["page_url"], ref),
+                _fact("product.entry_method", first["entry_method"], ref),
+                _fact("product.needs_reservation", first["needs_reservation"], ref),
+                _fact("product.city", first["city"], ref),
+                _fact("product.area", first["area"], ref),
+                _fact("product.indoor", first["indoor"], ref),
+                _fact("product.suitable_for", first["suitable_for"], ref),
+                _fact("product.tags", first["tags"], ref),
+            ]
+        )
+    return _ok("search_products", {"candidates": candidates, "count": len(candidates)}, facts)
+
+
 # --- 规则有效期 ---
 
 
@@ -1134,6 +1231,7 @@ TOOL_SPECS = {
         ToolSpec("list_orders", "read", list_orders),
         ToolSpec("get_product", "read", get_product),
         ToolSpec("check_availability", "read", check_availability),
+        ToolSpec("search_products", "read", search_products),
         ToolSpec("quote_refund", "read", quote_refund),
         ToolSpec("quote_reschedule", "read", quote_reschedule),
         ToolSpec("get_ticket_status", "read", get_ticket_status),

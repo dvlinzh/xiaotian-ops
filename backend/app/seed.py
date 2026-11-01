@@ -71,6 +71,49 @@ PLATFORM_RULE_SPECS = [
     ("refund", "refund_destination_text", "原支付渠道退回（微信、支付宝或银行卡）"),
 ]
 
+# 售前字段（示例数据 · 非实测）：与 PRODUCT_SPECS 按下标对齐。
+# (区域, 是否室内, 适合人群, 主题标签)
+PRESALE_META = [
+    ("南山区", False, ["亲子", "全家", "朋友"], ["动物", "亲子", "户外"]),
+    ("福田区", True, ["亲子", "情侣", "朋友", "老人"], ["展览", "文化", "室内"]),
+    ("大鹏新区", True, ["情侣", "老人", "全家"], ["温泉", "休闲"]),
+    ("南山区", True, ["亲子", "全家"], ["海洋", "亲子", "室内"]),
+    ("罗湖区", False, ["亲子", "老人", "朋友"], ["自然", "花展", "户外"]),
+    ("龙岗区", False, ["情侣", "朋友", "全家"], ["夜游", "古镇", "文化"]),
+    ("盐田区", False, ["朋友", "情侣", "全家"], ["自然", "缆车", "户外"]),
+    ("宝安区", False, ["亲子", "全家"], ["乐园", "亲子", "户外"]),
+    ("福田区", True, ["情侣", "朋友", "老人"], ["展览", "艺术", "室内"]),
+    ("南山区", False, ["亲子", "全家"], ["动物", "年卡", "亲子"]),
+    ("龙岗区", False, ["亲子", "朋友", "情侣"], ["水上乐园", "亲子", "夏日"]),
+    ("福田区", True, ["亲子", "朋友", "学生"], ["科技", "互动", "室内"]),
+    ("大鹏新区", False, ["全家", "老人", "朋友"], ["自然", "森林", "户外"]),
+    ("南山区", True, ["情侣", "朋友", "亲子"], ["海洋", "夜游", "室内"]),
+    ("龙岗区", True, ["情侣", "全家", "老人"], ["民宿", "古镇", "住宿"]),
+    ("宝安区", False, ["亲子", "全家"], ["采摘", "亲子", "户外"]),
+    ("南山区", True, ["亲子"], ["研学", "亲子", "室内"]),
+    ("大鹏新区", True, ["情侣", "朋友", "全家"], ["温泉", "夜游", "休闲"]),
+    ("福田区", True, ["亲子", "全家"], ["展览", "亲子", "室内"]),
+    ("南山区", False, ["全家", "朋友"], ["联票", "自然", "户外"]),
+]
+
+# 广州等外地产品：示例数据 · 非真实产品/价格/库存，仅用于多城售前推荐演示。
+# (产品名, 分类, 描述, 政策原文, 退款窗口小时, 费率, 是否要材料, 材料类型,
+#  入园方式, 是否需预约, 示例价格, 城市, 区域, 是否室内, 适合人群, 主题标签)
+CITY_PRODUCT_SPECS = [
+    ("广州塔观光票", "ticket", "登塔观光+观景台", "出行前 24 小时可退，手续费 0。", 24, 0.0, False, [], "刷身份证登塔", False, 150.0, "广州", "海珠区", False, ["情侣", "朋友", "全家"], ["地标", "夜景", "观光"]),
+    ("长隆野生动物世界票", "ticket", "含小火车", "出行前 48 小时可退，收取 20% 手续费。", 48, 0.2, False, [], "刷身份证入园", True, 260.0, "广州", "番禺区", False, ["亲子", "全家", "朋友"], ["动物", "亲子", "乐园"]),
+    ("广东省博物馆门票", "ticket", "常设展+特展", "出行前 24 小时可退，手续费 0。", 24, 0.0, False, [], "出示预约码入馆", True, 30.0, "广州", "天河区", True, ["亲子", "情侣", "朋友", "老人"], ["展览", "文化", "室内"]),
+    ("正佳极地海洋世界票", "ticket", "含企鹅馆", "出行前 24 小时可退，收取 10% 手续费。", 24, 0.1, False, [], "扫码入园", False, 180.0, "广州", "天河区", True, ["亲子", "情侣", "全家"], ["海洋", "亲子", "室内"]),
+    ("沙面建筑漫步游", "travel", "含讲解", "出行前 24 小时可退，收取 30% 手续费。", 24, 0.3, False, [], "集合点签到", True, 50.0, "广州", "荔湾区", False, ["情侣", "朋友", "老人"], ["建筑", "拍照", "户外"]),
+    ("珠江夜游船票", "ticket", "含夜景讲解", "出行前 12 小时可退，收取 20% 手续费。", 12, 0.2, False, [], "凭订单短信换票", False, 130.0, "广州", "越秀区", False, ["情侣", "朋友", "全家"], ["夜游", "游船", "夜景"]),
+    ("白云山缆车票", "ticket", "往返缆车", "出行前 24 小时可退，收取 20% 手续费。", 24, 0.2, False, [], "扫码进站", False, 70.0, "广州", "白云区", False, ["朋友", "全家", "老人"], ["自然", "缆车", "户外"]),
+    ("融创雪世界娱雪票", "ticket", "含装备租赁", "出行前 48 小时可退，收取 30% 手续费。", 48, 0.3, False, [], "凭身份证取装备", True, 280.0, "广州", "花都区", True, ["亲子", "朋友", "情侣"], ["滑雪", "乐园", "室内"]),
+    ("岭南印象园门票", "ticket", "含民俗表演", "出行前 24 小时可退，手续费 0。", 24, 0.0, False, [], "扫码入园", False, 60.0, "广州", "番禺区", False, ["亲子", "老人", "全家"], ["文化", "古镇", "亲子"]),
+    ("广州动物园门票", "ticket", "含熊猫馆", "出行前 24 小时可退，手续费 0。", 24, 0.0, False, [], "刷身份证入园", False, 40.0, "广州", "越秀区", False, ["亲子", "全家"], ["动物", "亲子", "户外"]),
+    ("广州海洋馆门票", "ticket", "含海豚表演", "出行前 24 小时可退，收取 10% 手续费。", 24, 0.1, False, [], "扫码入园", False, 120.0, "广州", "天河区", True, ["亲子", "全家"], ["海洋", "亲子", "室内"]),
+    ("广州塔旋转餐厅双人餐", "travel", "双人套餐", "出行前 72 小时可退，收取 20% 手续费。", 72, 0.2, False, [], "凭预约短信到店", True, 320.0, "广州", "海珠区", True, ["情侣", "朋友"], ["美食", "夜景", "室内"]),
+]
+
 # 额外 16 笔订单：(订单号, 产品下标, 手机号, 出行天数, 实付)
 EXTRA_ORDER_SPECS = [
     ("8801", 4, "13500008801", 2, 66.0),
@@ -136,6 +179,7 @@ def populate(
         needs_reservation,
     ) in enumerate(PRODUCT_SPECS):
         # 示例价格 · 非实测：仅用于预算档位与候选排序演示。
+        meta = PRESALE_META[index] if index < len(PRESALE_META) else ("", None, [], [])
         product = Product(
             name=name,
             category=category,
@@ -145,6 +189,11 @@ def populate(
             customer_page_url=f"https://ttzm.example.com/products/{index + 1:03d}",
             entry_method=entry_method,
             needs_reservation=needs_reservation,
+            city="深圳",
+            area=meta[0],
+            indoor=meta[1],
+            suitable_for=meta[2],
+            tags=meta[3],
         )
         db.add(product)
         db.flush()
@@ -163,6 +212,81 @@ def populate(
             )
         )
         # 示例改期规则与余位（示例数据，非真实库存）：出行前 24 小时可改一次。
+        db.add(
+            RescheduleRule(
+                product_id=product.id,
+                version="v2026-09",
+                policy_text="出行前 24 小时可改期一次，收取 10% 手续费。",
+                window_hours=24,
+                fee_rate=0.1,
+                source="后台配置",
+                effective_from=RULE_EFFECTIVE_FROM,
+                effective_to=RULE_EFFECTIVE_TO,
+            )
+        )
+        today = datetime.now().date()
+        for offset in range(1, 15):
+            db.add(
+                ProductAvailability(
+                    product_id=product.id,
+                    slot_date=(today + timedelta(days=offset)).isoformat(),
+                    remaining=10,
+                )
+            )
+        db.flush()
+        products.append(product)
+
+    # 多城售前演示产品（示例数据 · 非真实产品/价格/库存）。
+    for index, spec in enumerate(CITY_PRODUCT_SPECS):
+        (
+            name,
+            category,
+            description,
+            policy,
+            window,
+            fee,
+            evidence,
+            evidence_types,
+            entry_method,
+            needs_reservation,
+            price,
+            city,
+            area,
+            indoor,
+            suitable_for,
+            tags,
+        ) = spec
+        product = Product(
+            name=name,
+            category=category,
+            description=description,
+            price=price,
+            scenic_area_id=f"SA-CITY-{index + 1:03d}",
+            customer_page_url=f"https://ttzm.example.com/products/city-{index + 1:03d}",
+            entry_method=entry_method,
+            needs_reservation=needs_reservation,
+            city=city,
+            area=area,
+            indoor=indoor,
+            suitable_for=suitable_for,
+            tags=tags,
+        )
+        db.add(product)
+        db.flush()
+        db.add(
+            RefundRule(
+                product_id=product.id,
+                version="v2026-09",
+                policy_text=policy,
+                source="后台配置",
+                refund_window_hours=window,
+                fee_rate=fee,
+                evidence_required=evidence,
+                evidence_types=evidence_types,
+                effective_from=RULE_EFFECTIVE_FROM,
+                effective_to=RULE_EFFECTIVE_TO,
+            )
+        )
         db.add(
             RescheduleRule(
                 product_id=product.id,

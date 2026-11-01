@@ -73,6 +73,17 @@ CHANGE_CHOICES = (
     "buy_only",
     "none",
 )
+# 售前槽位：同行人 → 产品适合人群；偏好 → 标签。
+PRESALE_SLOT_KEYS = ("city", "people", "date", "companions", "budget", "preferences")
+COMPANION_TO_SUITABLE = {
+    "带娃": "亲子",
+    "孩子": "亲子",
+    "亲子": "亲子",
+    "老人": "老人",
+    "长辈": "老人",
+    "情侣": "情侣",
+    "朋友": "朋友",
+}
 # 候选确认的确定性门禁：先看否定，再看肯定；判断对象只有本轮顾客消息。
 CANDIDATE_NEGATIVE_WORDS = (
     "都不是",
@@ -576,6 +587,15 @@ def _resolve_tool_args(
             if ticket_no:
                 resolved["ticket_no"] = str(ticket_no)
         return resolved
+    if tool == "search_products":
+        resolved = {}
+        for key in ("city", "category", "max_price", "suitable_for", "tags", "limit"):
+            value = args.get(key)
+            if value in (None, "") and key == "city":
+                value = slots.get("city")
+            if value not in (None, ""):
+                resolved[key] = value
+        return resolved
     if tool == "search_knowledge":
         query = str(args.get("query") or "").strip()
         return {"query": query} if query else {}
@@ -715,6 +735,44 @@ def _cancel_confirmation_text(
     ):
         return message[:200]
     return ""
+
+
+def _as_float(value: object) -> float | None:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _as_list(value: object) -> list[str]:
+    if isinstance(value, list):
+        return [str(item).strip() for item in value if str(item or "").strip()]
+    text = str(value or "").strip()
+    return [text] if text else []
+
+
+def _apply_presale_updates(task: ConversationTask | None, updates: dict) -> None:
+    """售前任务槽位：city/people/date/companions/budget/preferences 写入 task.slots。"""
+    if task is None or task.sop != "presale_recommend":
+        return
+    slots = dict(task.slots or {})
+    before = dict(slots)
+    for key in PRESALE_SLOT_KEYS:
+        value = updates.get(key)
+        if value in (None, "", [], {}):
+            continue
+        if key == "people":
+            number = _as_float(value)
+            slots[key] = int(number) if number is not None else str(value).strip()
+        elif key == "budget":
+            number = _as_float(value)
+            slots[key] = number if number is not None else str(value).strip()
+        elif key in ("companions", "preferences"):
+            slots[key] = value if isinstance(value, str) else "、".join(_as_list(value))
+        else:
+            slots[key] = str(value).strip()
+    if slots != before:
+        task.slots = slots
 
 
 def _apply_change_updates(task: ConversationTask | None, updates: dict) -> None:
@@ -1171,6 +1229,13 @@ def _apply_think(
         ask_slot = "candidate"
     elif ask_type == "ask_need":
         ask_slot = "intent"
+    # 售前追问允许模型用 ask_city/ask_people 等语义类型，统一归到 ask_slot。
+    if (
+        ask_type.startswith("ask_")
+        and ask_type not in cs.PENDING_TYPES
+        and ask_slot in ("city", "people", "date", "companions", "budget", "preferences")
+    ):
+        ask_type = "ask_slot"
     if action == "ask":
         if ask_type not in cs.PENDING_TYPES or ask_slot not in cs.PENDING_SLOTS:
             return handoff(
@@ -1312,6 +1377,7 @@ def _apply_think(
     next_step = str(updates.get("next_step") or "").strip()
     pending = _apply_refund_task_updates(db, state, task, updates, pending)
     _apply_change_updates(task, updates)
+    _apply_presale_updates(task, updates)
 
     # 顾客否定当前候选：清掉库里的待确认，保留本轮 pending 的 cursor 供下一批接续。
     if rejected_candidate and task is not None:
@@ -1448,11 +1514,15 @@ def _apply_think(
             narrative_only = not order_no and bool(fields) and all(
                 field in doc_fields for field in fields
             )
-            if not order_no and not narrative_only:
+            presale_task = (
+                task is not None
+                and not getattr(get_sop(task.sop), "requires_order", True)
+            )
+            if not order_no and not narrative_only and not presale_task:
                 return handoff(
                     prompts.REASON_INVALID_THINK, "reply_intent.order_no 缺失"
                 )
-            if order_no and not ORDER_NO_RE.fullmatch(order_no):
+            if order_no and not presale_task and not ORDER_NO_RE.fullmatch(order_no):
                 return handoff(
                     prompts.REASON_INVALID_THINK, f"订单号形状非法：{order_no}"
                 )
@@ -1927,6 +1997,8 @@ def _verify_impl(state: AgentState, db: Session) -> AgentState:
             "status_allowed": status_fields_for(sop, status),
         }
         for check_name in sop.checks:
+            if not getattr(sop, "requires_order", True) and check_name in ("order_identity", "customer_source", "status_fields"):
+                continue
             handler = VERIFY_CHECKS.get(check_name)
             if handler is None:
                 problems.append(

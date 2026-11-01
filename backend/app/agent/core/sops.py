@@ -34,6 +34,43 @@ REFUND_APPLY_TOOLS = (
     "cancel_refund_ticket",
 )
 
+# 售前推荐 skill：只读产品检索/详情/余位/知识库；不建工单、不代订。
+PRESALE_TOOLS = (
+    "search_products",
+    "get_product",
+    "check_availability",
+    "search_knowledge",
+)
+# 售前展示白名单：候选列表 + 产品维度 + 推荐理由（presale.* 由下游可选产出）。
+PRESALE_FIELDS = (
+    "product.candidates",
+    "presale.reason",
+    "product.product_name",
+    "product.category",
+    "product.description",
+    "product.list_price",
+    "product.page_url",
+    "product.entry_method",
+    "product.needs_reservation",
+    "product.available",
+    "product.remaining",
+    "product.target_date",
+    "product.data_missing",
+    "product.city",
+    "product.area",
+    "product.indoor",
+    "product.suitable_for",
+    "product.tags",
+    "doc.answer",
+)
+# 售前内部字段：候选 id/数量、产品 id 不对客。
+PRESALE_INTERNAL_FIELDS = (
+    "product.candidate_ids",
+    "product.candidate_count",
+    "product.product_id",
+    "product.id",
+)
+
 # 白名单（07 §5.2，完整事实键）。
 ORDER_QUERY_BASE_FIELDS = (
     "order.order_no",
@@ -156,6 +193,8 @@ class SOP:
         default_factory=lambda: dict(ORDER_QUERY_STATUS_FIELD_MAP)
     )
     checks: tuple[str, ...] = ORDER_QUERY_CHECKS
+    # 售前推荐不需要订单号：verify 跳过订单身份/来源核对。
+    requires_order: bool = True
     # 候选总展示量上限（不是每批大小）；超过后引导顾客直接给订单号。
     max_candidates: int = 15
 
@@ -186,6 +225,20 @@ SOPS: dict[str, SOP] = {
         policy_fields=REFUND_APPLY_POLICY_FIELDS,
         checks=ORDER_QUERY_CHECKS,
         max_candidates=15,
+    ),
+    "presale_recommend": SOP(
+        id="presale_recommend",
+        goal="按顾客城市/人群/预算/偏好从现有产品库推荐 2–3 个可买候选，不编造、不代订",
+        tools=PRESALE_TOOLS,
+        base_fields=(),
+        usage_fields=PRESALE_FIELDS,
+        policy_fields=(),
+        progress_fields=(),
+        document_fields=ORDER_QUERY_DOCUMENT_FIELDS,
+        internal_fields=PRESALE_INTERNAL_FIELDS,
+        checks=ORDER_QUERY_CHECKS,
+        requires_order=False,
+        max_candidates=3,
     ),
 }
 

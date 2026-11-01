@@ -18,6 +18,7 @@ THINK_INTENTS = (
     "apply_refund",
     "cancel_refund",
     "apply_reschedule",
+    "presale",
     "unknown",
     "multi",
 )

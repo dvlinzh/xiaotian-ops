@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import JSON, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .db import Base
@@ -37,6 +37,12 @@ class Product(Base):
     # 使用信息：入园方式（身份证/二维码/短信等）、是否需要预约。
     entry_method: Mapped[str] = mapped_column(String(100), default="")
     needs_reservation: Mapped[bool] = mapped_column(default=False)
+    # 售前推荐：城市/区域、室内外、适合人群、主题标签；没有的字段不展示。
+    city: Mapped[str] = mapped_column(String(50), default="", index=True)
+    area: Mapped[str] = mapped_column(String(100), default="")
+    indoor: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    suitable_for: Mapped[list] = mapped_column(JSON, default=list)
+    tags: Mapped[list] = mapped_column(JSON, default=list)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 

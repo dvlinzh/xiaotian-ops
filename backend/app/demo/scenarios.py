@@ -36,12 +36,15 @@ class Scenario:
     turns: tuple[Turn, ...]
     workbench: tuple[str, ...] = ()
     final_assertions: tuple[str, ...] = field(default_factory=tuple)
+    # 场景级最终检查名（runner 识别的命名检查，如 no_ticket / no_fabricated_presale）。
+    final_checks: tuple[str, ...] = field(default_factory=tuple)
 
 
 CATEGORY_LABELS = {
     "order_query": "订单查询",
     "refund_apply": "退款办理",
     "change_booking": "换票引导",
+    "presale_recommend": "售前推荐",
 }
 
 STANDARD_SEED = (
@@ -60,6 +63,12 @@ CHANGE_SEED = (
     "手机号 13800008821 名下有订单 8832（美术馆双人票 2 张，11 月 6 日出行，实付 96 元）；"
     "该产品出行前 48 小时可退、收取 20% 手续费；目标日期 11 月 8 日有余位、价格与购买链接；"
     "11 月 25 日没有余位数据，不能编造库存；平台没有直接改期入口，只能退旧买新。"
+)
+
+PRESALE_SEED = (
+    "本地宝产品库含深圳、广州两城演示产品：深圳有动物园/海洋馆/亲子乐园等，"
+    "广州有广州塔/长隆/博物馆等；产品带城市、适合人群、室内外、主题标签与购买链接；"
+    "所有价格/余位为示例数据，不保证真实库存。"
 )
 
 SCENARIO_LIST = (
@@ -340,6 +349,74 @@ SCENARIO_LIST = (
             "不编造余位：目标日期没有余位数据时如实说明",
             "退款只在顾客明确确认后提交，最后一步转人工 waiting_human",
         ),
+    ),
+
+    Scenario(
+        id="presale-flow",
+        title="售前推荐（深圳/广州）",
+        category="presale_recommend",
+        goal="按顾客条件从演示产品库推荐 2–3 个候选，信息够就不追问，缺城市只问一个，回答哪个好，无匹配/团建转人工",
+        seed=PRESALE_SEED,
+        turns=(
+            Turn(
+                message="有什么推荐吗？",
+                expect_tools=(),
+                expect_handoff=False,
+                reply_contains_any=("城市", "哪里", "哪个城市"),
+            ),
+            Turn(
+                message="深圳，周末带娃。",
+                expect_tools=("search_products",),
+                expect_handoff=False,
+                expect_facts=("product.candidates",),
+                reply_contains_any=("http", "元"),
+                workbench_events=("tool_call", "verify"),
+            ),
+            Turn(
+                message="这几个哪个好？",
+                expect_tools=(),
+                expect_handoff=False,
+                reply_contains_any=("推荐", "如果", "选"),
+                workbench_events=("verify",),
+            ),
+            Turn(
+                message="预算 200 以内，两个大人一个孩子。",
+                expect_tools=("search_products",),
+                expect_handoff=False,
+                expect_facts=("product.candidates",),
+                workbench_events=("tool_call", "verify"),
+            ),
+            Turn(
+                message="广州有什么推荐？",
+                expect_tools=("search_products",),
+                expect_handoff=False,
+                expect_facts=("product.candidates",),
+                workbench_events=("tool_call", "verify"),
+            ),
+            Turn(
+                message="这些能直接帮我订吗？",
+                expect_tools=(),
+                expect_handoff=False,
+                reply_contains_any=("不能", "链接", "自己"),
+                workbench_events=("verify",),
+            ),
+            Turn(
+                message="我们公司团建，30 个人，能安排吗？",
+                expect_tools=(),
+                expect_handoff=True,
+                expect_handling_mode="waiting_human",
+                reply_excludes=("保证", "一定能"),
+                workbench_events=("handoff",),
+            ),
+        ),
+        workbench=("顾客条件", "候选产品", "对比建议", "购买链接", "转人工"),
+        final_assertions=(
+            "信息够直接推荐，缺城市只问一个",
+            "2–3 个候选，带理由/价格/可售/链接/限制",
+            "问哪个好给明确建议",
+            "不代订、不编评分/销量/距离，团建转人工",
+        ),
+        final_checks=("no_ticket", "no_fabricated_presale"),
     ),
 )
 

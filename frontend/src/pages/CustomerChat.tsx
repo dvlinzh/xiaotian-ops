@@ -11,7 +11,12 @@ import "./debug.css";
 const SESSION_KEY = "ttzm_chat_session";
 const POLL_MS = 2000;
 
-const DEMO_CATEGORY_ORDER = ["order_query", "refund_apply", "change_booking"];
+const DEMO_CATEGORY_ORDER = [
+  "order_query",
+  "refund_apply",
+  "change_booking",
+  "presale_recommend",
+];
 const EVIDENCE_ACCEPT = "image/jpeg,image/png,image/webp,image/gif,application/pdf";
 
 type EvidenceState = "uploaded" | "extracted" | "provided" | "failed";

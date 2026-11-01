@@ -39,6 +39,26 @@ def ensure_schema() -> None:
                 "needs_reservation",
                 "ALTER TABLE products ADD COLUMN needs_reservation BOOLEAN DEFAULT 0",
             ),
+            (
+                "city",
+                "ALTER TABLE products ADD COLUMN city VARCHAR(50) DEFAULT ''",
+            ),
+            (
+                "area",
+                "ALTER TABLE products ADD COLUMN area VARCHAR(100) DEFAULT ''",
+            ),
+            (
+                "indoor",
+                "ALTER TABLE products ADD COLUMN indoor BOOLEAN",
+            ),
+            (
+                "suitable_for",
+                "ALTER TABLE products ADD COLUMN suitable_for JSON",
+            ),
+            (
+                "tags",
+                "ALTER TABLE products ADD COLUMN tags JSON",
+            ),
         ):
             if column_name in product_columns:
                 continue

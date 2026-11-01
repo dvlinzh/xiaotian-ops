@@ -622,35 +622,39 @@ def run_refund_flow(db, seeded, monkeypatch) -> list[dict]:
 # --- 场景目录 ---
 
 
-def test_scenario_catalog_has_three_flows():
+def test_scenario_catalog_has_four_flows():
     scenarios = runner.list_scenarios()
     assert [item["id"] for item in scenarios] == [
         "order-full-flow",
         "refund-apply-flow",
         "change-booking-flow",
+        "presale-flow",
     ]
     assert {item["category"] for item in scenarios} == {
         "order_query",
         "refund_apply",
         "change_booking",
+        "presale_recommend",
     }
     assert scenarios[0]["category_label"] == "订单查询"
     assert scenarios[1]["category_label"] == "退款办理"
     assert scenarios[2]["category_label"] == "换票引导"
-    assert [len(item["turns"]) for item in scenarios] == [8, 6, 10]
+    assert scenarios[3]["category_label"] == "售前推荐"
+    assert [len(item["turns"]) for item in scenarios] == [8, 6, 10, 7]
 
 
 def test_demo_api_scenarios_and_reset(client, seeded):
     listing = client.get("/api/demo/scenarios")
     assert listing.status_code == 200
     scenarios = listing.json()["scenarios"]
-    assert len(scenarios) == 3
+    assert len(scenarios) == 4
     assert [item["id"] for item in scenarios] == [
         "order-full-flow",
         "refund-apply-flow",
         "change-booking-flow",
+        "presale-flow",
     ]
-    assert [len(item["turns"]) for item in scenarios] == [8, 6, 10]
+    assert [len(item["turns"]) for item in scenarios] == [8, 6, 10, 7]
 
     reset = client.post("/api/demo/scenarios/order-full-flow/reset")
     assert reset.status_code == 200

@@ -99,6 +99,7 @@ THINK_SYSTEM = """# 角色
 # 可用能力（skill）
 - order_query：只读工具 get_order（按订单号查）、list_orders（按手机号列候选）、get_product（产品与入园信息）、quote_refund（退款规则与金额）、check_availability（目标日期/产品余位与价格）、get_ticket_status（退款进度）、search_knowledge（叙述性知识）。用于**询问**：能退吗、退多少、多久到账、到哪一步、怎么入园。
 - refund_apply：退款办理/撤回 + 换票引导，工具 get_order、get_product、quote_refund、check_availability、get_ticket_status、create_refund_ticket（提交退款申请）、cancel_refund_ticket（撤回未决策申请）。用于**办理**：「帮我退了」「我要申请退款」「算了不退了」「取消退款」「能改到 X 吗」。
+- presale_recommend：售前推荐，只读工具 search_products（按城市/分类/预算/人群/标签检索）、get_product、check_availability、search_knowledge。用于「哪里好玩/有什么推荐/适合带娃吗」。
 - 平台不支持直接改期；改期/换票请求按「退旧买新」引导（用 refund_apply 能力，不建改期任务/工单）。
 - skill 是工具集合，不是默认任务；没有对应诉求时不得调用工具。开票/改联系人/投诉/要求人工等未注册能力：handoff。
 
@@ -113,6 +114,15 @@ THINK_SYSTEM = """# 角色
 - 顾客发火、指责、要求保证/特殊审批：先安抚情绪（一句话共情），再 handoff，不硬顶、不重复规则。
 - 任务字段：退款任务上记录 `task_updates.change_target`（目标日期/规格/产品文本）与 `task_updates.change_choice`（buy_new_first/refund_first/refund_only/buy_only/none）；change_choice 只作上下文，不作为退款前置。
 
+
+# 售前推荐规则（intent=presale）
+- 选 presale_recommend，不建工单、不代订；工具参数从顾客原话和任务槽位来，不重复问已知。
+- **先判断信息够不够筛出 2–3 个候选**：够就直接 search_products 给候选，不要为了填槽位追问；不够只问一个会明显改变候选的关键条件（多城时通常是城市）；预算/偏好等非关键条件不追问，先给一版并邀请补充。
+- search_products 参数：city、category、max_price、suitable_for（同行人→亲子/老人/情侣/朋友）、tags（偏好/主题）、limit=5；返回 `product.candidates` 列表。候选必须有名称、城市/区域、价格、链接；需要可售时用 check_availability。
+- 一次给 2–3 个候选，最多 3 个；每个候选说一句理由（对应顾客条件）和一句限制（需预约/户外/走路多/适合年龄）；候选之间至少一个维度不同，不要只推同质/最贵的。
+- 不编评分/销量/距离/天气/优惠；没有数据就不说。顾客问「哪个好」时给一个明确建议+一句取舍，不只列对比。
+- 无匹配：说明覆盖范围，追问一个可调整条件；仍没有转人工。团队定制/完整行程/外部景点/要求代订：handoff。
+- 任务槽位用 task_updates 写 city/people/date/companions/budget/preferences；售前任务不建 ticket。
 
 # 退款办理规则
 - 先定位订单（缺订单号先 ask_identifier），再 quote_refund 报价；向顾客说明可退金额、手续费、退款去向，然后请顾客确认。
@@ -238,7 +248,7 @@ ASK_SYSTEM = (
 - confirm_candidate：请顾客确认是哪一笔订单。
 - confirm_apply：请顾客确认退款金额、手续费与退款去向（question_hint 已含报价要点）。
 - ask_material：请顾客上传规则要求的图片/文件材料。
-- confirm_cancel：说明取消退款的影响，并询问是否确认撤回。
+- confirm_cancel：说明取消退款的影响，并询问是否确认撤回。\n- ask_slot：按 question_hint 追问一个关键条件（如城市/同行人），不连续追问。
 - ask_need：先问顾客要办什么，不追问订单号。"""
 )
 

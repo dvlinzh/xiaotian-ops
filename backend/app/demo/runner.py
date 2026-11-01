@@ -419,6 +419,54 @@ def run_step(
                 ),
             }
         )
+        for check_name in scenario.final_checks:
+            if check_name == "no_ticket":
+                ticket_count = (
+                    db.query(Ticket)
+                    .filter(Ticket.session_id == session_id)
+                    .count()
+                )
+                checks.append(
+                    {
+                        "name": "no_ticket",
+                        "ok": ticket_count == 0,
+                        "detail": (
+                            "本次会话未建工单"
+                            if ticket_count == 0
+                            else f"产生了 {ticket_count} 张工单"
+                        ),
+                    }
+                )
+            elif check_name == "no_fabricated_presale":
+                forbidden = (
+                    "rating",
+                    "score",
+                    "sales",
+                    "distance",
+                    "weather",
+                    "discount",
+                )
+                rows = (
+                    db.query(ConversationFact)
+                    .filter(ConversationFact.session_id == session_id)
+                    .all()
+                )
+                hit = [
+                    row.key
+                    for row in rows
+                    if any(word in str(row.key).lower() for word in forbidden)
+                ]
+                checks.append(
+                    {
+                        "name": "no_fabricated_presale",
+                        "ok": not hit,
+                        "detail": (
+                            "未编造评分/销量/距离/天气/优惠"
+                            if not hit
+                            else f"出现可疑事实：{'、'.join(hit)}"
+                        ),
+                    }
+                )
         if ok:
             last_mode = scenario.turns[-1].expect_handling_mode
             if last_mode:
@@ -553,6 +601,7 @@ def serialize_scenario(scenario: Scenario) -> dict:
         ],
         "workbench": list(scenario.workbench),
         "final_assertions": list(scenario.final_assertions),
+        "final_checks": list(scenario.final_checks),
     }
 
 

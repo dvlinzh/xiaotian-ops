@@ -45,6 +45,7 @@ PENDING_TYPES = (
     "confirm_apply",
     "ask_material",
     "confirm_cancel",
+    "ask_slot",
 )
 PENDING_SLOTS = (
     "order_no",
@@ -54,6 +55,12 @@ PENDING_SLOTS = (
     "apply_confirm",
     "material",
     "cancel_confirm",
+    "city",
+    "people",
+    "date",
+    "companions",
+    "budget",
+    "preferences",
 )
 # 退款办理任务字段（设计 06 §2.1 / 08 §5）。
 MATERIAL_STATUSES = ("none", "uploaded", "extracted", "provided", "missing")
