@@ -1032,7 +1032,11 @@ def test_think_quote_refund_reuses_order_no_from_facts(db):
     assert task.slots["order_no"] == "8821"
 
 
-def test_think_quote_reschedule_passes_target_date(db):
+def test_think_change_booking_passes_availability_args(db):
+    """换票引导：改期报价不再用，改调 check_availability(product_id, date)。"""
+    cs.upsert_fact(
+        db, "S-tr", "order.product_id", 7, source_type="tool", source_ref="order:8821"
+    )
     cs.upsert_fact(
         db, "S-tr", "order.order_no", "8821", source_type="tool", source_ref="order:8821"
     )
@@ -1041,9 +1045,13 @@ def test_think_quote_reschedule_passes_target_date(db):
             "think": [
                 _think(
                     "tool",
-                    plan={
-                        "tool": "quote_reschedule",
-                        "args": {"order_no": "8821", "target_date": "2026-11-05"},
+                    understanding=_understanding(
+                        intent="apply_reschedule", caps=["refund_apply"], goal="换票"
+                    ),
+                    plan={"steps": ["check_availability"], "current": 0},
+                    plan_step={
+                        "tool": "check_availability",
+                        "args": {"date": "2026-11-05"},
                     },
                 )
             ]
@@ -1052,9 +1060,28 @@ def test_think_quote_reschedule_passes_target_date(db):
     state = nodes.think_node(_state(db, "S-tr", "能改到 11 月 5 日吗？"), db, fake)
     assert state["think_decision"] == "tool"
     assert state["plan_step"] == {
-        "tool": "quote_reschedule",
-        "args": {"order_no": "8821", "target_date": "2026-11-05"},
+        "tool": "check_availability",
+        "args": {"product_id": 7, "date": "2026-11-05"},
     }
+    task = db.get(ConversationTask, state["task_id"])
+    assert task.sop == "refund_apply"
+    assert task.kind == "refund"
+
+
+def test_think_quote_reschedule_is_not_registered(db):
+    fake = FakeModel(
+        {
+            "think": [
+                _think(
+                    "tool",
+                    plan_step={"tool": "quote_reschedule", "args": {"order_no": "8821"}},
+                )
+            ]
+        }
+    )
+    state = nodes.think_node(_state(db, "S-resched", "改期费多少？"), db, fake)
+    assert state["think_decision"] == "handoff"
+    assert state["handoff_reason"] == "invalid_think"
 
 
 def test_think_write_request_hands_off_without_tool(db):
@@ -1559,13 +1586,13 @@ def test_verify_passes_with_confirmed_order_and_facts(db):
 
 def test_sop_config_matches_new_design(db):
     sop = sops.SOPS["order_query"]
-    # 7 个只读工具
+    # 7 个只读工具：改期报价不再注册，换票用 check_availability
     assert sop.tools == (
         "get_order",
         "list_orders",
         "get_product",
         "quote_refund",
-        "quote_reschedule",
+        "check_availability",
         "get_ticket_status",
         "search_knowledge",
     )
@@ -1576,15 +1603,28 @@ def test_sop_config_matches_new_design(db):
     assert "order.ticket_count" in sop.base_fields
     assert "product.entry_method" in sop.usage_fields
     assert "product.needs_reservation" in sop.usage_fields
+    assert "product.available" in sop.usage_fields
+    assert "product.remaining" in sop.usage_fields
+    assert "product.target_date" in sop.usage_fields
     assert "refund.can_refund" in sop.policy_fields
     assert "refund.arrival_text" in sop.policy_fields
-    assert "reschedule.target_available" in sop.policy_fields
+    # 改期=退旧买新：不讲改期费，reschedule.* 内部化
+    assert "reschedule.target_available" not in sop.policy_fields
+    assert "reschedule.fee_amount" not in sop.allowed_fields
+    assert "reschedule.fee_amount" in sop.internal_fields
     assert "after_sales_ticket.status_text" in sop.progress_fields
     assert "after_sales_ticket.ticket_no" in sop.internal_fields
     assert "after_sales_ticket.ticket_no" not in sop.progress_fields
     assert "after_sales_ticket.ticket_no" not in sop.allowed_fields
     assert "order.product_id" in sop.internal_fields
     assert "order.business_customer_name" not in sop.allowed_fields
+    # 换票/退款共用 refund_apply，不新增 reschedule SOP
+    assert "reschedule_apply" not in sops.SOPS
+    refund_sop = sops.SOPS["refund_apply"]
+    assert "get_product" in refund_sop.tools
+    assert "check_availability" in refund_sop.tools
+    assert "quote_reschedule" not in refund_sop.tools
+    assert "product.available" in refund_sop.allowed_fields
     # 状态入口字段使用完整事实键
     assert sop.status_field_map["待支付"] == ("order.pay_entry",)
     assert sop.status_field_map["已支付未使用"] == ()
@@ -2678,6 +2718,175 @@ def test_verify_rejects_after_sales_ticket_no_as_display_field(db):
     assert "after_sales_ticket.ticket_no" in {
         fact.key for fact in db.query(ConversationFact).all()
     }
+
+
+# --- 换票引导（改期=退旧买新） ---
+
+
+def test_think_change_booking_writes_change_slots_no_reschedule_task(db):
+    fake = FakeModel(
+        {
+            "think": [
+                _think(
+                    "tool",
+                    understanding=_understanding(
+                        intent="apply_reschedule", caps=["refund_apply"], goal="换票"
+                    ),
+                    slots=[{"slot": "order_no", "value": "8821", "quote": "订单 8821"}],
+                    plan_step={
+                        "tool": "check_availability",
+                        "args": {"product_id": 7, "date": "2026-11-05"},
+                    },
+                    task_updates={
+                        "change_target": "11 月 5 日",
+                        "change_choice": "buy_new_first",
+                    },
+                )
+            ]
+        }
+    )
+    state = nodes.think_node(
+        _state(db, "S-chg", "能改到 11 月 5 日吗？订单 8821"), db, fake
+    )
+    assert state["think_decision"] == "tool"
+    task = db.get(ConversationTask, state["task_id"])
+    assert task.sop == "refund_apply"
+    assert task.kind == "refund"
+    assert task.slots["order_no"] == "8821"
+    assert task.slots["change_target"] == "11 月 5 日"
+    assert task.slots["change_choice"] == "buy_new_first"
+    # 不建改期任务/工单
+    assert (
+        db.query(ConversationTask)
+        .filter(ConversationTask.sop == "reschedule_apply")
+        .count()
+        == 0
+    )
+    event = db.query(AgentEvent).filter(AgentEvent.type == "think_decision").one()
+    assert event.payload["change_target"] == "11 月 5 日"
+    assert event.payload["change_choice"] == "buy_new_first"
+
+
+def test_act_check_availability_writes_availability_facts(db, seeded, monkeypatch):
+    from app.agent import toolbox
+
+    def fake_availability(db, product_id, date, **kwargs):
+        del db, kwargs
+        return toolbox.ToolResult(
+            tool="check_availability",
+            ok=True,
+            data={
+                "product_id": product_id,
+                "date": date,
+                "available": True,
+                "remaining": 10,
+                "data_missing": False,
+            },
+            facts=[
+                toolbox._fact("product.available", True, f"product:{product_id}"),
+                toolbox._fact("product.remaining", 10, f"product:{product_id}"),
+                toolbox._fact("product.target_date", date, f"product:{product_id}"),
+            ],
+        )
+
+    monkeypatch.setitem(
+        toolbox.TOOL_SPECS,
+        "check_availability",
+        toolbox.ToolSpec("check_availability", "read", fake_availability),
+    )
+    result = _act(
+        db,
+        "S-avail",
+        "check_availability",
+        {"product_id": seeded.zoo.id, "date": "2026-11-05"},
+    )
+    assert result["tool_result"]["ok"] is True
+    facts = _facts_of(db, "S-avail")
+    assert facts["product.available"] is True
+    assert facts["product.remaining"] == 10
+    assert facts["product.target_date"] == "2026-11-05"
+    obs = result["turn_run"]["observations"][0]
+    assert obs["tool"] == "check_availability"
+    assert obs["summary"]["available"] is True
+    assert obs["summary"]["remaining"] == 10
+
+
+def test_verify_rejects_reschedule_fee_as_display_field(db):
+    """对客不讲改期费：reply fields 含 reschedule.* 被 field_not_allowed 打回。"""
+    task = _refund_task(db, "S-no-fee")
+    _seed_order_facts(db, "S-no-fee", task_id=task.id)
+    cs.upsert_fact(
+        db,
+        "S-no-fee",
+        "reschedule.fee_amount",
+        12.8,
+        source_type="rule",
+        source_ref="rule:1",
+        task_id=task.id,
+    )
+    db.flush()
+    state = _verify_state(
+        db,
+        "S-no-fee",
+        task,
+        {"order_no": "8821", "fields": ["reschedule.fee_amount"]},
+    )
+    result = nodes.verify_node(state, db)
+    assert result["verify_passed"] is False
+    assert "field_not_allowed" in {item["code"] for item in result["problems"]}
+
+
+def test_think_change_booking_refund_without_new_ticket_allowed(db):
+    """先退/只退不以买到新票为前置：确认后可直接调 create_refund_ticket。"""
+    task = _quoted_refund_task(db, "S-chg-refund")
+    task.slots = {**dict(task.slots or {}), "change_choice": "refund_only"}
+    cs.record_confirmation(task, text="确认退款")
+    db.flush()
+    fake = FakeModel(
+        {
+            "think": [
+                _think(
+                    "tool",
+                    understanding=_understanding(
+                        intent="apply_reschedule", caps=["refund_apply"], goal="先退旧票"
+                    ),
+                    plan_step={"tool": "create_refund_ticket", "args": {}},
+                )
+            ]
+        }
+    )
+    state = nodes.think_node(
+        _state(db, "S-chg-refund", "先退旧票，确认退款", task_id=task.id), db, fake
+    )
+    assert state["think_decision"] == "tool"
+    assert state["plan_step"]["tool"] == "create_refund_ticket"
+    assert state["plan_step"]["args"]["order_no"] == "8821"
+    # 没有新票购买证明/新票事实也能提交
+    assert "product.available" not in _facts_of(db, "S-chg-refund")
+
+
+@pytest.mark.parametrize(
+    "message", ["只改其中一张票可以吗", "你们就是不想给我改，我要投诉"]
+)
+def test_think_change_booking_special_cases_handoff(db, message):
+    fake = FakeModel(
+        {
+            "think": [
+                _think(
+                    "handoff",
+                    understanding=_understanding(
+                        intent="apply_reschedule", caps=["refund_apply"], goal="换票"
+                    ),
+                    handoff_reason="unsupported_sop",
+                )
+            ]
+        }
+    )
+    state = nodes.think_node(_state(db, "S-chg-h", message), db, fake)
+    assert state["think_decision"] == "handoff"
+    assert state["handoff_reason"] == "unsupported_sop"
+    assert db.query(ConversationTask).count() == 0
+    assert db.query(Ticket).count() == 0
 
 
 def test_handoff_queue_snapshot_counts_waiting_and_agents(db, seeded):

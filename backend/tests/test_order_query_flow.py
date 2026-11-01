@@ -1238,7 +1238,7 @@ def test_status_returns_matching_fact_fields(db, seeded, case):
     assert single_task(db, result["session_id"]).status == "done"
 
 
-# --- 5.2 售后问答：退款 / 到账 / 窗口 / 改期 / 入园 / 进度 ---
+# --- 5.2 售后问答：退款 / 到账 / 窗口 / 换票引导 / 入园 / 进度 ---
 
 
 def test_refund_question_answers_rules_and_amount(db, seeded):
@@ -1358,30 +1358,39 @@ def test_refund_window_closed_returns_can_refund_false(db, seeded):
     assert tool_call_names(db, session_id)[-1] == "quote_refund"
 
 
-def test_reschedule_quote_returns_fee_and_availability(db, seeded):
+def test_change_request_guides_repurchase_not_handoff(db, seeded):
+    """改期=退旧买新：查新票可售、不走 handoff、不调用改期报价工具。"""
     order = seeded.order_full
     session_id = query_order_first_turn(db, order)
-    reply_text = "可以改期，改期费 12.80 元；目标日期还有 10 个余位。"
+    reply_text = (
+        f"平台不能直接改期，需要退旧票再买新票；{TARGET_DATE} 还有 10 张余票。"
+        "旧票退款和买新票是两笔独立操作，您可以选先买新再退旧、先退旧再买新或只退/只买。"
+    )
 
     result, _fake = run_turn(
         db,
         session_id,
-        f"能改到 {TARGET_DATE} 吗？改期费多少？",
+        f"能改到 {TARGET_DATE} 吗？",
         think=[
             think_tool(
-                "quote_reschedule",
-                {"order_no": order.order_no, "target_date": TARGET_DATE},
-                slots=[slot("order_no", order.order_no, f"订单 {order.order_no}")],
+                "check_availability",
+                {"product_id": seeded.zoo.id, "date": TARGET_DATE},
+                understanding=make_understanding(
+                    intent="apply_reschedule",
+                    goal="换票（退旧买新）",
+                    capabilities=["refund_apply"],
+                    reason="顾客想改日期，按退旧买新引导",
+                ),
             ),
             think_reply(
                 order.order_no,
-                [
-                    "reschedule.rule_text",
-                    "reschedule.can_reschedule",
-                    "reschedule.fee_amount",
-                    "reschedule.target_available",
-                    "reschedule.remaining",
-                ],
+                ["product.available", "product.remaining", "product.target_date"],
+                understanding=make_understanding(
+                    intent="apply_reschedule",
+                    goal="说明退旧买新与新票可售",
+                    capabilities=["refund_apply"],
+                    reason="已查到新票可售",
+                ),
             ),
         ],
         respond=[reply_text],
@@ -1389,14 +1398,17 @@ def test_reschedule_quote_returns_fee_and_availability(db, seeded):
 
     assert result["handoff"] is False
     assert result["verify_result"]["passed"] is True
-    assert tool_call_names(db, session_id)[-1] == "quote_reschedule"
+    assert result["reply"] == reply_text
+    assert "退旧" in result["reply"] and "买新" in result["reply"]
+    assert "12.80" not in result["reply"]  # 不对客报改期费
+    calls = tool_call_names(db, session_id)
+    assert calls[-1] == "check_availability"
+    assert "quote_reschedule" not in calls
     facts = fact_map(db, session_id)
-    assert facts["reschedule.can_reschedule"] is True
-    assert facts["reschedule.fee_amount"] == 12.8
-    assert facts["reschedule.target_available"] is True
-    assert facts["reschedule.remaining"] == 10
-    assert "12.80" in result["reply"]
-    assert "余位" in result["reply"]
+    assert facts["product.available"] is True
+    assert facts["product.remaining"] == 10
+    assert not [key for key in facts if key.startswith("reschedule.")]
+    assert all(task.sop != "reschedule" for task in session_tasks(db, session_id))
 
 
 def test_entry_method_and_reservation_from_product(db, seeded):
@@ -1518,7 +1530,7 @@ def test_write_action_hands_off_without_read_tools(db, seeded):
     result, _fake = run_turn(
         db,
         session_id,
-        "那帮我改期到明天吧",
+        "那帮我改下联系人吧",
         think=[think_handoff("unsupported_sop")],
         respond=[HANDOFF_REPLY_TEXT],
     )
@@ -1578,8 +1590,8 @@ def test_verify_rejects_unconfirmed_order_detail_and_think_asks(db, seeded):
 
 @pytest.mark.parametrize(
     "message",
-    ["订单 8821 帮我开张发票", "订单 8821 帮我改期到明天"],
-    ids=["invoice", "reschedule"],
+    ["订单 8821 帮我开张发票", "订单 8821 帮我改下联系人"],
+    ids=["invoice", "contact"],
 )
 def test_unsupported_request_hands_off_with_fixed_reply(db, seeded, message):
     result, _fake = run_turn(

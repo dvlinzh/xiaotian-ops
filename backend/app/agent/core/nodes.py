@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import math
 import re
+from datetime import datetime
 
 from sqlalchemy.orm import Session
 
@@ -64,6 +65,14 @@ CANCEL_EXPLICIT_WORDS = (
     "取消这笔退款",
 )
 CANCEL_CONFIRM_ANSWER_WORDS = ("确认", "是的", "撤回", "取消")
+# 换票引导：顾客选择（只作上下文，不作为退款前置）。
+CHANGE_CHOICES = (
+    "buy_new_first",
+    "refund_first",
+    "refund_only",
+    "buy_only",
+    "none",
+)
 # 候选确认的确定性门禁：先看否定，再看肯定；判断对象只有本轮顾客消息。
 CANDIDATE_NEGATIVE_WORDS = (
     "都不是",
@@ -509,9 +518,22 @@ def _resolve_tool_args(
             return {"product_id": int(product_id)}
         except (TypeError, ValueError):
             return {}
+    if tool == "check_availability":
+        product_id = (
+            args.get("product_id")
+            or facts.get("order.product_id")
+            or slots.get("product_id")
+        )
+        date = args.get("date") or args.get("target_date")
+        if product_id in (None, "") or date in (None, ""):
+            return {}
+        try:
+            resolved_product_id = int(product_id)
+        except (TypeError, ValueError):
+            return {}
+        return {"product_id": resolved_product_id, "date": str(date).strip()}
     if tool in (
         "quote_refund",
-        "quote_reschedule",
         "get_ticket_status",
         "create_refund_ticket",
         "cancel_refund_ticket",
@@ -519,8 +541,6 @@ def _resolve_tool_args(
         if not order_no:
             return {}
         resolved = {"order_no": order_no}
-        if tool == "quote_reschedule" and args.get("target_date"):
-            resolved["target_date"] = str(args["target_date"])
         if tool == "get_ticket_status" and args.get("ticket_no"):
             resolved["ticket_no"] = str(args["ticket_no"])
         if tool == "create_refund_ticket":
@@ -645,7 +665,6 @@ def _auto_reuse_order_no(
     if action == "tool" and tool in (
         "get_order",
         "quote_refund",
-        "quote_reschedule",
         "get_ticket_status",
         "create_refund_ticket",
         "cancel_refund_ticket",
@@ -696,6 +715,22 @@ def _cancel_confirmation_text(
     ):
         return message[:200]
     return ""
+
+
+def _apply_change_updates(task: ConversationTask | None, updates: dict) -> None:
+    """换票引导：change_target/change_choice 只写退款任务槽位（不建改期任务/工单）。"""
+    if task is None or task.sop != "refund_apply":
+        return
+    slots = dict(task.slots or {})
+    before = dict(slots)
+    target = str(updates.get("change_target") or "").strip()
+    choice = str(updates.get("change_choice") or "").strip()
+    if target:
+        slots["change_target"] = target[:200]
+    if choice in CHANGE_CHOICES:
+        slots["change_choice"] = choice
+    if slots != before:
+        task.slots = slots
 
 
 def _apply_refund_task_updates(
@@ -885,6 +920,7 @@ def think_node(state: AgentState, db: Session, complete) -> AgentState:
         "selected_task_id": task.id if task is not None else None,
         "facts": [{"key": key, "value": value} for key, value in facts.items()],
         "pending_question": pending or None,
+        "current_date": datetime.utcnow().strftime("%Y-%m-%d"),
         "previous_problems": state.get("problems") or [],
         "skills": [
             {
@@ -1275,6 +1311,7 @@ def _apply_think(
     stage = str(updates.get("stage") or "").strip()
     next_step = str(updates.get("next_step") or "").strip()
     pending = _apply_refund_task_updates(db, state, task, updates, pending)
+    _apply_change_updates(task, updates)
 
     # 顾客否定当前候选：清掉库里的待确认，保留本轮 pending 的 cursor 供下一批接续。
     if rejected_candidate and task is not None:
@@ -1475,6 +1512,8 @@ def _apply_think(
             "reply_fields": decision.get("reply_intent", {}).get("fields"),
             "handoff_reason": decision.get("handoff_reason"),
             "forced_confirm_apply": forced_confirm_apply,
+            "change_target": (dict(task.slots or {}).get("change_target") if task is not None else None),
+            "change_choice": (dict(task.slots or {}).get("change_choice") if task is not None else None),
             "validated": action != "handoff",
             "turn_run": turn_run,
         },
@@ -1568,6 +1607,11 @@ def act_node(state: AgentState, db: Session) -> AgentState:
                     "can_refund",
                     "can_reschedule",
                     "target_date",
+                    "date",
+                    "available",
+                    "remaining",
+                    "price",
+                    "page_url",
                     "ticket_no",
                     "status",
                 )
@@ -2037,8 +2081,11 @@ def _fallback_reply(material_pack: dict) -> str:
         "refund.fee_amount",
         "refund.arrival_text",
         "refund.destination_text",
-        "reschedule.can_reschedule",
-        "reschedule.fee_amount",
+        "product.available",
+        "product.remaining",
+        "product.target_date",
+        "product.list_price",
+        "product.page_url",
         "after_sales_ticket.kind_text",
         "after_sales_ticket.status_text",
         "refund_ticket.status_text",

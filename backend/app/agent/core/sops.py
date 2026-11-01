@@ -13,19 +13,22 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 # 工具：定位订单 + 只读售后问答；办理类不注册只读 SOP 的写工具。
+# 换票（改期）按「退旧买新」引导：改期报价 quote_reschedule 不再对客，改用 check_availability。
 ORDER_QUERY_TOOLS = (
     "get_order",
     "list_orders",
     "get_product",
     "quote_refund",
-    "quote_reschedule",
+    "check_availability",
     "get_ticket_status",
     "search_knowledge",
 )
-# 退款办理 skill：读复用 + 两个写工具（撤回/建单）。
+# 退款办理 skill：读复用（含换票引导的余位/产品查询）+ 两个写工具（撤回/建单）。
 REFUND_APPLY_TOOLS = (
     "get_order",
+    "get_product",
     "quote_refund",
+    "check_availability",
     "get_ticket_status",
     "create_refund_ticket",
     "cancel_refund_ticket",
@@ -43,12 +46,18 @@ ORDER_QUERY_BASE_FIELDS = (
     "order.customer_name",
 )
 ORDER_QUERY_USAGE_FIELDS = (
+    "product.product_name",
     "product.category",
     "product.description",
     "product.list_price",
     "product.page_url",
     "product.entry_method",
     "product.needs_reservation",
+    # 换票引导：新票/目标日期可售状态（check_availability 只读工具产出）。
+    "product.available",
+    "product.remaining",
+    "product.target_date",
+    "product.data_missing",
 )
 ORDER_QUERY_POLICY_FIELDS = (
     "refund.rule_text",
@@ -62,13 +71,6 @@ ORDER_QUERY_POLICY_FIELDS = (
     "refund.deadline_at",
     "refund.arrival_text",
     "refund.destination_text",
-    "reschedule.rule_text",
-    "reschedule.window_hours",
-    "reschedule.fee_rate",
-    "reschedule.can_reschedule",
-    "reschedule.fee_amount",
-    "reschedule.target_available",
-    "reschedule.remaining",
 )
 ORDER_QUERY_PROGRESS_FIELDS = (
     # 工单事实统一 after_sales_ticket.*（05 §2.5）；refund_ticket.* 为旧前缀兼容。
@@ -93,6 +95,15 @@ ORDER_QUERY_INTERNAL_FIELDS = (
     "refund.evidence_files",
     "reschedule.rule_id",
     "reschedule.reason_text",
+    # 改期=退旧买新：旧的改期报价字段不再对客（保留实现但不在白名单）。
+    "reschedule.rule_text",
+    "reschedule.window_hours",
+    "reschedule.fee_rate",
+    "reschedule.can_reschedule",
+    "reschedule.fee_amount",
+    "reschedule.target_available",
+    "reschedule.remaining",
+    "reschedule.target_date",
     "refund_ticket.status",
     "after_sales_ticket.ticket_no",
     "refund_ticket.ticket_no",
@@ -163,14 +174,14 @@ class SOP:
 SOPS: dict[str, SOP] = {
     "order_query": SOP(
         id="order_query",
-        goal="定位订单，并回答订单、产品、退款/改期规则与退款进度的只读询问",
+        goal="定位订单，并回答订单、产品、退款规则与退款进度的只读询问；换票请求进入退旧买新引导",
         tools=ORDER_QUERY_TOOLS,
         checks=ORDER_QUERY_CHECKS,
         max_candidates=15,
     ),
     "refund_apply": SOP(
         id="refund_apply",
-        goal="协助顾客提交退款申请，或在客服未决策前撤回退款申请",
+        goal="协助顾客提交退款申请、撤回未决策申请，或按退旧买新引导换票（改期=退款+买新票）",
         tools=REFUND_APPLY_TOOLS,
         policy_fields=REFUND_APPLY_POLICY_FIELDS,
         checks=ORDER_QUERY_CHECKS,

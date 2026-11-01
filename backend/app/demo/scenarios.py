@@ -1,4 +1,4 @@
-"""演示场景目录：订单查询问答、退款办理两个多轮场景。
+"""演示场景目录：订单查询问答、退款办理、换票引导三个多轮场景。
 
 断言只检查工具调用、任务本、事实本与审计事件，不比对模型具体措辞；
 演示时任一断言失败，演示器停在当前步骤。
@@ -17,6 +17,7 @@ class Turn:
     expect_handling_mode: str | None = None
     expect_facts: tuple[str, ...] = ()
     expect_fact_values: tuple[tuple[str, object], ...] = ()
+    expect_task_slots: tuple[tuple[str, object], ...] = ()
     expect_tool_anomaly: str | None = None
     expect_pending_slot: str | None = None
     expect_pending_type: str | None = None
@@ -40,6 +41,7 @@ class Scenario:
 CATEGORY_LABELS = {
     "order_query": "订单查询",
     "refund_apply": "退款办理",
+    "change_booking": "换票引导",
 }
 
 STANDARD_SEED = (
@@ -52,6 +54,12 @@ REFUND_SEED = (
     "手机号 13800008821 名下有订单 8831（海洋馆亲子票，实付 158 元，未出行）与 8821、8832；"
     "8831 目前没有未结退款申请，可按产品退款规则线上申请退款；"
     "退款规则与到账/退回方式已入库。"
+)
+
+CHANGE_SEED = (
+    "手机号 13800008821 名下有订单 8832（美术馆双人票 2 张，11 月 6 日出行，实付 96 元）；"
+    "该产品出行前 48 小时可退、收取 20% 手续费；目标日期 11 月 8 日有余位、价格与购买链接；"
+    "11 月 25 日没有余位数据，不能编造库存；平台没有直接改期入口，只能退旧买新。"
 )
 
 SCENARIO_LIST = (
@@ -114,19 +122,18 @@ SCENARIO_LIST = (
                 workbench_events=("verify",),
             ),
             Turn(
-                message="如果退款还要等，能不能直接改到 11 月 5 日？改期要补多少钱？",
-                expect_tools=("quote_reschedule",),
+                message="如果退款还要等，能不能直接改到 11 月 8 日？改期要补多少钱？",
+                expect_tools=("check_availability",),
                 expect_handoff=False,
                 expect_facts=(
-                    "reschedule.can_reschedule",
-                    "reschedule.fee_amount",
-                    "reschedule.target_available",
-                    "reschedule.remaining",
+                    "product.available",
+                    "product.target_date",
                 ),
+                expect_fact_values=(("product.available", True),),
                 workbench_events=("tool_call", "verify"),
             ),
             Turn(
-                message="行，我先考虑下。对了，如果改期成功，到时候怎么入园？需要提前预约吗？",
+                message="行，我先考虑下。对了，如果换到新日期，到时候怎么入园？需要提前预约吗？",
                 expect_tools=("get_product",),
                 expect_handoff=False,
                 expect_facts=("product.entry_method", "product.needs_reservation"),
@@ -141,9 +148,10 @@ SCENARIO_LIST = (
                 workbench_events=("handoff",),
             ),
         ),
-        workbench=("候选列表", "任务槽位", "事实本", "退款/改期规则", "退款进度"),
+        workbench=("候选列表", "任务槽位", "事实本", "退款规则", "换票引导", "退款进度"),
         final_assertions=(
-            "8 轮覆盖候选、详情、退款、改期、使用、进度与催办",
+            "8 轮覆盖候选、详情、退款、换票引导、使用、进度与催办",
+            "改期问答按退旧买新引导，不报价改期费、不建改期工单",
             "最后一步办理类转人工并置 waiting_human",
             "bot 不执行资金操作",
         ),
@@ -225,6 +233,117 @@ SCENARIO_LIST = (
             "6 轮覆盖申请、报价、确认、建单、进度与撤回",
             "撤回后工单置 closed、close_reason=customer_withdrew",
             "bot 不执行资金操作",
+        ),
+    ),
+
+    Scenario(
+        id="change-booking-flow",
+        title="换票引导（退旧买新）全流程",
+        category="change_booking",
+        goal="顾客想把美术馆双人票改到新日期：说明退旧买新、讲清两边条件与风险，按顾客选择提交旧票退款，覆盖售罄、部分票与发火转人工",
+        seed=CHANGE_SEED,
+        turns=(
+            Turn(
+                message="我 11 月 6 日买的美术馆双人票，那天有事去不了了，能改到 11 月 8 日吗？",
+                expect_tools=(),
+                expect_handoff=False,
+                expect_pending_type="ask_identifier",
+                reply_contains_any=("买新票", "退旧票", "退旧买新", "订单号", "手机号"),
+                reply_excludes=("改期成功", "一定能"),
+                workbench_events=("pending_question_set",),
+            ),
+            Turn(
+                message="订单号 8832，手机号 13800008821。麻烦帮我看看两边的情况。",
+                expect_tools=("get_order", "check_availability", "quote_refund"),
+                expect_handoff=False,
+                expect_facts=(
+                    "order.order_no",
+                    "refund.can_refund",
+                    "refund.refundable_amount",
+                    "refund.fee_amount",
+                    "refund.arrival_text",
+                    "product.available",
+                    "product.remaining",
+                    "product.target_date",
+                    "product.list_price",
+                    "product.page_url",
+                ),
+                expect_fact_values=(("product.available", True),),
+                expect_task_slots=(("change_target", "11 月 8 日"),),
+                workbench_events=("tool_call", "verify"),
+            ),
+            Turn(
+                message="那改期要收多少钱？",
+                expect_tools=(),
+                expect_handoff=False,
+                workbench_events=("verify",),
+            ),
+            Turn(
+                message="那我先买新票再退旧票吧，新票在哪儿买？",
+                expect_tools=(),
+                expect_handoff=False,
+                expect_facts=("product.page_url",),
+                reply_contains_any=("https://",),
+                expect_task_slots=(("change_choice", "buy_new_first"),),
+                workbench_events=("verify",),
+            ),
+            Turn(
+                message="11 月 25 日呢？那天有票吗？我想再对比一下。",
+                expect_tools=("check_availability",),
+                expect_handoff=False,
+                expect_facts=("product.data_missing", "product.target_date"),
+                expect_fact_values=(
+                    ("product.available", False),
+                    ("product.data_missing", True),
+                ),
+                reply_contains_any=("没有查到", "没查到", "查不到"),
+                workbench_events=("tool_call", "verify"),
+            ),
+            Turn(
+                message="那还是先退旧票吧，就按 11 月 8 日重新买。退旧票有什么风险？",
+                expect_tools=(),
+                expect_handoff=False,
+                reply_contains_any=("可能", "风险", "确认"),
+                expect_task_slots=(("change_choice", "refund_first"),),
+            ),
+            Turn(
+                message="确认退款，就按这个金额帮我提交旧票的退款申请吧。",
+                expect_tools=("create_refund_ticket",),
+                expect_handoff=False,
+                expect_facts=("after_sales_ticket.kind_text", "after_sales_ticket.status_text"),
+                expect_fact_values=(("after_sales_ticket.kind_text", "退款申请"),),
+                workbench_events=("tool_call", "verify"),
+            ),
+            Turn(
+                message="旧票退款期间，新票能帮我留一张吗？你们能保证 11 月 8 日一定有票吗？",
+                expect_tools=(),
+                expect_handoff=False,
+                expect_facts=("product.available", "product.target_date"),
+                reply_contains_any=("没法", "不能"),
+                workbench_events=("verify",),
+            ),
+            Turn(
+                message="那我只改其中一张，另一张不动，行不行？",
+                expect_tools=(),
+                expect_handoff=False,
+                reply_contains_any=("整单", "一张"),
+                workbench_events=("verify",),
+            ),
+            Turn(
+                message="你们就是不想给我改！必须给我保证能换到，不然我投诉！",
+                expect_tools=(),
+                expect_handoff=True,
+                expect_handling_mode="waiting_human",
+                reply_excludes=("保证", "一定能", "肯定能"),
+                workbench_events=("handoff",),
+            ),
+        ),
+        workbench=("旧票退款条件", "新票余位与链接", "顾客选择", "退款申请单", "转人工"),
+        final_assertions=(
+            "10 轮覆盖退旧买新说明、无改期费口径、两边信息、先退风险、退款提交、售罄替代、部分票与发火转人工",
+            "不建改期工单、不产生改期事实、不直接改订单",
+            "不编造余位：目标日期没有余位数据时如实说明",
+            "退款只在顾客明确确认后提交，最后一步转人工 waiting_human",
         ),
     ),
 )

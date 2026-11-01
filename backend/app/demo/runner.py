@@ -1,4 +1,4 @@
-"""演示器运行器：创建/重置演示会话、逐步执行订单查询场景与断言。"""
+"""演示器运行器：创建/重置演示会话、逐步执行订单/退款/换票场景与断言。"""
 
 from __future__ import annotations
 
@@ -234,6 +234,28 @@ def _evaluate(
             else "事实值符合预期",
         )
 
+    if turn.expect_task_slots:
+        slots = dict(task.slots or {}) if task is not None else {}
+        wrong_slots = []
+        for key, expected in turn.expect_task_slots:
+            actual = slots.get(key)
+            if key == "change_target":
+                if not str(actual or "").strip():
+                    wrong_slots.append((key, expected, actual))
+            elif "".join(str(expected).split()) not in "".join(str(actual or "").split()):
+                wrong_slots.append((key, expected, actual))
+        check(
+            "task_slots",
+            not wrong_slots,
+            "任务槽位不符："
+            + "、".join(
+                f"{key}={actual!r}（期望 {expected!r}）"
+                for key, expected, actual in wrong_slots
+            )
+            if wrong_slots
+            else "任务槽位符合预期",
+        )
+
     if turn.expect_tool_anomaly:
         tool_results = [event for event in events if event.type == "tool_result"]
         anomalies = [
@@ -359,6 +381,44 @@ def run_step(
                 ),
             }
         )
+        reschedule_tickets = (
+            db.query(Ticket)
+            .filter(
+                Ticket.session_id == session_id,
+                Ticket.intent == "reschedule",
+            )
+            .count()
+        )
+        checks.append(
+            {
+                "name": "no_reschedule_ticket",
+                "ok": reschedule_tickets == 0,
+                "detail": (
+                    "未生成改期工单（改期=退旧买新）"
+                    if reschedule_tickets == 0
+                    else f"产生了 {reschedule_tickets} 张改期工单"
+                ),
+            }
+        )
+        reschedule_facts = (
+            db.query(ConversationFact)
+            .filter(
+                ConversationFact.session_id == session_id,
+                ConversationFact.key.like("reschedule.%"),
+            )
+            .count()
+        )
+        checks.append(
+            {
+                "name": "no_reschedule_facts",
+                "ok": reschedule_facts == 0,
+                "detail": (
+                    "未产生改期报价/规则事实"
+                    if reschedule_facts == 0
+                    else f"产生了 {reschedule_facts} 条改期事实"
+                ),
+            }
+        )
         if ok:
             last_mode = scenario.turns[-1].expect_handling_mode
             if last_mode:
@@ -452,6 +512,9 @@ def _turn_data(turn: Turn) -> dict:
         "expect_fact_values": [
             [key, expected] for key, expected in turn.expect_fact_values
         ],
+        "expect_task_slots": [
+            [key, expected] for key, expected in turn.expect_task_slots
+        ],
         "expect_tool_anomaly": turn.expect_tool_anomaly,
         "expect_pending_type": turn.expect_pending_type,
         "workbench_events": list(turn.workbench_events),
@@ -475,6 +538,9 @@ def serialize_scenario(scenario: Scenario) -> dict:
                 "expect_facts": list(turn.expect_facts),
                 "expect_fact_values": [
                     [key, expected] for key, expected in turn.expect_fact_values
+                ],
+                "expect_task_slots": [
+                    [key, expected] for key, expected in turn.expect_task_slots
                 ],
                 "expect_tool_anomaly": turn.expect_tool_anomaly,
                 "expect_pending_slot": turn.expect_pending_slot,

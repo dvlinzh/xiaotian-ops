@@ -4,8 +4,10 @@
 ``ToolError``（code/message/details），节点不解析自由文本。工具不直接写事实本，
 由 ``act`` 统一落库并绑定来源。
 
-只读工具（7 个，order_query）：``get_order`` / ``list_orders`` / ``get_product`` /
-``quote_refund`` / ``quote_reschedule`` / ``get_ticket_status`` / ``search_knowledge``。
+只读工具（8 个）：``get_order`` / ``list_orders`` / ``get_product`` /
+``quote_refund`` / ``quote_reschedule`` / ``get_ticket_status`` / ``search_knowledge`` /
+``check_availability``。其中 ``quote_reschedule`` 保留实现但不再作为对客工具
+（不存在直接改期，换票引导用 ``check_availability`` 查新票余位）。
 
 写入工具（2 个，仅 refund_apply 可调）：``create_refund_ticket`` 建退款申请单、
 ``cancel_refund_ticket`` 撤回未决策申请。两者都只读写工单，不执行资金操作；
@@ -249,6 +251,7 @@ def get_product(db: Session, product_id: int) -> ToolResult:
     ref = f"product:{product.id}"
     data = {
         "product_id": product.id,
+        "product_name": product.name or "",
         "category": product.category or "",
         "description": product.description or "",
         "list_price": round(float(product.price or 0), 2),
@@ -257,6 +260,7 @@ def get_product(db: Session, product_id: int) -> ToolResult:
         "needs_reservation": bool(product.needs_reservation),
     }
     facts = [
+        _fact("product.product_name", data["product_name"], ref),
         _fact("product.category", data["category"], ref),
         _fact("product.description", data["description"], ref),
         _fact("product.list_price", data["list_price"], ref),
@@ -265,6 +269,71 @@ def get_product(db: Session, product_id: int) -> ToolResult:
         _fact("product.needs_reservation", data["needs_reservation"], ref),
     ]
     return _ok("get_product", data, facts)
+
+
+# --- 新票可售（换票引导） ---
+
+
+def check_availability(db: Session, product_id: int, date: str) -> ToolResult:
+    """查某产品某天的余位；只读、不锁库存。没记录返回 data_missing，不编造余位。
+
+    换票 = 退旧票 + 买新票，新票是否可售只回答「当前后台有没有余位数据」，
+    不承诺库存、不锁库存。
+    """
+    try:
+        product_id = int(product_id)
+    except (TypeError, ValueError):
+        return _fail("check_availability", "invalid_input", "产品编号无效")
+    date = (date or "").strip()
+    if not DATE_RE.fullmatch(date):
+        return _fail(
+            "check_availability", "invalid_input", "目标日期必须是 YYYY-MM-DD"
+        )
+    try:
+        datetime.strptime(date, "%Y-%m-%d")
+    except ValueError:
+        return _fail(
+            "check_availability", "invalid_input", "目标日期不是有效日期", date=date
+        )
+    product = db.get(Product, product_id)
+    if product is None:
+        return _fail(
+            "check_availability", "not_found", "没有找到该产品", product_id=product_id
+        )
+    ref = f"availability:{product_id}:{date}"
+    row = (
+        db.query(ProductAvailability)
+        .filter(
+            ProductAvailability.product_id == product_id,
+            ProductAvailability.slot_date == date,
+        )
+        .first()
+    )
+    data = {
+        "product_id": product_id,
+        "target_date": date,
+        "available": None,
+        "remaining": None,
+        "data_missing": row is None,
+    }
+    if row is None:
+        # 没有余位数据：只说「查不到可售」，不写余位数字；data_missing 供内部区分。
+        data["available"] = False
+        facts = [
+            _fact("product.available", False, ref, source_type="system"),
+            _fact("product.data_missing", True, ref, source_type="system"),
+            _fact("product.target_date", date, ref),
+        ]
+    else:
+        remaining = int(row.remaining or 0)
+        data["available"] = remaining > 0
+        data["remaining"] = remaining
+        facts = [
+            _fact("product.available", data["available"], ref),
+            _fact("product.remaining", remaining, ref),
+            _fact("product.target_date", date, ref),
+        ]
+    return _ok("check_availability", data, facts)
 
 
 # --- 规则有效期 ---
@@ -1064,6 +1133,7 @@ TOOL_SPECS = {
         ToolSpec("get_order", "read", get_order),
         ToolSpec("list_orders", "read", list_orders),
         ToolSpec("get_product", "read", get_product),
+        ToolSpec("check_availability", "read", check_availability),
         ToolSpec("quote_refund", "read", quote_refund),
         ToolSpec("quote_reschedule", "read", quote_reschedule),
         ToolSpec("get_ticket_status", "read", get_ticket_status),

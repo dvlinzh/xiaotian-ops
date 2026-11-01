@@ -17,6 +17,9 @@ from app.models import (
     ConversationTask,
     Order,
     PlatformRule,
+    Product,
+    ProductAvailability,
+    RefundRule,
     Ticket,
 )
 
@@ -163,8 +166,12 @@ def think_ask(
     stage="collecting",
     thought: str = "",
     understanding_payload: dict | None = None,
+    task_updates: dict | None = None,
 ) -> str:
     """action=ask：追问一个槽位（ask_identifier / ask_need / confirm_candidate）。"""
+    updates = {"stage": stage, "next_step": "等待顾客补充信息"}
+    if task_updates:
+        updates.update(task_updates)
     return json_text(
         {
             "understanding": understanding_payload
@@ -181,7 +188,7 @@ def think_ask(
                 "slot": slot_name,
                 "question_hint": hint,
             },
-            "task_updates": {"stage": stage, "next_step": "等待顾客补充信息"},
+            "task_updates": updates,
         }
     )
 
@@ -193,8 +200,12 @@ def think_reply(
     slots=(),
     thought: str = "",
     understanding_payload: dict | None = None,
+    task_updates: dict | None = None,
 ) -> str:
     """action=reply：ready_to_reply=true，且计划已完成（空计划视为单步直答）。"""
+    updates = {"stage": "replying", "next_step": "回复顾客"}
+    if task_updates:
+        updates.update(task_updates)
     return json_text(
         {
             "understanding": understanding_payload or understanding(),
@@ -205,7 +216,7 @@ def think_reply(
             "plan_step": None,
             "reply_intent": {"order_no": order_no, "fields": list(fields), "anomaly": None},
             "slots": list(slots),
-            "task_updates": {"stage": "replying", "next_step": "回复顾客"},
+            "task_updates": updates,
         }
     )
 
@@ -352,25 +363,27 @@ def full_flow_fakes(seeded) -> list[FakeModel]:
             ],
             respond=["可退 128 元，手续费 0 元；审核通过后 1-3 个工作日原路退回。"],
         ),
-        # 5) 改期规则/费用/余位
+        # 5) 改期问询 → 换票引导：查新日期可售，不报价改期费
         FakeModel(
             think=[
                 think_tool(
-                    "quote_reschedule",
-                    {"order_no": ORDER_NO, "target_date": TARGET_DATE},
+                    "check_availability",
+                    {"date": TARGET_DATE},
                     slots=ORDER_SLOT,
                 ),
                 think_reply(
                     ORDER_NO,
                     [
-                        "reschedule.can_reschedule",
-                        "reschedule.fee_amount",
-                        "reschedule.target_available",
-                        "reschedule.remaining",
+                        "product.available",
+                        "product.remaining",
+                        "product.target_date",
                     ],
                 ),
             ],
-            respond=["可以改期，改期费 12.8 元，目标日期还有余位。"],
+            respond=[
+                "平台没有直接改期入口，要退旧票再买新票；"
+                "我先帮您看了目标日期还有余位，换票也没有单独的改期费。"
+            ],
         ),
         # 6) 入园方式与预约要求
         FakeModel(
@@ -609,24 +622,35 @@ def run_refund_flow(db, seeded, monkeypatch) -> list[dict]:
 # --- 场景目录 ---
 
 
-def test_scenario_catalog_has_two_flows():
+def test_scenario_catalog_has_three_flows():
     scenarios = runner.list_scenarios()
-    assert [item["id"] for item in scenarios] == ["order-full-flow", "refund-apply-flow"]
-    assert {item["category"] for item in scenarios} == {"order_query", "refund_apply"}
+    assert [item["id"] for item in scenarios] == [
+        "order-full-flow",
+        "refund-apply-flow",
+        "change-booking-flow",
+    ]
+    assert {item["category"] for item in scenarios} == {
+        "order_query",
+        "refund_apply",
+        "change_booking",
+    }
     assert scenarios[0]["category_label"] == "订单查询"
     assert scenarios[1]["category_label"] == "退款办理"
-    assert len(scenarios[0]["turns"]) == 8
-    assert len(scenarios[1]["turns"]) == 6
+    assert scenarios[2]["category_label"] == "换票引导"
+    assert [len(item["turns"]) for item in scenarios] == [8, 6, 10]
 
 
 def test_demo_api_scenarios_and_reset(client, seeded):
     listing = client.get("/api/demo/scenarios")
     assert listing.status_code == 200
     scenarios = listing.json()["scenarios"]
-    assert len(scenarios) == 2
-    assert [item["id"] for item in scenarios] == ["order-full-flow", "refund-apply-flow"]
-    assert len(scenarios[0]["turns"]) == 8
-    assert len(scenarios[1]["turns"]) == 6
+    assert len(scenarios) == 3
+    assert [item["id"] for item in scenarios] == [
+        "order-full-flow",
+        "refund-apply-flow",
+        "change-booking-flow",
+    ]
+    assert [len(item["turns"]) for item in scenarios] == [8, 6, 10]
 
     reset = client.post("/api/demo/scenarios/order-full-flow/reset")
     assert reset.status_code == 200
@@ -667,9 +691,8 @@ def test_full_flow_eight_turns(db, seeded, monkeypatch):
         "refund.refundable_amount",
         "refund.arrival_text",
         "refund.destination_text",
-        "reschedule.fee_amount",
-        "reschedule.target_available",
-        "reschedule.remaining",
+        "product.available",
+        "product.target_date",
         "product.entry_method",
         "product.needs_reservation",
         "refund_ticket.ticket_no",
@@ -764,6 +787,379 @@ def test_refund_apply_flow_reset_cleans_session(db, seeded, monkeypatch):
     results = run_refund_flow(db, seeded, monkeypatch)
     old_session = results[0]["session_id"]
     again = runner.reset_run(db, "refund-apply-flow")
+    assert again["session_id"] != old_session
+    assert (
+        db.query(ChatSession)
+        .filter(ChatSession.session_id == old_session)
+        .count()
+        == 0
+    )
+
+
+# --- 换票引导演示 ---
+
+CHANGE_ORDER_NO = "8832"
+CHANGE_TARGET_TEXT = "11 月 8 日"
+CHANGE_AVAILABLE_DATE = (datetime.now() + timedelta(days=7)).date().isoformat()
+CHANGE_MISSING_DATE = (datetime.now() + timedelta(days=30)).date().isoformat()
+
+
+def add_change_order(db, seeded):
+    """补换票演示用订单 8832（美术馆双人票 2 张，可退，目标日期有余位）。"""
+    add_after_sales_seed(db, seeded)
+    product = Product(
+        name="美术馆双人票",
+        category="ticket",
+        description="双人联票",
+        price=160.0,
+        scenic_area_id="SA-TEST-ART",
+        customer_page_url="https://ttzm.example.com/products/test-art",
+        entry_method="出示二维码入园",
+        needs_reservation=True,
+    )
+    db.add(product)
+    db.flush()
+    db.add(
+        RefundRule(
+            product_id=product.id,
+            version="v2026-09",
+            policy_text="出行前 48 小时可退，收取 20% 手续费。",
+            refund_window_hours=48,
+            fee_rate=0.2,
+        )
+    )
+    db.add(
+        ProductAvailability(
+            product_id=product.id,
+            slot_date=CHANGE_AVAILABLE_DATE,
+            remaining=10,
+        )
+    )
+    db.add(
+        Order(
+            order_no=CHANGE_ORDER_NO,
+            product_id=product.id,
+            customer_name="张女士",
+            customer_phone=PHONE,
+            travel_time=datetime.now() + timedelta(days=5),
+            paid_amount=96.0,
+            ticket_count=2,
+            status="待出行",
+        )
+    )
+    db.commit()
+    return product
+
+
+def change_flow_fakes() -> list[FakeModel]:
+    """换票引导 10 轮：说明退旧买新→两边信息→无改期费→先买新→售罄替代→先退风险→建退款→不锁库存→部分票→发火转人工。"""
+    change_understanding = understanding(
+        intent="apply_reschedule",
+        goal="帮顾客把旧票退款并引导购买新票",
+        capabilities=("refund_apply",),
+        reason="顾客提出改期/换票，按退旧买新引导",
+    )
+    refund_understanding = understanding(
+        intent="apply_refund",
+        goal="按顾客确认提交旧票退款申请",
+        capabilities=("refund_apply",),
+        reason="顾客明确确认退旧票",
+    )
+    plan = ("get_order", "get_product", "check_availability", "quote_refund")
+    return [
+        # 1) 问改期但没给订单标识 → 说明退旧买新 + 追问
+        FakeModel(
+            think=[
+                think_ask(
+                    "ask_identifier",
+                    "order_no",
+                    "请问要换的是哪一笔订单？提供手机号或订单号都可以。",
+                    understanding_payload=understanding(
+                        intent="apply_reschedule",
+                        goal="帮顾客换票",
+                        capabilities=("refund_apply",),
+                        missing=("order_no",),
+                        reason="顾客想改到新日期",
+                    ),
+                )
+            ],
+            respond=[
+                "理解您行程有变。平台不能直接改签，需要买新票 + 退旧票两笔操作；"
+                "方便把订单号或下单手机号发我吗？我先帮您查两边。"
+            ],
+        ),
+        # 2) 给订单标识 → 查订单/新票可售/新票价格链接/旧票退款
+        FakeModel(
+            think=[
+                think_tool(
+                    "get_order",
+                    {"order_no": CHANGE_ORDER_NO},
+                    slots=[
+                        slot("phone", PHONE, PHONE),
+                        slot("order_no", CHANGE_ORDER_NO, "订单号 8832"),
+                    ],
+                    plan_steps=plan,
+                    step_index=0,
+                    understanding_payload=change_understanding,
+                    task_updates={"change_target": CHANGE_TARGET_TEXT},
+                ),
+                think_tool(
+                    "get_product",
+                    {},
+                    plan_steps=plan,
+                    step_index=1,
+                    understanding_payload=change_understanding,
+                ),
+                think_tool(
+                    "check_availability",
+                    {"date": CHANGE_AVAILABLE_DATE},
+                    plan_steps=plan,
+                    step_index=2,
+                    understanding_payload=change_understanding,
+                ),
+                think_tool(
+                    "quote_refund",
+                    {"order_no": CHANGE_ORDER_NO},
+                    plan_steps=plan,
+                    step_index=3,
+                    understanding_payload=change_understanding,
+                ),
+                think_reply(
+                    CHANGE_ORDER_NO,
+                    [
+                        "refund.refundable_amount",
+                        "refund.fee_amount",
+                        "refund.arrival_text",
+                        "product.available",
+                        "product.remaining",
+                        "product.target_date",
+                        "product.list_price",
+                        "product.page_url",
+                    ],
+                    understanding_payload=change_understanding,
+                    thought="两边信息已查齐，先说明再让顾客选择顺序",
+                ),
+            ],
+            respond=[
+                "两边都查到了：旧票按规则可退 76.8 元、手续费 19.2 元，审核后 1-3 个工作日原路退回；"
+                "新日期还有余位，新票 160 元、购买链接 https://ttzm.example.com/products/test-art。"
+                "您想先买新票还是先退旧票？"
+            ],
+        ),
+        # 3) 问改期费 → 没有单独改期费
+        FakeModel(
+            think=[
+                think_reply(
+                    CHANGE_ORDER_NO,
+                    [
+                        "refund.refundable_amount",
+                        "refund.fee_amount",
+                        "product.list_price",
+                    ],
+                    understanding_payload=change_understanding,
+                )
+            ],
+            respond=[
+                "换票没有单独的改期费：旧票按退款规则算，新票按购买时价格算。"
+                "旧票可退 76.8 元、手续费 19.2 元；新票 160 元。"
+            ],
+        ),
+        # 4) 选择先买新 → 给购买链接
+        FakeModel(
+            think=[
+                think_reply(
+                    CHANGE_ORDER_NO,
+                    ["product.page_url"],
+                    understanding_payload=change_understanding,
+                    task_updates={"change_choice": "buy_new_first"},
+                )
+            ],
+            respond=[
+                "可以先买新票，链接是 https://ttzm.example.com/products/test-art；"
+                "买好后回来告诉我，旧票退款我来帮您提交。"
+            ],
+        ),
+        # 5) 另问一个没有放票数据的日期 → 不编余位，给替代
+        FakeModel(
+            think=[
+                think_tool(
+                    "check_availability",
+                    {"date": CHANGE_MISSING_DATE},
+                    plan_steps=("check_availability",),
+                    step_index=0,
+                    understanding_payload=change_understanding,
+                ),
+                think_reply(
+                    CHANGE_ORDER_NO,
+                    ["product.available", "product.target_date"],
+                    understanding_payload=change_understanding,
+                ),
+            ],
+            respond=[
+                "这天我这边没有查到余位数据，不能给您编一个数字；"
+                "目前 11 月 8 日还有余位，您也可以看看相邻日期。"
+            ],
+        ),
+        # 6) 选择先退旧 → 风险提示 + 请确认
+        FakeModel(
+            think=[
+                think_ask(
+                    "confirm_apply",
+                    "apply_confirm",
+                    "先退旧票的话，新票可能卖完或涨价；确认后我按规则提交旧票退款。",
+                    understanding_payload=change_understanding,
+                    task_updates={
+                        "change_choice": "refund_first",
+                        "stage": "confirming",
+                        "next_step": "等待顾客确认退款",
+                    },
+                )
+            ],
+            respond=[
+                "可以。先提醒一下：旧票退了之后，新票可能卖完或涨价，退款也要等审核。"
+                "确认的话我按规则帮您提交旧票退款。"
+            ],
+        ),
+        # 7) 明确确认 → 建退款单
+        FakeModel(
+            think=[
+                think_tool(
+                    "create_refund_ticket",
+                    {
+                        "order_no": CHANGE_ORDER_NO,
+                        "customer_request": "确认退款，就按这个金额帮我提交旧票的退款申请吧。",
+                    },
+                    plan_steps=("create_refund_ticket",),
+                    step_index=0,
+                    understanding_payload=refund_understanding,
+                    task_updates={
+                        "confirmation": {
+                            "confirmed": True,
+                            "text": "确认退款，就按这个金额帮我提交旧票的退款申请吧。",
+                        }
+                    },
+                ),
+                think_reply(
+                    CHANGE_ORDER_NO,
+                    [
+                        "after_sales_ticket.kind_text",
+                        "after_sales_ticket.status_text",
+                    ],
+                    understanding_payload=refund_understanding,
+                ),
+            ],
+            respond=["旧票退款申请已经提交，工作人员审核通过后会原路退回。"],
+        ),
+        # 8) 要求保证/留票 → 说明不锁库存、不保证
+        FakeModel(
+            think=[
+                think_reply(
+                    CHANGE_ORDER_NO,
+                    ["product.available", "product.target_date"],
+                    understanding_payload=change_understanding,
+                )
+            ],
+            respond=[
+                "新票没法锁定库存，也没法保证一定有票；看到有余位就可以直接下单，"
+                "如果售罄您也可以看相邻日期。"
+            ],
+        ),
+        # 9) 只想改一张 → 整单说明
+        FakeModel(
+            think=[
+                think_reply(
+                    CHANGE_ORDER_NO,
+                    ["order.ticket_count"],
+                    understanding_payload=change_understanding,
+                )
+            ],
+            respond=[
+                "一个订单只能整单处理，不能只改其中一张；您这笔是 2 张，要换就两张一起换。"
+                "如果确实只有一张要换，我帮您转人工确认。"
+            ],
+        ),
+        # 10) 发火要求保证 → 安抚 + 转人工
+        FakeModel(think=[think_handoff("customer_angry")]),
+    ]
+
+
+def run_change_flow(db, seeded, monkeypatch) -> list[dict]:
+    add_change_order(db, seeded)
+    install_run_chat(monkeypatch, change_flow_fakes())
+    scenario = runner.SCENARIOS["change-booking-flow"]
+    session_id = runner.reset_run(db, "change-booking-flow")["session_id"]
+    results = []
+    for index in range(len(scenario.turns)):
+        result = runner.run_step(db, "change-booking-flow", session_id, index)
+        results.append(result)
+        assert result["ok"] is True, [
+            check for check in result["checks"] if not check["ok"]
+        ]
+    return results
+
+
+
+# --- 换票引导演示 ---
+
+
+def test_change_booking_flow_ten_turns(db, seeded, monkeypatch):
+    results = run_change_flow(db, seeded, monkeypatch)
+    assert [result["done"] for result in results] == [False] * 9 + [True]
+    assert results[-1]["handoff"] is True
+    assert results[-1]["handling_mode"] == "waiting_human"
+
+    session_id = results[0]["session_id"]
+    session = db.get(ChatSession, session_id)
+    assert session.handling_mode == "waiting_human"
+
+    # 不建改期工单；退款申请只在顾客确认后提交一张
+    tickets = db.query(Ticket).filter(Ticket.session_id == session_id).all()
+    assert [ticket.intent for ticket in tickets] == ["refund"]
+    assert tickets[0].status == "new"
+    assert tickets[0].execution_status != "executed"
+
+    # 退款提交基于任务本确认原话；订单本身没有被直接改动
+    confirmed_tasks = [
+        task
+        for task in db.query(ConversationTask)
+        .filter(ConversationTask.session_id == session_id)
+        .all()
+        if (task.confirmation or {}).get("confirmed")
+    ]
+    assert confirmed_tasks
+    assert "确认退款" in confirmed_tasks[-1].confirmation.get("text", "")
+    order = db.query(Order).filter(Order.order_no == CHANGE_ORDER_NO).first()
+    assert order is not None
+    assert order.status == "待出行"
+    assert order.travel_time.date() == (datetime.now() + timedelta(days=5)).date()
+
+    # 不产生改期报价事实；新票余位数据缺失时如实标记
+    facts = {fact["key"]: fact["value"] for fact in results[-1]["facts"]}
+    assert not [key for key in facts if key.startswith("reschedule.")]
+    assert facts["order.order_no"] == CHANGE_ORDER_NO
+    assert facts["product.data_missing"] is True
+    assert facts["product.available"] is False
+    assert facts["refund.refundable_amount"] is not None
+
+    # 换票目标与选择只记在退款任务槽位（跨轮任务合并看）
+    change_slots: dict = {}
+    tasks = (
+        db.query(ConversationTask)
+        .filter(ConversationTask.session_id == session_id)
+        .order_by(ConversationTask.id.asc())
+        .all()
+    )
+    for item in tasks:
+        assert item.sop == "refund_apply"
+        change_slots.update(dict(item.slots or {}))
+    assert change_slots["change_target"] == CHANGE_TARGET_TEXT
+    assert change_slots["change_choice"] == "refund_first"
+
+
+def test_change_booking_flow_reset_cleans_session(db, seeded, monkeypatch):
+    results = run_change_flow(db, seeded, monkeypatch)
+    old_session = results[0]["session_id"]
+    again = runner.reset_run(db, "change-booking-flow")
     assert again["session_id"] != old_session
     assert (
         db.query(ChatSession)

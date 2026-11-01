@@ -1258,6 +1258,184 @@ def test_run_chat_existing_ticket_progress_reply_not_forced(db, seeded):
     assert loaded.pending_question == {}
 
 
+# --- 换票引导（改期=退旧买新） ---
+
+
+def _fake_check_availability(monkeypatch, *, available=True, remaining=10):
+    from app.agent import toolbox
+
+    def handler(db, product_id, date, **kwargs):
+        del db, kwargs
+        facts = [
+            toolbox._fact("product.available", available, f"product:{product_id}"),
+            toolbox._fact("product.target_date", date, f"product:{product_id}"),
+        ]
+        if available:
+            facts.append(
+                toolbox._fact("product.remaining", remaining, f"product:{product_id}")
+            )
+        return toolbox.ToolResult(
+            tool="check_availability",
+            ok=True,
+            data={
+                "product_id": product_id,
+                "date": date,
+                "available": available,
+                "remaining": remaining if available else None,
+                "data_missing": False,
+            },
+            facts=facts,
+        )
+
+    monkeypatch.setitem(
+        toolbox.TOOL_SPECS,
+        "check_availability",
+        toolbox.ToolSpec("check_availability", "read", handler),
+    )
+
+
+def test_run_chat_change_booking_explains_refund_and_availability(db, seeded, monkeypatch):
+    """换票引导：查旧票退款 + 新票价格/可售，一次回复说明退旧买新，不建改期单。"""
+    _fake_check_availability(monkeypatch)
+    db.add(
+        PlatformRule(
+            topic="refund",
+            key="refund_arrival_text",
+            value="1-3 个工作日原路退回",
+            version="v1",
+            effective_from=datetime.utcnow() - timedelta(days=1),
+        )
+    )
+    db.flush()
+    plan_steps = ["get_order", "quote_refund", "get_product", "check_availability"]
+    fake = GraphFake(
+        safety=[SAFE_PASS],
+        route=[ROUTE_SLOW],
+        think=[
+            _think(
+                "tool",
+                understanding={
+                    "intent": "apply_reschedule",
+                    "goal": "换票（退旧买新）",
+                    "entities": {"order_no": "8821", "target_date": "2026-11-05"},
+                    "missing": [],
+                    "ambiguity": None,
+                    "capabilities_needed": ["refund_apply"],
+                    "confidence": 0.95,
+                    "reason": "顾客想换日期",
+                },
+                slots=[{"slot": "order_no", "value": "8821", "quote": "订单 8821"}],
+                plan={"steps": plan_steps, "current": 0},
+                plan_step={"tool": "get_order", "args": {}},
+                task_updates={
+                    "change_target": "11 月 5 日",
+                    "change_choice": "refund_first",
+                },
+            ),
+            _think(
+                "tool",
+                plan={"steps": plan_steps, "current": 1},
+                plan_step={"tool": "quote_refund", "args": {}},
+            ),
+            _think(
+                "tool",
+                plan={"steps": plan_steps, "current": 2},
+                plan_step={"tool": "get_product", "args": {}},
+            ),
+            _think(
+                "tool",
+                plan={"steps": plan_steps, "current": 3},
+                plan_step={
+                    "tool": "check_availability",
+                    "args": {"product_id": seeded.zoo.id, "date": "2026-11-05"},
+                },
+            ),
+            _think(
+                "reply",
+                plan={"steps": plan_steps, "current": 4},
+                reply_intent={
+                    "order_no": "8821",
+                    "fields": [
+                        "refund.can_refund",
+                        "refund.refundable_amount",
+                        "refund.fee_amount",
+                        "refund.arrival_text",
+                        "product.available",
+                        "product.remaining",
+                        "product.target_date",
+                        "product.list_price",
+                        "product.page_url",
+                    ],
+                },
+            ),
+        ],
+        respond=[
+            "理解您行程有变。平台不能直接改签，需要退旧买新：旧票可退 128 元、"
+            "退款 1-3 个工作日到账；11 月 5 日新票有票，票面价 128 元。"
+            "您想先买新再退旧，还是先退旧？"
+        ],
+    )
+    result = run_chat(
+        db, "S-change", "能改到 11 月 5 日吗？订单 8821", complete=fake
+    )
+    assert result["handoff"] is False
+    assert result["think_decision"] == "reply"
+    assert result["verify_result"]["passed"] is True
+    assert "退旧买新" in result["reply"]
+    # 不建改期工单/任务、不产出改期费
+    assert db.query(Ticket).count() == 0
+    task = _latest_task(db, "S-change")
+    assert task.sop == "refund_apply"
+    assert task.kind == "refund"
+    assert task.slots["change_target"] == "11 月 5 日"
+    assert task.slots["change_choice"] == "refund_first"
+    facts = _facts(db, "S-change")
+    assert "reschedule.fee_amount" not in facts
+    assert facts["product.available"] is True
+    assert facts["product.remaining"] == 10
+
+
+def test_run_chat_change_booking_special_case_hands_off(db, seeded):
+    """部分票/发火：说明后转人工，不建改期单，不硬顶。"""
+    handoff_reply = (
+        "理解您着急，一个订单只能整单处理，您的情况我先记下来，转人工同事帮您处理。"
+    )
+    fake = GraphFake(
+        safety=[SAFE_PASS],
+        route=[ROUTE_SLOW],
+        think=[
+            _think(
+                "handoff",
+                understanding={
+                    "intent": "apply_reschedule",
+                    "goal": "换票",
+                    "entities": {},
+                    "missing": [],
+                    "ambiguity": None,
+                    "capabilities_needed": ["refund_apply"],
+                    "confidence": 0.8,
+                    "reason": "部分票/顾客发火",
+                },
+                handoff_reason="unsupported_sop",
+            )
+        ],
+        respond=[handoff_reply],
+    )
+    result = run_chat(
+        db, "S-change-off", "只改其中一张票，你们就是不想给我改", complete=fake
+    )
+    assert result["handoff"] is True
+    assert result["reply"] == handoff_reply
+    assert "人工" in result["reply"]
+    assert db.query(Ticket).count() == 0
+    assert (
+        db.query(ConversationTask)
+        .filter(ConversationTask.sop == "reschedule_apply")
+        .count()
+        == 0
+    )
+
+
 # --- 构图入口 ---
 
 
