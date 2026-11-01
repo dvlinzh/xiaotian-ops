@@ -82,7 +82,7 @@
 | 重开接续 | Reopen Continuity | 顾客从 silent/closed 回流时写 `reopened` 标记，AI 第一句接上上次进度、不重新问候；人工处理过的会话通知原客服并加载已承诺事项。 |
 | 回落率 | Fallback Rate | 模型硬失败后回落为最小事实句的比例；trace 与工作台记录，偏高说明模型或 prompt 未达到预期。 |
 | 规则依据 | Rule Basis | 工单里的规则原文、快照时间与来源；对客回复与 prompt 不再出现规则版本号，工作台以此替代「规则版本」。 |
-| 最小事实句 | Minimal Fact Sentence | 模型重试仍失败时发送的兜底句，只含订单号、金额、申请编号等事实与下一步，不展开解释。 |
+| 最小事实句 | Minimal Fact Sentence | 模型重试仍失败时发送的兜底句，只含订单号、金额、退款状态等事实与下一步，不展开解释；申请编号等内部信息不展示。 |
 | 硬失败 / 软提示 | Hard Failure / Soft Hint | 旧输出守卫的两类结果；本阶段 output_guard 未接入，verify 只做事实层核对，文本层硬失败/软提示待补。 |
 | 上下文包 | Context Packet | 每轮带给模型的完整 user/assistant 对话（含 bot 提问）、当前消息、任务本、事实本、`pending_question`、当前 SOP 与安检结果；关键状态不截断。 |
 | 不可理解输入澄清 | Clarification | 乱码、拼音、无意义短串，或 intent=other 且无法归类的中文含糊输入，先用一句开放澄清请顾客自己说想办什么，不猜诉求、不预设选项、不重复问候。 |

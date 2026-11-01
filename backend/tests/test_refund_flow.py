@@ -223,9 +223,9 @@ def confirm_and_create(db, session_id: str, order_no: str, *, message="确认退
             reply_think(
                 order_no,
                 [
-                    "after_sales_ticket.ticket_no",
                     "after_sales_ticket.kind_text",
                     "after_sales_ticket.status_text",
+                    "after_sales_ticket.updated_at",
                 ],
                 plan_steps=["create_refund_ticket"],
             ),
@@ -283,6 +283,8 @@ def test_refund_apply_creates_ticket_and_facts(db, seeded):
     assert ticket.refundable_amount == pytest.approx(128.0)
     assert ticket.task_id == task.id
     assert "已经帮您提交退款申请" in second["reply"]
+    # 申请编号是内部信息，不对客展示。
+    assert ticket.ticket_no not in second["reply"]
 
     db.refresh(task)
     assert task.confirmation["confirmed"] is True
@@ -418,7 +420,11 @@ def test_refund_apply_duplicate_returns_existing_ticket(db, seeded):
             ),
             reply_think(
                 order.order_no,
-                ["after_sales_ticket.ticket_no", "after_sales_ticket.status_text"],
+                [
+                    "after_sales_ticket.kind_text",
+                    "after_sales_ticket.status_text",
+                    "after_sales_ticket.updated_at",
+                ],
                 plan_steps=[
                     "get_order",
                     "quote_refund",
@@ -427,19 +433,22 @@ def test_refund_apply_duplicate_returns_existing_ticket(db, seeded):
                 ],
             ),
         ],
-        respond=["这笔订单已经有一张退款申请（T-EXIST-8821），目前待处理。"],
+        respond=["这笔订单已经有一张退款申请，目前状态是待处理，不用重复提交。"],
     )
     result = run_chat(
         db, session_id, f"订单 {order.order_no} 我要申请退款", complete=fake
     )
 
     assert result["handoff"] is False, result["handoff_reason"]
-    assert "T-EXIST-8821" in result["reply"]
+    assert "待处理" in result["reply"]
+    # 申请编号是内部信息，不对客展示。
+    assert "T-EXIST-8821" not in result["reply"]
     all_tickets = tickets_of(db)
     assert len(all_tickets) == 1
     assert all_tickets[0].id == existing.id
     facts = facts_of(db, session_id)
-    assert facts["after_sales_ticket.ticket_no"] == "T-EXIST-8821"
+    assert facts["after_sales_ticket.ticket_no"] == "T-EXIST-8821"  # 内部事实
+    assert facts["after_sales_ticket.kind_text"] == "退款申请"
     assert facts["after_sales_ticket.status_text"] == "待处理"
     observations = result["turn_run"]["observations"]
     assert [item["tool"] for item in observations] == [
@@ -534,7 +543,10 @@ def test_cancel_refund_explicit_closes_ticket(db, seeded):
         + [
             reply_think(
                 order.order_no,
-                ["after_sales_ticket.ticket_no", "after_sales_ticket.status_text"],
+                [
+                    "after_sales_ticket.kind_text",
+                    "after_sales_ticket.status_text",
+                ],
                 understanding=CANCEL,
                 plan_steps=["get_ticket_status", "cancel_refund_ticket"],
             )
@@ -545,6 +557,7 @@ def test_cancel_refund_explicit_closes_ticket(db, seeded):
 
     assert result["handoff"] is False, result["handoff_reason"]
     assert "取消" in result["reply"]
+    assert ticket.ticket_no not in result["reply"]
     db.refresh(ticket)
     assert ticket.status == "closed"
     assert ticket.close_reason == "customer_withdrew"
@@ -598,7 +611,10 @@ def test_cancel_refund_vague_asks_confirm_then_cancels(db, seeded):
             ),
             reply_think(
                 order.order_no,
-                ["after_sales_ticket.ticket_no", "after_sales_ticket.status_text"],
+                [
+                    "after_sales_ticket.kind_text",
+                    "after_sales_ticket.status_text",
+                ],
                 understanding=CANCEL,
                 plan_steps=["cancel_refund_ticket"],
             ),
@@ -608,6 +624,7 @@ def test_cancel_refund_vague_asks_confirm_then_cancels(db, seeded):
     second = run_chat(db, session_id, "确认取消", complete=fake)
 
     assert second["handoff"] is False, second["handoff_reason"]
+    assert ticket.ticket_no not in second["reply"]
     db.refresh(ticket)
     assert ticket.status == "closed"
     assert ticket.close_reason == "customer_withdrew"
@@ -757,7 +774,7 @@ def test_refund_apply_with_staged_material(db, seeded, tmp_path, monkeypatch):
                 reply_think(
                     order.order_no,
                     [
-                        "after_sales_ticket.ticket_no",
+                        "after_sales_ticket.kind_text",
                         "after_sales_ticket.status_text",
                     ],
                     plan_steps=["create_refund_ticket"],
@@ -775,6 +792,7 @@ def test_refund_apply_with_staged_material(db, seeded, tmp_path, monkeypatch):
     tickets = tickets_of(db, session_id)
     assert len(tickets) == 1
     ticket = tickets[0]
+    assert ticket.ticket_no not in second["reply"]  # 申请编号内部化
     assert ticket.evidence_status == "provided"
     assert ticket.evidence_items
     assert ticket.evidence_items[0]["file_id"] == item["file_id"]
@@ -867,3 +885,21 @@ def test_create_refund_ticket_reads_confirmation_from_task(db, seeded):
     ticket = ticket_for(db, order)
     assert ticket is not None
     assert ticket.task_id == task.id
+
+
+# --- 申请编号内部化：契约断言 ---
+
+
+def test_ticket_no_is_internal_not_displayable():
+    """申请编号仍是事实/DB 信息，但不进对客展示白名单。"""
+    from app.agent.core.sops import get_sop
+
+    for sop_id in ("order_query", "refund_apply"):
+        sop = get_sop(sop_id)
+        assert "after_sales_ticket.ticket_no" not in sop.allowed_fields
+        assert "refund_ticket.ticket_no" not in sop.allowed_fields
+        assert "after_sales_ticket.ticket_no" in sop.internal_fields
+    # 进度展示字段保留 kind_text / status_text / updated_at。
+    sop = get_sop("order_query")
+    assert "after_sales_ticket.status_text" in sop.allowed_fields
+    assert "after_sales_ticket.updated_at" in sop.allowed_fields

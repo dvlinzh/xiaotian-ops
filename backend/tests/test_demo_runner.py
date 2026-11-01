@@ -318,13 +318,12 @@ def full_flow_fakes(seeded) -> list[FakeModel]:
                 think_reply(
                     ORDER_NO,
                     [
-                        "refund_ticket.ticket_no",
                         "refund_ticket.status_text",
                         "refund_ticket.updated_at",
                     ],
                 ),
             ],
-            respond=["退款单 T-TEST-8821 目前在处理中。"],
+            respond=["退款申请目前在处理中，工作人员会尽快跟进。"],
         ),
         # 4) 按规则还能不能退 → 退款规则与可退性
         FakeModel(
@@ -514,15 +513,14 @@ def refund_flow_fakes() -> list[FakeModel]:
                 think_reply(
                     REFUND_ORDER_NO,
                     [
-                        "after_sales_ticket.ticket_no",
                         "after_sales_ticket.kind_text",
                         "after_sales_ticket.status_text",
                     ],
                     understanding_payload=apply_understanding,
-                    thought="退款申请已提交，告知申请编号与后续流程",
+                    thought="退款申请已提交，告知后续流程",
                 ),
             ],
-            respond=["退款申请已经提交，申请编号和当前状态同步给您；后续由工作人员审核处理。"],
+            respond=["退款申请已经提交，当前状态同步给您；后续由工作人员审核处理。"],
         ),
         # 4) 查退款进度
         FakeModel(
@@ -537,7 +535,6 @@ def refund_flow_fakes() -> list[FakeModel]:
                 think_reply(
                     REFUND_ORDER_NO,
                     [
-                        "after_sales_ticket.ticket_no",
                         "after_sales_ticket.status_text",
                         "after_sales_ticket.updated_at",
                     ],
@@ -565,7 +562,7 @@ def refund_flow_fakes() -> list[FakeModel]:
                 ),
                 think_reply(
                     REFUND_ORDER_NO,
-                    ["after_sales_ticket.ticket_no", "after_sales_ticket.status_text"],
+                    ["after_sales_ticket.status_text"],
                     understanding_payload=cancel_understanding,
                 ),
             ],
@@ -584,7 +581,6 @@ def refund_flow_fakes() -> list[FakeModel]:
                 think_reply(
                     REFUND_ORDER_NO,
                     [
-                        "after_sales_ticket.ticket_no",
                         "after_sales_ticket.status_text",
                     ],
                     understanding_payload=cancel_understanding,

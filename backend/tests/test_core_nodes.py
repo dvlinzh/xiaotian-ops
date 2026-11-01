@@ -1579,7 +1579,10 @@ def test_sop_config_matches_new_design(db):
     assert "refund.can_refund" in sop.policy_fields
     assert "refund.arrival_text" in sop.policy_fields
     assert "reschedule.target_available" in sop.policy_fields
-    assert "refund_ticket.ticket_no" in sop.progress_fields
+    assert "after_sales_ticket.status_text" in sop.progress_fields
+    assert "after_sales_ticket.ticket_no" in sop.internal_fields
+    assert "after_sales_ticket.ticket_no" not in sop.progress_fields
+    assert "after_sales_ticket.ticket_no" not in sop.allowed_fields
     assert "order.product_id" in sop.internal_fields
     assert "order.business_customer_name" not in sop.allowed_fields
     # 状态入口字段使用完整事实键
@@ -1915,7 +1918,7 @@ def test_verify_passes_usage_policy_progress_fields(db):
         "refund.can_refund",
         "refund.refundable_amount",
         "refund.arrival_text",
-        "refund_ticket.ticket_no",
+        "refund_ticket.status_text",
     ]
     state = _verify_state(db, "S-vg", task, {"order_no": "8821", "fields": fields})
     result = nodes.verify_node(state, db)
@@ -1925,6 +1928,9 @@ def test_verify_passes_usage_policy_progress_fields(db):
     assert pack["facts"]["refund.can_refund"] is True
     assert "refund.can_refund" in pack["allowed_fields"]
     assert "refund_ticket.status_text" in pack["allowed_fields"]
+    # 申请编号是内部字段：不能出现在对客展示白名单
+    assert "refund_ticket.ticket_no" not in pack["allowed_fields"]
+    assert "after_sales_ticket.ticket_no" not in pack["allowed_fields"]
 
 
 def test_verify_accepts_fact_reuse_source(db):
@@ -2577,10 +2583,7 @@ def test_think_existing_ticket_not_forced_to_confirm_apply(db, seeded):
                     ),
                     reply_intent={
                         "order_no": "8821",
-                        "fields": [
-                            "after_sales_ticket.ticket_no",
-                            "after_sales_ticket.status_text",
-                        ],
+                        "fields": ["after_sales_ticket.status_text"],
                     },
                 )
             ]
@@ -2613,10 +2616,7 @@ def test_think_existing_ticket_not_forced_to_confirm_apply(db, seeded):
                     ),
                     reply_intent={
                         "order_no": "8821",
-                        "fields": [
-                            "after_sales_ticket.ticket_no",
-                            "after_sales_ticket.status_text",
-                        ],
+                        "fields": ["after_sales_ticket.status_text"],
                     },
                 )
             ]
@@ -2642,14 +2642,42 @@ def test_verify_accepts_after_sales_ticket_fields(db):
             {
                 "order_no": "8821",
                 "fields": [
-                    "after_sales_ticket.ticket_no",
+                    "after_sales_ticket.kind_text",
                     "after_sales_ticket.status_text",
+                    "after_sales_ticket.updated_at",
                 ],
             },
         )
     }
     result = nodes.verify_node(state, db)
     assert result["verify_passed"] is True
+
+
+def test_verify_rejects_after_sales_ticket_no_as_display_field(db):
+    """申请编号是内部字段：reply fields 含 ticket_no 必须打回 field_not_allowed。"""
+    task = _refund_task(db, "S-ref-vr-no")
+    _seed_order_facts(db, "S-ref-vr-no", task_id=task.id)
+    _after_sales_facts(db, "S-ref-vr-no", task_id=task.id)
+    db.flush()
+    state = _verify_state(
+        db,
+        "S-ref-vr-no",
+        task,
+        {
+            "order_no": "8821",
+            "fields": [
+                "after_sales_ticket.ticket_no",
+                "after_sales_ticket.status_text",
+            ],
+        },
+    )
+    result = nodes.verify_node(state, db)
+    assert result["verify_passed"] is False
+    assert "field_not_allowed" in {item["code"] for item in result["problems"]}
+    # 事实本内部仍有申请编号，只是不能作为对客字段
+    assert "after_sales_ticket.ticket_no" in {
+        fact.key for fact in db.query(ConversationFact).all()
+    }
 
 
 def test_handoff_queue_snapshot_counts_waiting_and_agents(db, seeded):

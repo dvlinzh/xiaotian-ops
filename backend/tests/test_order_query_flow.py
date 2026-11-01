@@ -1433,10 +1433,11 @@ def test_entry_method_and_reservation_from_product(db, seeded):
 
 
 def test_refund_progress_returns_ticket_status(db, seeded):
+    """申请编号是内部信息：进度只对客展示类型与状态，单号仍写事实本。"""
     add_after_sales_seed(db, seeded)
     order = seeded.order_full
     session_id = query_order_first_turn(db, order)
-    reply_text = f"退款单 {TICKET_NO}，当前状态：处理中。"
+    reply_text = "这笔订单有一张退款申请，当前状态：处理中，工作人员会继续审核。"
 
     result, _fake = run_turn(
         db,
@@ -1451,9 +1452,9 @@ def test_refund_progress_returns_ticket_status(db, seeded):
             think_reply(
                 order.order_no,
                 [
-                    "refund_ticket.ticket_no",
-                    "refund_ticket.status_text",
-                    "refund_ticket.updated_at",
+                    "after_sales_ticket.kind_text",
+                    "after_sales_ticket.status_text",
+                    "after_sales_ticket.updated_at",
                 ],
             ),
         ],
@@ -1464,10 +1465,13 @@ def test_refund_progress_returns_ticket_status(db, seeded):
     assert result["verify_result"]["passed"] is True
     assert tool_call_names(db, session_id)[-1] == "get_ticket_status"
     facts = fact_map(db, session_id)
-    assert facts["refund_ticket.ticket_no"] == TICKET_NO
-    assert facts["refund_ticket.status_text"] == "处理中"
-    assert str(facts["refund_ticket.updated_at"]) != ""
-    assert TICKET_NO in result["reply"]
+    # 单号仍写事实本（内部），但不进对客回复。
+    assert facts["after_sales_ticket.ticket_no"] == TICKET_NO
+    assert facts["after_sales_ticket.kind_text"] == "退款申请"
+    assert facts["after_sales_ticket.status_text"] == "处理中"
+    assert str(facts["after_sales_ticket.updated_at"]) != ""
+    assert "处理中" in result["reply"]
+    assert TICKET_NO not in result["reply"]
 
 
 def test_cross_turn_fact_reuse_answers_without_repeating_order_no(db, seeded):
@@ -1706,7 +1710,7 @@ def test_single_turn_multi_request_plans_and_accumulates_observations(db, seeded
     )
     reply_text = (
         f"订单 {order.order_no} 状态已查到；可退 128.00 元；"
-        f"退款单 {TICKET_NO} 处理中。"
+        "这张订单的退款申请正在处理中。"
     )
 
     result, _fake = run_turn(
@@ -1741,8 +1745,8 @@ def test_single_turn_multi_request_plans_and_accumulates_observations(db, seeded
                 [
                     "order.status",
                     "refund.refundable_amount",
-                    "refund_ticket.ticket_no",
-                    "refund_ticket.status_text",
+                    "after_sales_ticket.kind_text",
+                    "after_sales_ticket.status_text",
                 ],
                 plan_steps=steps,
                 current=3,
@@ -1767,9 +1771,10 @@ def test_single_turn_multi_request_plans_and_accumulates_observations(db, seeded
 
     facts = fact_map(db, session_id)
     assert facts["refund.refundable_amount"] == 128.0
-    assert facts["refund_ticket.ticket_no"] == TICKET_NO
+    assert facts["after_sales_ticket.ticket_no"] == TICKET_NO  # 内部事实，不展示
+    assert facts["after_sales_ticket.status_text"] == "处理中"
     assert "128.00" in result["reply"]
-    assert TICKET_NO in result["reply"]
+    assert TICKET_NO not in result["reply"]
 
     payloads = think_decision_payloads(db, session_id)
     assert [item["action"] for item in payloads] == ["tool", "tool", "tool", "reply"]

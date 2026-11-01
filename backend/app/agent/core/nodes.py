@@ -2039,10 +2039,8 @@ def _fallback_reply(material_pack: dict) -> str:
         "refund.destination_text",
         "reschedule.can_reschedule",
         "reschedule.fee_amount",
-        "after_sales_ticket.ticket_no",
         "after_sales_ticket.kind_text",
         "after_sales_ticket.status_text",
-        "refund_ticket.ticket_no",
         "refund_ticket.status_text",
     ):
         value = facts.get(key)

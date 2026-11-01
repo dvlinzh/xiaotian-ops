@@ -979,7 +979,7 @@ def test_run_chat_refund_apply_then_cancel(db, seeded):
                 reply_intent={
                     "order_no": "8821",
                     "fields": [
-                        "after_sales_ticket.ticket_no",
+                        "after_sales_ticket.kind_text",
                         "after_sales_ticket.status_text",
                         "order.status",
                     ],
@@ -1001,6 +1001,7 @@ def test_run_chat_refund_apply_then_cancel(db, seeded):
     assert ticket.intent == "refund"
     assert ticket.status == "new"
     facts = _facts(db, "S-refund")
+    # 申请编号只进事实本内部，不作为对客 reply 字段展示
     assert facts["after_sales_ticket.ticket_no"] == ticket.ticket_no
     assert facts["after_sales_ticket.status_text"]
     assert _latest_task(db, "S-refund").status == "done"
@@ -1047,10 +1048,7 @@ def test_run_chat_refund_apply_then_cancel(db, seeded):
                 plan={"steps": ["get_ticket_status", "cancel_refund_ticket"], "current": 2},
                 reply_intent={
                     "order_no": "8821",
-                    "fields": [
-                        "after_sales_ticket.ticket_no",
-                        "after_sales_ticket.status_text",
-                    ],
+                    "fields": ["after_sales_ticket.status_text"],
                 },
             ),
         ],
@@ -1245,20 +1243,17 @@ def test_run_chat_existing_ticket_progress_reply_not_forced(db, seeded):
                 },
                 reply_intent={
                     "order_no": "8821",
-                    "fields": [
-                        "after_sales_ticket.ticket_no",
-                        "after_sales_ticket.status_text",
-                    ],
+                    "fields": ["after_sales_ticket.status_text"],
                 },
             )
         ],
-        respond=["您的退款申请 T-REFUND-9 正在审核中。"],
+        respond=["您的退款申请正在审核中。"],
     )
     result = run_chat(db, "S-progress", "退款到哪了？", complete=fake)
     assert result["handoff"] is False
     assert result["think_decision"] == "reply"
     assert result["verify_result"]["passed"] is True
-    assert result["reply"] == "您的退款申请 T-REFUND-9 正在审核中。"
+    assert result["reply"] == "您的退款申请正在审核中。"
     loaded = _latest_task(db, "S-progress")
     assert loaded.pending_question == {}
 

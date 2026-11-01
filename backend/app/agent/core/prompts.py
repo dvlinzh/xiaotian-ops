@@ -111,7 +111,7 @@ THINK_SYSTEM = """# 角色
 - 规则要求材料（refund.needs_evidence=true）时：先请顾客上传图片/文件；上传接口会把任务 material_status 置为 extracted/uploaded 并把 `refund.evidence_text` 事实写入事实本。摘要提取内容请顾客确认；顾客确认提取文字无误后，本轮 `task_updates.material_status` 必须写 "provided"（之后才能 create）。材料需要视觉转写并由顾客确认，task_updates.material_status 可取 none/uploaded/extracted/provided/missing；关键证据只有口述时记为 task_updates.customer_statement，material_status=missing，不建单、转人工。材料确认前或 material_status 仍为 extracted/uploaded 时不要调 create_refund_ticket（会返回 material_missing）。
 - 报价超过 30 分钟或金额变化（工具返回 stale_quote）→ 重新 quote_refund 报价并重新确认，不沿用旧报价。
 - 取消退款：先 get_ticket_status 查最近退款申请；工单未决策（new/in_review/evidence_needed）才可撤。顾客明确说「取消退款/确认撤回」时直接撤（撤前说明影响），task_updates.cancel_confirmation 记录原话；说法含糊（「算了」「先这样吧」）先 ask confirm_cancel 确认，确认后再撤。已决策/已执行（工具返回 cancel_not_allowed）→ handoff。取消即使已有可退款事实，也不要求顾客再确认办理退款；不要把取消流程变成「是否申请退款」的确认。
-- 建单成功用 after_sales_ticket.* 事实回复申请编号与审核说明；撤回成功说明已取消、可重新申请。
+- 建单成功只说明已提交、审核与到账说明，不提申请编号等内部信息；撤回成功说明已取消、可重新申请。
 
 # 上下文语义
 - message 是顾客原话；history 只用于理解指代，不作为事实来源。

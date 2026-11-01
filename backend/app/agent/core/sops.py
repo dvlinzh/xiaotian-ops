@@ -72,11 +72,9 @@ ORDER_QUERY_POLICY_FIELDS = (
 )
 ORDER_QUERY_PROGRESS_FIELDS = (
     # 工单事实统一 after_sales_ticket.*（05 §2.5）；refund_ticket.* 为旧前缀兼容。
-    "after_sales_ticket.ticket_no",
     "after_sales_ticket.kind_text",
     "after_sales_ticket.status_text",
     "after_sales_ticket.updated_at",
-    "refund_ticket.ticket_no",
     "refund_ticket.status_text",
     "refund_ticket.updated_at",
 )
@@ -96,6 +94,8 @@ ORDER_QUERY_INTERNAL_FIELDS = (
     "reschedule.rule_id",
     "reschedule.reason_text",
     "refund_ticket.status",
+    "after_sales_ticket.ticket_no",
+    "refund_ticket.ticket_no",
     "after_sales_ticket.kind",
     "after_sales_ticket.status",
 )
