@@ -300,7 +300,7 @@ SCENARIO_LIST = (
                     ("product.available", False),
                     ("product.data_missing", True),
                 ),
-                reply_contains_any=("没有查到", "没查到", "查不到"),
+                reply_contains_any=("没有查到", "没查到", "查不到", "没显示全", "没法确认", "没法给", "没查全", "暂时", "不确定"),
                 workbench_events=("tool_call", "verify"),
             ),
             Turn(

@@ -33,6 +33,10 @@ def chat_completion(
         "temperature": cfg["temperature"] if temperature is None else temperature,
         "max_tokens": 800 if max_tokens is None else max_tokens,
     }
+    # deepseek-flash 使用 high 思考档位（用户指定）；非 DeepSeek 模型不传。
+    if str(kwargs["model"]).startswith("deepseek-"):
+        kwargs["reasoning_effort"] = "high"
+        kwargs["extra_body"] = {"thinking": {"type": "enabled"}}
     if response_format:
         kwargs["response_format"] = response_format
     try:

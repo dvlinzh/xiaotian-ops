@@ -44,7 +44,7 @@ PRESALE_TOOLS = (
 # 售前展示白名单：候选列表 + 产品维度 + 推荐理由（presale.* 由下游可选产出）。
 PRESALE_FIELDS = (
     "product.candidates",
-    "presale.reason",
+
     "product.product_name",
     "product.category",
     "product.description",

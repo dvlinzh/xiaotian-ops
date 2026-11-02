@@ -1517,7 +1517,7 @@ def _apply_think(
             presale_task = (
                 task is not None
                 and not getattr(get_sop(task.sop), "requires_order", True)
-            )
+            ) or intent == "presale"
             if not order_no and not narrative_only and not presale_task:
                 return handoff(
                     prompts.REASON_INVALID_THINK, "reply_intent.order_no 缺失"
@@ -2224,6 +2224,27 @@ def _material_reply(state: AgentState, db: Session, complete) -> str:
     return _fallback_reply(material_pack)
 
 
+def _ensure_presale_links(reply: str, facts: dict) -> str:
+    """售前回复兜底：模型漏写链接/价格时，按候选事实补齐，不编造。"""
+    if "http" in reply:
+        return reply
+    candidates = facts.get("product.candidates") or []
+    lines = []
+    for item in candidates[:3]:
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name") or "").strip()
+        url = str(item.get("page_url") or "").strip()
+        if not name or not url:
+            continue
+        price = item.get("list_price")
+        suffix = f"，{price:g} 元" if isinstance(price, (int, float)) else ""
+        lines.append(f"- {name}{suffix}，链接：{url}")
+    if not lines:
+        return reply
+    return reply + "\n\n产品链接：\n" + "\n".join(lines)
+
+
 def respond_node(state: AgentState, db: Session, complete) -> AgentState:
     task = _task_by_id(db, state.get("task_id"))
     if state.get("safety_action") == "block":
@@ -2232,6 +2253,8 @@ def respond_node(state: AgentState, db: Session, complete) -> AgentState:
         reply, mode = _ask_reply(state, db, complete), "ask"
     else:
         reply, mode = _material_reply(state, db, complete), "reply"
+        if task is not None and task.sop == "presale_recommend":
+            reply = _ensure_presale_links(reply, _fact_map(_load(db, state)))
     if (
         mode == "reply"
         and task is not None

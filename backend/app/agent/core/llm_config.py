@@ -14,8 +14,8 @@ from ..llm import chat_completion
 NODE_DEFAULTS: dict[str, dict] = {
     "safety": {"temperature": 0.0, "max_tokens": 800, "timeout_s": 10},
     "route": {"temperature": 0.0, "max_tokens": 800, "timeout_s": 30},
-    "think": {"temperature": 0.2, "max_tokens": 3000, "timeout_s": 90},
-    "respond": {"temperature": 0.4, "max_tokens": 2000, "timeout_s": 90},
+    "think": {"temperature": 0.0, "max_tokens": 8192, "timeout_s": 180},
+    "respond": {"temperature": 0.4, "max_tokens": 4096, "timeout_s": 120},
 }
 
 NODE_IDS: tuple[str, ...] = tuple(NODE_DEFAULTS)

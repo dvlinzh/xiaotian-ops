@@ -605,7 +605,7 @@ def test_presale_which_is_better_gives_clear_advice(db):
 
     assert second["handoff"] is False
     assert second["verify_result"]["passed"] is True
-    assert second["reply"] == advice_text
+    assert second["reply"].startswith(advice_text)
     assert "如果" in second["reply"] and "选" in second["reply"]  # 明确建议
     assert tool_call_names(db, session_id) == calls_before  # 不重复查库
     assert tickets_of(db, session_id) == []
