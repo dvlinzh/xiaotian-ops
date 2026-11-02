@@ -10,6 +10,7 @@ from sqlalchemy.pool import StaticPool
 from .agent.tools import build_ticket_content, get_rule
 from .db import Base, SessionLocal, engine, ensure_schema
 from .models import (
+    AppSetting,
     ChatSession,
     ConversationMessage,
     Order,
@@ -571,7 +572,16 @@ def populate(
 
 def seed_if_empty(force: bool = False) -> None:
     ensure_schema()
+    preserved_settings: list[tuple[str, str]] = []
     if force:
+        # 重建演示数据时保留模型设置等系统配置，避免把 API Key 一起清掉。
+        old = SessionLocal()
+        try:
+            preserved_settings = [
+                (row.key, row.value or "") for row in old.query(AppSetting).all()
+            ]
+        finally:
+            old.close()
         Base.metadata.drop_all(bind=engine)
         ensure_schema()
     db = SessionLocal()
@@ -579,6 +589,8 @@ def seed_if_empty(force: bool = False) -> None:
         if db.query(User).count() and not force:
             return
         counts = populate(db)
+        for key, value in preserved_settings:
+            db.merge(AppSetting(key=key, value=value))
         db.commit()
         print(
             "Seeded "
