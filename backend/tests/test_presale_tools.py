@@ -70,6 +70,20 @@ def test_search_products_guangzhou_available(db):
     assert all(item["city"] == "广州" for item in result.data["candidates"])
 
 
+def test_search_products_relaxes_unmatched_tags(db):
+    """标签是可选偏好：模型误把「周末」当标签时，不应滤掉城市/人群都匹配的候选。"""
+    _seed(db)
+    result = search_products(db, city="深圳", suitable_for="亲子", tags=["周末"])
+    assert result.ok
+    assert result.data["count"] >= 1
+    assert result.data["filters_relaxed"] == ["tags"]
+    assert result.data["candidates"][0]["name"] == "深圳亲子乐园票"
+
+    matched = search_products(db, city="深圳", suitable_for="亲子", tags=["乐园"])
+    assert matched.data["filters_relaxed"] == []
+    assert matched.data["count"] >= 1
+
+
 def test_search_products_no_match_returns_empty(db):
     _seed(db)
     result = search_products(db, city="不存在的城市")

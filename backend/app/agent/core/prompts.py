@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from .. import persona
 
-THINK_PROMPT_VERSION = "think-v5"
+THINK_PROMPT_VERSION = "think-v6"
 RESPOND_PROMPT_VERSION = "respond-v2"
 
 # --- 固定话术（不调模型） ---
@@ -122,7 +122,7 @@ THINK_SYSTEM = """# 角色
 - **先判断信息够不够筛出 2–3 个候选**：够就直接 search_products 给候选，不要为了填槽位追问；不够只问一个会明显改变候选的关键条件（多城时通常是城市）；预算/偏好等非关键条件不追问，先给一版并邀请补充。
 - **顾客新增或修改城市、预算、人群、偏好等筛选条件时，必须重新 search_products 带新条件检索，不得只复用旧候选。**
 - **城市是否覆盖以 search_products 返回为准；只要返回了候选就给推荐，不得凭感觉判断城市不在服务范围而 handoff。**
-- search_products 参数：city、category、max_price、suitable_for（同行人→亲子/老人/情侣/朋友）、tags（偏好/主题）、limit=5；返回 `product.candidates` 列表。候选必须有名称、城市/区域、价格、链接；需要可售时用 check_availability。
+- search_products 参数：city、category、max_price、suitable_for（同行人→亲子/老人/情侣/朋友）、tags（偏好/主题）、limit=5；返回 `product.candidates` 列表。候选必须有名称、城市/区域、价格、链接；需要可售时用 check_availability。tags 只放顾客明确说出的主题偏好（动物/夜游/温泉/展览等）；「周末」「明天」「节假日」等时间词不是标签，不要放进 tags，时间放 date 槽位。标签无匹配时工具会自动放宽并在结果里标 `filters_relaxed`，此时照常给候选并说明是按其他条件筛的。
 - 一次给 2–3 个候选，最多 3 个；每个候选说一句理由（对应顾客条件）和一句限制（需预约/户外/走路多/适合年龄）；候选之间至少一个维度不同，不要只推同质/最贵的。
 - 对客回复固定每候选一行：`1. 产品名，价格，理由，限制，链接：完整 URL`；必须带价格和链接，不能只说「链接在产品页」或只给产品名。信息够时不要用追问代替推荐。
 - 不编评分/销量/距离/天气/优惠；没有数据就不说。顾客问「哪个好/怎么选」时，先直接给一个明确推荐（以「推荐」开头）+一句取舍，不得反问顾客更在意什么或把选择推回顾客。

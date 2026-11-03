@@ -376,17 +376,31 @@ def search_products(
     except (TypeError, ValueError):
         limit = 5
 
-    scored: list[tuple[int, float, Product]] = []
-    for product in query.all():
-        suit = set(product.suitable_for or [])
-        product_tags = set(product.tags or [])
-        if wanted_suit and not (wanted_suit & suit):
-            continue
-        if wanted_tags and not (wanted_tags & product_tags):
-            continue
-        score = len(wanted_suit & suit) * 2 + len(wanted_tags & product_tags)
-        scored.append((-score, float(product.price or 0), product))
-    scored.sort(key=lambda item: (item[0], item[1]))
+    products = query.all()
+
+    def score_products(ignore_tags: bool) -> list[tuple[int, float, Product]]:
+        rows: list[tuple[int, float, Product]] = []
+        for product in products:
+            suit = set(product.suitable_for or [])
+            product_tags = set(product.tags or [])
+            if wanted_suit and not (wanted_suit & suit):
+                continue
+            tag_hits = wanted_tags & product_tags
+            if wanted_tags and not ignore_tags and not tag_hits:
+                continue
+            score = len(wanted_suit & suit) * 2 + len(tag_hits)
+            rows.append((-score, float(product.price or 0), product))
+        rows.sort(key=lambda item: (item[0], item[1]))
+        return rows
+
+    scored = score_products(ignore_tags=False)
+    relaxed_tags: list[str] = []
+    if not scored and wanted_tags:
+        # 标签是可选偏好（模型可能把「周末」等时间词误当标签）：无匹配时放宽标签，
+        # 不因一个偏好词把城市/人群都匹配的候选全部滤掉，并在事实里说明已放宽。
+        scored = score_products(ignore_tags=True)
+        if scored:
+            relaxed_tags = sorted(wanted_tags)
 
     candidates = [
         {
@@ -430,7 +444,17 @@ def search_products(
                 _fact("product.tags", first["tags"], ref),
             ]
         )
-    return _ok("search_products", {"candidates": candidates, "count": len(candidates)}, facts)
+    if relaxed_tags:
+        facts.append(_fact("product.filters_relaxed", ["tags"], ref))
+    return _ok(
+        "search_products",
+        {
+            "candidates": candidates,
+            "count": len(candidates),
+            "filters_relaxed": ["tags"] if relaxed_tags else [],
+        },
+        facts,
+    )
 
 
 # --- 规则有效期 ---
