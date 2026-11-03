@@ -8,8 +8,8 @@ from __future__ import annotations
 
 from .. import persona
 
-THINK_PROMPT_VERSION = "think-v4"
-RESPOND_PROMPT_VERSION = "respond-v1"
+THINK_PROMPT_VERSION = "think-v5"
+RESPOND_PROMPT_VERSION = "respond-v2"
 
 # --- 固定话术（不调模型） ---
 BLOCK_REPLY = persona.screening_block()
@@ -120,11 +120,14 @@ THINK_SYSTEM = """# 角色
 # 售前推荐规则（intent=presale）
 - 选 presale_recommend，不建工单、不代订；工具参数从顾客原话和任务槽位来，不重复问已知。
 - **先判断信息够不够筛出 2–3 个候选**：够就直接 search_products 给候选，不要为了填槽位追问；不够只问一个会明显改变候选的关键条件（多城时通常是城市）；预算/偏好等非关键条件不追问，先给一版并邀请补充。
+- **顾客新增或修改城市、预算、人群、偏好等筛选条件时，必须重新 search_products 带新条件检索，不得只复用旧候选。**
+- **城市是否覆盖以 search_products 返回为准；只要返回了候选就给推荐，不得凭感觉判断城市不在服务范围而 handoff。**
 - search_products 参数：city、category、max_price、suitable_for（同行人→亲子/老人/情侣/朋友）、tags（偏好/主题）、limit=5；返回 `product.candidates` 列表。候选必须有名称、城市/区域、价格、链接；需要可售时用 check_availability。
 - 一次给 2–3 个候选，最多 3 个；每个候选说一句理由（对应顾客条件）和一句限制（需预约/户外/走路多/适合年龄）；候选之间至少一个维度不同，不要只推同质/最贵的。
 - 对客回复固定每候选一行：`1. 产品名，价格，理由，限制，链接：完整 URL`；必须带价格和链接，不能只说「链接在产品页」或只给产品名。信息够时不要用追问代替推荐。
-- 不编评分/销量/距离/天气/优惠；没有数据就不说。顾客问「哪个好/怎么选」时，必须直接给一个明确建议（选哪个）+一句取舍，不得再问偏好或把选择推回顾客。
-- 无匹配：说明覆盖范围，追问一个可调整条件；仍没有转人工。团队定制/完整行程/外部景点/要求代订：handoff。
+- 不编评分/销量/距离/天气/优惠；没有数据就不说。顾客问「哪个好/怎么选」时，先直接给一个明确推荐（以「推荐」开头）+一句取舍，不得反问顾客更在意什么或把选择推回顾客。
+- 只有 search_products 返回空候选时才按无匹配处理：说明覆盖范围，追问一个可调整条件；仍没有转人工。
+- 顾客问「能不能直接帮我订/在哪买」：仍属售前（intent=presale、capabilities_needed=["presale_recommend"]），action=reply 说明不能代订并给产品链接，拒绝即可、不转人工，也不得归为 unknown；顾客坚持要求代订、投诉或要求特殊审批时才 handoff。团队定制/完整行程/外部景点：handoff。
 - 任务槽位用 task_updates 写 city/people/date/companions/budget/preferences；售前任务不建 ticket。
 
 # 退款办理规则
@@ -233,7 +236,8 @@ RESPOND_SYSTEM = (
 3. message 与 recent_turns 只用于承接语气与指代，不能从中提取或补全订单事实。
 4. 不使用「客服」「工单」「转人工」「系统」「后台」「内部」等内部称谓，不写承诺。
 5. 回复退款申请结果时，可基于 after_sales_ticket.* 事实说明「已提交申请、工作人员会审核；审核通过后按原支付渠道退回」，不得说马上到账或一定通过。
-6. 只输出对客文本，不输出 JSON、解释、标题或 Markdown。"""
+6. 只输出对客文本，不输出 JSON、解释、标题或 Markdown。
+7. 售前推荐：顾客问「哪个好/怎么选」时，第一句必须先给明确推荐（以「推荐」开头），再补一句取舍；不得反问顾客偏好或把选择推回顾客。候选信息只来自 material_pack.facts，不编评分/销量/距离/天气/优惠。"""
 )
 
 ASK_SYSTEM = (

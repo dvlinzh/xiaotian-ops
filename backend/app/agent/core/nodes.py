@@ -21,7 +21,7 @@ from ...config import settings
 from ...models import ChatSession, ConversationTask, Order, Ticket, User
 from ...services import conversation_state as cs
 from .. import screening
-from ..toolbox import ORDER_ANOMALY_CODES, call_tool
+from ..toolbox import ORDER_ANOMALY_CODES, call_tool, is_read_tool
 from . import contracts, prompts
 from .llm_config import NodeDisabled
 from .sops import (
@@ -1129,10 +1129,28 @@ def _apply_think(
                 f"missing 未清空却要求回复：{missing}",
             )
         if not contracts.plan_is_complete(plan):
-            return handoff(
-                prompts.REASON_INVALID_THINK,
-                f"计划未完成却要求回复：{plan.get('steps')}",
+            steps = list(plan.get("steps") or [])
+            try:
+                current = int(plan.get("current") or 0)
+            except (TypeError, ValueError):
+                current = 0
+            remaining = steps[current:]
+            presale_capable = "presale_recommend" in capabilities or (
+                task is not None and task.sop == "presale_recommend"
             )
+            # 售前只读：模型回复时主动跳过计划里的可选查询（如 check_availability），
+            # 按修订计划放行；写流程仍严格执行计划。
+            if not (
+                presale_capable
+                and remaining
+                and all(is_read_tool(step) for step in remaining)
+            ):
+                return handoff(
+                    prompts.REASON_INVALID_THINK,
+                    f"计划未完成却要求回复：{plan.get('steps')}",
+                )
+            plan = {**plan, "current": len(steps)}
+            turn_run["plan"] = plan
 
     # 报价后门禁：退款任务已报价、未确认、无工单时，reply 不得代替 confirm_apply 追问。
     forced_confirm_apply = False

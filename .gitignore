@@ -53,3 +53,6 @@ scripts/archive/
 
 # graphify 本地生成物
 graphify-out/
+
+# 演示验收输出
+backend/scripts/*.out.json

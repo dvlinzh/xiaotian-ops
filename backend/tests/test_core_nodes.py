@@ -642,6 +642,25 @@ def test_think_reply_requires_ready_and_plan_complete(db):
         assert state["handoff_reason"] == "invalid_think", index
 
 
+def test_think_presale_reply_may_skip_readonly_plan_steps(db):
+    """售前回复时跳过计划里的可选只读查询（如 check_availability）不算未完成。"""
+    task = cs.create_task(db, "S-presale-plan", "presale_recommend")
+    db.flush()
+    raw = _think(
+        "reply",
+        understanding=_understanding(intent="presale", caps=["presale_recommend"]),
+        plan={"steps": ["search_products", "check_availability"], "current": 1},
+        reply_intent={"order_no": None, "fields": ["product.candidates"]},
+    )
+    state = nodes.think_node(
+        _state(db, "S-presale-plan", "广州有什么推荐？", task_id=task.id),
+        db,
+        FakeModel({"think": [raw]}),
+    )
+    assert state["think_decision"] == "reply"
+    assert state["turn_run"]["plan"]["current"] == 2
+
+
 def test_think_confirm_candidate_batches_with_cursor(db):
     candidates = [{"order_no": f"88{i:02d}", "product_name": f"产品{i}"} for i in range(18)]
     cs.upsert_fact(
