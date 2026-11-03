@@ -2,7 +2,7 @@
 
 ## 项目
 
-本地宝「天天周末」客服 chatbot 仓库，项目本身就是作品。覆盖售前推荐、行程建议、查单、改期、退款申请与投诉转人工；退款是链路最完整的一条。bot 核验订单、金额与政策，生成退款申请工单，客服在工作台确认后手动退款。实现阶段（真实全栈 demo），React + FastAPI v1 已验收；后续改动先同步设计文档与 OpenSpec。
+本地宝「天天周末」客服 chatbot 仓库，项目本身就是作品（作品属性是展示方式，不是产品目标）。覆盖售前推荐、行程建议、查单、改期、退款申请与投诉转人工；退款是链路最完整的一条。bot 核验订单、金额与政策，生成退款申请工单，客服在工作台确认后手动退款。实现阶段（真实全栈 demo），React + FastAPI v1 已验收；后续改动先同步设计文档与 OpenSpec。产品目标与能力矩阵见 `docs/design-intent.md`；阶段范围不改变目标。
 
 ## 目录
 
@@ -28,7 +28,7 @@
 ## 技术栈
 
 - 前端：React + Vite + TypeScript；后端：FastAPI + uvicorn + SQLAlchemy + SQLite。
-- Agent：LangGraph + DeepSeek（OpenAI 兼容，设置页可配）；单一主链 `safety → route → think ⇄ act → verify → respond`（另有追问与 `handoff` 出口），LLM 节点为 `safety` / `route` / `think` / `respond`；任务本与事实本（事实按 `key` 覆盖、覆盖历史进 `agent_events`）落 SQLite；当前实现 order_query 与 refund_apply 两个 SOP；改期、售前、投诉等办理转人工；政策文本在 `refund_rules`，随工单快照，v1 不接向量检索。
+- Agent：LangGraph + DeepSeek（OpenAI 兼容，设置页可配）；单一主链 `safety → route → think ⇄ act → verify → respond`（另有追问与 `handoff` 出口），LLM 节点为 `safety` / `route` / `think` / `respond`；任务本与事实本（事实按 `key` 覆盖、覆盖历史进 `agent_events`）落 SQLite；当前实现 order_query、refund_apply、presale_recommend 三个 SOP；改期按「退旧买新」引导（不建改期工单），投诉等其余办理转人工；政策文本在 `refund_rules`，随工单快照，v1 不接向量检索。
 - 鉴权：JWT，角色 customer / agent / supervisor；测试：pytest、前端 `npm run build` 与 TypeScript 检查。
 - 评测：独立仓库 `../ttzmchatbot-eval`。
 
