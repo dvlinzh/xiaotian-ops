@@ -557,10 +557,27 @@ export default function ExampleCard({
         <span className="evc-dot" data-tone={latestRun ? verdictTone(latestRun.verdict) : "muted"} />
         <span className="evc-mono">{example.id}</span>
         <h3 className="evc-card__name">{example.name}</h3>
+        {/* Split 归属也是元信息的一部分：点标签直接改 */}
         <div className="evc-chips">
           {example.split_names.map((name) => (
-            <span className="evc-chip" key={name}>{name}</span>
+            <button
+              type="button"
+              className="evc-chip evc-chip--split"
+              key={name}
+              onClick={() => openSection("meta")}
+              title="点击修改 Split 归属"
+            >
+              {name}
+            </button>
           ))}
+          <button
+            type="button"
+            className="evc-chip evc-chip--split evc-chip--ghost"
+            onClick={() => openSection("meta")}
+            title="修改 Split 归属"
+          >
+            ＋Split
+          </button>
         </div>
         {/* 版本入口就在头部：点开看历史内容与差异 */}
         <button

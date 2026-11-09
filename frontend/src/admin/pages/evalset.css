@@ -233,17 +233,13 @@
   gap: 8px;
 }
 
-/* 展开态不是一个整块大卡，而是若干等宽块卡片 + 顶部标题行 */
+/* 展开态：一张大卡，内部按区块用分隔线排开 */
 .evc-card--open {
-  background: transparent;
-  border: 0;
-  padding: 0;
-  box-shadow: none;
-  gap: 12px;
+  gap: 10px;
 }
 
 .evc-card--open > .evc-card__row {
-  padding: 4px 2px 10px;
+  padding-bottom: 8px;
   border-bottom: 1px solid var(--line);
 }
 
@@ -358,16 +354,20 @@
   border-color: rgba(196, 62, 62, 0.22);
 }
 
-/* ---------- 展开态的分区：每块是一张小卡 ---------- */
+/* ---------- 展开态的分区：同一张卡内用分隔线排开 ---------- */
 
 .evc-sec {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 12px 14px;
-  background: #fff;
-  border: 1px solid var(--line);
-  border-radius: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+/* 两列时每列第一块紧贴头部，不再加顶线 */
+.evc-col > .evc-sec:first-child {
+  padding-top: 0;
+  border-top: 0;
 }
 
 .evc-sec__head {
@@ -971,4 +971,21 @@
 
 .evc-pick > div.evc-chips {
   padding-top: 2px;
+}
+
+/* 头部 Split 标签：可点开元信息编辑归属 */
+.evc-chip--split {
+  cursor: pointer;
+  border-style: dashed;
+}
+
+.evc-chip--split:hover {
+  color: var(--accent-deep);
+  border-color: rgba(59, 110, 168, 0.4);
+  background: rgba(59, 110, 168, 0.1);
+}
+
+.evc-chip--ghost {
+  color: var(--ink-3);
+  background: transparent;
 }
