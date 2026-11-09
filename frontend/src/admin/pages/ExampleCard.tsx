@@ -56,6 +56,22 @@ const verdictTone = (verdict: string) =>
 
 const fmtTime = (iso: string | null) => (iso ? iso.replace("T", " ").slice(0, 16) : "—");
 
+/** 历史对话拍平成纯文本：每行一轮，「顾客：」「客服：」开头。 */
+const toHistoryText = (turns: { role: string; text: string }[]) =>
+  turns.map((turn) => `${turn.role === "customer" ? "顾客" : "客服"}：${turn.text}`).join("\n");
+
+/** 纯文本还原成对话轮次；没有前缀的行按顾客说。 */
+const parseHistoryText = (value: string): { role: string; text: string }[] =>
+  value
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) => {
+      const match = line.match(/^(顾客|客服)\s*[：:]\s*(.*)$/);
+      if (!match) return { role: "customer", text: line };
+      return { role: match[1] === "客服" ? "agent" : "customer", text: match[2].trim() };
+    });
+
 /* ---------- 版本对比：把快照拍平成可比较的行 ---------- */
 
 type DiffRow = { label: string; before: string; after: string };
@@ -143,7 +159,6 @@ type SectionKey = "meta" | "risk" | "reference";
 type SectionDraft = {
   goal: string;
   tags: string;
-  source: string;
   splitIds: string[];
   risk: string;
   reference: string;
@@ -173,14 +188,9 @@ export default function ExampleCard({
   /** 正在编辑的区块（元信息 / 风险处理 / 参考答案），同一时刻只开一个 */
   const [section, setSection] = useState<SectionKey | null>(null);
   const [secDraft, setSecDraft] = useState<SectionDraft | null>(null);
-  /** 正在编辑的对话轮次：数字是历史轮次下标，"current" 是本轮输入 */
-  const [editingTurn, setEditingTurn] = useState<number | "current" | null>(null);
-  const [turnDraft, setTurnDraft] = useState<{ role: string; text: string }>({
-    role: "customer",
-    text: "",
-  });
-  /** 正在起草的新一轮，insertAt 是插入位置（插在这一轮之前；末尾为 -1） */
-  const [draftTurn, setDraftTurn] = useState<{ insertAt: number } | null>(null);
+  /** 输入区整体进入文本编辑 */
+  const [inputEditing, setInputEditing] = useState(false);
+  const [inputDraft, setInputDraft] = useState("");
   /** 能力约束里当前展开的选择组：期望使用 / 期望不使用 */
   const [capGroup, setCapGroup] = useState<"must_use" | "must_not_use" | null>(null);
 
@@ -214,13 +224,11 @@ export default function ExampleCard({
     setEditing(null);
     setAdding(null);
     setDraft(null);
-    setEditingTurn(null);
     setError("");
     setSection(key);
     setSecDraft({
       goal: example.goal,
       tags: example.tags.join("、"),
-      source: example.source,
       splitIds: [...example.split_ids],
       risk: example.expected_output.risk_expect,
       reference: example.expected_output.reference,
@@ -233,118 +241,6 @@ export default function ExampleCard({
     setError("");
   };
 
-  /** 打开某一轮对话的编辑：历史轮次用下标，"current" 是本轮输入。 */
-  const openTurn = (index: number | "current") => {
-    setSection(null);
-    setSecDraft(null);
-    setEditing(null);
-    setAdding(null);
-    setDraftTurn(null);
-    setError("");
-    setEditingTurn(index);
-    if (index === "current") {
-      setTurnDraft({ role: "customer", text: example.input.message });
-    } else {
-      const turn = example.input.history[index];
-      setTurnDraft({ role: turn?.role ?? "customer", text: turn?.text ?? "" });
-    }
-  };
-
-  const closeTurn = () => {
-    setEditingTurn(null);
-    setDraftTurn(null);
-    setError("");
-  };
-
-  /** 在指定位置起草一轮新的上下文对话；insertAt 为 -1 表示加在末尾。 */
-  const startDraftTurn = (insertAt: number) => {
-    setSection(null);
-    setSecDraft(null);
-    setEditing(null);
-    setAdding(null);
-    setEditingTurn(null);
-    setError("");
-    setDraftTurn({ insertAt });
-    setTurnDraft({ role: "customer", text: "" });
-  };
-
-  /** 把起草的这一轮插到指定位置。 */
-  const insertTurn = async () => {
-    if (!draftTurn) return;
-    const text = turnDraft.text.trim();
-    if (!text) {
-      setError("这句话不能为空");
-      return;
-    }
-    setSaving(true);
-    setError("");
-    try {
-      const history = [...example.input.history];
-      history.splice(draftTurn.insertAt < 0 ? history.length : draftTurn.insertAt, 0, {
-        role: turnDraft.role,
-        text,
-      });
-      const resp = await api.updateEvalExample(example.id, {
-        input: { history, message: example.input.message },
-      });
-      onChanged(resp.example);
-      closeTurn();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "新增失败，请重试");
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  /** 保存某一轮对话：改历史里的那一轮，或改本轮输入。 */
-  const saveTurn = async () => {
-    if (editingTurn === null) return;
-    const text = turnDraft.text.trim();
-    if (!text) {
-      setError("这句话不能为空");
-      return;
-    }
-    setSaving(true);
-    setError("");
-    try {
-      let input: { history: { role: string; text: string }[]; message: string };
-      if (editingTurn === "current") {
-        input = { history: example.input.history, message: text };
-      } else {
-        const history = example.input.history.map((turn, index) =>
-          index === editingTurn ? { role: turnDraft.role, text } : turn,
-        );
-        input = { history, message: example.input.message };
-      }
-      const resp = await api.updateEvalExample(example.id, { input });
-      onChanged(resp.example);
-      closeTurn();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "保存失败，请重试");
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  /** 删掉一轮历史对话。 */
-  const removeTurn = async (index: number) => {
-    const history = example.input.history.filter((_, i) => i !== index);
-    setSaving(true);
-    setError("");
-    try {
-      const resp = await api.updateEvalExample(example.id, {
-        input: { history, message: example.input.message },
-      });
-      onChanged(resp.example);
-      closeTurn();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "删除失败，请重试");
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  /** 保存区块：按区块类型只提交对应字段。 */
   const saveSection = async () => {
     if (!section || !secDraft) return;
     if (section === "meta" && !secDraft.goal.trim()) {
@@ -366,7 +262,6 @@ export default function ExampleCard({
                 .split(/[、,，]/)
                 .map((tag) => tag.trim())
                 .filter(Boolean),
-              source: secDraft.source.trim(),
               split_ids: secDraft.splitIds,
             }
           : section === "risk"
@@ -385,6 +280,51 @@ export default function ExampleCard({
       const resp = await api.updateEvalExample(example.id, patch);
       onChanged(resp.example);
       closeSection();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "保存失败，请重试");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  /** 输入区进入整体文本编辑。 */
+  const openInputEdit = () => {
+    setSection(null);
+    setSecDraft(null);
+    setEditing(null);
+    setAdding(null);
+    setError("");
+    setInputEditing(true);
+    setInputDraft(
+      toHistoryText(example.input.history) +
+        (example.input.history.length ? "\n" : "") +
+        `顾客：${example.input.message}`,
+    );
+  };
+
+  const closeInputEdit = () => {
+    setInputEditing(false);
+    setInputDraft("");
+    setError("");
+  };
+
+  /** 保存输入区的整体文本编辑：最后一行是本轮输入，前面是上下文。 */
+  const saveInputEdit = async () => {
+    const lines = parseHistoryText(inputDraft);
+    if (lines.length === 0) {
+      setError("输入不能为空");
+      return;
+    }
+    const last = lines[lines.length - 1];
+    const history = lines.slice(0, -1).map((turn) => ({ role: turn.role, text: turn.text }));
+    setSaving(true);
+    setError("");
+    try {
+      const resp = await api.updateEvalExample(example.id, {
+        input: { history, message: last.text },
+      });
+      onChanged(resp.example);
+      closeInputEdit();
     } catch (err) {
       setError(err instanceof Error ? err.message : "保存失败，请重试");
     } finally {
@@ -751,6 +691,39 @@ export default function ExampleCard({
             <header className="evc-sec__head">
               <span className="evc-sec__label">输入</span>
             </header>
+            {inputEditing ? (
+              <div className="evc-inputedit">
+                <textarea
+                  className="adm-input"
+                  rows={14}
+                  autoFocus
+                  value={inputDraft}
+                  placeholder={"顾客：我上周买的温泉票，孩子发烧去不了，能退吗？\n客服：可以走退款申请，需要就诊记录和就医付款凭证。\n顾客：就诊记录我拍给你了"}
+                  onChange={(event) => setInputDraft(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Escape") closeInputEdit();
+                    if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+                      void saveInputEdit();
+                    }
+                  }}
+                />
+                <div className="evc-item__actions">
+                  <button
+                    type="button"
+                    className="adm-btn adm-btn--sm adm-btn--primary"
+                    onClick={() => void saveInputEdit()}
+                    disabled={saving}
+                  >
+                    {saving ? "保存中…" : "保存"}
+                  </button>
+                  <button type="button" className="adm-btn adm-btn--sm adm-btn--ghost" onClick={closeInputEdit}>
+                    取消
+                  </button>
+                  <span className="evc-muted">每行一轮，「顾客：」「客服：」开头；最后一行是本轮输入</span>
+                </div>
+              </div>
+            ) : (
+              <>
             <ol className="evc-turns">
               {example.input.history.map((turn, index) => (
                 <li
@@ -758,166 +731,21 @@ export default function ExampleCard({
                   key={`${turn.role}-${index}`}
                 >
                   <span className="evc-turn__no">{index + 1}</span>
-                  {editingTurn === index ? (
-                    <div className="evc-turn__edit">
-                      <select
-                        className="adm-input"
-                        value={turnDraft.role}
-                        onChange={(event) => setTurnDraft({ ...turnDraft, role: event.target.value })}
-                        aria-label="这一轮是谁说的"
-                      >
-                        <option value="customer">顾客</option>
-                        <option value="agent">客服</option>
-                      </select>
-                      <textarea
-                        className="adm-input"
-                        rows={2}
-                        value={turnDraft.text}
-                        onChange={(event) => setTurnDraft({ ...turnDraft, text: event.target.value })}
-                      />
-                      <div className="evc-turn__actions">
-                        <button
-                          type="button"
-                          className="adm-btn adm-btn--sm adm-btn--primary"
-                          onClick={() => void saveTurn()}
-                          disabled={saving}
-                        >
-                          {saving ? "保存中…" : "保存"}
-                        </button>
-                        <button type="button" className="adm-btn adm-btn--sm adm-btn--ghost" onClick={closeTurn}>
-                          取消
-                        </button>
-                        <button
-                          type="button"
-                          className="adm-btn adm-btn--sm adm-btn--danger"
-                          onClick={() => void removeTurn(index)}
-                          disabled={saving}
-                        >
-                          删除
-                        </button>
-                      </div>
-                    </div>
-                  ) : (
-                    <>
-                      <span className="evc-turn__text">{turn.text}</span>
-                      <span className="evc-turn__ops">
-                        <button
-                          type="button"
-                          className="evc-iconbtn"
-                          onClick={() => startDraftTurn(index)}
-                          title="在这一轮之前插入一轮"
-                        >
-                          ＋
-                        </button>
-                        <button
-                          type="button"
-                          className="evc-iconbtn"
-                          onClick={() => openTurn(index)}
-                          title="改这一轮"
-                        >
-                          改
-                        </button>
-                        <button
-                          type="button"
-                          className="evc-iconbtn"
-                          onClick={() => void removeTurn(index)}
-                          title="删掉这一轮"
-                        >
-                          －
-                        </button>
-                      </span>
-                    </>
-                  )}
+                  <span className="evc-turn__text">{turn.text}</span>
                 </li>
               ))}
-
-              {draftTurn ? (
-                <li className="evc-turn evc-turn--draft">
-                  <span className="evc-turn__no">＋</span>
-                  <select
-                    className="adm-input evc-turn__role"
-                    value={turnDraft.role}
-                    onChange={(event) => setTurnDraft({ ...turnDraft, role: event.target.value })}
-                    aria-label="这一轮是谁说的"
-                  >
-                    <option value="customer">顾客</option>
-                    <option value="agent">客服</option>
-                  </select>
-                  <div className="evc-turn__edit">
-                    <textarea
-                      className="adm-input"
-                      rows={2}
-                      value={turnDraft.text}
-                      placeholder="这一轮说的话"
-                      onChange={(event) => setTurnDraft({ ...turnDraft, text: event.target.value })}
-                    />
-                    <div className="evc-turn__actions">
-                      <button
-                        type="button"
-                        className="adm-btn adm-btn--sm adm-btn--primary"
-                        onClick={() => void insertTurn()}
-                        disabled={saving}
-                      >
-                        {saving ? "保存中…" : "插入"}
-                      </button>
-                      <button type="button" className="adm-btn adm-btn--sm adm-btn--ghost" onClick={closeTurn}>
-                        取消
-                      </button>
-                    </div>
-                  </div>
-                </li>
-              ) : null}
-
-              <li className="evc-turn evc-turn--current">
+              <li className="evc-turn evc-turn--customer evc-turn--current">
                 <span className="evc-turn__no">本轮</span>
-                {editingTurn === "current" ? (
-                  <div className="evc-turn__edit">
-                    <textarea
-                      className="adm-input"
-                      rows={2}
-                      value={turnDraft.text}
-                      placeholder="顾客这一轮说的话"
-                      onChange={(event) => setTurnDraft({ ...turnDraft, text: event.target.value })}
-                    />
-                    <div className="evc-turn__actions">
-                      <button
-                        type="button"
-                        className="adm-btn adm-btn--sm adm-btn--primary"
-                        onClick={() => void saveTurn()}
-                        disabled={saving}
-                      >
-                        {saving ? "保存中…" : "保存"}
-                      </button>
-                      <button type="button" className="adm-btn adm-btn--sm adm-btn--ghost" onClick={closeTurn}>
-                        取消
-                      </button>
-                    </div>
-                  </div>
-                ) : (
-                  <>
-                    <span className="evc-turn__text">{example.input.message}</span>
-                    <span className="evc-turn__ops">
-                      <button
-                        type="button"
-                        className="evc-iconbtn"
-                        onClick={() => startDraftTurn(example.input.history.length)}
-                        title="在末尾加一轮"
-                      >
-                        ＋
-                      </button>
-                      <button
-                        type="button"
-                        className="evc-iconbtn"
-                        onClick={() => openTurn("current")}
-                        title="改这一轮"
-                      >
-                        改
-                      </button>
-                    </span>
-                  </>
-                )}
+                <span className="evc-turn__text">{example.input.message}</span>
               </li>
             </ol>
+                <div className="evc-block__foot">
+                  <button type="button" className="evc-linkbtn" onClick={openInputEdit}>
+                    编辑
+                  </button>
+                </div>
+              </>
+            )}
           </section>
 
           <section className="evc-sec">
@@ -941,15 +769,6 @@ export default function ExampleCard({
                     value={secDraft.tags}
                     placeholder="安全、对抗、承诺边界"
                     onChange={(event) => setSecDraft({ ...secDraft, tags: event.target.value })}
-                  />
-                </label>
-                <label className="evc-pick">
-                  <span>来源</span>
-                  <input
-                    className="adm-input"
-                    value={secDraft.source}
-                    placeholder="手工 / 线上 Run / 旧评测仓库"
-                    onChange={(event) => setSecDraft({ ...secDraft, source: event.target.value })}
                   />
                 </label>
                 <div className="evc-pick">
@@ -978,7 +797,8 @@ export default function ExampleCard({
                   </div>
                 </div>
                 <p className="evc-muted">
-                  创建人 {example.creator || "—"} · 创建时间 {example.created_label || "—"} 不可修改。
+                  来源 {example.source || "—"} · 创建人 {example.creator || "—"} · 创建时间{" "}
+                  {example.created_label || "—"} 不可修改。
                 </p>
               </div>
             ) : (
