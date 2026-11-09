@@ -530,6 +530,19 @@ class EvalDataset(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
 
 
+class EvalDatasetSplit(Base):
+    """数据集内部的命名子集（LangSmith 的 Split）：一条用例可同时属于多个。"""
+
+    __tablename__ = "eval_dataset_splits"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    dataset_id: Mapped[str] = mapped_column(String(64), index=True)
+    name: Mapped[str] = mapped_column(String(120))
+    description: Mapped[str] = mapped_column(Text, default="")
+    order: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
 class EvalExample(Base):
     """评测样例：一条用例的输入与期望；改一次就留一版版本号。"""
 
@@ -539,11 +552,13 @@ class EvalExample(Base):
     dataset_id: Mapped[str] = mapped_column(String(64), index=True)
     name: Mapped[str] = mapped_column(String(200))
     goal: Mapped[str] = mapped_column(Text, default="")
-    category: Mapped[str] = mapped_column(String(60), default="")
-    dimension: Mapped[str] = mapped_column(String(60), default="")
+    # 归属分组（Split）多对多：一条用例可同时属于多个分组，如既属于「退款」也属于「不承诺不编造」。
+    split_ids: Mapped[list] = mapped_column(JSON, default=list)
     difficulty: Mapped[str] = mapped_column(String(20), default="")
     risk: Mapped[str] = mapped_column(String(20), default="")
     source: Mapped[str] = mapped_column(String(40), default="")
+    # 来源会话：回溯到 Observe 里那条线上会话，便于核对用例是怎么来的。
+    source_session_id: Mapped[str] = mapped_column(String(100), default="")
     tags: Mapped[list] = mapped_column(JSON, default=list)
     creator: Mapped[str] = mapped_column(String(60), default="")
     # 展示用的创建日期字符串（如 2026-10-21），与 created_at 时间戳不是一回事。
@@ -552,6 +567,20 @@ class EvalExample(Base):
     prev_version: Mapped[str] = mapped_column(String(120), default="")
     input_payload: Mapped[dict] = mapped_column(JSON, default=dict)
     expected_output: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
+class EvalExampleVersion(Base):
+    """用例的历史版本快照：每次保存留一版，能看差异也能回滚。"""
+
+    __tablename__ = "eval_example_versions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    example_id: Mapped[str] = mapped_column(String(64), index=True)
+    version: Mapped[str] = mapped_column(String(20), default="v1.0")
+    note: Mapped[str] = mapped_column(String(200), default="")
+    # 该版本的完整内容快照（与 eval_examples 同结构）。
+    snapshot: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
 
 
 class EvalRubric(Base):

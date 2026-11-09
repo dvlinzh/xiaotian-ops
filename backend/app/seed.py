@@ -16,7 +16,9 @@ from .models import (
     ChatSession,
     ConversationMessage,
     EvalDataset,
+    EvalDatasetSplit,
     EvalExample,
+    EvalExampleVersion,
     Order,
     PlatformRule,
     Product,
@@ -144,15 +146,15 @@ EVAL_SEED_FILE = Path(__file__).with_name("seed_eval_data.json")
 
 
 def _seed_eval_data(db: Session) -> tuple[int, int]:
-    """写入评测数据集与样例；库里已有数据集就不重复写。返回（数据集数, 样例数）。"""
+    """写入评测数据集、分组与用例；库里已有数据集就不重复写。返回（数据集数, 用例数）。"""
     if db.query(EvalDataset).count():
         return 0, 0
     data = json.loads(EVAL_SEED_FILE.read_text(encoding="utf-8"))
     datasets = data.get("datasets") or []
+    splits = data.get("splits") or []
     examples = data.get("examples") or []
 
-    # 数据集用 example_ids 挂样例，这里反过来把归属写进样例的 dataset_id。
-    owner_by_example: dict[str, str] = {}
+    default_dataset_id = ""
     for dataset in datasets:
         db.add(
             EvalDataset(
@@ -161,30 +163,62 @@ def _seed_eval_data(db: Session) -> tuple[int, int]:
                 description=str(dataset.get("description") or ""),
             )
         )
-        for example_id in dataset.get("example_ids") or []:
-            owner_by_example.setdefault(str(example_id), str(dataset["id"]))
+        default_dataset_id = str(dataset["id"])
+    db.flush()
+
+    for split in splits:
+        db.add(
+            EvalDatasetSplit(
+                id=str(split["id"]),
+                dataset_id=str(split.get("dataset_id") or default_dataset_id),
+                name=str(split.get("name") or ""),
+                description=str(split.get("description") or ""),
+                order=int(split.get("order") or 0),
+            )
+        )
     db.flush()
 
     for example in examples:
         example_id = str(example["id"])
+        row = EvalExample(
+            id=example_id,
+            dataset_id=default_dataset_id,
+            name=str(example.get("name") or ""),
+            goal=str(example.get("goal") or ""),
+            split_ids=list(example.get("split_ids") or []),
+            difficulty=str(example.get("difficulty") or ""),
+            risk=str(example.get("risk") or ""),
+            source=str(example.get("source") or ""),
+            source_session_id=str(example.get("source_session_id") or ""),
+            tags=list(example.get("tags") or []),
+            creator=str(example.get("creator") or ""),
+            created_label=str(example.get("created_at") or ""),
+            version=str(example.get("version") or "v1.0"),
+            prev_version=str(example.get("prev_version") or ""),
+            input_payload=dict(example.get("input") or {}),
+            expected_output=dict(example.get("expected_output") or {}),
+        )
+        db.add(row)
+        db.flush()
+        # 初始内容作为第一版存进版本表，版本历史从创建那一刻就有。
         db.add(
-            EvalExample(
-                id=example_id,
-                dataset_id=owner_by_example.get(example_id, ""),
-                name=str(example.get("name") or ""),
-                goal=str(example.get("goal") or ""),
-                category=str(example.get("category") or ""),
-                dimension=str(example.get("dimension") or ""),
-                difficulty=str(example.get("difficulty") or ""),
-                risk=str(example.get("risk") or ""),
-                source=str(example.get("source") or ""),
-                tags=list(example.get("tags") or []),
-                creator=str(example.get("creator") or ""),
-                created_label=str(example.get("created_at") or ""),
-                version=str(example.get("version") or "v1.0"),
-                prev_version=str(example.get("prev_version") or ""),
-                input_payload=dict(example.get("input") or {}),
-                expected_output=dict(example.get("expected_output") or {}),
+            EvalExampleVersion(
+                example_id=example_id,
+                version=row.version,
+                note="首次创建",
+                snapshot={
+                    "name": row.name,
+                    "goal": row.goal,
+                    "split_ids": list(row.split_ids or []),
+                    "difficulty": row.difficulty,
+                    "risk": row.risk,
+                    "source": row.source,
+                    "source_session_id": row.source_session_id,
+                    "tags": list(row.tags or []),
+                    "creator": row.creator,
+                    "input_payload": dict(row.input_payload or {}),
+                    "expected_output": dict(row.expected_output or {}),
+                },
             )
         )
     db.flush()

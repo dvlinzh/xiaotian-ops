@@ -21,8 +21,12 @@ import type {
   EvalExample,
   EvalExampleListResponse,
   EvalExamplePatch,
+  EvalExampleVersionListResponse,
   EvalRunPayload,
   EvalRunResult,
+  EvalSplit,
+  EvalSplitListResponse,
+  EvalToolsResponse,
   EvidenceUploadResult,
   Message,
   ModelSettings,
@@ -181,12 +185,22 @@ export const api = {
     return request("/eval/datasets");
   },
 
-  /** 某个 Dataset 下的 Example 列表 */
-  getEvalExamples(datasetId: string): Promise<EvalExampleListResponse> {
-    return request(`/eval/datasets/${encodeURIComponent(datasetId)}/examples`);
+  /** 评测集 · 分组（Split）列表，带每个分下的用例数 */
+  getEvalSplits(): Promise<EvalSplitListResponse> {
+    return request("/eval/splits");
   },
 
-  /** 改一条 Example：后端自动递增 version，返回改后的 example */
+  /** 评测集 · 某分组下的用例 */
+  getEvalExamplesBySplit(splitId: string): Promise<EvalExampleListResponse> {
+    return request(`/eval/examples?split_id=${encodeURIComponent(splitId)}`);
+  },
+
+  /** 评测集 · 全部用例 */
+  getEvalExamples(): Promise<EvalExampleListResponse> {
+    return request("/eval/examples");
+  },
+
+  /** 评测集 · 改一条用例：后端自动递增 version，返回改后的用例 */
   updateEvalExample(exampleId: string, patch: EvalExamplePatch): Promise<{ example: EvalExample }> {
     return request(`/eval/examples/${encodeURIComponent(exampleId)}`, {
       method: "PATCH",
@@ -194,16 +208,70 @@ export const api = {
     });
   },
 
-  /** 新建 Dataset，可从已有 Example 复制进去 */
-  createEvalDataset(payload: {
+  /** 评测集 · 新建用例 */
+  createEvalExample(payload: {
     name: string;
-    description?: string;
-    example_ids?: string[];
-  }): Promise<{ dataset: EvalDataset; example_count: number }> {
-    return request("/eval/datasets", {
+    goal?: string;
+    split_ids?: string[];
+    message: string;
+    history?: { role: string; text: string }[];
+    difficulty?: string;
+    risk?: string;
+    source?: string;
+    tags?: string[];
+    creator?: string;
+  }): Promise<{ example: EvalExample }> {
+    return request("/eval/examples", {
       method: "POST",
       body: JSON.stringify(payload),
     });
+  },
+
+  /** 评测集 · 删一条用例 */
+  deleteEvalExample(exampleId: string): Promise<{ deleted: string }> {
+    return request(`/eval/examples/${encodeURIComponent(exampleId)}`, { method: "DELETE" });
+  },
+
+  /** 评测集 · 新建分组 */
+  createEvalSplit(payload: { name: string; description?: string }): Promise<{ split: EvalSplit }> {
+    return request("/eval/splits", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  /** 评测集 · 改分组（改名、改说明、改排序） */
+  updateEvalSplit(
+    splitId: string,
+    patch: { name?: string; description?: string; order?: number },
+  ): Promise<{ split: EvalSplit }> {
+    return request(`/eval/splits/${encodeURIComponent(splitId)}`, {
+      method: "PATCH",
+      body: JSON.stringify(patch),
+    });
+  },
+
+  /** 评测集 · 删分组（用例本身留着，只是摘掉这个归属） */
+  deleteEvalSplit(splitId: string): Promise<{ deleted: string }> {
+    return request(`/eval/splits/${encodeURIComponent(splitId)}`, { method: "DELETE" });
+  },
+
+  /** 评测集 · 某条用例的历史版本 */
+  getEvalExampleVersions(exampleId: string): Promise<EvalExampleVersionListResponse> {
+    return request(`/eval/examples/${encodeURIComponent(exampleId)}/versions`);
+  },
+
+  /** 评测集 · 回滚到某个历史版本（历史不丢，写成新的一版） */
+  rollbackEvalExample(exampleId: string, version: string): Promise<{ example: EvalExample }> {
+    return request(
+      `/eval/examples/${encodeURIComponent(exampleId)}/rollback?version=${encodeURIComponent(version)}`,
+      { method: "POST" },
+    );
+  },
+
+  /** 评测集 · 能力约束可选的工具、指标、级别 */
+  getEvalTools(): Promise<EvalToolsResponse> {
+    return request("/eval/tools");
   },
 
   conversations(scope: "mine" | "all" = "mine", status?: string): Promise<ConversationListItem[]> {

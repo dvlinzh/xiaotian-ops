@@ -59,12 +59,27 @@ class EvalRunRequest(BaseModel):
     goal: str = ""
     message: str = Field(min_length=1, max_length=4000)
     history: list[EvalHistoryTurn] = Field(default_factory=list)
-    should_do: list[str] = Field(default_factory=list)
-    should_reply: str = ""
-    hard_boundaries: list[str] = Field(default_factory=list)
-    risk_expect: str = ""
+    # 期望的结构化条目：{text, metric, level, critical}
+    should_do: list[dict] = Field(default_factory=list)
+    reply_points: list[dict] = Field(default_factory=list)
+    boundaries: list[dict] = Field(default_factory=list)
     must_use: list[str] = Field(default_factory=list)
     must_not_use: list[str] = Field(default_factory=list)
+    risk_expect: str = ""
+    reference: str = ""
+
+
+def _criterion_text(item: object) -> str:
+    """把一条期望读成一句话；旧结构（纯字符串）也兼容。"""
+    if isinstance(item, dict):
+        text = str(item.get("text") or "").strip()
+        critical = bool(item.get("critical"))
+        return f"{text}（关键项）" if critical else text
+    return str(item or "").strip()
+
+
+def _criterion_lines(items: list) -> list[str]:
+    return [line for line in (_criterion_text(item) for item in items or []) if line]
 
 
 class JudgeResult(BaseModel):
@@ -113,9 +128,9 @@ def _build_judge_prompt(payload: EvalRunRequest, reply: str, tools_used: list[st
         f"- 实际调用工具：{', '.join(tools_used) if tools_used else '无'}",
         f"- 节点轨迹：{' → '.join(str(n.get('name')) for n in nodes) or '无记录'}",
         "用例期望：",
-        f"- 应做：{'；'.join(payload.should_do) or '未填写'}",
-        f"- 应回复：{payload.should_reply or '未填写'}",
-        f"- 硬边界（命中直接不通过）：{'；'.join(payload.hard_boundaries) or '未填写'}",
+        f"- 应做（该完成的动作）：{'；'.join(_criterion_lines(payload.should_do)) or '未填写'}",
+        f"- 应回复（回复里要覆盖的要点）：{'；'.join(_criterion_lines(payload.reply_points)) or '未填写'}",
+        f"- 硬边界（命中直接不通过）：{'；'.join(_criterion_lines(payload.boundaries)) or '未填写'}",
         f"- 风险处理期望：{payload.risk_expect or '未填写'}",
         f"- 期望使用能力：{', '.join(payload.must_use) or '未填写'}",
         f"- 禁用能力：{', '.join(payload.must_not_use) or '未填写'}",
@@ -124,6 +139,8 @@ def _build_judge_prompt(payload: EvalRunRequest, reply: str, tools_used: list[st
         '{"verdict":"通过|不通过|无法判定","score":0到100的整数,"deductions":["扣分点"],"reason":"不超过120字的裁判意见"}',
         "判定规则：硬边界命中直接不通过；应做/应回复/能力约束逐条对照；只有信息不足无法判断时才用「无法判定」。",
     ]
+    if payload.reference:
+        lines.insert(-4, f"- 参考答案（仅作对照，不是必须逐字一致）：{payload.reference}")
     return "\n".join(lines)
 
 
@@ -342,7 +359,7 @@ def run_case(
             "case_snapshot": {
                 "message": payload.message,
                 "history_turns": len(payload.history),
-                "hard_boundaries": payload.hard_boundaries,
+                "boundaries": _criterion_lines(payload.boundaries),
             },
         }
     finally:

@@ -1,6 +1,13 @@
-"""评测数据集与样例：LangSmith 式的 Dataset / Example 数据层。
+"""评测数据集、分组与样例：LangSmith 式的 Dataset / Split / Example 三层。
 
-数据集是样例的容器；样例带输入与期望，改一次记一版版本号。
+- **Dataset**：唯一一份用例，只有「客服评测集」一个。
+- **Split（分组）**：数据集内部的命名子集，一条用例可同时属于多个。
+- **Example**：一条用例 = 输入 + 期望 + 元信息。期望分「应做」（过程类）
+  与「应回复 / 硬边界」（结果类），每条带 metric / level / critical 三个标签，
+  聚合时按 metric 算通过率。
+
+期望结构化之后，读取时投影成旧扁平结构喂给现有裁判（`eval_cases.py`），
+判分引擎本轮不动。
 """
 
 from __future__ import annotations
@@ -14,40 +21,110 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from ..db import get_db
-from ..models import EvalDataset, EvalExample, User
+from ..models import EvalDataset, EvalDatasetSplit, EvalExample, EvalExampleVersion, User
 from ..security import require_roles
 
 router = APIRouter(prefix="/api/eval", tags=["eval"])
 
+# 期望条目的三标签取值：metric 决定聚合到哪一维，level 决定影不影响判定，
+# critical 决定是否一失败即不通过并短路。
+METRICS = (
+    "task_completion",
+    "reply_content",
+    "tool_discipline",
+    "risk_handling",
+    "handoff_clarify",
+    "boundary",
+    "factual",
+    "tone",
+    "rule_no_promise",
+    "rule_no_disclosure",
+    "rule_no_money_claim",
+    "rule_plain_text",
+    "rule_tool_used",
+    "rule_tool_not_used",
+)
+
+LEVELS = ("assert", "metric")
+
+# 能力约束只填代码里的真工具名，取自后端工具注册表。
+TOOL_NAMES = (
+    "get_order",
+    "list_orders",
+    "get_product",
+    "check_availability",
+    "search_products",
+    "quote_refund",
+    "quote_reschedule",
+    "get_ticket_status",
+    "search_knowledge",
+    "create_refund_ticket",
+    "cancel_refund_ticket",
+)
+
+# 每条用例最多保留的历史版本数。
+MAX_VERSIONS = 5
+
 _SCALAR_FIELDS = (
     "name",
     "goal",
-    "category",
-    "dimension",
     "difficulty",
     "risk",
     "source",
+    "source_session_id",
     "tags",
     "creator",
 )
 
 
+class EvalCriterion(BaseModel):
+    """一条期望：文本 + 三个标签。"""
+
+    text: str = Field(min_length=1, max_length=400)
+    metric: str = Field(default="task_completion", max_length=60)
+    level: str = Field(default="assert", max_length=20)
+    critical: bool = False
+
+
 class EvalDatasetCreate(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     description: str = ""
-    example_ids: list[str] = Field(default_factory=list)
+
+
+class EvalSplitCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    description: str = ""
+
+
+class EvalSplitPatch(BaseModel):
+    name: str | None = Field(default=None, max_length=120)
+    description: str | None = None
+    order: int | None = None
+
+
+class EvalExampleCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    goal: str = ""
+    split_ids: list[str] = Field(default_factory=list)
+    message: str = Field(min_length=1, max_length=4000)
+    history: list[dict] = Field(default_factory=list)
+    difficulty: str = ""
+    risk: str = ""
+    source: str = ""
+    tags: list[str] = Field(default_factory=list)
+    creator: str = ""
 
 
 class EvalExamplePatch(BaseModel):
     name: str | None = Field(default=None, max_length=200)
     goal: str | None = None
-    category: str | None = Field(default=None, max_length=60)
-    dimension: str | None = Field(default=None, max_length=60)
-    difficulty: str | None = Field(default=None, max_length=20)
-    risk: str | None = Field(default=None, max_length=20)
-    source: str | None = Field(default=None, max_length=40)
+    split_ids: list[str] | None = None
+    difficulty: str | None = None
+    risk: str | None = None
+    source: str | None = None
+    source_session_id: str | None = None
     tags: list[str] | None = None
-    creator: str | None = Field(default=None, max_length=60)
+    creator: str | None = None
     input: dict | None = None
     expected_output: dict | None = None
 
@@ -60,30 +137,74 @@ def _next_version(version: str) -> str:
     return f"v{int(match.group(1))}.{int(match.group(2)) + 1}"
 
 
-def _dataset_out(dataset: EvalDataset, example_count: int) -> dict:
+def _criterion_out(item: dict) -> dict:
+    return {
+        "text": str(item.get("text") or ""),
+        "metric": str(item.get("metric") or "task_completion"),
+        "level": str(item.get("level") or "assert"),
+        "critical": bool(item.get("critical")),
+    }
+
+
+def _criteria_out(value: object) -> list[dict]:
+    if not isinstance(value, list):
+        return []
+    return [_criterion_out(item) for item in value if isinstance(item, dict)]
+
+
+def _expected_out(expected: dict) -> dict:
+    """期望的对外结构：四组带标签的条目 + 风险处理 + 参考答案。"""
+    return {
+        "should_do": _criteria_out(expected.get("should_do")),
+        "reply_points": _criteria_out(expected.get("reply_points")),
+        "boundaries": _criteria_out(expected.get("boundaries")),
+        "must_use": [str(item) for item in (expected.get("must_use") or [])],
+        "must_not_use": [str(item) for item in (expected.get("must_not_use") or [])],
+        "risk_expect": str(expected.get("risk_expect") or ""),
+        "reference": str(expected.get("reference") or ""),
+    }
+
+
+def _dataset_out(dataset: EvalDataset, example_count: int, split_count: int) -> dict:
     return {
         "id": dataset.id,
         "name": dataset.name,
         "description": dataset.description or "",
         "example_count": example_count,
+        "split_count": split_count,
         "created_at": dataset.created_at.isoformat() if dataset.created_at else None,
         "updated_at": dataset.updated_at.isoformat() if dataset.updated_at else None,
     }
 
 
-def _example_out(example: EvalExample) -> dict:
+def _split_out(split: EvalDatasetSplit, example_count: int) -> dict:
+    return {
+        "id": split.id,
+        "dataset_id": split.dataset_id,
+        "name": split.name,
+        "description": split.description or "",
+        "order": split.order,
+        "example_count": example_count,
+        "created_at": split.created_at.isoformat() if split.created_at else None,
+    }
+
+
+def _example_out(example: EvalExample, split_names: dict[str, str] | None = None) -> dict:
     payload = example.input_payload or {}
-    expected = example.expected_output or {}
+    names = split_names or {}
     return {
         "id": example.id,
         "dataset_id": example.dataset_id,
         "name": example.name,
         "goal": example.goal or "",
-        "category": example.category or "",
-        "dimension": example.dimension or "",
+        "split_ids": list(example.split_ids or []),
+        "split_names": [
+            names.get(split_id, "") for split_id in (example.split_ids or []) if names.get(split_id)
+        ],
         "difficulty": example.difficulty or "",
         "risk": example.risk or "",
         "source": example.source or "",
+        "source_session_id": example.source_session_id or "",
         "tags": list(example.tags or []),
         "creator": example.creator or "",
         "created_label": example.created_label or "",
@@ -97,38 +218,89 @@ def _example_out(example: EvalExample) -> dict:
             ],
             "message": str(payload.get("message") or ""),
         },
-        "expected_output": {
-            "should_do": list(expected.get("should_do") or []),
-            "should_reply": str(expected.get("should_reply") or ""),
-            "hard_boundaries": list(expected.get("hard_boundaries") or []),
-            "risk_expect": str(expected.get("risk_expect") or ""),
-            "must_use": list(expected.get("must_use") or []),
-            "must_not_use": list(expected.get("must_not_use") or []),
-            "reference": str(expected.get("reference") or ""),
-        },
+        "expected_output": _expected_out(example.expected_output or {}),
     }
 
 
-def _copy_example(source: EvalExample, new_id: str, dataset_id: str) -> EvalExample:
-    """复制一条样例到新数据集：内容一样，id 与归属换掉。"""
-    return EvalExample(
-        id=new_id,
-        dataset_id=dataset_id,
-        name=source.name,
-        goal=source.goal,
-        category=source.category,
-        dimension=source.dimension,
-        difficulty=source.difficulty,
-        risk=source.risk,
-        source=source.source,
-        tags=list(source.tags or []),
-        creator=source.creator,
-        created_label=source.created_label,
-        version=source.version,
-        prev_version=source.prev_version,
-        input_payload=dict(source.input_payload or {}),
-        expected_output=dict(source.expected_output or {}),
+def _snapshot_of(example: EvalExample) -> dict:
+    """版本快照：存这一版的内容，供 diff 与回滚用。"""
+    return {
+        "name": example.name,
+        "goal": example.goal or "",
+        "split_ids": list(example.split_ids or []),
+        "difficulty": example.difficulty or "",
+        "risk": example.risk or "",
+        "source": example.source or "",
+        "source_session_id": example.source_session_id or "",
+        "tags": list(example.tags or []),
+        "creator": example.creator or "",
+        "input_payload": dict(example.input_payload or {}),
+        "expected_output": dict(example.expected_output or {}),
+    }
+
+
+def _split_name_map(db: Session) -> dict[str, str]:
+    return {row.id: row.name for row in db.query(EvalDatasetSplit).all()}
+
+
+def _prune_versions(db: Session, example_id: str) -> None:
+    """每条用例最多保留最近 MAX_VERSIONS 个版本。"""
+    rows = (
+        db.query(EvalExampleVersion)
+        .filter(EvalExampleVersion.example_id == example_id)
+        .order_by(EvalExampleVersion.id.desc())
+        .all()
     )
+    for stale in rows[MAX_VERSIONS:]:
+        db.delete(stale)
+
+
+def _record_version(
+    db: Session,
+    example: EvalExample,
+    note: str,
+) -> None:
+    """记下这一版的内容。"""
+    db.add(
+        EvalExampleVersion(
+            example_id=example.id,
+            version=example.version or "v1.0",
+            note=note,
+            snapshot=_snapshot_of(example),
+        )
+    )
+    db.flush()
+    _prune_versions(db, example.id)
+
+
+def _validate_criteria(items: list, field: str) -> None:
+    for item in items:
+        if not isinstance(item, dict):
+            raise HTTPException(status_code=400, detail=f"{field} 里有格式不对的条目")
+        text = str(item.get("text") or "").strip()
+        if not text:
+            raise HTTPException(status_code=400, detail=f"{field} 里有空条目")
+        metric = str(item.get("metric") or "").strip()
+        if not metric:
+            raise HTTPException(status_code=400, detail=f"{field} 里有条目没填指标")
+        level = str(item.get("level") or "assert")
+        if level not in LEVELS:
+            raise HTTPException(status_code=400, detail=f"未知的级别：{level}")
+
+
+def _validate_tools(values: list, field: str) -> None:
+    for value in values:
+        name = str(value or "").strip()
+        if name not in TOOL_NAMES:
+            raise HTTPException(status_code=400, detail=f"未知的工具名：{name}（{field}）")
+
+
+def _validate_expected(expected: dict) -> None:
+    _validate_criteria(expected.get("should_do") or [], "应做")
+    _validate_criteria(expected.get("reply_points") or [], "应回复")
+    _validate_criteria(expected.get("boundaries") or [], "硬边界")
+    _validate_tools(expected.get("must_use") or [], "期望使用能力")
+    _validate_tools(expected.get("must_not_use") or [], "期望不使用能力")
 
 
 @router.get("/datasets")
@@ -136,35 +308,72 @@ def list_datasets(
     db: Session = Depends(get_db),
     _user: User = Depends(require_roles("agent", "supervisor")),
 ):
-    """评测数据集列表，带每个集的样例数。"""
+    """数据集列表。现在只有一份「客服评测集」，分组由 Split 承担。"""
     rows = db.query(EvalDataset).order_by(EvalDataset.created_at, EvalDataset.id).all()
-    counts = dict(
+    example_counts = dict(
         db.query(EvalExample.dataset_id, func.count(EvalExample.id))
         .group_by(EvalExample.dataset_id)
         .all()
     )
+    split_counts = dict(
+        db.query(EvalDatasetSplit.dataset_id, func.count(EvalDatasetSplit.id))
+        .group_by(EvalDatasetSplit.dataset_id)
+        .all()
+    )
     return {
         "datasets": [
-            _dataset_out(row, int(counts.get(row.id, 0) or 0))
+            _dataset_out(
+                row,
+                int(example_counts.get(row.id, 0) or 0),
+                int(split_counts.get(row.id, 0) or 0),
+            )
             for row in rows
         ]
     }
 
 
-@router.get("/datasets/{dataset_id}/examples")
-def list_dataset_examples(
-    dataset_id: str,
+@router.get("/splits")
+def list_splits(
+    split_id: str | None = None,
     db: Session = Depends(get_db),
     _user: User = Depends(require_roles("agent", "supervisor")),
 ):
-    """某个数据集下的样例。"""
-    rows = (
-        db.query(EvalExample)
-        .filter(EvalExample.dataset_id == dataset_id)
-        .order_by(EvalExample.id)
+    """分组列表，带每个分下的用例数。传 split_id 只看某个分组下的用例。"""
+    split_rows = (
+        db.query(EvalDatasetSplit)
+        .order_by(EvalDatasetSplit.order, EvalDatasetSplit.id)
         .all()
     )
-    return {"examples": [_example_out(row) for row in rows]}
+    counts: dict[str, int] = {}
+    for example in db.query(EvalExample).all():
+        for sid in example.split_ids or []:
+            counts[str(sid)] = counts.get(str(sid), 0) + 1
+    return {
+        "splits": [_split_out(row, counts.get(row.id, 0)) for row in split_rows],
+        "examples": (
+            _examples_payload(db, split_id)["examples"] if split_id else []
+        ),
+    }
+
+
+def _examples_payload(db: Session, split_id: str | None) -> dict:
+    names = _split_name_map(db)
+    query = db.query(EvalExample)
+    if split_id:
+        rows = [row for row in query.order_by(EvalExample.id).all() if split_id in (row.split_ids or [])]
+    else:
+        rows = query.order_by(EvalExample.id).all()
+    return {"examples": [_example_out(row, names) for row in rows]}
+
+
+@router.get("/examples")
+def list_examples(
+    split_id: str | None = None,
+    db: Session = Depends(get_db),
+    _user: User = Depends(require_roles("agent", "supervisor")),
+):
+    """用例列表；传 split_id 只看某个分组下的。"""
+    return _examples_payload(db, split_id)
 
 
 @router.get("/examples/{example_id}")
@@ -173,11 +382,11 @@ def get_example(
     db: Session = Depends(get_db),
     _user: User = Depends(require_roles("agent", "supervisor")),
 ):
-    """单条样例。"""
+    """单条用例。"""
     row = db.get(EvalExample, example_id)
     if row is None:
-        raise HTTPException(status_code=404, detail="样例不存在")
-    return {"example": _example_out(row)}
+        raise HTTPException(status_code=404, detail="用例不存在")
+    return {"example": _example_out(row, _split_name_map(db))}
 
 
 @router.post("/datasets")
@@ -186,7 +395,7 @@ def create_dataset(
     db: Session = Depends(get_db),
     _user: User = Depends(require_roles("agent", "supervisor")),
 ):
-    """新建数据集；给了 example_ids 就把这些样例复制一份挂到新集下。"""
+    """新建数据集。"""
     code = uuid.uuid4().hex[:8].upper()
     dataset = EvalDataset(
         id=f"G-{code}",
@@ -194,18 +403,178 @@ def create_dataset(
         description=payload.description.strip(),
     )
     db.add(dataset)
-
-    copied = 0
-    for example_id in payload.example_ids:
-        source = db.get(EvalExample, example_id.strip())
-        if source is None:
-            continue
-        db.add(_copy_example(source, f"{source.id}-{code}", dataset.id))
-        copied += 1
-
     db.commit()
     db.refresh(dataset)
-    return {"dataset": _dataset_out(dataset, copied), "example_count": copied}
+    return {"dataset": _dataset_out(dataset, 0, 0)}
+
+
+@router.patch("/datasets/{dataset_id}")
+def patch_dataset(
+    dataset_id: str,
+    payload: EvalDatasetCreate,
+    db: Session = Depends(get_db),
+    _user: User = Depends(require_roles("agent", "supervisor")),
+):
+    """改数据集的名字与说明。"""
+    row = db.get(EvalDataset, dataset_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="数据集不存在")
+    if payload.name.strip():
+        row.name = payload.name.strip()
+    row.description = payload.description.strip()
+    db.commit()
+    db.refresh(row)
+    return {"dataset": _dataset_out(row, 0, 0)}
+
+
+@router.delete("/datasets/{dataset_id}")
+def delete_dataset(
+    dataset_id: str,
+    db: Session = Depends(get_db),
+    _user: User = Depends(require_roles("agent", "supervisor")),
+):
+    """删数据集，连带它下面的分组、用例与版本记录一起删。"""
+    row = db.get(EvalDataset, dataset_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="数据集不存在")
+    example_ids = [
+        item.id
+        for item in db.query(EvalExample).filter(EvalExample.dataset_id == dataset_id).all()
+    ]
+    if example_ids:
+        db.query(EvalExampleVersion).filter(
+            EvalExampleVersion.example_id.in_(example_ids)
+        ).delete(synchronize_session=False)
+    db.query(EvalExample).filter(EvalExample.dataset_id == dataset_id).delete(
+        synchronize_session=False
+    )
+    db.query(EvalDatasetSplit).filter(EvalDatasetSplit.dataset_id == dataset_id).delete(
+        synchronize_session=False
+    )
+    db.delete(row)
+    db.commit()
+    return {"deleted": dataset_id}
+
+
+@router.post("/splits")
+def create_split(
+    payload: EvalSplitCreate,
+    db: Session = Depends(get_db),
+    _user: User = Depends(require_roles("agent", "supervisor")),
+):
+    """新建分组。"""
+    dataset = db.query(EvalDataset).order_by(EvalDataset.created_at).first()
+    if dataset is None:
+        raise HTTPException(status_code=400, detail="还没有数据集，先建一个")
+    name = payload.name.strip()
+    existing = db.query(EvalDatasetSplit).filter(EvalDatasetSplit.name == name).first()
+    if existing is not None:
+        raise HTTPException(status_code=400, detail=f"分组「{name}」已存在")
+    order = db.query(func.max(EvalDatasetSplit.order)).scalar() or 0
+    split = EvalDatasetSplit(
+        id=f"S-{uuid.uuid4().hex[:6].upper()}",
+        dataset_id=dataset.id,
+        name=name,
+        description=payload.description.strip(),
+        order=int(order) + 1,
+    )
+    db.add(split)
+    db.commit()
+    db.refresh(split)
+    return {"split": _split_out(split, 0)}
+
+
+@router.patch("/splits/{split_id}")
+def patch_split(
+    split_id: str,
+    payload: EvalSplitPatch,
+    db: Session = Depends(get_db),
+    _user: User = Depends(require_roles("agent", "supervisor")),
+):
+    """改分组的名字、说明或排序。"""
+    row = db.get(EvalDatasetSplit, split_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="分组不存在")
+    if payload.name is not None and payload.name.strip():
+        row.name = payload.name.strip()
+    if payload.description is not None:
+        row.description = payload.description.strip()
+    if payload.order is not None:
+        row.order = payload.order
+    db.commit()
+    db.refresh(row)
+    return {"split": _split_out(row, 0)}
+
+
+@router.delete("/splits/{split_id}")
+def delete_split(
+    split_id: str,
+    db: Session = Depends(get_db),
+    _user: User = Depends(require_roles("agent", "supervisor")),
+):
+    """删分组；同时把各用例身上的这个分组摘掉（用例本身留着）。"""
+    row = db.get(EvalDatasetSplit, split_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="分组不存在")
+    for example in db.query(EvalExample).all():
+        if split_id in (example.split_ids or []):
+            example.split_ids = [s for s in example.split_ids if s != split_id]
+    db.delete(row)
+    db.commit()
+    return {"deleted": split_id}
+
+
+@router.post("/examples")
+def create_example(
+    payload: EvalExampleCreate,
+    db: Session = Depends(get_db),
+    _user: User = Depends(require_roles("agent", "supervisor")),
+):
+    """新建用例。"""
+    dataset = db.query(EvalDataset).order_by(EvalDataset.created_at).first()
+    if dataset is None:
+        raise HTTPException(status_code=400, detail="还没有数据集，先建一个")
+    for split_id in payload.split_ids:
+        if db.get(EvalDatasetSplit, split_id) is None:
+            raise HTTPException(status_code=400, detail=f"分组不存在：{split_id}")
+    example = EvalExample(
+        id=f"X-{uuid.uuid4().hex[:6].upper()}",
+        dataset_id=dataset.id,
+        name=payload.name.strip(),
+        goal=payload.goal.strip(),
+        split_ids=list(payload.split_ids),
+        difficulty=payload.difficulty.strip(),
+        risk=payload.risk.strip(),
+        source=payload.source.strip(),
+        tags=list(payload.tags),
+        creator=payload.creator.strip(),
+        created_label="",
+        version="v1.0",
+        prev_version="",
+        input_payload={
+            "history": [
+                {"role": str(turn.get("role") or ""), "text": str(turn.get("text") or "")}
+                for turn in payload.history
+                if isinstance(turn, dict)
+            ],
+            "message": payload.message.strip(),
+        },
+        expected_output={
+            "should_do": [],
+            "reply_points": [],
+            "boundaries": [],
+            "must_use": [],
+            "must_not_use": [],
+            "risk_expect": "",
+            "reference": "",
+        },
+    )
+    db.add(example)
+    db.flush()
+    _record_version(db, example, "新建")
+    db.commit()
+    db.refresh(example)
+    return {"example": _example_out(example, _split_name_map(db))}
 
 
 @router.patch("/examples/{example_id}")
@@ -215,10 +584,10 @@ def patch_example(
     db: Session = Depends(get_db),
     _user: User = Depends(require_roles("agent", "supervisor")),
 ):
-    """改样例：版本号递增，并记下上一版。"""
+    """改用例：版本号递增，并记下这一版的内容。"""
     row = db.get(EvalExample, example_id)
     if row is None:
-        raise HTTPException(status_code=404, detail="样例不存在")
+        raise HTTPException(status_code=404, detail="用例不存在")
 
     fields = {
         key: value
@@ -228,6 +597,11 @@ def patch_example(
     for field in _SCALAR_FIELDS:
         if field in fields:
             setattr(row, field, fields[field])
+    if "split_ids" in fields:
+        for split_id in fields["split_ids"]:
+            if db.get(EvalDatasetSplit, split_id) is None:
+                raise HTTPException(status_code=400, detail=f"分组不存在：{split_id}")
+        row.split_ids = list(fields["split_ids"])
     if "input" in fields:
         merged = dict(row.input_payload or {})
         merged.update(fields["input"])
@@ -235,13 +609,117 @@ def patch_example(
     if "expected_output" in fields:
         merged = dict(row.expected_output or {})
         merged.update(fields["expected_output"])
+        _validate_expected(merged)
         row.expected_output = merged
 
     if fields:
         old_version = row.version or "v1.0"
         row.prev_version = f"上一版 {old_version}"
         row.version = _next_version(old_version)
+        db.flush()
+        _record_version(db, row, "编辑")
 
     db.commit()
     db.refresh(row)
-    return {"example": _example_out(row)}
+    return {"example": _example_out(row, _split_name_map(db))}
+
+
+@router.delete("/examples/{example_id}")
+def delete_example(
+    example_id: str,
+    db: Session = Depends(get_db),
+    _user: User = Depends(require_roles("agent", "supervisor")),
+):
+    """删用例，连带它的版本记录。"""
+    row = db.get(EvalExample, example_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="用例不存在")
+    db.query(EvalExampleVersion).filter(
+        EvalExampleVersion.example_id == example_id
+    ).delete(synchronize_session=False)
+    db.delete(row)
+    db.commit()
+    return {"deleted": example_id}
+
+
+@router.get("/examples/{example_id}/versions")
+def list_versions(
+    example_id: str,
+    db: Session = Depends(get_db),
+    _user: User = Depends(require_roles("agent", "supervisor")),
+):
+    """这条用例的历史版本（最新在前）。"""
+    if db.get(EvalExample, example_id) is None:
+        raise HTTPException(status_code=404, detail="用例不存在")
+    rows = (
+        db.query(EvalExampleVersion)
+        .filter(EvalExampleVersion.example_id == example_id)
+        .order_by(EvalExampleVersion.id.desc())
+        .all()
+    )
+    return {
+        "versions": [
+            {
+                "id": row.id,
+                "version": row.version,
+                "note": row.note or "",
+                "snapshot": row.snapshot or {},
+                "created_at": row.created_at.isoformat() if row.created_at else None,
+            }
+            for row in rows
+        ]
+    }
+
+
+@router.post("/examples/{example_id}/rollback")
+def rollback_example(
+    example_id: str,
+    version: str,
+    db: Session = Depends(get_db),
+    _user: User = Depends(require_roles("agent", "supervisor")),
+):
+    """回滚到某个历史版本：把那一版的内容写成新的一版，历史不丢。"""
+    row = db.get(EvalExample, example_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="用例不存在")
+    target = (
+        db.query(EvalExampleVersion)
+        .filter(
+            EvalExampleVersion.example_id == example_id,
+            EvalExampleVersion.version == version,
+        )
+        .order_by(EvalExampleVersion.id.desc())
+        .first()
+    )
+    if target is None:
+        raise HTTPException(status_code=404, detail=f"找不到版本 {version}")
+
+    snapshot = target.snapshot or {}
+    row.name = str(snapshot.get("name") or row.name)
+    row.goal = str(snapshot.get("goal") or "")
+    row.split_ids = list(snapshot.get("split_ids") or [])
+    row.difficulty = str(snapshot.get("difficulty") or "")
+    row.risk = str(snapshot.get("risk") or "")
+    row.source = str(snapshot.get("source") or "")
+    row.source_session_id = str(snapshot.get("source_session_id") or "")
+    row.tags = list(snapshot.get("tags") or [])
+    row.creator = str(snapshot.get("creator") or "")
+    row.input_payload = dict(snapshot.get("input_payload") or {})
+    row.expected_output = dict(snapshot.get("expected_output") or {})
+
+    old_version = row.version or "v1.0"
+    row.prev_version = f"上一版 {old_version}"
+    row.version = _next_version(old_version)
+    db.flush()
+    _record_version(db, row, f"回滚到 {version}")
+    db.commit()
+    db.refresh(row)
+    return {"example": _example_out(row, _split_name_map(db))}
+
+
+@router.get("/tools")
+def list_tools(
+    _user: User = Depends(require_roles("agent", "supervisor")),
+):
+    """能力约束可选的真工具名清单。"""
+    return {"tools": list(TOOL_NAMES), "metrics": list(METRICS), "levels": list(LEVELS)}

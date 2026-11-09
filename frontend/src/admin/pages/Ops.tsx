@@ -2,6 +2,7 @@
 // 数据全部来自后端 Observe 接口（/api/observe/*），没有前端假数据。
 // 工作流：↑ 通过 · ↓ 不通过 · ← 上一条 · → 下一条（焦点在输入框或弹窗打开时不劫持）。
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import type { ReactNode } from "react";
 
 import { api } from "../../api";
@@ -215,6 +216,9 @@ export default function Ops() {
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [flash, setFlash] = useState<{ text: string; tone: "ok" | "bad" } | null>(null);
+  // 从用例卡点「来源会话」跳过来时带着 ?session=xxx，直接选中那条会话。
+  const [searchParams] = useSearchParams();
+  const deepLinkSession = searchParams.get("session") ?? "";
   const [draft, setDraft] = useState<RubricDraft | null>(null);
   const [draftError, setDraftError] = useState("");
   const [draftSaving, setDraftSaving] = useState(false);
@@ -249,10 +253,15 @@ export default function Ops() {
     void loadRubrics();
   }, [loadRubrics]);
 
-  // 队列加载完默认选中第一条
+  // 队列加载完默认选中第一条；带了 ?session= 就优先选那一条。
   useEffect(() => {
-    if (!selectedId && sessions.length) setSelectedId(sessions[0].session_id);
-  }, [sessions, selectedId]);
+    if (selectedId) return;
+    if (deepLinkSession) {
+      setSelectedId(deepLinkSession);
+      return;
+    }
+    if (sessions.length) setSelectedId(sessions[0].session_id);
+  }, [sessions, selectedId, deepLinkSession]);
 
   // 换会话：拉原文 + 每轮 trace，并把已有标注回填到右栏
   useEffect(() => {

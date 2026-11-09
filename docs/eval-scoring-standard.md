@@ -1,6 +1,7 @@
 # 客服机器人评测评分标准（规则断言 + LLM 裁判通用）
 
 - 版本：v1.2（判分标准版本号随每次运行记录在案；口径变更必须升版本号，新旧结果不混算）
+- 结构落库进度：期望结构化已落地（见第八节）；规则引擎、逐条判分落库、metric 聚合尚未做
 - 适用：单条评测用例执行后的判定（E2 流程 ④），供两套手段共用：
   - **规则断言**：确定性检查，不调模型（字符串、格式、工具调用、空回复、红线词表）；
   - **LLM 裁判**：按 criteria 逐条判 Y/N（对照用例期望）。
@@ -193,6 +194,7 @@ v1.1 的形状是「一条用例 → 一份判据 → 一个裁判 → 一个结
 - **运行记录**（建议字段）：`verdict` / `reason` / `checks[]（criterion, metric, level, result, class, note）` / `criteria_version` / `repetition` / `experiment_id`；现有 `score` 字段停用，历史数据保留。
 - v1.2 追加字段：`evaluator_key`（哪个评估器）、`dimension`（它负责哪一维）、`judge_id` / `judge_model`（哪个裁判判的）；一条用例挂 N 个评估器就有 N 组判定，合取后的整体结论单独存。
 - **断言清单落库**：断言要随用例一起存（哪条 metric、什么级别、什么 critical），否则换标准无法复现；MVP 可先由后端按用例字段动态生成。
+  **已完成（2026-11-09）**：用例的期望已结构化落库，`eval_examples.expected_output` 分三组带标签的条目——`should_do`（应做，过程类）、`reply_points`（应回复，结果类）、`boundaries`（硬边界，结果类），每条是 `{text, metric, level, critical}`；`must_use` / `must_not_use` 填代码里的真工具名（`backend/app/agent/toolbox.py` 的 `TOOL_SPECS`）。分类与维度的语义已交给分组（Split），用例级不再保留 `category` / `dimension` 字段。读取时投影成扁平清单喂给现有裁判，判分引擎本轮未动。
 - **前端对齐**（做 MVP eval 时一并改）：用例表「最近测试」列、热力方块、KPI 改为「通过/不通过 + 失败断言 + metric 聚合」。
 - **人工抽检**：全部 `无法判定` + 所有 metric 都通过但整体被 critical 拦下的题进抽检队列。
 

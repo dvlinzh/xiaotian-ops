@@ -211,6 +211,29 @@ def ensure_schema() -> None:
                     conn.execute(text(ddl))
             except Exception:  # noqa: BLE001 - 并发启动/重复迁移不阻断服务
                 pass
+    # 评测：一条用例归属多个分组（Split），并能回溯到来源线上会话。
+    # 新表由 create_all 建；旧库补两列。
+    if "eval_examples" in inspector.get_table_names():
+        example_columns = {
+            column["name"] for column in inspector.get_columns("eval_examples")
+        }
+        for column_name, ddl in (
+            (
+                "split_ids",
+                "ALTER TABLE eval_examples ADD COLUMN split_ids JSON DEFAULT '[]'",
+            ),
+            (
+                "source_session_id",
+                "ALTER TABLE eval_examples ADD COLUMN source_session_id VARCHAR(100) DEFAULT ''",
+            ),
+        ):
+            if column_name in example_columns:
+                continue
+            try:
+                with engine.begin() as conn:
+                    conn.execute(text(ddl))
+            except Exception:  # noqa: BLE001 - 并发启动/重复迁移不阻断服务
+                pass
 
 
 def get_db():

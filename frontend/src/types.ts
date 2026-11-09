@@ -532,12 +532,13 @@ export interface EvalRunPayload {
   goal: string;
   message: string;
   history: { role: "customer" | "agent"; text: string }[];
-  should_do: string[];
-  should_reply: string;
-  hard_boundaries: string[];
+  should_do: EvalCriterion[];
+  reply_points: EvalCriterion[];
+  boundaries: EvalCriterion[];
   risk_expect: string;
   must_use: string[];
   must_not_use: string[];
+  reference: string;
 }
 
 export interface EvalRunNode {
@@ -826,15 +827,16 @@ export interface ReleaseRollbackResult {
   changed_nodes: string[];
 }
 
-/* 评测集 · Dataset / Example（对齐 LangSmith 术语）
-   后端 /api/eval/datasets 与 /api/eval/datasets/{id}/examples，字段名照后端契约。 */
+/* 评测集 · Dataset / Split / Example（对齐 LangSmith 术语）
+   后端 /api/eval/datasets、/api/eval/splits、/api/eval/examples，字段名照后端契约。 */
 
-/** Dataset：一组 Example 的集合，LangSmith 里也叫 dataset */
+/** Dataset：唯一一份用例的集合 */
 export interface EvalDataset {
   id: string;
   name: string;
   description: string;
   example_count: number;
+  split_count: number;
   created_at: string;
   updated_at: string;
 }
@@ -843,20 +845,53 @@ export interface EvalDatasetListResponse {
   datasets: EvalDataset[];
 }
 
+/** Split（分组）：数据集内部的命名子集，一条用例可同时属于多个 */
+export interface EvalSplit {
+  id: string;
+  dataset_id: string;
+  name: string;
+  description: string;
+  order: number;
+  example_count: number;
+  created_at: string | null;
+}
+
+export interface EvalSplitListResponse {
+  splits: EvalSplit[];
+  examples: EvalExample[];
+}
+
+/** 一条期望：文本 + 三个标签 */
+export interface EvalCriterion {
+  text: string;
+  /** 指标 metric：归入哪个指标，聚合时按它算通过率 */
+  metric: string;
+  /** 级别 level：assert = 判定项；metric = 记录项（只记录不影响判定） */
+  level: string;
+  /** 关键项 critical：是否否决项，失败立即判不通过并短路 */
+  critical: boolean;
+}
+
 /** Example 的输入：上下文历史 + 本轮输入 */
 export interface EvalExampleInput {
   history: { role: string; text: string }[];
   message: string;
 }
 
-/** Example 的期望行为：裁判按这几项对照打分 */
+/** Example 的期望：四组带标签的条目 + 风险处理 + 参考答案 */
 export interface EvalExpectedOutput {
-  should_do: string[];
-  should_reply: string;
-  hard_boundaries: string[];
-  risk_expect: string;
+  /** 应做：过程类，该完成的动作 */
+  should_do: EvalCriterion[];
+  /** 应回复：结果类，回复里要覆盖的要点 */
+  reply_points: EvalCriterion[];
+  /** 硬边界：结果类，禁止做，命中直接不通过 */
+  boundaries: EvalCriterion[];
+  /** 期望使用能力：真工具名 */
   must_use: string[];
+  /** 期望不使用能力：真工具名 */
   must_not_use: string[];
+  risk_expect: string;
+  /** 参考答案：给人看的完整话术，不是一条断言 */
   reference: string;
 }
 
@@ -866,11 +901,15 @@ export interface EvalExample {
   dataset_id: string;
   name: string;
   goal: string;
-  category: string;
-  dimension: string;
+  /** 归属分组（多对多） */
+  split_ids: string[];
+  /** 归属分组名，展开显示用 */
+  split_names: string[];
   difficulty: string;
   risk: string;
   source: string;
+  /** 来源会话：可回溯到 Observe 里那条线上会话 */
+  source_session_id: string;
   tags: string[];
   creator: string;
   /** 创建日期（后端已格式化好的展示值） */
@@ -883,6 +922,26 @@ export interface EvalExample {
 
 export interface EvalExampleListResponse {
   examples: EvalExample[];
+}
+
+/** 用例的一个历史版本 */
+export interface EvalExampleVersion {
+  id: number;
+  version: string;
+  note: string;
+  snapshot: Record<string, unknown>;
+  created_at: string | null;
+}
+
+export interface EvalExampleVersionListResponse {
+  versions: EvalExampleVersion[];
+}
+
+/** 能力约束可选的工具、指标、级别取值 */
+export interface EvalToolsResponse {
+  tools: string[];
+  metrics: string[];
+  levels: string[];
 }
 
 /* 会话管理：会话生命周期规则的阈值与执行记录（后端 /api/admin/conversation-rules） */
@@ -938,7 +997,15 @@ export interface ConversationRulesRunResult {
 export type EvalExamplePatch = Partial<
   Pick<
     EvalExample,
-    "name" | "goal" | "category" | "dimension" | "difficulty" | "risk" | "source" | "tags" | "creator"
+    | "name"
+    | "goal"
+    | "split_ids"
+    | "difficulty"
+    | "risk"
+    | "source"
+    | "source_session_id"
+    | "tags"
+    | "creator"
   >
 > & {
   input?: EvalExampleInput;
