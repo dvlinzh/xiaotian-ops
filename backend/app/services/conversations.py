@@ -137,6 +137,25 @@ def _conditional_session_update(
     db.refresh(session)
 
 
+def apply_mode_update(
+    db: Session, session: ChatSession, expected_mode: str, values: dict
+) -> bool:
+    """带 where 条件的 UPDATE：并发扫描时只有一方能改到同一行。"""
+    result = db.execute(
+        update(ChatSession)
+        .where(
+            ChatSession.session_id == session.session_id,
+            ChatSession.handling_mode == expected_mode,
+        )
+        .values(**values)
+        .execution_options(synchronize_session=False)
+    )
+    if result.rowcount != 1:
+        return False
+    db.refresh(session)
+    return True
+
+
 def next_conversation_no(db: Session) -> str:
     rows = (
         db.query(ChatSession.conversation_no)
@@ -962,11 +981,31 @@ def _last_role_at(
     return {row.session_id: row.last_at for row in rows}
 
 
+def _rule_minutes(db: Session, key: str, fallback: int) -> int:
+    """生效阈值：app_settings 覆盖 settings 默认值（延迟导入避免循环依赖）。"""
+    from .conversation_rules import thresholds
+
+    try:
+        return int(thresholds(db)[key]["minutes"])
+    except Exception:  # noqa: BLE001 - 配置异常时用默认值，不阻断会话链路
+        return fallback
+
+
 def mark_silent(
-    db: Session, sessions: list[ChatSession], now: datetime | None = None
+    db: Session,
+    sessions: list[ChatSession],
+    now: datetime | None = None,
+    minutes: int | None = None,
 ) -> bool:
-    """读时把超时未回复的 ai 会话置为 silent；集中处理并写审计。"""
+    """读时把超时未回复的 ai 会话置为 silent；集中处理并写审计。
+
+    `minutes` 为 None 时取生效阈值；传 0 表示关闭这条规则。
+    """
     now = now or _now()
+    if minutes is None:
+        minutes = _rule_minutes(db, "silent", settings.conversation_silent_minutes)
+    if minutes <= 0:
+        return False
     ids = [session.session_id for session in sessions]
     outbound = _last_role_at(db, ids, ("bot", "agent"))
     changed = False
@@ -978,13 +1017,22 @@ def mark_silent(
             continue
         if session.last_message_at and session.last_message_at > last_at:
             continue
-        if now - last_at < timedelta(minutes=settings.conversation_silent_minutes):
+        if now - last_at < timedelta(minutes=minutes):
             continue
         state = dict(session.state or {})
         state["silent_at"] = now.isoformat()
-        session.handling_mode = "silent"
-        session.state = state
-        session.waiting_since = None
+        applied = apply_mode_update(
+            db,
+            session,
+            "ai",
+            {
+                "handling_mode": "silent",
+                "state": state,
+                "waiting_since": None,
+            },
+        )
+        if not applied:
+            continue
         add_event(
             db,
             session,
@@ -992,17 +1040,34 @@ def mark_silent(
             "silent",
             "ai",
             "silent",
-            f"{settings.conversation_silent_minutes} 分钟无顾客回复",
+            f"{minutes} 分钟无顾客回复",
         )
         changed = True
     return changed
 
 
 def apply_human_timeouts(
-    db: Session, sessions: list[ChatSession], now: datetime | None = None
+    db: Session,
+    sessions: list[ChatSession],
+    now: datetime | None = None,
+    reassure_minutes: int | None = None,
+    return_minutes: int | None = None,
 ) -> bool:
-    """人工认领后 10 分钟未回复安抚顾客，30 分钟未回复退回待接管。"""
+    """人工认领后 10 分钟未回复安抚顾客，30 分钟未回复退回待接管。
+
+    分钟数为 None 时取生效阈值；传 0 表示关闭该条规则。
+    """
     now = now or _now()
+    if reassure_minutes is None:
+        reassure_minutes = _rule_minutes(
+            db, "human_reassure", settings.conversation_human_reassure_minutes
+        )
+    if return_minutes is None:
+        return_minutes = _rule_minutes(
+            db, "human_return", settings.conversation_human_return_minutes
+        )
+    if reassure_minutes <= 0 and return_minutes <= 0:
+        return False
     ids = [session.session_id for session in sessions]
     agent_turns = _last_role_at(db, ids, ("agent",))
     changed = False
@@ -1013,10 +1078,19 @@ def apply_human_timeouts(
         if last_agent is not None and last_agent >= session.assigned_at:
             continue
         elapsed = now - session.assigned_at
-        if elapsed >= timedelta(minutes=settings.conversation_human_return_minutes):
-            session.handling_mode = "waiting_human"
-            session.waiting_since = now
-            session.owner_id = None
+        if return_minutes > 0 and elapsed >= timedelta(minutes=return_minutes):
+            applied = apply_mode_update(
+                db,
+                session,
+                "human",
+                {
+                    "handling_mode": "waiting_human",
+                    "waiting_since": now,
+                    "owner_id": None,
+                },
+            )
+            if not applied:
+                continue
             add_event(
                 db,
                 session,
@@ -1024,15 +1098,21 @@ def apply_human_timeouts(
                 "timeout_return",
                 "human",
                 "waiting_human",
-                f"认领后 {settings.conversation_human_return_minutes} 分钟未回复",
+                f"认领后 {return_minutes} 分钟未回复",
             )
             changed = True
             continue
         state = dict(session.state or {})
         if (
-            elapsed >= timedelta(minutes=settings.conversation_human_reassure_minutes)
+            reassure_minutes > 0
+            and elapsed >= timedelta(minutes=reassure_minutes)
             and not state.get("reassure_sent")
         ):
+            state["reassure_sent"] = True
+            state["reassure_at"] = now.isoformat()
+            applied = apply_mode_update(db, session, "human", {"state": state})
+            if not applied:
+                continue
             db.add(
                 ConversationMessage(
                     session_id=session.session_id,
@@ -1040,9 +1120,6 @@ def apply_human_timeouts(
                     content="还在帮您处理，请稍等",
                 )
             )
-            state["reassure_sent"] = True
-            state["reassure_at"] = now.isoformat()
-            session.state = state
             add_event(
                 db,
                 session,
@@ -1050,7 +1127,7 @@ def apply_human_timeouts(
                 "reassure",
                 "human",
                 "human",
-                "认领后 10 分钟未回复，已安抚顾客",
+                f"认领后 {reassure_minutes} 分钟未回复，已安抚顾客",
             )
             changed = True
     return changed
@@ -1069,9 +1146,11 @@ def list_conversations(
         .limit(200)
         .all()
     )
-    changed = mark_silent(db, sessions)
-    changed = apply_human_timeouts(db, sessions) or changed
-    if changed:
+    # 打开工作台时也扫一次会话规则（与定时任务同一套逻辑）。
+    from .conversation_rules import sweep, thresholds
+
+    cfg = thresholds(db)
+    if sweep(db, session_ids=[s.session_id for s in sessions], cfg=cfg)["processed"]:
         db.commit()
     if status:
         sessions = [session for session in sessions if session.handling_mode == status]
@@ -1108,7 +1187,7 @@ def list_conversations(
         else {}
     )
     now = _now()
-    timeout = settings.conversation_wait_timeout_minutes * 60
+    timeout = cfg["wait_timeout"]["minutes"] * 60
     items: list[dict] = []
     for session in sessions:
         ticket = selected.get(session.session_id)
@@ -1159,7 +1238,10 @@ def list_conversations(
 
 
 def conversation_detail(db: Session, session: ChatSession) -> dict:
-    if mark_silent(db, [session]):
+    from .conversation_rules import sweep, thresholds
+
+    cfg = thresholds(db)
+    if sweep(db, session_ids=[session.session_id], cfg=cfg)["processed"]:
         db.commit()
     ticket = latest_open_ticket(db, session.session_id) or latest_ticket(db, session.session_id)
     messages = (
@@ -1203,7 +1285,7 @@ def conversation_detail(db: Session, session: ChatSession) -> dict:
         else {}
     )
     now = _now()
-    timeout = settings.conversation_wait_timeout_minutes * 60
+    timeout = cfg["wait_timeout"]["minutes"] * 60
     waiting = 0
     if session.handling_mode == "waiting_human" and session.waiting_since:
         waiting = max(0, int((now - session.waiting_since).total_seconds()))
@@ -1281,13 +1363,14 @@ def conversation_detail(db: Session, session: ChatSession) -> dict:
 
 
 def summary(db: Session) -> dict:
+    from .conversation_rules import sweep, thresholds
+
     now = _now()
     today = datetime.combine(now.date(), time.min)
-    timeout = settings.conversation_wait_timeout_minutes * 60
-    ai_sessions = (
-        db.query(ChatSession).filter(ChatSession.handling_mode == "ai").all()
-    )
-    if mark_silent(db, ai_sessions, now):
+    cfg = thresholds(db)
+    timeout = cfg["wait_timeout"]["minutes"] * 60
+    # 概览页同样触发一次规则扫描，保证数字与定时任务一致。
+    if sweep(db, now=now, cfg=cfg)["processed"]:
         db.commit()
     counts = {
         mode: (

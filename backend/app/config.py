@@ -72,6 +72,14 @@ class Settings:
     conversation_human_return_minutes: int = int(
         os.getenv("CONVERSATION_HUMAN_RETURN_MINUTES", "30")
     )
+    # 退回待接管队列后仍无人接管：交还 bot 自动接待。
+    conversation_bot_return_minutes: int = int(
+        os.getenv("CONVERSATION_BOT_RETURN_MINUTES", "60")
+    )
+    # 静默后顾客仍不回复：自动关闭会话。
+    conversation_silent_close_minutes: int = int(
+        os.getenv("CONVERSATION_SILENT_CLOSE_MINUTES", "60")
+    )
 
 
 settings = Settings()
