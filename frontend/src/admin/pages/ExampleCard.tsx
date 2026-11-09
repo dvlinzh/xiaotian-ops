@@ -183,8 +183,7 @@ export default function ExampleCard({
   const [draftTurn, setDraftTurn] = useState<{ insertAt: number } | null>(null);
   /** 能力约束里当前展开的选择组：期望使用 / 期望不使用 */
   const [capGroup, setCapGroup] = useState<"must_use" | "must_not_use" | null>(null);
-  /** 正在换指标的条目 */
-  const [pickingMetric, setPickingMetric] = useState<{ group: GroupKey; index: number } | null>(null);
+
 
   const usedMetrics = Array.from(
     new Set(
@@ -452,34 +451,9 @@ export default function ExampleCard({
     setAdding(null);
     setSection(null);
     setSecDraft(null);
-    setPickingMetric(null);
     setEditing({ group, index });
     setDraft({ ...list[index] });
     setError("");
-  };
-
-  /** 单独改某条期望的标签（指标 / 级别 / 关键项），不进入文本编辑态。 */
-  const setCriterionMeta = async (
-    group: GroupKey,
-    index: number,
-    patch: Partial<EvalCriterion>,
-  ) => {
-    setSaving(true);
-    setError("");
-    try {
-      const expected = { ...example.expected_output };
-      const list = [...(expected[group] as EvalCriterion[])];
-      list[index] = { ...list[index], ...patch };
-      const resp = await api.updateEvalExample(example.id, {
-        expected_output: { ...expected, [group]: list },
-      });
-      onChanged(resp.example);
-      setPickingMetric(null);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "保存失败，请重试");
-    } finally {
-      setSaving(false);
-    }
   };
 
   const startAdd = (group: GroupKey) => {
@@ -1087,23 +1061,58 @@ export default function ExampleCard({
           {GROUPS.map((group) => {
             const list = example.expected_output[group.key] as EvalCriterion[];
             const isAdding = adding === group.key;
-            // 编辑态就一个文本框。指标、级别、关键项在条目外面单独点改。
             const renderEditor = (deleting: { group: GroupKey; index: number } | null) => (
               <div className="evc-item__edit">
-                <textarea
+                <input
                   className="adm-input"
-                  rows={2}
-                  autoFocus
                   value={draft?.text ?? ""}
                   placeholder="这一条要判什么"
                   onChange={(event) => setDraft((prev) => (prev ? { ...prev, text: event.target.value } : prev))}
-                  onKeyDown={(event) => {
-                    if (event.key === "Escape") cancelEdit();
-                    if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
-                      void saveCriterion();
-                    }
-                  }}
                 />
+                <div className="evc-item__tags">
+                  <label className="evc-pick">
+                    <span>指标 metric</span>
+                    <select
+                      className="adm-input"
+                      value={draft?.metric ?? ""}
+                      onChange={(event) =>
+                        setDraft((prev) => (prev ? { ...prev, metric: event.target.value } : prev))
+                      }
+                    >
+                      {metrics.map((metric) => (
+                        <option key={metric} value={metric} title={metric}>
+                          {metricName(metric)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="evc-pick">
+                    <span>级别 level</span>
+                    <select
+                      className="adm-input"
+                      value={draft?.level ?? "assert"}
+                      onChange={(event) =>
+                        setDraft((prev) => (prev ? { ...prev, level: event.target.value } : prev))
+                      }
+                    >
+                      {Object.entries(LEVEL_LABELS).map(([key, label]) => (
+                        <option key={key} value={key} title={key}>
+                          {label.zh}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="evc-check">
+                    <input
+                      type="checkbox"
+                      checked={draft?.critical ?? false}
+                      onChange={(event) =>
+                        setDraft((prev) => (prev ? { ...prev, critical: event.target.checked } : prev))
+                      }
+                    />
+                    关键项 critical
+                  </label>
+                </div>
                 <div className="evc-item__actions">
                   <button
                     type="button"
@@ -1144,66 +1153,26 @@ export default function ExampleCard({
                         {isEditing ? (
                           renderEditor({ group: group.key, index })
                         ) : (
-                          <div className="evc-item__row">
+                          <div
+                            className="evc-item__row"
+                            onClick={() => startEdit(group.key, index)}
+                            role="button"
+                            tabIndex={0}
+                            onKeyDown={(event) => {
+                              if (event.key === "Enter" || event.key === " ") startEdit(group.key, index);
+                            }}
+                          >
+                            <span className="evc-item__text">{item.text}</span>
+                            {/* 级别用徽章样式区分：实心=判定项，虚线=记录项 */}
                             <span
-                              className="evc-item__text"
-                              onClick={() => startEdit(group.key, index)}
-                              role="button"
-                              tabIndex={0}
-                              onKeyDown={(event) => {
-                                if (event.key === "Enter" || event.key === " ") startEdit(group.key, index);
-                              }}
+                              className={`evc-chip evc-chip--metric${item.level === "metric" ? " is-rec" : ""}`}
+                              title={`${METRIC_LABELS[item.metric]?.hint ?? ""}（${
+                                LEVEL_LABELS[item.level]?.zh ?? item.level
+                              }）`}
                             >
-                              {item.text}
+                              {metricName(item.metric)}
                             </span>
-                            {/* 指标徽章：点开换指标 */}
-                            <span className="evc-item__pickwrap">
-                              <button
-                                type="button"
-                                className={`evc-chip evc-chip--metric${item.level === "metric" ? " is-rec" : ""}`}
-                                title={METRIC_LABELS[item.metric]?.hint ?? item.metric}
-                                onClick={() => setPickingMetric({ group: group.key, index })}
-                              >
-                                {metricName(item.metric)}
-                              </button>
-                              {pickingMetric?.group === group.key && pickingMetric.index === index ? (
-                                <span className="evc-item__menu">
-                                  {metrics.map((metric) => (
-                                    <button
-                                      type="button"
-                                      key={metric}
-                                      className={metric === item.metric ? "is-on" : ""}
-                                      title={METRIC_LABELS[metric]?.hint ?? metric}
-                                      onClick={() => void setCriterionMeta(group.key, index, { metric })}
-                                    >
-                                      {metricName(metric)}
-                                    </button>
-                                  ))}
-                                </span>
-                              ) : null}
-                            </span>
-                            {/* 级别：点一下在判定项/记录项之间切 */}
-                            <button
-                              type="button"
-                              className="evc-item__level"
-                              title={LEVEL_LABELS[item.level]?.hint ?? item.level}
-                              onClick={() =>
-                                void setCriterionMeta(group.key, index, {
-                                  level: item.level === "assert" ? "metric" : "assert",
-                                })
-                              }
-                            >
-                              {LEVEL_LABELS[item.level]?.zh ?? item.level}
-                            </button>
-                            {/* 关键项：点一下切换 */}
-                            <button
-                              type="button"
-                              className={`evc-flag${item.critical ? " is-on" : ""}`}
-                              title="关键项：一票否决"
-                              onClick={() => void setCriterionMeta(group.key, index, { critical: !item.critical })}
-                            >
-                              关键
-                            </button>
+                            {item.critical ? <span className="evc-flag">关键</span> : null}
                           </div>
                         )}
                       </li>
