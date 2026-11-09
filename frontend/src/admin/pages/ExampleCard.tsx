@@ -792,24 +792,31 @@ export default function ExampleCard({
                 </label>
               </div>
             ) : (
-              <>
-                {example.input.history.length > 0 ? (
-                  <div className="evc-turns">
-                    {example.input.history.map((turn, index) => (
-                      <div key={`${turn.role}-${index}`} className={`evc-turn evc-turn--${turn.role}`}>
-                        <span className="evc-turn__who">{turn.role === "customer" ? "顾客" : "客服"}</span>
-                        <span className="evc-turn__text">{turn.text}</span>
-                      </div>
-                    ))}
-                  </div>
-                ) : (
-                  <p className="evc-muted">上下文历史为空</p>
-                )}
-                <div className="evc-input">
-                  <span className="evc-input__label">本轮输入</span>
-                  <p>{example.input.message}</p>
+              <div className="evc-phone">
+                <div className="evc-phone__bar">
+                  <span className="evc-phone__dot" />
+                  顾客端
+                  <span className="evc-phone__hint">{example.input.history.length} 轮上下文</span>
                 </div>
-              </>
+                <div className="evc-phone__screen">
+                  {example.input.history.length > 0 ? (
+                    example.input.history.map((turn, index) => (
+                      <div
+                        key={`${turn.role}-${index}`}
+                        className={`evc-msg evc-msg--${turn.role === "customer" ? "customer" : "agent"}`}
+                      >
+                        <span className="evc-msg__text">{turn.text}</span>
+                      </div>
+                    ))
+                  ) : (
+                    <p className="evc-phone__empty">没有上下文，从这一轮开始</p>
+                  )}
+                  <div className="evc-msg evc-msg--customer evc-msg--current">
+                    <span className="evc-msg__tag">本轮输入</span>
+                    <span className="evc-msg__text">{example.input.message}</span>
+                  </div>
+                </div>
+              </div>
             )}
             {sectionFooter("input")}
           </section>
