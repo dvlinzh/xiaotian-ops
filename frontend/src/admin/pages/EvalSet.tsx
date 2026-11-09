@@ -152,7 +152,6 @@ export default function EvalSet() {
               className="adm-input"
               value={activeSplit}
               onChange={(event) => setActiveSplit(event.target.value)}
-              aria-label="按分组筛选"
             >
               <option value="">全部（{examples.length}）</option>
               {splits.map((split) => (
@@ -193,6 +192,7 @@ export default function EvalSet() {
                 className="adm-input"
                 type="search"
                 placeholder="搜索编号、名称或目标"
+                aria-label="搜索用例"
                 value={keyword}
                 onChange={(event) => setKeyword(event.target.value)}
               />
