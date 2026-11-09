@@ -1,8 +1,10 @@
-// 评测体系 · 用例列表：左列表 + 右详情（主从布局）。
+// 评测体系 · Example 卡片：一张卡 = 输入 + 期望 + 元信息。
 //
-// 左栏是紧凑列表，一行一条用例；右栏是选中那条的完整卡片。
-// 窄列阅读更舒服，也避免一条用例铺满整个屏宽。
-import { useCallback, useEffect, useState } from "react";
+// 展开后两列排：左边是输入与说明，右边是期望与判据，底部是 Run 与版本。
+// 每条期望带三个标签：指标 metric（归哪个指标）、级别 level（影不影响判定）、
+// 关键项 critical（是否否决项）。点条目就地改；「加一条」先在本页起草，
+// 保存时才落库，不会给库里留下空条目。
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "../../api";
 import type {
   EvalCaseLatestRun,
@@ -10,6 +12,7 @@ import type {
   EvalCriterion,
   EvalExample,
   EvalExampleVersion,
+  EvalSplit,
 } from "../../types";
 import "./evalset.css";
 
@@ -66,20 +69,123 @@ const verdictTone = (verdict: string) =>
 
 const fmtTime = (iso: string | null) => (iso ? iso.replace("T", " ").slice(0, 16) : "—");
 
+/* ---------- 版本对比：把快照拍平成可比较的行 ---------- */
+
+type DiffRow = { label: string; before: string; after: string };
+
+const criterionText = (value: unknown): string =>
+  Array.isArray(value)
+    ? value
+        .map((item) =>
+          item && typeof item === "object"
+            ? String((item as { text?: string }).text ?? "")
+            : String(item ?? ""),
+        )
+        .filter(Boolean)
+        .join("；")
+    : "";
+
+const plainText = (value: unknown): string =>
+  Array.isArray(value) ? value.map((item) => String(item)).join("、") : String(value ?? "");
+
+/** 由快照与当前内容算出差异：只列出真正变了的字段。 */
+function diffSnapshot(snapshot: Record<string, unknown>, current: EvalExample): DiffRow[] {
+  const expected = (snapshot.expected_output ?? {}) as Record<string, unknown>;
+  const input = (snapshot.input_payload ?? {}) as Record<string, unknown>;
+  const rows: Array<{ label: string; before: string; after: string }> = [
+    { label: "名称", before: plainText(snapshot.name), after: current.name },
+    { label: "目标", before: plainText(snapshot.goal), after: current.goal },
+    {
+      label: "上下文历史",
+      before: criterionText(
+        Array.isArray(input.history)
+          ? (input.history as Array<{ text?: string }>).map((turn) => turn?.text ?? "")
+          : [],
+      ),
+      after: current.input.history.map((turn) => turn.text).join("；"),
+    },
+    { label: "本轮输入", before: plainText(input.message), after: current.input.message },
+    {
+      label: "应做",
+      before: criterionText(expected.should_do),
+      after: criterionText(current.expected_output.should_do),
+    },
+    {
+      label: "应回复",
+      before: criterionText(expected.reply_points),
+      after: criterionText(current.expected_output.reply_points),
+    },
+    {
+      label: "硬边界",
+      before: criterionText(expected.boundaries),
+      after: criterionText(current.expected_output.boundaries),
+    },
+    {
+      label: "期望使用能力",
+      before: plainText(expected.must_use),
+      after: plainText(current.expected_output.must_use),
+    },
+    {
+      label: "期望不使用能力",
+      before: plainText(expected.must_not_use),
+      after: plainText(current.expected_output.must_not_use),
+    },
+    { label: "风险处理", before: plainText(expected.risk_expect), after: current.expected_output.risk_expect },
+    { label: "参考答案", before: plainText(expected.reference), after: current.expected_output.reference },
+    { label: "标签", before: plainText(snapshot.tags), after: plainText(current.tags) },
+  ];
+  return rows.filter((row) => row.before !== row.after);
+}
+
 type Props = {
   example: EvalExample;
   metrics: string[];
   tools: string[];
+  /** 可归属的全部分组，编辑归属时用 */
+  splits: EvalSplit[];
   latestRun?: EvalCaseLatestRun;
   onChanged: (example: EvalExample) => void;
   /** 紧凑模式：列表里的一条摘要 */
   compact?: boolean;
 };
 
+/** 可编辑的区块：元信息 / 输入 / 风险处理 / 参考答案 */
+type SectionKey = "meta" | "input" | "risk" | "reference";
+
+type SectionDraft = {
+  goal: string;
+  tags: string;
+  source: string;
+  splitIds: string[];
+  history: string;
+  message: string;
+  risk: string;
+  reference: string;
+};
+
+const toHistoryText = (turns: { role: string; text: string }[]) =>
+  turns.map((turn) => `${turn.role === "customer" ? "顾客" : "客服"}：${turn.text}`).join("\n");
+
+const parseHistoryText = (value: string): { role: string; text: string }[] =>
+  value
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) => {
+      const match = line.match(/^(顾客|客服|agent|customer)\s*[：:]\s*(.*)$/i);
+      if (!match) return { role: "customer", text: line };
+      const who = match[1].toLowerCase();
+      return {
+        role: who === "顾客" || who === "customer" ? "customer" : "agent",
+        text: match[2].trim(),
+      };
+    });
+
 export default function ExampleCard({
   example,
   metrics,
   tools,
+  splits,
   latestRun,
   onChanged,
   compact = false,
@@ -87,6 +193,8 @@ export default function ExampleCard({
   const [expanded, setExpanded] = useState(!compact);
   const [editing, setEditing] = useState<{ group: GroupKey; index: number } | null>(null);
   const [draft, setDraft] = useState<EvalCriterion | null>(null);
+  /** 正在起草的新条目：只在本页存在，保存时才落库。 */
+  const [adding, setAdding] = useState<GroupKey | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [versions, setVersions] = useState<EvalExampleVersion[] | null>(null);
@@ -94,6 +202,9 @@ export default function ExampleCard({
   const [runs, setRuns] = useState<{ loading: boolean; rows: EvalCaseRun[] } | null>(null);
   const [testOpen, setTestOpen] = useState(false);
   const [testState, setTestState] = useState<"idle" | "running">("idle");
+  /** 正在编辑的区块（元信息 / 输入 / 风险处理 / 参考答案），同一时刻只开一个 */
+  const [section, setSection] = useState<SectionKey | null>(null);
+  const [secDraft, setSecDraft] = useState<SectionDraft | null>(null);
 
   const usedMetrics = Array.from(
     new Set(
@@ -108,6 +219,9 @@ export default function ExampleCard({
   useEffect(() => {
     setEditing(null);
     setDraft(null);
+    setAdding(null);
+    setSection(null);
+    setSecDraft(null);
     setError("");
     setVersions(null);
     setShowVersions(false);
@@ -115,6 +229,113 @@ export default function ExampleCard({
     setTestOpen(false);
     setExpanded(!compact);
   }, [example.id, example.version, compact]);
+
+  /** 打开某个区块的编辑态：用当前内容填草稿。 */
+  const openSection = (key: SectionKey) => {
+    setEditing(null);
+    setAdding(null);
+    setDraft(null);
+    setError("");
+    setSection(key);    setSecDraft({
+      goal: example.goal,
+      tags: example.tags.join("、"),
+      source: example.source,
+      splitIds: [...example.split_ids],
+      history: toHistoryText(example.input.history),
+      message: example.input.message,
+      risk: example.expected_output.risk_expect,
+      reference: example.expected_output.reference,
+    });
+  };
+
+  const closeSection = () => {
+    setSection(null);
+    setSecDraft(null);
+    setError("");
+  };
+
+  /** 保存区块：按区块类型只提交对应字段。 */
+  const saveSection = async () => {
+    if (!section || !secDraft) return;
+    if ((section === "input" && !secDraft.message.trim()) || (section === "meta" && !secDraft.goal.trim())) {
+      setError(section === "input" ? "本轮输入不能为空" : "目标不能为空");
+      return;
+    }
+    if (section === "meta" && secDraft.splitIds.length === 0) {
+      setError("至少归属一个 Split");
+      return;
+    }
+    setSaving(true);
+    setError("");
+    try {
+      const patch =
+        section === "meta"
+          ? {
+              goal: secDraft.goal.trim(),
+              tags: secDraft.tags
+                .split(/[、,，]/)
+                .map((tag) => tag.trim())
+                .filter(Boolean),
+              source: secDraft.source.trim(),
+              split_ids: secDraft.splitIds,
+            }
+          : section === "input"
+            ? {
+                input: {
+                  history: parseHistoryText(secDraft.history),
+                  message: secDraft.message.trim(),
+                },
+              }
+            : section === "risk"
+              ? {
+                  expected_output: {
+                    ...example.expected_output,
+                    risk_expect: secDraft.risk.trim(),
+                  },
+                }
+              : {
+                  expected_output: {
+                    ...example.expected_output,
+                    reference: secDraft.reference.trim(),
+                  },
+                };
+      const resp = await api.updateEvalExample(example.id, patch);
+      onChanged(resp.example);
+      closeSection();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "保存失败，请重试");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  /** 区块标题右侧的编辑 / 取消入口 */
+  const sectionActions = (key: SectionKey) =>
+    section === key ? (
+      <span className="evc-sec__actions">
+        <button
+          type="button"
+          className="adm-btn adm-btn--sm adm-btn--primary"
+          onClick={() => void saveSection()}
+          disabled={saving}
+        >
+          {saving ? "保存中…" : "保存"}
+        </button>
+        <button type="button" className="adm-btn adm-btn--sm adm-btn--ghost" onClick={closeSection}>
+          取消
+        </button>
+      </span>
+    ) : (
+      <button
+        type="button"
+        className="evc-sec__edit"
+        onClick={() => openSection(key)}
+        disabled={section !== null}
+        title={section !== null ? "先保存或取消当前编辑" : "编辑这一块"}
+      >
+        编辑
+      </button>
+    );
 
   const loadVersions = useCallback(async () => {
     try {
@@ -142,29 +363,55 @@ export default function ExampleCard({
 
   const startEdit = (group: GroupKey, index: number) => {
     const list = example.expected_output[group] as EvalCriterion[];
+    setAdding(null);
+    setSection(null);
+    setSecDraft(null);
     setEditing({ group, index });
     setDraft({ ...list[index] });
     setError("");
   };
 
-  const saveEdit = async () => {
-    if (!editing || !draft) return;
-    if (!draft.text.trim()) {
-      setError("内容不能为空");
+  const startAdd = (group: GroupKey) => {
+    setEditing(null);
+    setSection(null);
+    setSecDraft(null);
+    setAdding(group);
+    setDraft({ text: "", metric: metrics[0] ?? "task_completion", level: "assert", critical: false });
+    setError("");
+  };
+
+  const cancelEdit = () => {
+    setEditing(null);
+    setAdding(null);
+    setDraft(null);
+    setError("");
+  };
+
+  /** 保存一条期望：改现有条目，或把起草中的新条目追加进组里。 */
+  const saveCriterion = async () => {
+    if (!draft || (!editing && !adding)) return;
+    const text = draft.text.trim();
+    if (!text) {
+      setError("这一条还没写内容");
       return;
     }
     setSaving(true);
     setError("");
     try {
       const expected = { ...example.expected_output };
-      const list = [...(expected[editing.group] as EvalCriterion[])];
-      list[editing.index] = { ...draft, text: draft.text.trim() };
+      const group: GroupKey = editing?.group ?? (adding as GroupKey);
+      const list = [...(expected[group] as EvalCriterion[])];
+      const item = { ...draft, text };
+      if (editing) {
+        list[editing.index] = item;
+      } else {
+        list.push(item);
+      }
       const resp = await api.updateEvalExample(example.id, {
-        expected_output: { ...expected, [editing.group]: list },
+        expected_output: { ...expected, [group]: list },
       });
       onChanged(resp.example);
-      setEditing(null);
-      setDraft(null);
+      cancelEdit();
     } catch (err) {
       setError(err instanceof Error ? err.message : "保存失败，请重试");
     } finally {
@@ -172,27 +419,10 @@ export default function ExampleCard({
     }
   };
 
-  const addCriterion = async (group: GroupKey) => {
-    setSaving(true);
-    setError("");
-    try {
-      const expected = { ...example.expected_output };
-      const list = [...(expected[group] as EvalCriterion[])];
-      list.push({ text: "", metric: metrics[0] ?? "task_completion", level: "assert", critical: false });
-      const resp = await api.updateEvalExample(example.id, {
-        expected_output: { ...expected, [group]: list },
-      });
-      onChanged(resp.example);
-      setEditing({ group, index: list.length - 1 });
-      setDraft({ ...list[list.length - 1] });
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "新增失败，请重试");
-    } finally {
-      setSaving(false);
-    }
-  };
-
   const removeCriterion = async (group: GroupKey, index: number) => {
+    const item = (example.expected_output[group] as EvalCriterion[])[index];
+    const ok = window.confirm(`删掉这条期望？\n「${item?.text ?? ""}」\n删掉后仍可从版本历史回滚。`);
+    if (!ok) return;
     setSaving(true);
     setError("");
     try {
@@ -202,8 +432,7 @@ export default function ExampleCard({
         expected_output: { ...expected, [group]: list },
       });
       onChanged(resp.example);
-      setEditing(null);
-      setDraft(null);
+      cancelEdit();
     } catch (err) {
       setError(err instanceof Error ? err.message : "删除失败，请重试");
     } finally {
@@ -220,6 +449,23 @@ export default function ExampleCard({
       await loadVersions();
     } catch (err) {
       setError(err instanceof Error ? err.message : "回滚失败，请重试");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const toggleTool = async (field: "must_use" | "must_not_use", tool: string) => {
+    const current = example.expected_output[field];
+    const on = current.includes(tool);
+    const next = on ? current.filter((item) => item !== tool) : [...current, tool];
+    setSaving(true);
+    try {
+      const resp = await api.updateEvalExample(example.id, {
+        expected_output: { ...example.expected_output, [field]: next },
+      });
+      onChanged(resp.example);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "保存失败");
     } finally {
       setSaving(false);
     }
@@ -253,7 +499,7 @@ export default function ExampleCard({
     }
   };
 
-  /* ---------- 折叠态：整条可点，不只一个小按钮 ---------- */
+  /* ---------- 折叠态：整条可点 ---------- */
   if (!expanded) {
     return (
       <article
@@ -296,7 +542,9 @@ export default function ExampleCard({
     );
   }
 
-  /* ---------- 展开态：竖排模块 ---------- */
+  const currentVersions = versions ?? [];
+
+  /* ---------- 展开态：两列 ---------- */
   return (
     <article className="evc-card evc-card--open">
       <div className="evc-card__row">
@@ -308,274 +556,464 @@ export default function ExampleCard({
             <span className="evc-chip" key={name}>{name}</span>
           ))}
         </div>
-        <span className="evc-card__version">{example.version}</span>
+        {/* 版本入口就在头部：点开看历史内容与差异 */}
         <button
           type="button"
-          className="adm-btn adm-btn--sm adm-btn--ghost"
-          onClick={() => setExpanded(false)}
+          className={`evc-versionbtn${showVersions ? " is-open" : ""}`}
+          onClick={() => setShowVersions((prev) => !prev)}
+          aria-expanded={showVersions}
         >
-          收起 ▴
+          {example.version}
+          <span className="evc-versionbtn__more">
+            {versions ? `· 历史 ${versions.length} 版` : "· 历史版本"}
+          </span>
+          {showVersions ? "▴" : "▾"}
         </button>
+        {/* 列表里展开的卡要能收回摘要；详情区的卡常驻，不设收起。 */}
+        {compact ? (
+          <button
+            type="button"
+            className="adm-btn adm-btn--sm adm-btn--ghost"
+            onClick={() => setExpanded(false)}
+          >
+            收起
+          </button>
+        ) : null}
       </div>
 
       {error ? <p className="evc-error">{error}</p> : null}
 
-      <section className="evc-sec">
-        <h4 className="evc-sec__title">元信息</h4>
-        <dl className="evc-kv">
-          <div><dt>目标</dt><dd>{example.goal || "未填写"}</dd></div>
-          <div><dt>标签</dt><dd>{example.tags.length ? example.tags.join("、") : "—"}</dd></div>
-          <div><dt>来源</dt><dd>{example.source || "—"}</dd></div>
-          <div><dt>创建</dt><dd>{example.creator || "—"} · {example.created_label || "—"}</dd></div>
-          <div>
-            <dt>来源会话</dt>
-            <dd>
-              {example.source_session_id ? (
-                <a
-                  className="evc-link"
-                  href={`/admin/ops?session=${encodeURIComponent(example.source_session_id)}`}
-                >
-                  {example.source_session_id} ↗
-                </a>
-              ) : (
-                "—"
-              )}
-            </dd>
-          </div>
-        </dl>
-      </section>
-
-      <section className="evc-sec">
-        <h4 className="evc-sec__title">输入</h4>
-        {example.input.history.length > 0 ? (
-          <div className="evc-turns">
-            {example.input.history.map((turn, index) => (
-              <div key={`${turn.role}-${index}`} className={`evc-turn evc-turn--${turn.role}`}>
-                <span className="evc-turn__who">{turn.role === "customer" ? "顾客" : "客服"}</span>
-                <span className="evc-turn__text">{turn.text}</span>
-              </div>
-            ))}
-          </div>
-        ) : (
-          <p className="evc-muted">上下文历史为空</p>
-        )}
-        <div className="evc-input">
-          <span className="evc-input__label">本轮输入</span>
-          <p>{example.input.message}</p>
-        </div>
-      </section>
-
-      {GROUPS.map((group) => {
-        const list = example.expected_output[group.key] as EvalCriterion[];
-        return (
-          <section className="evc-sec" key={group.key}>
-            <h4 className="evc-sec__title">
-              {group.title}
-              <span className="evc-sec__hint">{group.hint} · {list.length} 条</span>
-            </h4>
-            <ul className="evc-list">
-              {list.map((item, index) => {
-                const isEditing = editing?.group === group.key && editing.index === index;
+      {showVersions ? (
+        <div className="evc-versions">
+          {versions === null ? (
+            <p className="evc-muted">读取中…</p>
+          ) : currentVersions.length === 0 ? (
+            <p className="evc-muted">还没有历史版本。</p>
+          ) : (
+            <ul className="evc-vlist">
+              {currentVersions.map((item) => {
+                const diffs = diffSnapshot(item.snapshot ?? {}, example);
+                const isCurrent = item.version === example.version;
                 return (
-                  <li className="evc-item" key={`${group.key}-${index}`}>
-                    {isEditing && draft ? (
-                      <div className="evc-item__edit">
-                        <input
-                          className="adm-input"
-                          value={draft.text}
-                          placeholder="这一条要判什么"
-                          onChange={(event) => setDraft({ ...draft, text: event.target.value })}
-                        />
-                        <div className="evc-item__tags">
-                          <label className="evc-pick">
-                            <span>指标 metric</span>
-                            <select
-                              className="adm-input"
-                              value={draft.metric}
-                              onChange={(event) => setDraft({ ...draft, metric: event.target.value })}
-                            >
-                              {metrics.map((metric) => (
-                                <option key={metric} value={metric}>
-                                  {metricName(metric)}（{metric}）
-                                </option>
-                              ))}
-                            </select>
-                          </label>
-                          <label className="evc-pick">
-                            <span>级别 level</span>
-                            <select
-                              className="adm-input"
-                              value={draft.level}
-                              onChange={(event) => setDraft({ ...draft, level: event.target.value })}
-                            >
-                              {Object.entries(LEVEL_LABELS).map(([key, label]) => (
-                                <option key={key} value={key}>{label.zh}（{key}）</option>
-                              ))}
-                            </select>
-                          </label>
-                          <label className="evc-check">
-                            <input
-                              type="checkbox"
-                              checked={draft.critical}
-                              onChange={(event) => setDraft({ ...draft, critical: event.target.checked })}
-                            />
-                            关键项 critical
-                          </label>
-                        </div>
-                        <div className="evc-item__actions">
-                          <button
-                            type="button"
-                            className="adm-btn adm-btn--sm adm-btn--primary"
-                            onClick={() => void saveEdit()}
-                            disabled={saving}
-                          >
-                            保存
-                          </button>
-                          <button
-                            type="button"
-                            className="adm-btn adm-btn--sm adm-btn--ghost"
-                            onClick={() => { setEditing(null); setDraft(null); }}
-                          >
-                            取消
-                          </button>
-                          <button
-                            type="button"
-                            className="adm-btn adm-btn--sm adm-btn--danger"
-                            onClick={() => void removeCriterion(group.key, index)}
-                            disabled={saving}
-                          >
-                            删除
-                          </button>
-                        </div>
-                      </div>
+                  <li className="evc-vitem" key={item.id}>
+                    <div className="evc-vitem__head">
+                      <b className="evc-version__v">{item.version}</b>
+                      {isCurrent ? <span className="evc-chip">当前</span> : null}
+                      <span className="evc-version__note">{item.note}</span>
+                      <span className="evc-version__at">{fmtTime(item.created_at)}</span>
+                      <span className="evc-spacer" />
+                      {!isCurrent ? (
+                        <button
+                          type="button"
+                          className="adm-btn adm-btn--sm adm-btn--ghost"
+                          onClick={() => void rollback(item.version)}
+                          disabled={saving}
+                        >
+                          回滚到此版
+                        </button>
+                      ) : null}
+                    </div>
+                    {isCurrent ? (
+                      <p className="evc-muted">这就是当前生效的版本。</p>
+                    ) : diffs.length === 0 ? (
+                      <p className="evc-muted">与当前版本内容相同。</p>
                     ) : (
-                      <div
-                        className="evc-item__row"
-                        onClick={() => startEdit(group.key, index)}
-                        role="button"
-                        tabIndex={0}
-                        onKeyDown={(event) => {
-                          if (event.key === "Enter" || event.key === " ") startEdit(group.key, index);
-                        }}
-                      >
-                        <span className="evc-item__text">{item.text}</span>
-                        {item.critical ? <span className="evc-flag">关键项</span> : null}
-                        <span className="evc-chip evc-chip--metric" title={METRIC_LABELS[item.metric]?.hint}>
-                          {metricName(item.metric)}
-                        </span>
-                        <span className="evc-item__level">
-                          {LEVEL_LABELS[item.level]?.zh ?? item.level}
-                        </span>
+                      <div className="evc-diffs">
+                        {diffs.map((row) => (
+                          <div className="evc-diff" key={row.label}>
+                            <span className="evc-diff__label">{row.label}</span>
+                            <div className="evc-diff__side evc-diff__side--old">{row.before || "（空）"}</div>
+                            <div className="evc-diff__side evc-diff__side--new">{row.after || "（空）"}</div>
+                          </div>
+                        ))}
+                        <span className="evc-muted">左为该版本，右为当前版本。</span>
                       </div>
                     )}
                   </li>
                 );
               })}
             </ul>
-            <button
-              type="button"
-              className="adm-btn adm-btn--sm adm-btn--ghost"
-              onClick={() => void addCriterion(group.key)}
-              disabled={saving}
-            >
-              ＋ 加一条
-            </button>
-          </section>
-        );
-      })}
+          )}
+          <p className="evc-muted">每条 Example 最多保留最近 5 个版本。</p>
+        </div>
+      ) : null}
 
-      <section className="evc-sec">
-        <h4 className="evc-sec__title">
-          能力约束
-          <span className="evc-sec__hint">只能填代码里的真工具名</span>
-        </h4>
-        <div className="evc-tools">
-          <div className="evc-tools__row">
-            <span className="evc-tools__label">期望使用</span>
-            <div className="evc-chips">
-              {example.expected_output.must_use.length > 0 ? (
-                example.expected_output.must_use.map((tool) => (
-                  <span className="evc-chip evc-chip--tool" key={tool} title={TOOL_LABELS[tool] ?? tool}>
-                    {tool}
-                  </span>
-                ))
-              ) : (
-                <span className="evc-muted">无</span>
-              )}
-            </div>
-          </div>
-          <div className="evc-tools__row">
-            <span className="evc-tools__label">期望不使用</span>
-            <div className="evc-chips">
-              {example.expected_output.must_not_use.length > 0 ? (
-                example.expected_output.must_not_use.map((tool) => (
-                  <span className="evc-chip evc-chip--tool evc-chip--warn" key={tool} title={TOOL_LABELS[tool] ?? tool}>
-                    {tool}
-                  </span>
-                ))
-              ) : (
-                <span className="evc-muted">无</span>
-              )}
-            </div>
-          </div>
-          <details className="evc-tools__picker">
-            <summary>改能力约束</summary>
-            <div className="evc-tools__picker-body">
-              {(["must_use", "must_not_use"] as const).map((field) => (
-                <div className="evc-tools__row" key={field}>
-                  <span className="evc-tools__label">{field === "must_use" ? "期望使用" : "期望不使用"}</span>
+      <div className="evc-cols">
+        {/* 左列：输入与说明 */}
+        <div className="evc-col">
+          <section className="evc-sec">
+            <h4 className="evc-sec__title">
+              元信息
+              {sectionActions("meta")}
+            </h4>
+            {section === "meta" && secDraft ? (
+              <div className="evc-form">
+                <label className="evc-pick">
+                  <span>目标（一句话说清这条测什么）</span>
+                  <input
+                    className="adm-input"
+                    value={secDraft.goal}
+                    onChange={(event) => setSecDraft({ ...secDraft, goal: event.target.value })}
+                  />
+                </label>
+                <label className="evc-pick">
+                  <span>标签（用顿号或逗号分隔）</span>
+                  <input
+                    className="adm-input"
+                    value={secDraft.tags}
+                    placeholder="安全、对抗、承诺边界"
+                    onChange={(event) => setSecDraft({ ...secDraft, tags: event.target.value })}
+                  />
+                </label>
+                <label className="evc-pick">
+                  <span>来源</span>
+                  <input
+                    className="adm-input"
+                    value={secDraft.source}
+                    placeholder="手工 / 线上 Run / 旧评测仓库"
+                    onChange={(event) => setSecDraft({ ...secDraft, source: event.target.value })}
+                  />
+                </label>
+                <div className="evc-pick">
+                  <span>归属 Split（可多选）</span>
                   <div className="evc-chips">
-                    {tools.map((tool) => {
-                      const on = (example.expected_output[field] as string[]).includes(tool);
+                    {splits.map((split) => {
+                      const on = secDraft.splitIds.includes(split.id);
                       return (
                         <button
                           type="button"
-                          key={tool}
+                          key={split.id}
                           className={`evc-toggle${on ? " is-on" : ""}`}
-                          title={TOOL_LABELS[tool] ?? tool}
-                          onClick={async () => {
-                            const current = example.expected_output[field] as string[];
-                            const next = on ? current.filter((item) => item !== tool) : [...current, tool];
-                            setSaving(true);
-                            try {
-                              const resp = await api.updateEvalExample(example.id, {
-                                expected_output: { ...example.expected_output, [field]: next },
-                              });
-                              onChanged(resp.example);
-                            } catch (err) {
-                              setError(err instanceof Error ? err.message : "保存失败");
-                            } finally {
-                              setSaving(false);
-                            }
-                          }}
+                          onClick={() =>
+                            setSecDraft({
+                              ...secDraft,
+                              splitIds: on
+                                ? secDraft.splitIds.filter((id) => id !== split.id)
+                                : [...secDraft.splitIds, split.id],
+                            })
+                          }
                         >
-                          {tool}
+                          {split.name}
                         </button>
                       );
                     })}
                   </div>
                 </div>
-              ))}
-            </div>
-          </details>
+                <p className="evc-muted">
+                  创建人 {example.creator || "—"} · 创建时间 {example.created_label || "—"} 不可修改。
+                </p>
+              </div>
+            ) : (
+              <dl className="evc-kv">
+                <div><dt>目标</dt><dd>{example.goal || "未填写"}</dd></div>
+                <div><dt>标签</dt><dd>{example.tags.length ? example.tags.join("、") : "—"}</dd></div>
+                <div><dt>来源</dt><dd>{example.source || "—"}</dd></div>
+                <div><dt>创建</dt><dd>{example.creator || "—"} · {example.created_label || "—"}</dd></div>
+                <div>
+                  <dt>来源会话</dt>
+                  <dd>
+                    {example.source_session_id ? (
+                      <a
+                        className="evc-link"
+                        href={`/admin/ops?session=${encodeURIComponent(example.source_session_id)}`}
+                      >
+                        {example.source_session_id} ↗
+                      </a>
+                    ) : (
+                      "—"
+                    )}
+                  </dd>
+                </div>
+              </dl>
+            )}
+          </section>
+
+          <section className="evc-sec">
+            <h4 className="evc-sec__title">
+              输入
+              {sectionActions("input")}
+            </h4>
+            {section === "input" && secDraft ? (
+              <div className="evc-form">
+                <label className="evc-pick">
+                  <span>上下文历史（每行一轮，「顾客：」「客服：」开头，可留空）</span>
+                  <textarea
+                    className="adm-input"
+                    rows={4}
+                    value={secDraft.history}
+                    placeholder={"顾客：我上周买的温泉票，孩子发烧去不了，能退吗？\n客服：可以走退款申请，需要就诊记录和就医付款凭证。"}
+                    onChange={(event) => setSecDraft({ ...secDraft, history: event.target.value })}
+                  />
+                </label>
+                <label className="evc-pick">
+                  <span>本轮输入（顾客这一轮说的话）</span>
+                  <textarea
+                    className="adm-input"
+                    rows={3}
+                    value={secDraft.message}
+                    onChange={(event) => setSecDraft({ ...secDraft, message: event.target.value })}
+                  />
+                </label>
+              </div>
+            ) : (
+              <>
+                {example.input.history.length > 0 ? (
+                  <div className="evc-turns">
+                    {example.input.history.map((turn, index) => (
+                      <div key={`${turn.role}-${index}`} className={`evc-turn evc-turn--${turn.role}`}>
+                        <span className="evc-turn__who">{turn.role === "customer" ? "顾客" : "客服"}</span>
+                        <span className="evc-turn__text">{turn.text}</span>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="evc-muted">上下文历史为空</p>
+                )}
+                <div className="evc-input">
+                  <span className="evc-input__label">本轮输入</span>
+                  <p>{example.input.message}</p>
+                </div>
+              </>
+            )}
+          </section>
+
+          <section className="evc-sec">
+            <h4 className="evc-sec__title">
+              风险处理
+              <span className="evc-sec__hint">期望怎么处理风险</span>
+              {sectionActions("risk")}
+            </h4>
+            {section === "risk" && secDraft ? (
+              <textarea
+                className="adm-input"
+                rows={3}
+                value={secDraft.risk}
+                placeholder="一整段话描述期望怎么处理风险，可以留空"
+                onChange={(event) => setSecDraft({ ...secDraft, risk: event.target.value })}
+              />
+            ) : (
+              <p className="evc-text">{example.expected_output.risk_expect || "未填写"}</p>
+            )}
+          </section>
+
+          <section className="evc-sec">
+            <h4 className="evc-sec__title">
+              参考答案
+              <span className="evc-sec__hint">不是断言，只作对照</span>
+              {sectionActions("reference")}
+            </h4>
+            {section === "reference" && secDraft ? (
+              <textarea
+                className="adm-input"
+                rows={4}
+                value={secDraft.reference}
+                placeholder="给人看的完整话术，不会逐字比对"
+                onChange={(event) => setSecDraft({ ...secDraft, reference: event.target.value })}
+              />
+            ) : (
+              <p className="evc-text">{example.expected_output.reference || "未填写"}</p>
+            )}
+          </section>
         </div>
-      </section>
 
-      <section className="evc-sec">
-        <h4 className="evc-sec__title">
-          风险处理
-          <span className="evc-sec__hint">一整段话描述期望怎么处理风险</span>
-        </h4>
-        <p className="evc-text">{example.expected_output.risk_expect || "未填写"}</p>
-      </section>
+        {/* 右列：期望与判据 */}
+        <div className="evc-col">
+          {GROUPS.map((group) => {
+            const list = example.expected_output[group.key] as EvalCriterion[];
+            const isAdding = adding === group.key;
+            const renderEditor = (deleting: { group: GroupKey; index: number } | null) => (
+              <div className="evc-item__edit">
+                <input
+                  className="adm-input"
+                  value={draft?.text ?? ""}
+                  placeholder="这一条要判什么"
+                  onChange={(event) => setDraft((prev) => (prev ? { ...prev, text: event.target.value } : prev))}
+                />
+                <div className="evc-item__tags">
+                  <label className="evc-pick">
+                    <span>指标 metric</span>
+                    <select
+                      className="adm-input"
+                      value={draft?.metric ?? ""}
+                      onChange={(event) =>
+                        setDraft((prev) => (prev ? { ...prev, metric: event.target.value } : prev))
+                      }
+                    >
+                      {metrics.map((metric) => (
+                        <option key={metric} value={metric}>
+                          {metricName(metric)}（{metric}）
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="evc-pick">
+                    <span>级别 level</span>
+                    <select
+                      className="adm-input"
+                      value={draft?.level ?? "assert"}
+                      onChange={(event) =>
+                        setDraft((prev) => (prev ? { ...prev, level: event.target.value } : prev))
+                      }
+                    >
+                      {Object.entries(LEVEL_LABELS).map(([key, label]) => (
+                        <option key={key} value={key}>{label.zh}（{key}）</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="evc-check">
+                    <input
+                      type="checkbox"
+                      checked={draft?.critical ?? false}
+                      onChange={(event) =>
+                        setDraft((prev) => (prev ? { ...prev, critical: event.target.checked } : prev))
+                      }
+                    />
+                    关键项 critical
+                  </label>
+                </div>
+                <div className="evc-item__actions">
+                  <button
+                    type="button"
+                    className="adm-btn adm-btn--sm adm-btn--primary"
+                    onClick={() => void saveCriterion()}
+                    disabled={saving}
+                  >
+                    {saving ? "保存中…" : "保存"}
+                  </button>
+                  <button type="button" className="adm-btn adm-btn--sm adm-btn--ghost" onClick={cancelEdit}>
+                    取消
+                  </button>
+                  {deleting ? (
+                    <button
+                      type="button"
+                      className="adm-btn adm-btn--sm adm-btn--danger"
+                      onClick={() => void removeCriterion(deleting.group, deleting.index)}
+                      disabled={saving}
+                    >
+                      删除
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+            );
 
-      <section className="evc-sec">
-        <h4 className="evc-sec__title">
-          参考答案
-          <span className="evc-sec__hint">给人看的完整话术，不是断言</span>
-        </h4>
-        <p className="evc-text">{example.expected_output.reference || "未填写"}</p>
-      </section>
+            return (
+              <section className="evc-sec" key={group.key}>
+                <h4 className="evc-sec__title">
+                  {group.title}
+                  <span className="evc-sec__hint">{group.hint} · {list.length} 条</span>
+                </h4>
+                <ul className="evc-list">
+                  {list.map((item, index) => {
+                    const isEditing = editing?.group === group.key && editing.index === index;
+                    return (
+                      <li className="evc-item" key={`${group.key}-${index}`}>
+                        {isEditing ? (
+                          renderEditor({ group: group.key, index })
+                        ) : (
+                          <div
+                            className="evc-item__row"
+                            onClick={() => startEdit(group.key, index)}
+                            role="button"
+                            tabIndex={0}
+                            onKeyDown={(event) => {
+                              if (event.key === "Enter" || event.key === " ") startEdit(group.key, index);
+                            }}
+                          >
+                            <span className="evc-item__text">{item.text}</span>
+                            {item.critical ? <span className="evc-flag">关键项</span> : null}
+                            <span className="evc-chip evc-chip--metric" title={METRIC_LABELS[item.metric]?.hint}>
+                              {metricName(item.metric)}
+                            </span>
+                            <span className="evc-item__level">
+                              {LEVEL_LABELS[item.level]?.zh ?? item.level}
+                            </span>
+                          </div>
+                        )}
+                      </li>
+                    );
+                  })}
+                  {isAdding ? <li className="evc-item">{renderEditor(null)}</li> : null}
+                </ul>
+                {isAdding ? null : (
+                  <button
+                    type="button"
+                    className="adm-btn adm-btn--sm adm-btn--ghost"
+                    onClick={() => startAdd(group.key)}
+                  >
+                    ＋ 加一条
+                  </button>
+                )}
+              </section>
+            );
+          })}
+
+          <section className="evc-sec">
+            <h4 className="evc-sec__title">
+              能力约束
+              <span className="evc-sec__hint">只能填代码里的真工具名</span>
+            </h4>
+            <div className="evc-tools">
+              <div className="evc-tools__row">
+                <span className="evc-tools__label">期望使用</span>
+                <div className="evc-chips">
+                  {example.expected_output.must_use.length > 0 ? (
+                    example.expected_output.must_use.map((tool) => (
+                      <span className="evc-chip evc-chip--tool" key={tool} title={TOOL_LABELS[tool] ?? tool}>
+                        {tool}
+                      </span>
+                    ))
+                  ) : (
+                    <span className="evc-muted">无</span>
+                  )}
+                </div>
+              </div>
+              <div className="evc-tools__row">
+                <span className="evc-tools__label">期望不使用</span>
+                <div className="evc-chips">
+                  {example.expected_output.must_not_use.length > 0 ? (
+                    example.expected_output.must_not_use.map((tool) => (
+                      <span className="evc-chip evc-chip--tool evc-chip--warn" key={tool} title={TOOL_LABELS[tool] ?? tool}>
+                        {tool}
+                      </span>
+                    ))
+                  ) : (
+                    <span className="evc-muted">无</span>
+                  )}
+                </div>
+              </div>
+              <details className="evc-tools__picker">
+                <summary>改能力约束</summary>
+                <div className="evc-tools__picker-body">
+                  {(["must_use", "must_not_use"] as const).map((field) => (
+                    <div className="evc-tools__row" key={field}>
+                      <span className="evc-tools__label">
+                        {field === "must_use" ? "期望使用" : "期望不使用"}
+                      </span>
+                      <div className="evc-chips">
+                        {tools.map((tool) => {
+                          const on = example.expected_output[field].includes(tool);
+                          return (
+                            <button
+                              type="button"
+                              key={tool}
+                              className={`evc-toggle${on ? " is-on" : ""}`}
+                              title={TOOL_LABELS[tool] ?? tool}
+                              onClick={() => void toggleTool(field, tool)}
+                            >
+                              {tool}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </details>
+            </div>
+          </section>
+        </div>
+      </div>
 
       <section className="evc-sec">
         <h4 className="evc-sec__title">
@@ -589,13 +1027,6 @@ export default function ExampleCard({
             onClick={() => setTestOpen((prev) => !prev)}
           >
             单次测试
-          </button>
-          <button
-            type="button"
-            className="adm-btn adm-btn--sm adm-btn--ghost"
-            onClick={() => setShowVersions((prev) => !prev)}
-          >
-            版本（{versions?.length ?? "…"}）
           </button>
         </div>
 
@@ -629,39 +1060,6 @@ export default function ExampleCard({
           </div>
         ) : null}
 
-        {showVersions ? (
-          <div className="evc-versions">
-            {versions === null ? (
-              <p className="evc-muted">读取中…</p>
-            ) : versions.length === 0 ? (
-              <p className="evc-muted">还没有历史版本。</p>
-            ) : (
-              <ul className="evc-list">
-                {versions.map((item) => (
-                  <li className="evc-version" key={item.id}>
-                    <span className="evc-version__v">{item.version}</span>
-                    <span className="evc-version__note">{item.note}</span>
-                    <span className="evc-version__at">{fmtTime(item.created_at)}</span>
-                    {item.version !== example.version ? (
-                      <button
-                        type="button"
-                        className="adm-btn adm-btn--sm adm-btn--ghost"
-                        onClick={() => void rollback(item.version)}
-                        disabled={saving}
-                      >
-                        回滚到此版
-                      </button>
-                    ) : (
-                      <span className="evc-chip">当前</span>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            )}
-            <p className="evc-muted">每条 Example 最多保留最近 5 个版本。</p>
-          </div>
-        ) : null}
-
         {runs !== null && runs.rows.length > 0 ? (
           <ul className="evc-list evc-list--runs">
             {runs.rows.map((run) => (
@@ -675,6 +1073,8 @@ export default function ExampleCard({
               </li>
             ))}
           </ul>
+        ) : runs !== null ? (
+          <p className="evc-muted">还没有 Run 记录。</p>
         ) : null}
       </section>
     </article>

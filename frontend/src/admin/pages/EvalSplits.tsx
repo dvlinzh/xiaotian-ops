@@ -10,10 +10,12 @@ import "./evalset.css";
 type Props = {
   splits: EvalSplit[];
   examples: EvalExample[];
+  metrics: string[];
+  tools: string[];
   onChanged: () => void;
 };
 
-export default function EvalSplits({ splits, examples, onChanged }: Props) {
+export default function EvalSplits({ splits, examples, metrics, tools, onChanged }: Props) {
   const [selectedId, setSelectedId] = useState("");
   const [creating, setCreating] = useState(false);
   const [draft, setDraft] = useState({ name: "", description: "" });
@@ -236,8 +238,9 @@ export default function EvalSplits({ splits, examples, onChanged }: Props) {
                   <ExampleCard
                     key={item.id}
                     example={item}
-                    metrics={[]}
-                    tools={[]}
+                    metrics={metrics}
+                    tools={tools}
+                    splits={splits}
                     compact
                     onChanged={() => onChanged()}
                   />

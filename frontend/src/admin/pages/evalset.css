@@ -802,3 +802,163 @@
   flex-direction: column;
   gap: 10px;
 }
+
+/* ---------- 展开态：两列 ---------- */
+
+.evc-cols {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+  gap: 16px;
+  align-items: start;
+}
+
+@media (max-width: 1320px) {
+  .evc-cols {
+    grid-template-columns: 1fr;
+  }
+}
+
+.evc-col {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+/* 两列时第一张卡的分隔线由列间距承担，去掉顶部线 */
+.evc-col > .evc-sec:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+/* ---------- 版本入口与版本列表 ---------- */
+
+.evc-versionbtn {
+  margin-left: auto;
+  height: 24px;
+  padding: 0 9px;
+  font-size: 11.5px;
+  color: var(--ink-2);
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.evc-versionbtn:hover,
+.evc-versionbtn.is-open {
+  color: var(--accent-deep);
+  border-color: rgba(59, 110, 168, 0.4);
+  background: rgba(59, 110, 168, 0.06);
+}
+
+.evc-vlist {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.evc-vitem {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px 10px;
+  background: #fff;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.evc-vitem__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
+.evc-diffs {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.evc-diff {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px;
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+
+.evc-diff__label {
+  color: var(--ink-3);
+}
+
+.evc-diff__side {
+  border-radius: 6px;
+  padding: 4px 7px;
+  word-break: break-word;
+}
+
+.evc-diff__side--old {
+  background: rgba(196, 62, 62, 0.07);
+  color: var(--ink-2);
+}
+
+.evc-diff__side--new {
+  background: rgba(59, 110, 168, 0.09);
+  color: var(--ink);
+}
+
+.evc-versionbtn__more {
+  color: var(--ink-3);
+  margin: 0 3px;
+}
+
+/* ---------- 区块编辑 ---------- */
+
+.evc-sec__edit {
+  margin-left: auto;
+  font-size: 11.5px;
+  color: var(--ink-3);
+  background: transparent;
+  border: 0;
+  padding: 0 2px;
+  cursor: pointer;
+}
+
+.evc-sec__edit:hover:not([disabled]) {
+  color: var(--accent-deep);
+  text-decoration: underline;
+}
+
+.evc-sec__edit[disabled] {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.evc-sec__actions {
+  margin-left: auto;
+  display: flex;
+  gap: 6px;
+}
+
+.evc-form {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.evc-pick textarea.adm-input {
+  resize: vertical;
+  min-height: 64px;
+  line-height: 1.6;
+}
+
+.evc-pick > div.evc-chips {
+  padding-top: 2px;
+}

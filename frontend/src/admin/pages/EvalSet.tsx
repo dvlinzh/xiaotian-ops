@@ -161,6 +161,19 @@ export default function EvalSet() {
               ))}
             </select>
           </label>
+          <label className="evs-field-inline">
+            <span>风险</span>
+            <select
+              className="adm-input"
+              value={riskFilter}
+              onChange={(event) => setRiskFilter(event.target.value)}
+            >
+              <option value="全部">全部风险</option>
+              <option value="高">高风险</option>
+              <option value="中">中风险</option>
+              <option value="低">低风险</option>
+            </select>
+          </label>
         </div>
       </header>
 
@@ -176,10 +189,6 @@ export default function EvalSet() {
             Runs
           </button>
         </nav>
-        <span className="evs-tabbar__spacer" />
-        <span className="evs-tabbar__summary">
-          {load.loading ? "加载中…" : `${splits.length} 个 Splits · ${examples.length} 条 Examples`}
-        </span>
       </div>
 
       {load.error ? <p className="evc-error">读取失败：{load.error}</p> : null}
@@ -196,17 +205,6 @@ export default function EvalSet() {
                 value={keyword}
                 onChange={(event) => setKeyword(event.target.value)}
               />
-              <select
-                className="adm-input"
-                value={riskFilter}
-                onChange={(event) => setRiskFilter(event.target.value)}
-                aria-label="风险筛选"
-              >
-                <option value="全部">全部风险</option>
-                <option value="高">高风险</option>
-                <option value="中">中风险</option>
-                <option value="低">低风险</option>
-              </select>
               <span className="evc-muted">共 {filtered.length} 条 Examples</span>
             </div>
             <ul className="evs-rail__list">
@@ -246,6 +244,7 @@ export default function EvalSet() {
                 example={selected}
                 metrics={tools.metrics}
                 tools={tools.tools}
+                splits={splits}
                 latestRun={latest[selected.id]}
                 onChanged={onExampleChanged}
               />
@@ -260,6 +259,8 @@ export default function EvalSet() {
         <EvalSplits
           splits={splits}
           examples={examples}
+          metrics={tools.metrics}
+          tools={tools.tools}
           onChanged={() => { void loadSplits(); void loadExamples(); }}
         />
       ) : null}
