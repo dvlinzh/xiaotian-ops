@@ -762,9 +762,11 @@ export default function ExampleCard({
             </header>
             <ol className="evc-turns">
               {example.input.history.map((turn, index) => (
-                <li className="evc-turn" key={`${turn.role}-${index}`}>
+                <li
+                  className={`evc-turn evc-turn--${turn.role === "customer" ? "customer" : "agent"}`}
+                  key={`${turn.role}-${index}`}
+                >
                   <span className="evc-turn__no">{index + 1}</span>
-                  <span className="evc-turn__who">{turn.role === "customer" ? "顾客" : "客服"}</span>
                   {editingTurn === index ? (
                     <div className="evc-turn__edit">
                       <select
@@ -841,17 +843,15 @@ export default function ExampleCard({
               {draftTurn ? (
                 <li className="evc-turn evc-turn--draft">
                   <span className="evc-turn__no">＋</span>
-                  <span className="evc-turn__who">
-                    <select
-                      className="adm-input"
-                      value={turnDraft.role}
-                      onChange={(event) => setTurnDraft({ ...turnDraft, role: event.target.value })}
-                      aria-label="这一轮是谁说的"
-                    >
-                      <option value="customer">顾客</option>
-                      <option value="agent">客服</option>
-                    </select>
-                  </span>
+                  <select
+                    className="adm-input evc-turn__role"
+                    value={turnDraft.role}
+                    onChange={(event) => setTurnDraft({ ...turnDraft, role: event.target.value })}
+                    aria-label="这一轮是谁说的"
+                  >
+                    <option value="customer">顾客</option>
+                    <option value="agent">客服</option>
+                  </select>
                   <div className="evc-turn__edit">
                     <textarea
                       className="adm-input"
@@ -879,7 +879,6 @@ export default function ExampleCard({
 
               <li className="evc-turn evc-turn--current">
                 <span className="evc-turn__no">本轮</span>
-                <span className="evc-turn__who">顾客</span>
                 {editingTurn === "current" ? (
                   <div className="evc-turn__edit">
                     <textarea
