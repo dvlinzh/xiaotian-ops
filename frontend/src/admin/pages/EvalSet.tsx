@@ -44,7 +44,7 @@ export default function EvalSet() {
     } catch (err) {
       setLoad((prev) => ({
         ...prev,
-        error: err instanceof Error ? err.message : "读取分组失败",
+        error: err instanceof Error ? err.message : "读取 Splits 失败",
       }));
     }
   }, []);
@@ -61,7 +61,7 @@ export default function EvalSet() {
       setExamples([]);
       setLoad({
         loading: false,
-        error: err instanceof Error ? err.message : "读取用例失败",
+        error: err instanceof Error ? err.message : "读取 Examples 失败",
       });
     }
   }, [activeSplit]);
@@ -96,7 +96,7 @@ export default function EvalSet() {
       .catch((err: unknown) =>
         setRuns({
           loading: false,
-          error: err instanceof Error ? err.message : "读取测试记录失败",
+          error: err instanceof Error ? err.message : "读取 Runs 失败",
           rows: [],
         }),
       );
@@ -140,14 +140,14 @@ export default function EvalSet() {
     <div className="adm-page evs-page">
       <header className="adm-page-head">
         <div>
-          <h1 className="adm-page-title">评测集</h1>
+          <h1 className="adm-page-title">Dataset</h1>
           <p className="adm-page-sub">
-            一份用例数据集，用分组（Split）划分；一条用例可同时属于多个分组。
+            一份用例数据集，用 Split 划分；一条 Example 可同时属于多个 Split。
           </p>
         </div>
         <div className="adm-page-actions">
           <label className="evs-field-inline">
-            <span>分组</span>
+            <span>Split</span>
             <select
               className="adm-input"
               value={activeSplit}
@@ -167,18 +167,18 @@ export default function EvalSet() {
       <div className="evs-tabbar">
         <nav className="evs-tabs">
           <button type="button" className={tab === "examples" ? "is-active" : ""} onClick={() => setTab("examples")}>
-            用例
+            Examples
           </button>
           <button type="button" className={tab === "splits" ? "is-active" : ""} onClick={() => setTab("splits")}>
-            分组
+            Splits
           </button>
           <button type="button" className={tab === "runs" ? "is-active" : ""} onClick={() => setTab("runs")}>
-            测试记录
+            Runs
           </button>
         </nav>
         <span className="evs-tabbar__spacer" />
         <span className="evs-tabbar__summary">
-          {load.loading ? "加载中…" : `${splits.length} 个分组 · ${examples.length} 条用例`}
+          {load.loading ? "加载中…" : `${splits.length} 个 Splits · ${examples.length} 条 Examples`}
         </span>
       </div>
 
@@ -192,7 +192,7 @@ export default function EvalSet() {
                 className="adm-input"
                 type="search"
                 placeholder="搜索编号、名称或目标"
-                aria-label="搜索用例"
+                aria-label="搜索 Example"
                 value={keyword}
                 onChange={(event) => setKeyword(event.target.value)}
               />
@@ -207,7 +207,7 @@ export default function EvalSet() {
                 <option value="中">中风险</option>
                 <option value="低">低风险</option>
               </select>
-              <span className="evc-muted">共 {filtered.length} 条</span>
+              <span className="evc-muted">共 {filtered.length} 条 Examples</span>
             </div>
             <ul className="evs-rail__list">
               {filtered.map((item) => {
@@ -225,7 +225,7 @@ export default function EvalSet() {
                       <span className="evs-rail__id">{item.id}</span>
                       <span className="evs-rail__name">{item.name}</span>
                       <span className="evs-rail__meta">
-                        {item.split_names.join(" / ") || "未分组"}
+                        {item.split_names.join(" / ") || "无 Split"}
                       </span>
                     </button>
                   </li>
@@ -233,7 +233,7 @@ export default function EvalSet() {
               })}
               {!load.loading && filtered.length === 0 ? (
                 <li className="evs-rail__empty">
-                  {examples.length === 0 ? "还没有用例。" : "这个筛选下没有用例。"}
+                  {examples.length === 0 ? "还没有 Example。" : "这个筛选下没有 Example。"}
                 </li>
               ) : null}
             </ul>
@@ -250,7 +250,7 @@ export default function EvalSet() {
                 onChanged={onExampleChanged}
               />
             ) : (
-              <p className="evc-muted">左边选一条用例。</p>
+              <p className="evc-muted">左边选一条 Example。</p>
             )}
           </section>
         </div>

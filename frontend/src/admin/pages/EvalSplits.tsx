@@ -36,7 +36,7 @@ export default function EvalSplits({ splits, examples, onChanged }: Props) {
   const create = useCallback(async () => {
     const name = draft.name.trim();
     if (!name) {
-      setError("分组名称不能为空");
+      setError("Split 名称不能为空");
       return;
     }
     setBusy(true);
@@ -58,7 +58,7 @@ export default function EvalSplits({ splits, examples, onChanged }: Props) {
     if (!selected) return;
     const name = editDraft.name.trim();
     if (!name) {
-      setError("分组名称不能为空");
+      setError("Split 名称不能为空");
       return;
     }
     setBusy(true);
@@ -106,7 +106,7 @@ export default function EvalSplits({ splits, examples, onChanged }: Props) {
     <div className="evs-split">
       <aside className="evs-rail">
         <div className="evs-rail__tools">
-          <span className="evc-muted">共 {splits.length} 个分组</span>
+          <span className="evc-muted">共 {splits.length} 个 Splits</span>
           <span className="evs-tabbar__spacer" />
           <button
             type="button"
@@ -121,13 +121,13 @@ export default function EvalSplits({ splits, examples, onChanged }: Props) {
           <div className="evc-split evc-split--new">
             <input
               className="adm-input"
-              placeholder="分组名称，如「退款」"
+              placeholder="Split 名称，如「退款」"
               value={draft.name}
               onChange={(event) => setDraft({ ...draft, name: event.target.value })}
             />
             <input
               className="adm-input"
-              placeholder="这个分组考什么（可留空）"
+              placeholder="这个 Split 考什么（可留空）"
               value={draft.description}
               onChange={(event) => setDraft({ ...draft, description: event.target.value })}
             />
@@ -154,13 +154,13 @@ export default function EvalSplits({ splits, examples, onChanged }: Props) {
                   aria-current={isActive}
                 >
                   <span className="evs-rail__id evs-rail__id--name">{split.name}</span>
-                  <span className="evs-rail__meta">{split.example_count} 条用例</span>
+                  <span className="evs-rail__meta">{split.example_count} 条 Examples</span>
                 </button>
               </li>
             );
           })}
           {splits.length === 0 && !creating ? (
-            <li className="evs-rail__empty">还没有分组，先建一个。</li>
+            <li className="evs-rail__empty">还没有 Split，先建一个。</li>
           ) : null}
         </ul>
       </aside>
@@ -173,7 +173,7 @@ export default function EvalSplits({ splits, examples, onChanged }: Props) {
             <article className="evc-card evc-card--open">
               <div className="evc-card__row">
                 <h3 className="evc-card__name">{selected.name}</h3>
-                <span className="evc-chip">{members.length} 条用例</span>
+                <span className="evc-chip">{members.length} 条 Examples</span>
                 <span className="evs-tabbar__spacer" />
                 <button
                   type="button"
@@ -206,7 +206,7 @@ export default function EvalSplits({ splits, examples, onChanged }: Props) {
                     />
                   </label>
                   <label className="evc-pick">
-                    <span>说明：这个分组考什么</span>
+                    <span>说明：这个 Split 考什么</span>
                     <input
                       className="adm-input"
                       value={editDraft.description}
@@ -223,13 +223,13 @@ export default function EvalSplits({ splits, examples, onChanged }: Props) {
                   </div>
                 </div>
               ) : (
-                <p className="evc-text">{selected.description || "这个分组还没写说明。"}</p>
+                <p className="evc-text">{selected.description || "这个 Split 还没写说明。"}</p>
               )}
             </article>
 
-            <h4 className="evc-detail__title">这个分组里的用例</h4>
+            <h4 className="evc-detail__title">这个 Split 里的 Examples</h4>
             {members.length === 0 ? (
-              <p className="evc-muted">还没有用例属于这个分组。</p>
+              <p className="evc-muted">还没有 Example 属于这个 Split。</p>
             ) : (
               <div className="evs-detail__cards">
                 {members.map((item) => (
@@ -246,7 +246,7 @@ export default function EvalSplits({ splits, examples, onChanged }: Props) {
             )}
           </>
         ) : (
-          <p className="evc-muted">左边选一个分组。</p>
+          <p className="evc-muted">左边选一个 Split。</p>
         )}
       </section>
     </div>

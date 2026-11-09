@@ -580,7 +580,7 @@ export default function ExampleCard({
       <section className="evc-sec">
         <h4 className="evc-sec__title">
           Run
-          <span className="evc-sec__hint">这条用例跑过什么</span>
+          <span className="evc-sec__hint">这条 Example 跑过什么</span>
         </h4>
         <div className="evc-runbar">
           <button
@@ -658,7 +658,7 @@ export default function ExampleCard({
                 ))}
               </ul>
             )}
-            <p className="evc-muted">每条用例最多保留最近 5 个版本。</p>
+            <p className="evc-muted">每条 Example 最多保留最近 5 个版本。</p>
           </div>
         ) : null}
 
