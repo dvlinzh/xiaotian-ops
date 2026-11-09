@@ -441,6 +441,10 @@ export default function ExampleCard({
   };
 
   const rollback = async (version: string) => {
+    const ok = window.confirm(
+      `回滚到 ${version}？\n会把那一版的内容写成新的一版，历史都保留。`,
+    );
+    if (!ok) return;
     setSaving(true);
     setError("");
     try {
