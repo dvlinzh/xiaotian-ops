@@ -309,10 +309,10 @@ export default function ExampleCard({
     }
   };
 
-  /** 区块标题右侧的编辑 / 取消入口 */
-  const sectionActions = (key: SectionKey) =>
+  /** 区块底部的动作：未编辑时是「编辑」链接，编辑时是保存 / 取消 */
+  const sectionFooter = (key: SectionKey) =>
     section === key ? (
-      <span className="evc-sec__actions">
+      <div className="evc-block__foot">
         <button
           type="button"
           className="adm-btn adm-btn--sm adm-btn--primary"
@@ -324,17 +324,19 @@ export default function ExampleCard({
         <button type="button" className="adm-btn adm-btn--sm adm-btn--ghost" onClick={closeSection}>
           取消
         </button>
-      </span>
+      </div>
     ) : (
-      <button
-        type="button"
-        className="evc-sec__edit"
-        onClick={() => openSection(key)}
-        disabled={section !== null}
-        title={section !== null ? "先保存或取消当前编辑" : "编辑这一块"}
-      >
-        编辑
-      </button>
+      <div className="evc-block__foot">
+        <button
+          type="button"
+          className="evc-linkbtn"
+          onClick={() => openSection(key)}
+          disabled={section !== null}
+          title={section !== null ? "先保存或取消当前编辑" : "编辑这一块"}
+        >
+          编辑
+        </button>
+      </div>
     );
 
   const loadVersions = useCallback(async () => {
@@ -646,10 +648,10 @@ export default function ExampleCard({
         {/* 左列：输入与说明 */}
         <div className="evc-col">
           <section className="evc-sec">
-            <h4 className="evc-sec__title">
-              元信息
-              {sectionActions("meta")}
-            </h4>
+            <header className="evc-sec__head">
+              <span className="evc-sec__label">元信息</span>
+              <span className="evc-sec__hint">目标、标签与来源</span>
+            </header>
             {section === "meta" && secDraft ? (
               <div className="evc-form">
                 <label className="evc-pick">
@@ -708,12 +710,24 @@ export default function ExampleCard({
                 </p>
               </div>
             ) : (
-              <dl className="evc-kv">
-                <div><dt>目标</dt><dd>{example.goal || "未填写"}</dd></div>
-                <div><dt>标签</dt><dd>{example.tags.length ? example.tags.join("、") : "—"}</dd></div>
-                <div><dt>来源</dt><dd>{example.source || "—"}</dd></div>
-                <div><dt>创建</dt><dd>{example.creator || "—"} · {example.created_label || "—"}</dd></div>
-                <div>
+              <dl className="evc-facts">
+                <div className="evc-fact">
+                  <dt>目标</dt>
+                  <dd>{example.goal || "未填写"}</dd>
+                </div>
+                <div className="evc-fact">
+                  <dt>标签</dt>
+                  <dd>{example.tags.length ? example.tags.join("、") : "—"}</dd>
+                </div>
+                <div className="evc-fact">
+                  <dt>来源</dt>
+                  <dd>{example.source || "—"}</dd>
+                </div>
+                <div className="evc-fact">
+                  <dt>创建</dt>
+                  <dd>{example.creator || "—"} · {example.created_label || "—"}</dd>
+                </div>
+                <div className="evc-fact">
                   <dt>来源会话</dt>
                   <dd>
                     {example.source_session_id ? (
@@ -730,13 +744,14 @@ export default function ExampleCard({
                 </div>
               </dl>
             )}
+            {sectionFooter("meta")}
           </section>
 
           <section className="evc-sec">
-            <h4 className="evc-sec__title">
-              输入
-              {sectionActions("input")}
-            </h4>
+            <header className="evc-sec__head">
+              <span className="evc-sec__label">输入</span>
+              <span className="evc-sec__hint">上下文历史与本轮输入</span>
+            </header>
             {section === "input" && secDraft ? (
               <div className="evc-form">
                 <label className="evc-pick">
@@ -779,14 +794,14 @@ export default function ExampleCard({
                 </div>
               </>
             )}
+            {sectionFooter("input")}
           </section>
 
           <section className="evc-sec">
-            <h4 className="evc-sec__title">
-              风险处理
+            <header className="evc-sec__head">
+              <span className="evc-sec__label">风险处理</span>
               <span className="evc-sec__hint">期望怎么处理风险</span>
-              {sectionActions("risk")}
-            </h4>
+            </header>
             {section === "risk" && secDraft ? (
               <textarea
                 className="adm-input"
@@ -798,14 +813,14 @@ export default function ExampleCard({
             ) : (
               <p className="evc-text">{example.expected_output.risk_expect || "未填写"}</p>
             )}
+            {sectionFooter("risk")}
           </section>
 
           <section className="evc-sec">
-            <h4 className="evc-sec__title">
-              参考答案
+            <header className="evc-sec__head">
+              <span className="evc-sec__label">参考答案</span>
               <span className="evc-sec__hint">不是断言，只作对照</span>
-              {sectionActions("reference")}
-            </h4>
+            </header>
             {section === "reference" && secDraft ? (
               <textarea
                 className="adm-input"
@@ -817,6 +832,7 @@ export default function ExampleCard({
             ) : (
               <p className="evc-text">{example.expected_output.reference || "未填写"}</p>
             )}
+            {sectionFooter("reference")}
           </section>
         </div>
 
@@ -903,10 +919,10 @@ export default function ExampleCard({
 
             return (
               <section className="evc-sec" key={group.key}>
-                <h4 className="evc-sec__title">
-                  {group.title}
+                <header className="evc-sec__head">
+                  <span className="evc-sec__label">{group.title}</span>
                   <span className="evc-sec__hint">{group.hint} · {list.length} 条</span>
-                </h4>
+                </header>
                 <ul className="evc-list">
                   {list.map((item, index) => {
                     const isEditing = editing?.group === group.key && editing.index === index;
@@ -940,23 +956,25 @@ export default function ExampleCard({
                   {isAdding ? <li className="evc-item">{renderEditor(null)}</li> : null}
                 </ul>
                 {isAdding ? null : (
-                  <button
-                    type="button"
-                    className="adm-btn adm-btn--sm adm-btn--ghost"
-                    onClick={() => startAdd(group.key)}
-                  >
-                    ＋ 加一条
-                  </button>
+                  <div className="evc-block__foot">
+                    <button
+                      type="button"
+                      className="evc-linkbtn"
+                      onClick={() => startAdd(group.key)}
+                    >
+                      ＋ 加一条
+                    </button>
+                  </div>
                 )}
               </section>
             );
           })}
 
           <section className="evc-sec">
-            <h4 className="evc-sec__title">
-              能力约束
+            <header className="evc-sec__head">
+              <span className="evc-sec__label">能力约束</span>
               <span className="evc-sec__hint">只能填代码里的真工具名</span>
-            </h4>
+            </header>
             <div className="evc-tools">
               <div className="evc-tools__row">
                 <span className="evc-tools__label">期望使用</span>
@@ -1020,10 +1038,10 @@ export default function ExampleCard({
       </div>
 
       <section className="evc-sec">
-        <h4 className="evc-sec__title">
-          Run
+        <header className="evc-sec__head">
+          <span className="evc-sec__label">Run</span>
           <span className="evc-sec__hint">这条 Example 跑过什么</span>
-        </h4>
+        </header>
         <div className="evc-runbar">
           <button
             type="button"
