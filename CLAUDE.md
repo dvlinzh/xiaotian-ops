@@ -16,7 +16,8 @@
 - `docs/observe.md`：Observe 模块说明（线上会话回溯 + 人工标注）
 - `docs/eval-scoring-standard.md`：评测判分标准（规则断言 + LLM 裁判）
 - `docs/demo-script-3min.md`：3 分钟演示脚本（四个演示场景）
-- `docs/后台信息架构-v1.md`、`docs/后台配置清单-草案.md`：管理后台信息架构与配置清单
+- `docs/后台信息架构-v2.md`：管理后台实现现状（v2 · 2026-11-09）；`docs/后台信息架构-v1.md` 是 v1 蓝图留档，不再修改
+- `docs/后台配置清单-草案.md`：后台配置项全表
 - `docs/refund-chain-design.md`：退款链路的完整设计文档
 - `docs/runtime-execution-steps.md`：运行时执行步骤（新主链分步整理）
 - `docs/requirements.md`：需求说明
@@ -35,7 +36,7 @@
 - 前端：React + Vite + TypeScript；后端：FastAPI + uvicorn + SQLAlchemy + SQLite。
 - Agent：LangGraph + DeepSeek（OpenAI 兼容，设置页可配）；单一主链 `safety → route → think ⇄ act → verify → respond`（另有追问与 `handoff` 出口），LLM 节点为 `safety` / `route` / `think` / `respond`；任务本与事实本（事实按 `key` 覆盖、覆盖历史进 `agent_events`）落 SQLite；当前实现 order_query、refund_apply、presale_recommend 三个 SOP；改期按「退旧买新」引导（不建改期工单），投诉等其余办理转人工；政策文本在 `refund_rules`，随工单快照，v1 不接向量检索。
 - 鉴权：JWT，角色 customer / agent / supervisor；测试：pytest、前端 `npm run build` 与 TypeScript 检查。
-- 管理后台：`frontend/src/admin/`，顶栏分总览 / 客服作业 / 评测体系 / 配置 / 系统。Observe 模块（`/api/observe`）读 `chat_sessions` + `agent_traces` 做线上会话回溯与人工标注；评测数据集与单条用例跑批在 `/api/eval`。
+- 管理后台：`frontend/src/admin/`，顶栏分总览 / 客服作业 / 评测体系 / 配置 / 系统。Observe 模块（`/api/observe`）读 `chat_sessions` + `agent_traces` 做线上会话回溯与人工标注；评测数据集与单条用例跑批在 `/api/eval`；发布快照与回滚在 `/api/admin/releases`。
 - 评测：已迁回产品后台「评测体系」组（Dataset / Experiment / Evaluator / Observe），接口前缀 `/api/eval`；兄弟仓库 `../ttzmchatbot-eval` 是上一代形态。评分项目前只登记定义，判分仍用后端写死的裁判提示词，尚未支持多评估器、多 judge 的多维批判。
 
 ## 常用命令
