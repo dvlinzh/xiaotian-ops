@@ -1,14 +1,18 @@
 import { useEffect, useState } from "react";
 
-import type { Agent } from "../../types";
+import type { Agent, ConversationTicketBrief } from "../../types";
 
-const CLOSE_REASONS: { value: string; label: string }[] = [
-  { value: "resolved", label: "已解决" },
-  { value: "customer_withdrew", label: "顾客撤回" },
-  { value: "duplicate", label: "重复咨询" },
-  { value: "unreachable", label: "联系不上" },
-  { value: "other", label: "其他" },
+/** 与后端 OPEN_STATUSES 对齐：会话还有未结申请时，关闭前必须填处理结论。 */
+const OPEN_TICKET_STATUSES = [
+  "new",
+  "in_review",
+  "evidence_needed",
+  "escalated",
+  "refund_pending",
 ];
+
+/** 手动关闭与静默超时自动关闭同口径：都记 customer_silent，不另立原因。 */
+const CLOSE_REASON = "customer_silent";
 
 function useEscape(open: boolean, busy: boolean, onCancel: () => void) {
   useEffect(() => {
@@ -25,17 +29,25 @@ interface CloseDialogProps {
   open: boolean;
   busy: boolean;
   error: string;
+  /** 会话关联的工单；还有未结申请时才要填处理结论 */
+  tickets: ConversationTicketBrief[];
   onCancel: () => void;
   onConfirm: (reason: string, conclusion: string) => void;
 }
 
-export function CloseDialog({ open, busy, error, onCancel, onConfirm }: CloseDialogProps) {
-  const [reason, setReason] = useState("resolved");
+export function CloseDialog({
+  open,
+  busy,
+  error,
+  tickets,
+  onCancel,
+  onConfirm,
+}: CloseDialogProps) {
   const [conclusion, setConclusion] = useState("");
+  const needConclusion = tickets.some((ticket) => OPEN_TICKET_STATUSES.includes(ticket.status));
   useEscape(open, busy, onCancel);
   useEffect(() => {
     if (open) {
-      setReason("resolved");
       setConclusion("");
     }
   }, [open]);
@@ -50,38 +62,36 @@ export function CloseDialog({ open, busy, error, onCancel, onConfirm }: CloseDia
     >
       <div className="wb-modal" role="dialog" aria-modal="true" aria-label="关闭会话">
         <h3>关闭会话</h3>
-        <label htmlFor="wb-close-reason">关闭原因</label>
-        <select
-          id="wb-close-reason"
-          value={reason}
-          onChange={(event) => setReason(event.target.value)}
-          autoFocus
-        >
-          {CLOSE_REASONS.map((item) => (
-            <option key={item.value} value={item.value}>
-              {item.label}
-            </option>
-          ))}
-        </select>
-        <label htmlFor="wb-close-conclusion">处理结论（有未结申请时必填）</label>
-        <textarea
-          id="wb-close-conclusion"
-          value={conclusion}
-          onChange={(event) => setConclusion(event.target.value)}
-          rows={3}
-          placeholder="例如：已与顾客确认退款方案，等待供应商打款"
-        />
+        {needConclusion ? (
+          <>
+            <label htmlFor="wb-close-conclusion">处理结论（有未结申请时必填）</label>
+            <textarea
+              id="wb-close-conclusion"
+              value={conclusion}
+              onChange={(event) => setConclusion(event.target.value)}
+              rows={3}
+              placeholder="例如：已与顾客确认退款方案，等待供应商打款"
+              autoFocus
+            />
+          </>
+        ) : null}
         <p className="wb-modal-note">关闭后顾客再发消息会重新开始 AI 接待；工单不会被自动关闭。</p>
         {error ? <p className="wb-error">{error}</p> : null}
         <div className="actions">
-          <button type="button" className="wb-btn" onClick={onCancel} disabled={busy}>
+          <button
+            type="button"
+            className="wb-btn"
+            onClick={onCancel}
+            disabled={busy}
+            autoFocus={!needConclusion}
+          >
             取消
           </button>
           <button
             type="button"
             className="wb-btn primary"
-            onClick={() => onConfirm(reason, conclusion)}
-            disabled={busy}
+            onClick={() => onConfirm(CLOSE_REASON, conclusion.trim())}
+            disabled={busy || (needConclusion && !conclusion.trim())}
           >
             {busy ? "关闭中…" : "确认关闭"}
           </button>

@@ -38,6 +38,19 @@ CONVERSATION_CLOSE_REASONS = {
     "duplicate",
     "unreachable",
     "other",
+    # 自动关闭那套原因（静默超时 / 顾客确认完成）同样允许人工手动关闭时使用。
+    "customer_silent",
+    "customer_done",
+}
+
+CONVERSATION_CLOSE_REASON_LABELS = {
+    "resolved": "已解决",
+    "customer_withdrew": "顾客撤回",
+    "duplicate": "重复咨询",
+    "unreachable": "联系不上",
+    "other": "其他",
+    "customer_silent": "顾客沉默超时",
+    "customer_done": "顾客确认完成",
 }
 
 INTENT_LABELS = {
@@ -847,7 +860,7 @@ def close(
             "state": state,
         },
     )
-    note = reason
+    note = CONVERSATION_CLOSE_REASON_LABELS.get(reason, reason)
     if conclusion.strip():
         note += f"；结论：{conclusion.strip()}"
     add_event(db, session, actor, "close", before, "closed", note)

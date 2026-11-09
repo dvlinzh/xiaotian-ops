@@ -237,6 +237,7 @@ export default function SupervisorLive({ user, onLogout, onStatus }: Props) {
         open={closeOpen}
         busy={busy}
         error={error}
+        tickets={detail?.tickets ?? []}
         onCancel={() => setCloseOpen(false)}
         onConfirm={(reason, conclusion) => void confirmClose(reason, conclusion)}
       />

@@ -9,7 +9,14 @@ from sqlalchemy import event
 from sqlalchemy.orm import sessionmaker
 
 from app.agent.graph import run_chat
-from app.models import ChatSession, ConversationMessage, Order, Ticket, User
+from app.models import (
+    ChatSession,
+    ConversationEvent,
+    ConversationMessage,
+    Order,
+    Ticket,
+    User,
+)
 
 pytestmark = pytest.mark.usefixtures("deterministic_replies")
 from app.security import hash_password
@@ -245,6 +252,28 @@ def test_close_and_reopen(client, db, seeded):
     db.commit()
     assert session.handling_mode == "ai"
     assert session.closed_at is None
+
+
+def test_close_accepts_silent_timeout_reason(client, db, seeded):
+    """手动关闭与静默超时自动关闭同口径：customer_silent 也能关，审计写中文。"""
+    session = svc.create_session(db, "S-close-silent")
+    db.commit()
+    headers = _auth(client, "agent@test.local")
+    closed = client.post(
+        f"/api/conversations/{session.session_id}/close",
+        headers=headers,
+        json={"reason": "customer_silent", "conclusion": ""},
+    )
+    assert closed.status_code == 200, closed.text
+    assert closed.json()["close_reason"] == "customer_silent"
+    db.expire_all()
+    event = (
+        db.query(ConversationEvent)
+        .filter(ConversationEvent.session_id == session.session_id)
+        .filter(ConversationEvent.action == "close")
+        .one()
+    )
+    assert event.note == "顾客沉默超时"
 
 
 def test_reopen_resets_all_persisted_graph_state(db, seeded):

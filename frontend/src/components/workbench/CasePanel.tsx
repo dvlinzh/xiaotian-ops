@@ -30,6 +30,8 @@ const CLOSE_REASONS: Record<string, string> = {
   duplicate: "重复咨询",
   unreachable: "联系不上",
   other: "其他",
+  customer_silent: "顾客沉默超时",
+  customer_done: "顾客确认完成",
 };
 
 const EVENT_ACTIONS: Record<string, string> = {

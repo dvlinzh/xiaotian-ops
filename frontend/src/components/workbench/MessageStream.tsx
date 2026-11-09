@@ -13,6 +13,8 @@ interface Props {
   failed: FailedMessage[];
   onTakeover: () => Promise<boolean>;
   onHandback: () => void;
+  /** 手动关闭会话；不传则不显示关闭按钮 */
+  onClose?: () => void;
   onSend: (content: string) => Promise<boolean>;
   onRetry: (failedId: number) => Promise<boolean>;
   /** 管理后台预览不展示 AI 处理步骤条 */
@@ -41,6 +43,7 @@ export default function MessageStream({
   failed,
   onTakeover,
   onHandback,
+  onClose,
   onSend,
   onRetry,
   hideSteps = false,
@@ -117,6 +120,11 @@ export default function MessageStream({
           {!readOnly && detail.handling_mode === "human" ? (
             <button type="button" className="wb-btn" onClick={onHandback}>
               交还 AI
+            </button>
+          ) : null}
+          {!readOnly && onClose && detail.handling_mode !== "closed" ? (
+            <button type="button" className="wb-btn danger" onClick={onClose}>
+              关闭会话
             </button>
           ) : null}
         </div>

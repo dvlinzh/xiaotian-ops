@@ -150,6 +150,10 @@ export default function AgentWorkbench({ user, onLogout, onStatus, scope = "mine
               clearError();
               setHandbackOpen(true);
             }}
+            onClose={() => {
+              clearError();
+              setCloseOpen(true);
+            }}
             onSend={send}
             onRetry={retry}
           />
@@ -222,6 +226,7 @@ export default function AgentWorkbench({ user, onLogout, onStatus, scope = "mine
         open={closeOpen}
         busy={busy}
         error={error}
+        tickets={detail?.tickets ?? []}
         onCancel={() => setCloseOpen(false)}
         onConfirm={(reason, conclusion) => void confirmClose(reason, conclusion)}
       />
