@@ -349,9 +349,19 @@
 }
 
 .evc-chip--metric {
-  background: rgba(30, 42, 51, 0.05);
-  border-color: var(--line);
-  color: var(--ink-2);
+  flex: none;
+  min-width: 78px;
+  justify-content: center;
+  background: rgba(59, 110, 168, 0.1);
+  border-color: rgba(59, 110, 168, 0.22);
+  color: var(--accent-deep);
+}
+
+/* 记录项：虚线空心，跟判定项区分 */
+.evc-chip--metric.is-rec {
+  background: transparent;
+  border-style: dashed;
+  color: var(--ink-3);
 }
 
 .evc-chip--tool {
@@ -434,9 +444,9 @@
 /* 元信息：标签在上、值在下的小格子 */
 .evc-facts {
   margin: 0;
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
 }
 
 .evc-fact {
@@ -658,6 +668,7 @@
 
 .evc-item__text {
   flex: 1;
+  min-width: 0;
   font-size: 12.5px;
   line-height: 1.55;
   color: var(--ink);
@@ -670,9 +681,10 @@
 }
 
 .evc-flag {
-  font-size: 11px;
+  flex: none;
+  font-size: 10.5px;
   color: var(--warn);
-  border: 1px solid rgba(180, 130, 20, 0.3);
+  border: 1px solid rgba(180, 130, 20, 0.35);
   background: rgba(180, 130, 20, 0.1);
   border-radius: 5px;
   padding: 0 5px;
@@ -695,8 +707,17 @@
 .evc-item__tags {
   display: flex;
   flex-wrap: wrap;
-  gap: 12px;
+  gap: 10px;
   align-items: flex-end;
+}
+
+.evc-item__tags .evc-pick:first-child {
+  flex: 1;
+  min-width: 130px;
+}
+
+.evc-item__tags .evc-pick select {
+  width: 100%;
 }
 
 .evc-pick {
@@ -970,7 +991,7 @@
 
 .evc-cols {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+  grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr);
   gap: 32px;
   align-items: start;
 }
@@ -1485,4 +1506,90 @@
   font-size: 11.5px;
   color: var(--ink-2);
   line-height: 1.5;
+}
+
+/* ---------- 期望条目：纯文本编辑 + 行内改标签 ---------- */
+
+.evc-item__text {
+  cursor: text;
+  border-radius: 5px;
+  padding: 2px 4px;
+  margin: -2px -4px;
+}
+
+.evc-item__text:hover {
+  background: rgba(59, 110, 168, 0.08);
+  box-shadow: inset 0 0 0 1px rgba(59, 110, 168, 0.18);
+}
+
+.evc-item__pickwrap {
+  position: relative;
+  flex: none;
+}
+
+/* 指标下拉：点徽章弹出的浮层 */
+.evc-item__menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 190px;
+  padding: 5px;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 6px 20px rgba(30, 42, 51, 0.16);
+}
+
+.evc-item__menu button {
+  padding: 6px 9px;
+  font-size: 12px;
+  text-align: left;
+  color: var(--ink-2);
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.evc-item__menu button:hover {
+  background: rgba(59, 110, 168, 0.09);
+  color: var(--ink);
+}
+
+.evc-item__menu button.is-on {
+  background: rgba(59, 110, 168, 0.14);
+  color: var(--accent-deep);
+  font-weight: 600;
+}
+
+/* 级别：点一下切换 */
+.evc-item__level {
+  flex: none;
+  font-size: 11px;
+  color: var(--ink-3);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  padding: 1px 6px;
+  cursor: pointer;
+}
+
+.evc-item__level:hover {
+  color: var(--ink-2);
+  border-color: var(--line);
+  background: #fff;
+}
+
+/* 关键项：点一下切换 */
+.evc-flag {
+  cursor: pointer;
+  opacity: 0.45;
+}
+
+.evc-flag.is-on {
+  opacity: 1;
 }
