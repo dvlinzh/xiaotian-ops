@@ -492,6 +492,42 @@ class LLMNodeConfigEvent(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
 
 
+class EvalDataset(Base):
+    """评测数据集：LangSmith 式容器，一组样例归在一个集下。"""
+
+    __tablename__ = "eval_datasets"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    name: Mapped[str] = mapped_column(String(120))
+    description: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+
+class EvalExample(Base):
+    """评测样例：一条用例的输入与期望；改一次就留一版版本号。"""
+
+    __tablename__ = "eval_examples"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    dataset_id: Mapped[str] = mapped_column(String(64), index=True)
+    name: Mapped[str] = mapped_column(String(200))
+    goal: Mapped[str] = mapped_column(Text, default="")
+    category: Mapped[str] = mapped_column(String(60), default="")
+    dimension: Mapped[str] = mapped_column(String(60), default="")
+    difficulty: Mapped[str] = mapped_column(String(20), default="")
+    risk: Mapped[str] = mapped_column(String(20), default="")
+    source: Mapped[str] = mapped_column(String(40), default="")
+    tags: Mapped[list] = mapped_column(JSON, default=list)
+    creator: Mapped[str] = mapped_column(String(60), default="")
+    # 展示用的创建日期字符串（如 2026-10-21），与 created_at 时间戳不是一回事。
+    created_label: Mapped[str] = mapped_column(String(40), default="")
+    version: Mapped[str] = mapped_column(String(20), default="v1.0")
+    prev_version: Mapped[str] = mapped_column(String(120), default="")
+    input_payload: Mapped[dict] = mapped_column(JSON, default=dict)
+    expected_output: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
 class EvalRubric(Base):
     """评分项（rubric）：每项一个 feedback key，可选若干选项；选项可随时增删。"""
 
@@ -523,3 +559,24 @@ class SessionAnnotation(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
 
 
+class EvalCaseRun(Base):
+    """单条评测用例的真实运行记录：只存结果，不依赖执行用的临时会话。"""
+
+    __tablename__ = "eval_case_runs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    case_id: Mapped[str] = mapped_column(String(64), index=True)
+    case_name: Mapped[str] = mapped_column(String(200), default="")
+    ran_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+    verdict: Mapped[str] = mapped_column(String(20), default="")
+    score: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    reason: Mapped[str] = mapped_column(Text, default="")
+    deductions: Mapped[list] = mapped_column(JSON, default=list)
+    elapsed_ms: Mapped[int] = mapped_column(Integer, default=0)
+    prompt_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    completion_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    tools_used: Mapped[list] = mapped_column(JSON, default=list)
+    nodes: Mapped[list] = mapped_column(JSON, default=list)
+    reply: Mapped[str] = mapped_column(Text, default="")
+    route: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    mode: Mapped[str | None] = mapped_column(String(20), nullable=True)

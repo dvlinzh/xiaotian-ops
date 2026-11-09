@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import json
 import sys
 from datetime import datetime, timedelta
+from pathlib import Path
 
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
@@ -13,6 +15,8 @@ from .models import (
     AppSetting,
     ChatSession,
     ConversationMessage,
+    EvalDataset,
+    EvalExample,
     Order,
     PlatformRule,
     Product,
@@ -134,6 +138,58 @@ EXTRA_ORDER_SPECS = [
     ("8815", 18, "13500008815", 3, 80.0),
     ("8816", 19, "13500008816", 3, 110.0),
 ]
+
+# 评测数据集与样例：唯一来源是 seed_eval_data.json，代码里不再另造一份数据。
+EVAL_SEED_FILE = Path(__file__).with_name("seed_eval_data.json")
+
+
+def _seed_eval_data(db: Session) -> tuple[int, int]:
+    """写入评测数据集与样例；库里已有数据集就不重复写。返回（数据集数, 样例数）。"""
+    if db.query(EvalDataset).count():
+        return 0, 0
+    data = json.loads(EVAL_SEED_FILE.read_text(encoding="utf-8"))
+    datasets = data.get("datasets") or []
+    examples = data.get("examples") or []
+
+    # 数据集用 example_ids 挂样例，这里反过来把归属写进样例的 dataset_id。
+    owner_by_example: dict[str, str] = {}
+    for dataset in datasets:
+        db.add(
+            EvalDataset(
+                id=str(dataset["id"]),
+                name=str(dataset.get("name") or ""),
+                description=str(dataset.get("description") or ""),
+            )
+        )
+        for example_id in dataset.get("example_ids") or []:
+            owner_by_example.setdefault(str(example_id), str(dataset["id"]))
+    db.flush()
+
+    for example in examples:
+        example_id = str(example["id"])
+        db.add(
+            EvalExample(
+                id=example_id,
+                dataset_id=owner_by_example.get(example_id, ""),
+                name=str(example.get("name") or ""),
+                goal=str(example.get("goal") or ""),
+                category=str(example.get("category") or ""),
+                dimension=str(example.get("dimension") or ""),
+                difficulty=str(example.get("difficulty") or ""),
+                risk=str(example.get("risk") or ""),
+                source=str(example.get("source") or ""),
+                tags=list(example.get("tags") or []),
+                creator=str(example.get("creator") or ""),
+                created_label=str(example.get("created_at") or ""),
+                version=str(example.get("version") or "v1.0"),
+                prev_version=str(example.get("prev_version") or ""),
+                input_payload=dict(example.get("input") or {}),
+                expected_output=dict(example.get("expected_output") or {}),
+            )
+        )
+    db.flush()
+    return len(datasets), len(examples)
+
 
 def populate(
     db: Session,
@@ -560,6 +616,8 @@ def populate(
                 db.add(session)
                 sync_ticket_assignee(db, session)
 
+    eval_datasets, eval_examples = _seed_eval_data(db)
+
     return {
         "users": 3,
         "products": len(products),
@@ -567,6 +625,8 @@ def populate(
         "orders": 6 + len(extra_orders),
         "tickets": 4 if with_tickets else 0,
         "sessions": 4 if with_tickets and with_conversations else 0,
+        "eval_datasets": eval_datasets,
+        "eval_examples": eval_examples,
     }
 
 
@@ -587,6 +647,9 @@ def seed_if_empty(force: bool = False) -> None:
     db = SessionLocal()
     try:
         if db.query(User).count() and not force:
+            # 演示数据已在的老库可能还没有评测数据集，这里单独补一次。
+            _seed_eval_data(db)
+            db.commit()
             return
         counts = populate(db)
         for key, value in preserved_settings:
