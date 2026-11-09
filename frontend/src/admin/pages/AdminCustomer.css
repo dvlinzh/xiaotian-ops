@@ -1,0 +1,565 @@
+/* ===== 顾客端预览：LangSmith 式平铺工作台 =====
+   左：执行流程 + 本轮事件（真实 debug 轨迹）；右：真实顾客会话。
+   全部平铺白面、1px #e4e7ec 边框、8px 圆角，无渐变/玻璃/阴影。 */
+
+.admin-shell .sfp-page {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  background: var(--canvas);
+}
+
+/* ---------- 顶栏已移除，标题由后台外壳的页面标题承担 ---------- */
+
+.admin-shell .sfp-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--ink);
+}
+
+/* ---------- 两栏工作区：左会话、右 trace（流程 + 事件） ---------- */
+
+.admin-shell .sfp-page {
+  padding: 18px 24px 28px;
+}
+.admin-shell .sfp-head {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  margin: 0 0 14px;
+}
+
+.admin-shell .sfp-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 12px;
+  padding: 0;
+}
+/* 会话在左、trace 在右：用 grid 定位，不移动 DOM */
+.admin-shell .sfp-main > .sfp-chat {
+  grid-column: 1;
+  grid-row: 1;
+}
+.admin-shell .sfp-main > .sfp-left {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+.admin-shell .sfp-left {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* ---------- 平铺面板 ---------- */
+
+.admin-shell .adm-card.sfp-panel {
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+  box-shadow: none;
+}
+
+.admin-shell .sfp-panel.sfp-flow {
+  flex: none;
+}
+
+.admin-shell .sfp-panel.sfp-events {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.admin-shell .sfp-panel.sfp-chat {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.admin-shell .sfp-panel-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 20px;
+  margin-bottom: 10px;
+}
+
+.admin-shell .sfp-panel-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--ink);
+}
+
+.admin-shell .sfp-panel-meta {
+  font-size: 11.5px;
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+
+.admin-shell .sfp-panel-meta--right {
+  margin-left: auto;
+}
+
+.admin-shell .sfp-filter {
+  height: 20px;
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--accent-soft);
+  color: var(--accent-deep);
+  font-family: inherit;
+  font-size: 11px;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.admin-shell .sfp-filter:hover {
+  border-color: var(--accent);
+}
+
+/* ---------- 执行流程（DAG） ---------- */
+
+.admin-shell .sfp-flow__row {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+}
+
+.admin-shell .sfp-flow__arrow {
+  flex: none;
+  align-self: center;
+  font-size: 11px;
+  line-height: 1;
+  color: var(--ink-4);
+}
+
+.admin-shell .sfp-flow__end {
+  flex: none;
+  align-self: center;
+  padding: 0 2px;
+  font-size: 11px;
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+
+.admin-shell .sfp-flow__branches {
+  display: flex;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.admin-shell .sfp-node {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #fff;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.12s ease, background 0.12s ease;
+}
+
+.admin-shell .sfp-node:hover {
+  border-color: #d0d5dd;
+  background: #fafbfc;
+}
+
+.admin-shell .sfp-node.is-active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.admin-shell .sfp-node__name {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0 5px;
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--ink);
+}
+
+.admin-shell .sfp-node__name em {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-style: normal;
+  font-size: 10px;
+  font-weight: 400;
+  color: var(--ink-4);
+}
+
+.admin-shell .sfp-node__dot {
+  flex: none;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--ink-4);
+}
+
+.admin-shell .sfp-node.is-ran .sfp-node__dot {
+  background: var(--accent);
+}
+
+.admin-shell .sfp-node.is-active .sfp-node__dot {
+  background: var(--accent-deep);
+}
+
+.admin-shell .sfp-node__meta {
+  padding-left: 10px;
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--ink-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.admin-shell .sfp-node.is-ran .sfp-node__meta {
+  color: var(--accent-deep);
+}
+
+.admin-shell .sfp-node--branch {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+}
+
+.admin-shell .sfp-node--branch .sfp-node__name {
+  flex: none;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+}
+
+.admin-shell .sfp-node--branch .sfp-node__meta {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding-left: 0;
+  text-align: right;
+}
+
+/* 窄屏（侧栏展开的常见笔记本宽度）下节点变窄：收起英文节点标识，保持单行 */
+@media (max-width: 1520px) {
+  .admin-shell .sfp-flow__row .sfp-node__name em {
+    display: none;
+  }
+}
+
+/* ---------- 本轮事件 ---------- */
+
+.admin-shell .sfp-events__list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  margin: 0 -14px;
+}
+
+.admin-shell .sfp-ev {
+  display: grid;
+  grid-template-columns: 62px minmax(0, 1fr) auto;
+  column-gap: 10px;
+  align-items: start;
+  padding: 6px 14px;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.admin-shell .sfp-ev:last-child {
+  border-bottom: 0;
+}
+
+.admin-shell .sfp-ev:hover,
+.admin-shell .sfp-ev.is-open {
+  background: #fafbfc;
+}
+
+.admin-shell .sfp-ev__time {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 10.5px;
+  line-height: 1.7;
+  color: var(--ink-4);
+  white-space: nowrap;
+}
+
+.admin-shell .sfp-ev__body {
+  min-width: 0;
+}
+
+.admin-shell .sfp-ev__head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+
+.admin-shell .sfp-ev__head b {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.admin-shell .sfp-ev__tag {
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--line-soft);
+  color: var(--ink-3);
+  font-size: 10.5px;
+  line-height: 16px;
+  white-space: nowrap;
+}
+
+.admin-shell .sfp-ev__summary {
+  margin: 1px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+
+.admin-shell .sfp-ev__payload {
+  margin: 6px 0 2px;
+  padding: 8px 10px;
+  max-height: 220px;
+  overflow: auto;
+  border: 1px solid var(--line-soft);
+  border-radius: 6px;
+  background: #f9fafb;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--ink-2);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.admin-shell .sfp-ev__more {
+  flex: none;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent-deep);
+  font-family: inherit;
+  font-size: 11.5px;
+  line-height: 1.7;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.admin-shell .sfp-ev__more:hover {
+  text-decoration: underline;
+}
+
+.admin-shell .sfp-events__foot {
+  flex: none;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line-soft);
+  font-size: 11.5px;
+  color: var(--ink-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.admin-shell .sfp-empty {
+  margin: 0;
+  padding: 12px 14px;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+
+/* ---------- 顾客会话 ---------- */
+
+.admin-shell .sfp-chat__actions {
+  position: relative;
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.admin-shell .sfp-menu-wrap {
+  position: relative;
+}
+
+.admin-shell .sfp-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 40;
+  display: none;
+  width: 240px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+}
+
+.admin-shell .sfp-menu.is-open {
+  display: block;
+}
+
+.admin-shell .sfp-menu__title {
+  padding: 4px 8px 6px;
+  font-size: 11px;
+  color: var(--ink-3);
+}
+
+.admin-shell .sfp-menu__item {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.admin-shell .sfp-menu__item:hover {
+  background: var(--line-soft);
+}
+
+.admin-shell .sfp-menu__item span {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.admin-shell .sfp-menu__item em {
+  font-style: normal;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--ink-3);
+}
+
+.admin-shell .sfp-msgs {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-right: 4px;
+}
+
+.admin-shell .sfp-msg {
+  max-width: 86%;
+  padding: 8px 10px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.admin-shell .sfp-msg--agent {
+  align-self: flex-start;
+  background: #f9fafb;
+  border: 1px solid var(--line-soft);
+  color: var(--ink);
+}
+
+.admin-shell .sfp-msg--customer {
+  align-self: flex-end;
+  background: var(--accent);
+  border: 1px solid var(--accent);
+  color: #fff;
+}
+
+.admin-shell .sfp-msg a {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.admin-shell .sfp-msg--typing {
+  color: var(--ink-3);
+  font-style: italic;
+}
+
+.admin-shell .sfp-error {
+  align-self: flex-start;
+  margin: 0;
+  padding: 6px 8px;
+  border: 1px solid #fecdca;
+  border-radius: 6px;
+  background: #fef3f2;
+  color: #b42318;
+  font-size: 11.5px;
+}
+
+.admin-shell .sfp-composer {
+  flex: none;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line-soft);
+}
+
+.admin-shell .sfp-suggests {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.admin-shell .sfp-suggest {
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #fff;
+  color: var(--ink-2);
+  font-family: inherit;
+  font-size: 11.5px;
+  line-height: 18px;
+  cursor: pointer;
+}
+
+.admin-shell .sfp-suggest:hover {
+  background: var(--line-soft);
+  border-color: #d0d5dd;
+}
+
+.admin-shell .sfp-suggest:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.admin-shell .sfp-send {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.admin-shell .sfp-send .adm-input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.admin-shell .sfp-send .adm-btn {
+  flex: none;
+}

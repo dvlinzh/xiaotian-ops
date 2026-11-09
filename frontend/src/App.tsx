@@ -3,13 +3,37 @@ import type { ReactNode } from "react";
 import { BrowserRouter, Link, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 
 import { api, clearAuth, getToken, loadUser, saveAuth } from "./api";
-import CustomerChat from "./pages/CustomerChat";
+import AdminShell from "./admin/AdminShell";
+import AdminCustomer from "./admin/pages/AdminCustomer";
 import Login from "./pages/Login";
 import ProductPage from "./pages/ProductPage";
 import Settings from "./pages/Settings";
 import type { Role } from "./types";
 
 const Workbench = lazy(() => import("./pages/Workbench"));
+
+const AdminOverview = lazy(() => import("./admin/pages/Overview"));
+const AdminWorkbench = lazy(() => import("./admin/pages/AdminWorkbench"));
+const AdminOrders = lazy(() => import("./admin/pages/Orders"));
+const AdminPermissions = lazy(() => import("./admin/pages/Permissions"));
+const AdminAudit = lazy(() => import("./admin/pages/PermissionAudit"));
+const AdminOps = lazy(() => import("./admin/pages/Ops"));
+const AdminSessions = lazy(() => import("./admin/pages/Sessions"));
+const AdminTickets = lazy(() => import("./admin/pages/AdminTickets"));
+const AdminConfigLlmNode = lazy(() => import("./admin/pages/ConfigLlmNode"));
+const AdminConfigResources = lazy(() => import("./admin/pages/ConfigResources"));
+const AdminEval = lazy(() => import("./admin/pages/Eval"));
+const AdminEvalSet = lazy(() => import("./admin/pages/EvalSet"));
+const AdminEvaluators = lazy(() => import("./admin/pages/Evaluators"));
+const AdminRelease = lazy(() => import("./admin/pages/Release"));
+
+function AdminPage({ children }: { children: ReactNode }) {
+  return (
+    <AdminShell>
+      <Suspense fallback={<div className="admin-empty">加载中…</div>}>{children}</Suspense>
+    </AdminShell>
+  );
+}
 
 function RequireAuth({ roles, children }: { roles: Role[]; children: ReactNode }) {
   const user = loadUser();
@@ -89,7 +113,8 @@ export default function App() {
   return (
     <BrowserRouter>
       <Routes>
-        <Route path="/" element={<CustomerChat />} />
+        {/* 旧版顾客聊天页下线：根路径直接进新后台 */}
+        <Route path="/" element={<Navigate to="/admin/overview" replace />} />
         <Route path="/product/:id" element={<ProductPage />} />
         <Route path="/login" element={<Login />} />
         <Route
@@ -114,7 +139,52 @@ export default function App() {
             </RequireAuth>
           }
         />
-        <Route path="*" element={<Navigate to="/" replace />} />
+        {/* 管理后台壳：不登录，直接挂现有页面 */}
+        <Route path="/admin" element={<Navigate to="/admin/overview" replace />} />
+        <Route
+          path="/admin/customer"
+          element={
+            <AdminShell fill>
+              <AdminCustomer />
+            </AdminShell>
+          }
+        />
+        <Route
+          path="/admin/workbench"
+          element={
+            <AdminShell fill>
+              <Suspense fallback={<div className="workbench-loading">加载工作台…</div>}>
+                <AdminWorkbench />
+              </Suspense>
+            </AdminShell>
+          }
+        />
+        <Route path="/admin/overview" element={<AdminPage><AdminOverview /></AdminPage>} />
+        <Route path="/admin/orders" element={<AdminPage><AdminOrders /></AdminPage>} />
+        <Route path="/admin/permissions" element={<AdminPage><AdminPermissions /></AdminPage>} />
+        <Route path="/admin/audit" element={<AdminPage><AdminAudit /></AdminPage>} />
+        <Route path="/admin/ops" element={<AdminPage><AdminOps /></AdminPage>} />
+        <Route path="/admin/sessions" element={<AdminPage><AdminSessions /></AdminPage>} />
+        <Route path="/admin/tickets" element={<AdminPage><AdminTickets /></AdminPage>} />
+        {/* 配置：LLM / Tools / Skills / 知识库 四个节点 */}
+        <Route path="/admin/config" element={<Navigate to="/admin/config/llm/safety" replace />} />
+        <Route path="/admin/config/llm" element={<Navigate to="/admin/config/llm/safety" replace />} />
+        <Route path="/admin/config/llm/:node" element={<AdminPage><AdminConfigLlmNode /></AdminPage>} />
+        <Route path="/admin/config/tools" element={<Navigate to="/admin/config/resources/tools" replace />} />
+        <Route path="/admin/config/skills" element={<Navigate to="/admin/config/resources/skills" replace />} />
+        <Route path="/admin/config/kb" element={<Navigate to="/admin/config/resources/kb" replace />} />
+        <Route path="/admin/config/connectors" element={<Navigate to="/admin/config/resources/connectors" replace />} />
+        <Route
+          path="/admin/config/resources/:tab"
+          element={<AdminPage><AdminConfigResources /></AdminPage>}
+        />
+        <Route path="/admin/model" element={<Navigate to="/admin/config/llm/safety" replace />} />
+        <Route path="/admin/eval" element={<AdminPage><AdminEval /></AdminPage>} />
+        <Route path="/admin/evalset" element={<AdminPage><AdminEvalSet /></AdminPage>} />
+        <Route path="/admin/evaluators" element={<AdminPage><AdminEvaluators /></AdminPage>} />
+        <Route path="/admin/release" element={<AdminPage><AdminRelease /></AdminPage>} />
+        <Route path="/admin/*" element={<Navigate to="/admin/overview" replace />} />
+        <Route path="*" element={<Navigate to="/admin/overview" replace />} />
       </Routes>
     </BrowserRouter>
   );

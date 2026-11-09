@@ -1,0 +1,518 @@
+/* 天天周末 · 客服管理后台 v2 · 基础主题
+   象牙白 + 蓝 + 磨砂玻璃。规则：绿色系一律不用；表格/日志/diff 用平底白面。 */
+
+.admin-shell{
+  --canvas: #f5f4f1;
+  --canvas-2: #ecebe7;
+  --surface: rgba(255, 255, 255, 0.58);
+  --surface-2: rgba(255, 255, 255, 0.76);
+  --surface-3: rgba(255, 255, 255, 0.91);
+  --solid: #fffefb;
+  --line: rgba(30, 42, 51, 0.12);
+  --line-soft: rgba(30, 42, 51, 0.07);
+  --ink: #1e2a33;
+  --ink-2: #56626c;
+  --ink-3: #656e77;
+  --ink-4: #b3bbc1;
+  --accent: #3b6ea8;
+  --accent-deep: #2f5c8f;
+  --accent-soft: rgba(59, 110, 168, 0.12);
+  --accent-tint: #e4edf7;
+  --warn: #97621f;
+  --warn-soft: rgba(180, 122, 51, 0.14);
+  --danger: #b0524a;
+  --danger-soft: rgba(176, 82, 74, 0.13);
+  --r-lg: 18px;
+  --r-md: 12px;
+  --r-sm: 9px;
+  --sh: 0 1px 2px rgba(41, 61, 91, 0.05), 0 14px 32px -18px rgba(41, 61, 91, 0.28);
+  --sh-sm: 0 1px 2px rgba(41, 61, 91, 0.06);
+  --sh-btn: 0 4px 12px -4px rgba(59, 110, 168, 0.45);
+  --blur: blur(20px) saturate(140%);
+  --font: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB",
+    "Microsoft YaHei", "Segoe UI", system-ui, sans-serif;
+}.admin-shell *{ box-sizing: border-box; }.admin-shell{
+  margin: 0;
+  font-family: var(--font);
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--ink);
+  background: var(--canvas);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+/* 背景光斑：玻璃面板需要有东西可透 */
+.admin-shell::before{
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  background:
+    radial-gradient(760px 520px at 8% -6%, rgba(110, 155, 199, 0.34), transparent 62%),
+    radial-gradient(680px 460px at 92% 2%, rgba(255, 255, 255, 0.92), transparent 58%),
+    radial-gradient(720px 560px at 74% 104%, rgba(255, 255, 255, 0.86), transparent 62%),
+    radial-gradient(560px 420px at 18% 88%, rgba(173, 197, 222, 0.22), transparent 60%),
+    linear-gradient(160deg, var(--canvas), var(--canvas-2));
+}.admin-shell a{ color: var(--accent-deep); text-decoration: none; }.admin-shell button{ font: inherit; }
+
+/* ---------- 顶部导航（居中胶囊）与右侧身份气泡 ---------- */
+.admin-shell .nav{
+  position: fixed;
+  top: 18px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 8px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.72);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.86), rgba(255, 255, 255, 0.64));
+  backdrop-filter: var(--blur);
+  box-shadow: 0 18px 42px rgba(41, 61, 91, 0.13), inset 0 1px 0 rgba(255, 255, 255, 0.85);
+}.admin-shell .nav__link{
+  padding: 9px 15px;
+  border-radius: 999px;
+  color: var(--ink-2);
+  font-size: 14px;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background 0.18s ease, color 0.18s ease;
+}.admin-shell .nav__link:hover{ color: var(--ink); background: rgba(255, 255, 255, 0.6); }.admin-shell .nav__link.is-active{
+  color: #fff;
+  background: linear-gradient(180deg, #4a7cb8, var(--accent));
+  box-shadow: var(--sh-btn);
+}.admin-shell .user-chip{
+  position: fixed;
+  top: 18px;
+  right: 32px;
+  z-index: 60;
+  height: 46px;
+  display: flex;
+  align-items: center;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.72);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.86), rgba(255, 255, 255, 0.64));
+  backdrop-filter: var(--blur);
+  box-shadow: 0 14px 32px rgba(41, 61, 91, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.85);
+}.admin-shell .user-chip .avatar, .admin-shell .user-chip .adm-avatar, .admin-shell .user-chip .sf-avatar, .admin-shell .user-chip .perm-avatar, .admin-shell .user-chip .pm-avatar{ width: 30px; height: 30px; margin: 8px; cursor: default; }.admin-shell .avatar, .admin-shell .adm-avatar, .admin-shell .sf-avatar, .admin-shell .perm-avatar, .admin-shell .pm-avatar{
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--accent-deep);
+  background: linear-gradient(135deg, #e6eef8, #c9dcf0);
+  border: 1px solid rgba(255, 255, 255, 0.85);
+  box-shadow: var(--sh-sm);
+}
+
+/* ---------- 页面骨架 ---------- */
+.admin-shell .app{
+  max-width: 1560px;
+  margin: 0 auto;
+  padding: 94px 18px 28px;
+}.admin-shell .page, .admin-shell .adm-page{ display: none; }.admin-shell .page.is-shown, .admin-shell .adm-page.is-shown{ display: block; animation: page-in 0.32s ease both; }@keyframes page-in{
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: none; }
+}.admin-shell .page-head, .admin-shell .adm-page-head{
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 26px;
+  margin-bottom: 18px;
+}.admin-shell .page-title, .admin-shell .adm-page-title{ margin: 0; font-size: 28px; font-weight: 600; letter-spacing: -0.01em; line-height: 1.2; }.admin-shell .page-head__title, .admin-shell .adm-page-head__title{ display: flex; align-items: center; gap: 10px; }.admin-shell .page-sub, .admin-shell .adm-page-sub{ margin: 6px 0 0; font-size: 13px; color: var(--ink-2); }.admin-shell .page-actions, .admin-shell .adm-page-actions{ display: flex; align-items: center; gap: 10px; flex-shrink: 0; }.admin-shell .grid, .admin-shell .adm-grid{ display: grid; gap: 16px; }.admin-shell .g-2, .admin-shell .adm-grid--2{ grid-template-columns: repeat(2, 1fr); }.admin-shell .g-3, .admin-shell .adm-grid--3{ grid-template-columns: repeat(3, 1fr); }.admin-shell .g-4, .admin-shell .adm-grid--4{ grid-template-columns: repeat(4, 1fr); }.admin-shell .g-5, .admin-shell .adm-grid--5{ grid-template-columns: repeat(5, 1fr); }.admin-shell .g-2-1, .admin-shell .adm-grid--2-1{ grid-template-columns: 2fr 1fr; }.admin-shell .g-1-2, .admin-shell .adm-grid--1-2{ grid-template-columns: 1fr 2fr; }.admin-shell .g-3-1, .admin-shell .adm-grid--3-1{ grid-template-columns: 3fr 1fr; }.admin-shell .g-1-3, .admin-shell .adm-grid--1-3{ grid-template-columns: 1fr 3fr; }.admin-shell .stack, .admin-shell .adm-stack{ display: flex; flex-direction: column; gap: 16px; }.admin-shell .row, .admin-shell .adm-row{ display: flex; align-items: center; gap: 10px; }.admin-shell .row--between{ justify-content: space-between; }.admin-shell .spacer, .admin-shell .adm-spacer, .admin-shell .sf-spacer{ flex: 1; }.admin-shell .divider, .admin-shell .adm-divider{ height: 1px; background: var(--line); margin: 14px 0; }
+
+/* ---------- 卡片（玻璃） ---------- */
+.admin-shell .card, .admin-shell .adm-card{
+  position: relative;
+  padding: 18px 20px;
+  border-radius: var(--r-lg);
+  border: 1px solid rgba(255, 255, 255, 0.7);
+  background: var(--surface-2);
+  backdrop-filter: blur(16px) saturate(130%);
+  box-shadow: var(--sh);
+}.admin-shell .card--flat, .admin-shell .adm-card--flat{ background: var(--solid); backdrop-filter: none; box-shadow: var(--sh-sm); }.admin-shell .card--solid, .admin-shell .adm-card--solid{ background: var(--surface-2); }.admin-shell .card--tight, .admin-shell .adm-card--tight{ padding: 14px 16px; }.admin-shell .card--flush, .admin-shell .adm-card--flush{ padding: 0; overflow: hidden; }.admin-shell .card--deep, .admin-shell .adm-card--deep{ background: var(--surface-2); }.admin-shell .card-head, .admin-shell .adm-card-head{
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  margin-bottom: 12px;
+}.admin-shell .card-title, .admin-shell .adm-card-title{ margin: 0; font-size: 15.5px; font-weight: 600; letter-spacing: 0.01em; line-height: 1.3; }.admin-shell .card-hint, .admin-shell .adm-card-hint{ font-size: 12.5px; color: var(--ink-3); font-weight: 400; }.admin-shell .card-actions, .admin-shell .adm-card-actions{ display: flex; align-items: center; gap: 8px; }
+
+/* ---------- 指标 ---------- */
+.admin-shell .stat, .admin-shell .adm-metric{ min-width: 0; }.admin-shell .stat__label, .admin-shell .adm-metric__label{ font-size: 12.5px; color: var(--ink-2); }.admin-shell .stat__val, .admin-shell .adm-metric__val{
+  margin: 6px 0 2px;
+  font-size: 30px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+}.admin-shell .stat__val small, .admin-shell .adm-metric__val small{ margin-left: 3px; font-size: 14.5px; font-weight: 500; color: var(--ink-3); letter-spacing: 0; }.admin-shell .stat__delta, .admin-shell .adm-metric__meta{ display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--ink-3); }.admin-shell .up{ color: var(--accent); }.admin-shell .down{ color: var(--danger); }
+
+/* ---------- 徽标 ---------- */
+.admin-shell .badge, .admin-shell .adm-badge{
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  color: var(--ink-2);
+  background: rgba(255, 255, 255, 0.62);
+  border: 1px solid rgba(30, 42, 51, 0.08);
+  white-space: nowrap;
+}.admin-shell .badge .dot, .admin-shell .adm-badge .dot{ width: 5px; height: 5px; border-radius: 50%; background: var(--ink-3); flex: none; }.admin-shell .badge--ok, .admin-shell .adm-badge--ok{ color: var(--accent-deep); background: var(--accent-soft); border-color: transparent; }.admin-shell .badge--ok .dot, .admin-shell .adm-badge--ok .dot{ background: var(--accent); }.admin-shell .badge--warn, .admin-shell .adm-badge--warn{ color: var(--warn); background: var(--warn-soft); border-color: transparent; }.admin-shell .badge--warn .dot, .admin-shell .adm-badge--warn .dot{ background: var(--warn); }.admin-shell .badge--danger, .admin-shell .adm-badge--danger{ color: var(--danger); background: var(--danger-soft); border-color: transparent; }.admin-shell .badge--danger .dot, .admin-shell .adm-badge--danger .dot{ background: var(--danger); }.admin-shell .badge--accent, .admin-shell .adm-badge--accent{ color: var(--accent-deep); background: var(--accent-soft); border-color: transparent; }.admin-shell .badge--ghost, .admin-shell .adm-badge--ghost{ background: transparent; border-color: var(--line); }
+
+/* ---------- 按钮 ---------- */
+.admin-shell .btn, .admin-shell .adm-btn{
+  height: 34px;
+  padding: 0 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border-radius: 10px;
+  border: 1px solid rgba(30, 42, 51, 0.1);
+  background: rgba(255, 255, 255, 0.8);
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  box-shadow: none;
+  transition: transform 0.15s ease, background 0.15s ease, border-color 0.15s ease;
+}.admin-shell .btn:hover, .admin-shell .adm-btn:hover{ background: #fff; border-color: rgba(30, 42, 51, 0.18); }.admin-shell .btn:active, .admin-shell .adm-btn:active{ transform: translateY(1px); }.admin-shell .btn--primary, .admin-shell .adm-btn--primary{
+  color: #fff;
+  border-color: transparent;
+  background: linear-gradient(180deg, #4a7cb8, var(--accent));
+  box-shadow: var(--sh-btn);
+}.admin-shell .btn--primary:hover, .admin-shell .adm-btn--primary:hover{ background: linear-gradient(180deg, #5386c2, #4277b3); border-color: transparent; }.admin-shell .btn--ghost, .admin-shell .adm-btn--ghost{ background: transparent; border-color: transparent; box-shadow: none; color: var(--ink-2); }.admin-shell .btn--ghost:hover, .admin-shell .adm-btn--ghost:hover{ background: rgba(255, 255, 255, 0.55); }.admin-shell .btn--sm, .admin-shell .adm-btn--sm{ height: 30px; padding: 0 12px; font-size: 12.5px; border-radius: 9px; }.admin-shell .btn--danger, .admin-shell .adm-btn--danger{ color: var(--danger); }.admin-shell .btn--block, .admin-shell .adm-btn--block{ width: 100%; }
+
+/* ---------- 分段 / 标签页 ---------- */
+.admin-shell .tabs, .admin-shell .adm-tabs{
+  display: inline-flex;
+  padding: 4px;
+  gap: 2px;
+  border-radius: 999px;
+  background: rgba(59, 110, 168, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.72);
+  box-shadow: inset 0 1px 2px rgba(41, 61, 91, 0.06);
+}.admin-shell .tabs__btn, .admin-shell .adm-tabs__btn{
+  height: 30px;
+  padding: 0 13px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink-2);
+  font-size: 13px;
+  cursor: pointer;
+  white-space: nowrap;
+}.admin-shell .tabs__btn:hover, .admin-shell .adm-tabs__btn:hover{ color: var(--ink); }.admin-shell .tabs__btn.is-active, .admin-shell .adm-tabs__btn.is-active{ background: var(--solid); color: var(--ink); box-shadow: var(--sh-sm); }.admin-shell .tabs__btn b, .admin-shell .adm-tabs__btn b{ font-weight: 600; margin-left: 4px; color: var(--ink-3); }.admin-shell .tabs__btn.is-active b, .admin-shell .adm-tabs__btn.is-active b{ color: var(--accent); }.admin-shell .seg, .admin-shell .adm-seg{
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  border-radius: var(--r-md);
+  background: rgba(255, 255, 255, 0.42);
+  border: 1px solid rgba(255, 255, 255, 0.6);
+}.admin-shell .seg__item, .admin-shell .adm-seg__item{
+  flex: 1;
+  padding: 9px 10px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--ink-2);
+  font-size: 13px;
+  cursor: pointer;
+  text-align: center;
+}.admin-shell .seg__item.is-active, .admin-shell .adm-seg__item.is-active{ background: #fff; color: var(--ink); box-shadow: var(--sh-sm); }.admin-shell .seg__item b, .admin-shell .adm-seg__item b{ display: block; font-size: 17px; color: var(--ink); font-weight: 600; }
+
+/* ---------- 表格（平底） ---------- */
+.admin-shell .table-wrap, .admin-shell .adm-table-wrap{ overflow-x: auto; }.admin-shell .table, .admin-shell .adm-table{ width: 100%; border-collapse: collapse; font-size: 13.5px; }.admin-shell .table th, .admin-shell .adm-table th{
+  padding: 9px 12px;
+  text-align: left;
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  color: var(--ink-3);
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}.admin-shell .table td, .admin-shell .adm-table td{ padding: 11px 12px; border-bottom: 1px solid var(--line-soft); vertical-align: middle; }.admin-shell .table tbody tr:last-child td, .admin-shell .adm-table tbody tr:last-child td{ border-bottom: 0; }.admin-shell .table tbody tr:hover td, .admin-shell .adm-table tbody tr:hover td{ background: rgba(59, 110, 168, 0.04); }.admin-shell .table .num, .admin-shell .adm-table .num{ text-align: right; font-variant-numeric: tabular-nums; }.admin-shell .table .strong, .admin-shell .adm-table .strong{ font-weight: 600; }
+
+/* ---------- 表单 ---------- */
+.admin-shell .input, .admin-shell .adm-input{
+  height: 36px;
+  width: 100%;
+  padding: 0 11px;
+  border-radius: 10px;
+  border: 1px solid rgba(30, 42, 51, 0.13);
+  background: rgba(255, 255, 255, 0.74);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13.5px;
+  outline: none;
+  box-shadow: inset 0 1px 2px rgba(41, 61, 91, 0.04);
+}.admin-shell .input::placeholder, .admin-shell .adm-input::placeholder{ color: var(--ink-4); }.admin-shell .input:focus, .admin-shell .adm-input:focus{ border-color: rgba(59, 110, 168, 0.55); box-shadow: 0 0 0 3px var(--accent-soft); }.admin-shell textarea.input, .admin-shell textarea.adm-input{ height: auto; padding: 10px 12px; resize: none; line-height: 1.6; }.admin-shell .field, .admin-shell .adm-field{ display: flex; flex-direction: column; gap: 7px; }.admin-shell .field__label, .admin-shell .adm-field__label{ font-size: 13px; color: var(--ink-2); }.admin-shell .field__hint, .admin-shell .adm-field__hint{ font-size: 12.5px; color: var(--ink-3); }.admin-shell .switch{
+  position: relative;
+  width: 42px;
+  height: 24px;
+  border-radius: 999px;
+  background: rgba(30, 42, 51, 0.16);
+  border: 0;
+  cursor: pointer;
+  transition: background 0.18s ease;
+  flex: none;
+}.admin-shell .switch::after{
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(30, 42, 51, 0.18);
+  transition: left 0.18s ease;
+}.admin-shell .switch.is-on{ background: var(--accent); }.admin-shell .switch.is-on::after{ left: 21px; }
+
+/* ---------- 列表 ---------- */
+.admin-shell .list, .admin-shell .adm-list{ display: flex; flex-direction: column; }.admin-shell .list__row, .admin-shell .adm-list__row{
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 2px;
+  border-bottom: 1px solid var(--line-soft);
+}.admin-shell .list__row:last-child, .admin-shell .adm-list__row:last-child{ border-bottom: 0; }.admin-shell .list__main, .admin-shell .adm-list__main{ min-width: 0; flex: 1; }.admin-shell .list__title, .admin-shell .adm-list__title{ font-size: 14px; }.admin-shell .list__desc, .admin-shell .adm-list__desc{ font-size: 12.5px; color: var(--ink-3); }.admin-shell .list__time{ font-size: 12.5px; color: var(--ink-3); white-space: nowrap; }
+
+/* ---------- 图表（页面内联 SVG，配合以下类名） ---------- */
+.admin-shell .chart svg{ display: block; width: 100%; height: auto; overflow: visible; }.admin-shell .legend{ display: flex; gap: 16px; font-size: 12.5px; color: var(--ink-2); }.admin-shell .legend i{ display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 6px; }.admin-shell .bar, .admin-shell .adm-bar{ height: 6px; border-radius: 999px; background: rgba(30, 42, 51, 0.08); overflow: hidden; }.admin-shell .bar > span, .admin-shell .adm-bar > span{ display: block; height: 100%; border-radius: 999px; background: var(--accent); }.admin-shell .bar--soft > span, .admin-shell .adm-bar--soft > span{ background: var(--accent); opacity: 0.45; }.admin-shell .bar--warn > span, .admin-shell .adm-bar--warn > span{ background: var(--warn); }
+
+/* ---------- 对话气泡 ---------- */
+.admin-shell .chat, .admin-shell .sf-msgs{ display: flex; flex-direction: column; gap: 14px; }.admin-shell .msg, .admin-shell .sf-msg{
+  max-width: 76%;
+  padding: 10px 13px;
+  border-radius: 14px;
+  font-size: 13.5px;
+  line-height: 1.65;
+  background: #fff;
+  border: 1px solid rgba(255, 255, 255, 0.8);
+  box-shadow: var(--sh-sm);
+}.admin-shell .msg--guest, .admin-shell .sf-msg--guest{ align-self: flex-start; border-bottom-left-radius: 6px; }.admin-shell .msg--ai, .admin-shell .sf-msg--ai{
+  align-self: flex-end;
+  background: var(--accent-tint);
+  border-color: rgba(59, 110, 168, 0.16);
+  border-bottom-right-radius: 6px;
+}.admin-shell .msg--human{
+  align-self: flex-end;
+  background: #fff;
+  border-color: rgba(30, 42, 51, 0.08);
+  border-bottom-right-radius: 6px;
+}.admin-shell .msg--sys, .admin-shell .sf-msg--sys{
+  align-self: center;
+  max-width: 90%;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  color: var(--ink-3);
+  font-size: 12px;
+  padding: 2px 0;
+}.admin-shell .msg__meta{ margin-top: 5px; font-size: 11.5px; color: var(--ink-3); }.admin-shell .msg--ai .msg__meta, .admin-shell .sf-msg--ai .msg__meta{ color: var(--ink-3); }.admin-shell .msg a, .admin-shell .sf-msg a{ color: var(--accent-deep); text-decoration: underline; text-underline-offset: 2px; }
+
+/* ---------- 空状态 ---------- */
+.admin-shell .empty, .admin-shell .adm-empty{
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 34px 20px;
+  text-align: center;
+  color: var(--ink-3);
+}.admin-shell .empty__mark{
+  width: 46px;
+  height: 46px;
+  border-radius: 14px;
+  display: grid;
+  place-items: center;
+  background: var(--surface-3);
+  border: 1px solid rgba(255, 255, 255, 0.8);
+  box-shadow: var(--sh-sm);
+  color: var(--ink-3);
+  font-size: 18px;
+}.admin-shell .empty__title{ font-size: 14px; color: var(--ink-2); }
+
+/* ---------- 工具类 ---------- */
+.admin-shell .muted{ color: var(--ink-3); }.admin-shell .ink2{ color: var(--ink-2); }.admin-shell .sm{ font-size: 12.5px; }.admin-shell .tiny{ font-size: 11.5px; }.admin-shell .mono{ font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 12px; }.admin-shell .nowrap{ white-space: nowrap; }.admin-shell .mt-4, .admin-shell .adm-mt-4{ margin-top: 4px; }.admin-shell .mt-8, .admin-shell .adm-mt-8{ margin-top: 8px; }.admin-shell .mt-16, .admin-shell .adm-mt-16{ margin-top: 16px; }.admin-shell .mt-24, .admin-shell .adm-mt-24{ margin-top: 24px; }.admin-shell .mb-0{ margin-bottom: 0; }.admin-shell .num{ font-variant-numeric: tabular-nums; }.admin-shell .center{ text-align: center; }
+
+/* 焦点可见性：键盘与触屏都能看到当前落点 */
+.admin-shell :focus-visible{ outline: 2px solid var(--accent); outline-offset: 2px; }.admin-shell button:focus-visible, .admin-shell a:focus-visible, .admin-shell .tabs__btn:focus-visible, .admin-shell .adm-tabs__btn:focus-visible, .admin-shell .seg__item:focus-visible, .admin-shell .adm-seg__item:focus-visible{
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* ---------- 页内子导航（运营中心） ---------- */
+.admin-shell .subnav, .admin-shell .adm-subnav{
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  border-radius: 999px;
+  border: 1px solid var(--line-soft);
+  background: rgba(255, 255, 255, 0.62);
+}.admin-shell .subnav__link, .admin-shell .adm-subnav__link{
+  padding: 6px 16px;
+  border-radius: 999px;
+  font-size: 13px;
+  color: var(--ink-2);
+  text-decoration: none;
+  transition: background 0.18s ease, color 0.18s ease;
+}.admin-shell .subnav__link:hover, .admin-shell .adm-subnav__link:hover{ color: var(--ink); background: rgba(255, 255, 255, 0.7); }.admin-shell .subnav__link.is-active, .admin-shell .adm-subnav__link.is-active{ color: #fff; background: var(--accent); }
+
+/* ---------- 页内二级 tab（配置|模型、评测集|评测中心） ---------- */
+.admin-shell .subtabs, .admin-shell .adm-subtabs{
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-top: 10px;
+  padding: 3px;
+  border-radius: 10px;
+  background: rgba(59, 110, 168, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.72);
+}.admin-shell .subtabs__link, .admin-shell .adm-subtabs__link{
+  padding: 5px 13px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  color: var(--ink-2);
+  text-decoration: none;
+}.admin-shell .subtabs__link:hover, .admin-shell .adm-subtabs__link:hover{ color: var(--ink); }.admin-shell .subtabs__link.is-active, .admin-shell .adm-subtabs__link.is-active{
+  background: var(--solid);
+  color: var(--ink);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(41, 61, 91, 0.08);
+}
+
+/* ---------- 报告窗（评测集 / 评测中心共用） ---------- */
+.admin-shell .report[hidden], .admin-shell .adm-report[hidden]{ display: none; }.admin-shell .report, .admin-shell .adm-report{ position: fixed; inset: 0; z-index: 60; }.admin-shell .report__backdrop, .admin-shell .adm-report__backdrop{
+  position: absolute;
+  inset: 0;
+  background: rgba(22, 30, 38, 0.26);
+  backdrop-filter: blur(2px);
+}.admin-shell .report__panel, .admin-shell .adm-report__panel{
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  flex-direction: column;
+  width: 560px;
+  background: var(--solid);
+  border-left: 1px solid var(--line);
+  box-shadow: -18px 0 48px -28px rgba(20, 33, 48, 0.45);
+}.admin-shell .report__head, .admin-shell .adm-report__head{
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 18px 22px 14px;
+  border-bottom: 1px solid var(--line-soft);
+}.admin-shell .report__crumb, .admin-shell .adm-report__crumb{ font-size: 11.5px; color: var(--ink-3); margin-bottom: 4px; }.admin-shell .report__title, .admin-shell .adm-report__title{ font-size: 16.5px; line-height: 1.35; color: var(--ink); }.admin-shell .report__close, .admin-shell .adm-report__close{
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--ink-3);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}.admin-shell .report__close:hover, .admin-shell .adm-report__close:hover{ background: rgba(30, 42, 51, 0.06); color: var(--ink); }.admin-shell .report__body, .admin-shell .adm-report__body{
+  flex: 1;
+  overflow-y: auto;
+  padding: 16px 22px 8px;
+}.admin-shell .report__verdict, .admin-shell .adm-report__verdict{
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 10px 12px;
+  margin-bottom: 16px;
+  border-radius: var(--r-sm);
+  background: rgba(59, 110, 168, 0.06);
+}.admin-shell .report__verdict .state, .admin-shell .report__verdict .adm-state, .admin-shell .adm-report__verdict .state, .admin-shell .adm-report__verdict .adm-state{ flex: none; font-size: 12px; font-weight: 600; }.admin-shell .report__reason, .admin-shell .adm-report__reason{ font-size: 12.5px; line-height: 1.55; color: var(--ink-2); }.admin-shell .report__sec, .admin-shell .adm-report__sec{ margin-bottom: 18px; }.admin-shell .report__sec h4, .admin-shell .adm-report__sec h4{
+  margin-bottom: 7px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ink-3);
+  letter-spacing: 0.04em;
+}.admin-shell .report__q, .admin-shell .adm-report__q, .admin-shell .report__a, .admin-shell .adm-report__a{ font-size: 13px; line-height: 1.65; color: var(--ink); }.admin-shell .report__a, .admin-shell .adm-report__a{
+  padding-left: 10px;
+  border-left: 2px solid var(--accent-soft);
+  color: var(--ink-2);
+}.admin-shell .report__kv, .admin-shell .adm-report__kv{
+  display: grid;
+  grid-template-columns: 92px minmax(0, 1fr);
+  gap: 8px 10px;
+  font-size: 12.5px;
+  line-height: 1.5;
+}.admin-shell .report__kv dt, .admin-shell .adm-report__kv dt{ color: var(--ink-3); }.admin-shell .report__kv dd, .admin-shell .adm-report__kv dd{ color: var(--ink); }.admin-shell .report__kw, .admin-shell .adm-report__kw{
+  display: inline-block;
+  margin: 0 6px 4px 0;
+  padding: 1px 7px;
+  border-radius: 5px;
+  background: rgba(59, 110, 168, 0.09);
+  font-size: 11.5px;
+  color: var(--ink-2);
+}.admin-shell .report__none, .admin-shell .adm-report__none{ color: var(--ink-3); }.admin-shell .report__mono, .admin-shell .adm-report__mono{
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11.5px;
+  color: var(--ink-2);
+}.admin-shell .report__run, .admin-shell .adm-report__run{
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 12px;
+}.admin-shell .report__run a, .admin-shell .adm-report__run a{ color: var(--accent); }.admin-shell .report__dim, .admin-shell .adm-report__dim{ color: var(--ink-3); }.admin-shell .report__foot, .admin-shell .adm-report__foot{
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 22px;
+  border-top: 1px solid var(--line-soft);
+}.admin-shell .report__note, .admin-shell .adm-report__note{ font-size: 11.5px; color: var(--ink-3); }.admin-shell.report-open{ overflow: hidden; }
+
+/* ---------- 页内子导航（运营中心） ---------- */
+
+/* ---------- DAG 运行图（顾客端 / 配置试运行 / 模型试运行共用） ---------- */
+.admin-shell .dag, .admin-shell .sf-dag, .admin-shell .cfg-dag, .admin-shell .mdl-dag{ display: flex; align-items: stretch; gap: 8px; }.admin-shell .dag__node, .admin-shell .sf-dag__node, .admin-shell .cfg-dag__node, .admin-shell .mdl-dag__node{
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--solid);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.18s ease, box-shadow 0.18s ease;
+}.admin-shell .dag__node:hover, .admin-shell .sf-dag__node:hover, .admin-shell .cfg-dag__node:hover, .admin-shell .mdl-dag__node:hover{ border-color: var(--ink-4); }.admin-shell .dag__node.is-active, .admin-shell .sf-dag__node.is-active, .admin-shell .cfg-dag__node.is-active, .admin-shell .mdl-dag__node.is-active{ border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }.admin-shell .dag__name, .admin-shell .sf-dag__name, .admin-shell .cfg-dag__name, .admin-shell .mdl-dag__name{ font-size: 13px; font-weight: 600; color: var(--ink); }.admin-shell .dag__meta, .admin-shell .sf-dag__meta, .admin-shell .cfg-dag__meta, .admin-shell .mdl-dag__meta{ font-size: 11.5px; color: var(--ink-3); }.admin-shell .dag__arrow, .admin-shell .sf-dag__arrow, .admin-shell .cfg-dag__arrow, .admin-shell .mdl-dag__arrow{ align-self: center; color: var(--ink-4); font-size: 13px; }.admin-shell .dag__detail, .admin-shell .sf-dag__detail, .admin-shell .cfg-dag__detail, .admin-shell .mdl-dag__detail{ margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line-soft); }.admin-shell .dag__panel, .admin-shell .sf-dag__panel, .admin-shell .cfg-dag__panel, .admin-shell .mdl-dag__panel{ display: none; }.admin-shell .dag__panel.is-active, .admin-shell .sf-dag__panel.is-active, .admin-shell .cfg-dag__panel.is-active, .admin-shell .mdl-dag__panel.is-active{ display: block; }.admin-shell .dag__panel-title, .admin-shell .sf-dag__panel-title, .admin-shell .cfg-dag__panel-title, .admin-shell .mdl-dag__panel-title{ font-size: 12.5px; font-weight: 600; color: var(--ink); margin-bottom: 4px; }.admin-shell .dag__panel p, .admin-shell .sf-dag__panel p, .admin-shell .cfg-dag__panel p, .admin-shell .mdl-dag__panel p{ margin: 0; font-size: 12.5px; color: var(--ink-2); }
+
+/* ---------- 表格内状态：彩色文字，不用带底色小胶囊 ---------- */
+.admin-shell .state, .admin-shell .adm-state{ font-size: 12.5px; font-weight: 500; white-space: nowrap; }.admin-shell .state--run, .admin-shell .adm-state--run{ color: var(--accent-deep); }.admin-shell .state--ok, .admin-shell .adm-state--ok{ color: var(--accent-deep); }.admin-shell .state--warn, .admin-shell .adm-state--warn{ color: var(--warn); }.admin-shell .state--bad, .admin-shell .adm-state--bad{ color: var(--danger); }.admin-shell .state--muted, .admin-shell .adm-state--muted{ color: var(--ink-3); }.admin-shell .state__dot, .admin-shell .adm-state__dot{
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  vertical-align: 1px;
+}/* 导航滚动收起 */
+.admin-shell .nav{ transition: transform 0.25s ease, opacity 0.25s ease; }.admin-shell .nav.is-tucked{ transform: translate(-50%, -160%); opacity: 0; pointer-events: none; }.admin-shell .btn[disabled], .admin-shell .adm-btn[disabled], .admin-shell .btn.is-disabled, .admin-shell .adm-btn.is-disabled{ opacity: 0.5; cursor: not-allowed; box-shadow: none; }
+
+/* React 端页面根常显（原型 .page 用 hash 路由隐藏） */
+.admin-shell .adm-page { display: block; }

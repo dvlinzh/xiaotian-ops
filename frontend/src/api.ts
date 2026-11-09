@@ -7,14 +7,31 @@ import type {
   ChatResult,
   ConversationDetail,
   ConversationListItem,
+  ConversationRulesResponse,
+  ConversationRulesRunResult,
   ConversationSummary,
   DemoScenario,
   DemoState,
   DemoStepResult,
+  EvalAllRunsResponse,
+  EvalCaseLatestResponse,
+  EvalCaseRunsResponse,
+  EvalDataset,
+  EvalDatasetListResponse,
+  EvalExample,
+  EvalExampleListResponse,
+  EvalExamplePatch,
+  EvalRunPayload,
+  EvalRunResult,
   EvidenceUploadResult,
   Message,
   ModelSettings,
   ModelSettingsIn,
+  ObserveAnnotation,
+  ObserveRubric,
+  ObserveRubricOption,
+  ObserveSessionDetail,
+  ObserveSessionsResponse,
   ProductDetail,
   Ticket,
   User,
@@ -128,6 +145,61 @@ export const api = {
 
   getChatDebug(sessionId: string, limit = 10): Promise<ChatDebugResponse> {
     return request(`/chat/${encodeURIComponent(sessionId)}/debug?limit=${limit}`);
+  },
+
+  /** 评测集：真实跑一条用例（临时会话跑 agent + 裁判模型判分，执行完自动清理会话） */
+  runEvalCase(payload: EvalRunPayload): Promise<EvalRunResult> {
+    return request("/eval/run-case", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  /** 某道用例的单条测试历史（只含单条测试，不含批次跑批） */
+  getEvalCaseRuns(caseId: string, limit = 20): Promise<EvalCaseRunsResponse> {
+    return request(
+      `/eval/cases/${encodeURIComponent(caseId)}/runs?limit=${limit}`,
+    );
+  },
+
+  /** 评测集总览：每道题最近一次单条测试结果（没测过的不返回） */
+  getEvalCaseLatest(): Promise<EvalCaseLatestResponse> {
+    return request("/eval/cases/latest");
+  },
+
+  /** 最近的单条测试记录（跨用例，只含单条测试） */
+  getEvalRecentRuns(limit = 50): Promise<EvalAllRunsResponse> {
+    return request(`/eval/runs?limit=${limit}`);
+  },
+
+  /** 评测集 · Dataset 列表 */
+  getEvalDatasets(): Promise<EvalDatasetListResponse> {
+    return request("/eval/datasets");
+  },
+
+  /** 某个 Dataset 下的 Example 列表 */
+  getEvalExamples(datasetId: string): Promise<EvalExampleListResponse> {
+    return request(`/eval/datasets/${encodeURIComponent(datasetId)}/examples`);
+  },
+
+  /** 改一条 Example：后端自动递增 version，返回改后的 example */
+  updateEvalExample(exampleId: string, patch: EvalExamplePatch): Promise<{ example: EvalExample }> {
+    return request(`/eval/examples/${encodeURIComponent(exampleId)}`, {
+      method: "PATCH",
+      body: JSON.stringify(patch),
+    });
+  },
+
+  /** 新建 Dataset，可从已有 Example 复制进去 */
+  createEvalDataset(payload: {
+    name: string;
+    description?: string;
+    example_ids?: string[];
+  }): Promise<{ dataset: EvalDataset; example_count: number }> {
+    return request("/eval/datasets", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
   },
 
   conversations(scope: "mine" | "all" = "mine", status?: string): Promise<ConversationListItem[]> {
@@ -315,5 +387,87 @@ export const api = {
     return request(
       `/demo/scenarios/${encodeURIComponent(scenarioId)}/state?session_id=${encodeURIComponent(sessionId)}`,
     );
+  },
+
+  /** Observe：线上会话队列（含待标注 / 已标注 / 有问题统计） */
+  getObserveSessions(status = "", limit = 50): Promise<ObserveSessionsResponse> {
+    const params = new URLSearchParams({ limit: String(limit) });
+    if (status) params.set("status", status);
+    return request(`/observe/sessions?${params.toString()}`);
+  },
+
+  /** Observe：单条会话的原文 + 每轮 trace + 历史标注 */
+  getObserveSession(sessionId: string): Promise<ObserveSessionDetail> {
+    return request(`/observe/sessions/${encodeURIComponent(sessionId)}`);
+  },
+
+  /** Observe：保存一次人工标注（评分 + 批注 + 应该怎么答） */
+  postObserveAnnotation(
+    sessionId: string,
+    payload: { scores: Record<string, string>; note?: string; reference?: string },
+  ): Promise<{ annotation: ObserveAnnotation }> {
+    return request(`/observe/sessions/${encodeURIComponent(sessionId)}/annotations`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  /** Observe：评分项列表 */
+  getObserveRubrics(): Promise<{ rubrics: ObserveRubric[] }> {
+    return request("/observe/rubrics");
+  },
+
+  /** Observe：新建评分项 */
+  createObserveRubric(payload: {
+    key: string;
+    name_zh: string;
+    description?: string;
+    options: ObserveRubricOption[];
+    required?: boolean;
+    order?: number;
+  }): Promise<{ rubric: ObserveRubric }> {
+    return request("/observe/rubrics", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  /** Observe：改评分项（options 全量覆盖） */
+  updateObserveRubric(
+    key: string,
+    payload: {
+      name_zh?: string;
+      description?: string;
+      options?: ObserveRubricOption[];
+      required?: boolean;
+      order?: number;
+      enabled?: boolean;
+    },
+  ): Promise<{ rubric: ObserveRubric }> {
+    return request(`/observe/rubrics/${encodeURIComponent(key)}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  /** 会话生命周期规则：阈值清单（仅主管） */
+  getConversationRules(): Promise<ConversationRulesResponse> {
+    return request("/admin/conversation-rules");
+  },
+
+  /** 改会话规则阈值 / 开关（局部更新，只传要改的键） */
+  updateConversationRules(payload: {
+    minutes?: Record<string, number>;
+    enabled?: Record<string, boolean>;
+  }): Promise<ConversationRulesResponse> {
+    return request("/admin/conversation-rules", {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  /** 手动触发一次会话规则扫描，返回本次处理明细 */
+  runConversationRules(): Promise<ConversationRulesRunResult> {
+    return request("/admin/conversation-rules/run", { method: "POST" });
   },
 };

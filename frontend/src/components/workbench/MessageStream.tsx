@@ -15,6 +15,17 @@ interface Props {
   onHandback: () => void;
   onSend: (content: string) => Promise<boolean>;
   onRetry: (failedId: number) => Promise<boolean>;
+  /** 管理后台预览不展示 AI 处理步骤条 */
+  hideSteps?: boolean;
+  /** 管理后台预览在会话顶部显示顾客信息（头像 / 姓名 / 产品 · 会话号 · 等待） */
+  showHead?: boolean;
+}
+
+function waitLabel(seconds: number): string {
+  if (seconds <= 0) return "";
+  if (seconds >= 86400) return `等待 ${Math.floor(seconds / 86400)} 天`;
+  if (seconds >= 3600) return `等待 ${Math.floor(seconds / 3600)} 小时 ${Math.floor((seconds % 3600) / 60)} 分`;
+  return `等待 ${Math.floor(seconds / 60)} 分 ${seconds % 60} 秒`;
 }
 
 function timeOf(iso: string): string {
@@ -32,10 +43,14 @@ export default function MessageStream({
   onHandback,
   onSend,
   onRetry,
+  hideSteps = false,
+  showHead = false,
 }: Props) {
   const [draft, setDraft] = useState("");
   const [stepsOpen, setStepsOpen] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
+  const lastSessionRef = useRef(detail.session_id);
+  const lastCountRef = useRef(detail.messages.length);
   const mode = detail.handling_mode;
   const sessionFailed =
     mode === "human" && !readOnly
@@ -53,8 +68,18 @@ export default function MessageStream({
   }, [detail.session_id]);
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ block: "end" });
-  }, [detail.messages.length, sessionFailed.length]);
+    const sessionChanged = lastSessionRef.current !== detail.session_id;
+    const grew = detail.messages.length > lastCountRef.current;
+    lastSessionRef.current = detail.session_id;
+    lastCountRef.current = detail.messages.length;
+    if (sessionChanged) {
+      // 切会话从最早一条读起，避免自动滚到底把第一条气泡裁在步骤卡下沿。
+      const list = bottomRef.current?.parentElement;
+      if (list) list.scrollTop = 0;
+      return;
+    }
+    if (grew || sessionFailed.length > 0) bottomRef.current?.scrollIntoView({ block: "end" });
+  }, [detail.session_id, detail.messages.length, sessionFailed.length]);
 
   const retryFailed = async (item: FailedMessage) => {
     const ok = await onRetry(item.id);
@@ -70,7 +95,33 @@ export default function MessageStream({
 
   return (
     <main className="wb-chat">
-      {detail.steps.length > 0 ? (
+      {showHead ? (
+        <div className="wb-conv-head">
+          <span className="wb-conv-avatar">{(detail.customer_name || detail.conversation_no || "顾").slice(0, 1)}</span>
+          <div className="wb-conv-who">
+            <div className="wb-conv-name">
+              {detail.customer_name || detail.conversation_no || "顾客"}
+            </div>
+            <div className="wb-conv-sub">
+              {/* 没有顾客姓名时会话号已经当标题用了，副标题里不再重复 */}
+              {detail.customer_name && detail.conversation_no ? <span>{detail.conversation_no}</span> : null}
+              {detail.waiting_seconds > 0 ? (
+                <>
+                  {detail.customer_name && detail.conversation_no ? <i className="wb-sep">·</i> : null}
+                  <span className="wb-conv-wait">{waitLabel(detail.waiting_seconds)}</span>
+                </>
+              ) : null}
+            </div>
+          </div>
+          <span className="wb-grow" />
+          {!readOnly && detail.handling_mode === "human" ? (
+            <button type="button" className="wb-btn" onClick={onHandback}>
+              交还 AI
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+      {!hideSteps && detail.steps.length > 0 ? (
         <section className={`wb-steps ${stepsOpen ? "open" : ""}`} aria-label="AI 处理步骤">
           <button
             type="button"
@@ -192,9 +243,11 @@ export default function MessageStream({
             </button>
           </div>
           <div className="wb-composer-row">
-            <button type="button" className="wb-link" onClick={onHandback}>
-              交还 AI
-            </button>
+            {!showHead ? (
+              <button type="button" className="wb-link" onClick={onHandback}>
+                交还 AI
+              </button>
+            ) : null}
           </div>
         </div>
       ) : null}

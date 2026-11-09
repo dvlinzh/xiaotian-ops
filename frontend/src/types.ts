@@ -524,3 +524,377 @@ export interface ChatDebugResponse {
 }
 
 
+
+/* 评测集：单条用例真实运行结果（后端 /api/eval/run-case） */
+export interface EvalRunPayload {
+  case_id: string;
+  name: string;
+  goal: string;
+  message: string;
+  history: { role: "customer" | "agent"; text: string }[];
+  should_do: string[];
+  should_reply: string;
+  hard_boundaries: string[];
+  risk_expect: string;
+  must_use: string[];
+  must_not_use: string[];
+}
+
+export interface EvalRunNode {
+  name: string;
+  ms: number;
+}
+
+export interface EvalRunResult {
+  run_id: number | null;
+  ran_at: string | null;
+  case_id: string;
+  elapsed_ms: number;
+  reply: string;
+  route: string | null;
+  mode: string | null;
+  intent: string | null;
+  handoff: boolean;
+  nodes: EvalRunNode[];
+  model_calls: { node_id: string; ms: number }[];
+  tools_used: string[];
+  tokens: { prompt: number; completion: number; total: number };
+  events: { type: string; summary: string | null; created_at: string | null }[];
+  judge: {
+    verdict: string;
+    score: number | null;
+    reason: string;
+    deductions: string[];
+    source: string;
+  };
+  model: { name: string; temperature: number | null; source: string };
+  case_snapshot: { message: string; history_turns: number; hard_boundaries: string[] };
+}
+
+/** 单条用例的历史测试记录（只含单条测试，不含批次跑批） */
+export interface EvalCaseRun {
+  id: number;
+  case_id?: string;
+  case_name?: string;
+  ran_at: string | null;
+  verdict: string;
+  score: number | null;
+  reason: string;
+  deductions: string[];
+  elapsed_ms: number;
+  tokens: { prompt: number; completion: number; total: number };
+  tools_used: string[];
+  nodes: EvalRunNode[];
+  reply: string;
+  route: string | null;
+  mode: string | null;
+}
+
+export interface EvalCaseRunsResponse {
+  case_id: string;
+  runs: EvalCaseRun[];
+}
+
+/** 跨用例的最近单条测试记录 */
+export interface EvalAllRunsResponse {
+  runs: EvalCaseRun[];
+}
+
+/** 评测集总览：每道题最近一次单条测试的结果（没测过的题不返回） */
+export interface EvalCaseLatestRun {
+  case_id: string;
+  verdict: string;
+  score: number | null;
+  ran_at: string | null;
+  elapsed_ms: number;
+  tokens_total: number;
+}
+
+export interface EvalCaseLatestResponse {
+  cases: EvalCaseLatestRun[];
+}
+
+/* Observe：线上真实会话回溯 + 人工标注（后端 /api/observe） */
+
+export type ObserveRole = "user" | "bot" | "agent" | "tool";
+
+/** 队列统计：待标注 / 已标注 / 有问题 */
+export interface ObserveCounts {
+  pending: number;
+  annotated: number;
+  failed: number;
+}
+
+/** 队列里的一条会话（列表行 = 汇总） */
+export interface ObserveSession {
+  session_id: string;
+  conversation_no: string;
+  request_summary: string;
+  intent: string;
+  handling_mode: string;
+  created_at: string | null;
+  last_message_at: string | null;
+  turn_count: number;
+  trace_count: number;
+  has_human_reply: boolean;
+  elapsed_ms: number;
+  tokens_total: number;
+  tool_used: string[];
+  model: string;
+  prompt_version: string;
+  annotated: boolean;
+  scores: Record<string, string>;
+  note: string;
+  reference: string;
+}
+
+/** 会话原文里的一行；tool 行是本轮 trace 的一部分，默认折叠 */
+export interface ObserveMessage {
+  seq: string;
+  role: ObserveRole;
+  label: string;
+  content: string;
+  created_at: string | null;
+  tool_name?: string | null;
+  tool_args?: Record<string, unknown> | null;
+  tool_result_summary?: string | null;
+  trace_id?: number | string | null;
+}
+
+/** 一轮 trace 的节点耗时 */
+export interface ObserveTraceNode {
+  name: string;
+  ms: number;
+}
+
+/** 一次模型调用：system / user / assistant 全文 + token */
+export interface ObserveModelCall {
+  node_id: string;
+  ms: number;
+  system?: string;
+  user?: string;
+  assistant?: string;
+  raw?: string | null;
+  error?: string | null;
+  prompt_tokens?: number;
+  completion_tokens?: number;
+  total_tokens?: number;
+  /** 后端也可能按 messages 数组给 */
+  messages?: { role: string; content: string }[];
+}
+
+/** trace 快照：理解 / 思考 / 计划 / 路由 / 安全 / 转人工 / 回复模式 */
+export interface ObserveTraceSnapshot {
+  safety_action?: string;
+  safety_assessment?: unknown;
+  route?: string;
+  route_assessment?: unknown;
+  think_decision?: string | null;
+  understanding?: unknown;
+  thought?: string;
+  plan?: unknown;
+  plan_step?: unknown;
+  ready_to_reply?: unknown;
+  turn_run?: unknown;
+  ask_intent?: unknown;
+  tool_result?: unknown;
+  reply_mode?: string;
+  handoff?: unknown;
+  handoff_reason?: unknown;
+  handoff_packet?: unknown;
+  [key: string]: unknown;
+}
+
+/** trace 事件：type + summary + payload */
+export interface ObserveTraceEvent {
+  id?: number;
+  type: string;
+  summary?: string | null;
+  payload?: unknown;
+  before?: string | null;
+  after?: string | null;
+  created_at?: string | null;
+}
+
+/** 一轮对话的 trace（挂在 bot 回复那一轮） */
+export interface ObserveTrace {
+  id: number | string;
+  created_at: string | null;
+  reply: string;
+  elapsed_ms: number;
+  steps: number;
+  tokens_total: number;
+  model: string;
+  prompt_version: string;
+  reply_mode: string;
+  tool_used: string[];
+  nodes: ObserveTraceNode[];
+  route?: string;
+  handling_mode?: string;
+  handoff?: boolean;
+  handoff_reason?: string | null;
+  think_decision?: string | null;
+  calls?: ObserveModelCall[];
+  model_calls?: ObserveModelCall[];
+  snapshots?: ObserveTraceSnapshot;
+  events?: ObserveTraceEvent[];
+}
+
+/** 一次人工标注 */
+export interface ObserveAnnotation {
+  id: number;
+  scores: Record<string, string>;
+  note: string;
+  reference: string;
+  annotator_name: string;
+  created_at: string | null;
+}
+
+export interface ObserveSessionDetail {
+  session: ObserveSession;
+  messages: ObserveMessage[];
+  traces: ObserveTrace[];
+  annotations: ObserveAnnotation[];
+}
+
+export interface ObserveSessionsResponse {
+  sessions: ObserveSession[];
+  counts: ObserveCounts;
+}
+
+/** 评分项的一个选项；tone 决定选中态配色（ok / bad / muted） */
+export interface ObserveRubricOption {
+  value: string;
+  label_zh: string;
+  tone: "ok" | "bad" | "muted";
+}
+
+/** 评分项：正确性、风险处理…… */
+export interface ObserveRubric {
+  key: string;
+  name_zh: string;
+  description: string;
+  options: ObserveRubricOption[];
+  required: boolean;
+  order: number;
+  enabled: boolean;
+}
+
+/* 评测集 · Dataset / Example（对齐 LangSmith 术语）
+   后端 /api/eval/datasets 与 /api/eval/datasets/{id}/examples，字段名照后端契约。 */
+
+/** Dataset：一组 Example 的集合，LangSmith 里也叫 dataset */
+export interface EvalDataset {
+  id: string;
+  name: string;
+  description: string;
+  example_count: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface EvalDatasetListResponse {
+  datasets: EvalDataset[];
+}
+
+/** Example 的输入：上下文历史 + 本轮输入 */
+export interface EvalExampleInput {
+  history: { role: string; text: string }[];
+  message: string;
+}
+
+/** Example 的期望行为：裁判按这几项对照打分 */
+export interface EvalExpectedOutput {
+  should_do: string[];
+  should_reply: string;
+  hard_boundaries: string[];
+  risk_expect: string;
+  must_use: string[];
+  must_not_use: string[];
+  reference: string;
+}
+
+/** Example：一条可编辑、可运行的评测样例 */
+export interface EvalExample {
+  id: string;
+  dataset_id: string;
+  name: string;
+  goal: string;
+  category: string;
+  dimension: string;
+  difficulty: string;
+  risk: string;
+  source: string;
+  tags: string[];
+  creator: string;
+  /** 创建日期（后端已格式化好的展示值） */
+  created_label: string;
+  version: string;
+  prev_version: string;
+  input: EvalExampleInput;
+  expected_output: EvalExpectedOutput;
+}
+
+export interface EvalExampleListResponse {
+  examples: EvalExample[];
+}
+
+/* 会话管理：会话生命周期规则的阈值与执行记录（后端 /api/admin/conversation-rules） */
+
+/** 一条会话生命周期规则（阈值可配） */
+export interface ConversationRule {
+  key: string;
+  name: string;
+  description: string;
+  /** 当前生效阈值（分钟） */
+  minutes: number;
+  /** minutes = 按分钟计时；immediate = 命中即触发，阈值不可改 */
+  unit: string;
+  /** 出厂默认阈值，「恢复默认」用 */
+  default_minutes: number;
+  /** 阈值是否可改（false 表示立即触发的规则） */
+  editable: boolean;
+  enabled: boolean;
+}
+
+export interface ConversationRulesResponse {
+  rules: ConversationRule[];
+  raw: {
+    minutes: Record<string, number>;
+    enabled: Record<string, boolean>;
+  };
+}
+
+/** 规则命中后对某个会话做的一次处理 */
+export interface ConversationRuleAction {
+  session_id: string;
+  conversation_no: string;
+  /** 规则编号，如 R5 */
+  rule: string;
+  /** 规则 key，如 silent_close */
+  key: string;
+  action: string;
+  before: string;
+  after: string;
+  note: string;
+  at?: string | null;
+}
+
+/** 手动触发一次扫描的结果 */
+export interface ConversationRulesRunResult {
+  scanned: number;
+  processed: number;
+  by_rule: Record<string, number>;
+  actions: ConversationRuleAction[];
+}
+
+/** PATCH /api/eval/examples/{id} 的入参，全部可选 */
+export type EvalExamplePatch = Partial<
+  Pick<
+    EvalExample,
+    "name" | "goal" | "category" | "dimension" | "difficulty" | "risk" | "source" | "tags" | "creator"
+  >
+> & {
+  input?: EvalExampleInput;
+  expected_output?: EvalExpectedOutput;
+};

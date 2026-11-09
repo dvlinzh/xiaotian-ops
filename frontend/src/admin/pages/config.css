@@ -1,0 +1,588 @@
+/* 配置页 · 平铺设置工作台（LangSmith 风格）
+   5 个配置页 + ResourceManager 共用：白底面板、1px #e4e7ec 边框、8px 圆角、无阴影/玻璃；
+   页头一行标题，内容铺满主区；表单控件 30px / 12.5px。
+   通用控件（adm-input / adm-btn / adm-table / adm-card）已由 admin-pro.css 统一，这里只补配置页结构。 */
+
+/* ---------- 页面骨架 ---------- */
+.admin-shell .cfg-page {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.admin-shell .cfg-page .adm-page-head {
+  margin: 0;
+  align-items: center;
+}
+
+.admin-shell .cfg-page .adm-page-title {
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: -0.01em;
+}
+
+/* ---------- 面板 ---------- */
+.admin-shell .cfg-page .cfg-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.admin-shell .cfg-page .cfg-panel {
+  border: 1px solid var(--line, #e4e7ec);
+  border-radius: 8px;
+  background: #fff;
+  overflow: hidden;
+}
+
+.admin-shell .cfg-page .cfg-panel__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 40px;
+  padding: 7px 16px;
+  border-bottom: 1px solid var(--line-soft, #eff1f4);
+}
+
+.admin-shell .cfg-page .cfg-panel__title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--ink, #101828);
+}
+
+.admin-shell .cfg-page .cfg-panel__body {
+  padding: 14px 16px;
+}
+
+.admin-shell .cfg-page .cfg-panel__foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px;
+  border-top: 1px solid var(--line-soft, #eff1f4);
+}
+
+.admin-shell .cfg-page .cfg-panel__note {
+  margin: 0;
+  padding: 9px 16px;
+  border-top: 1px solid var(--line-soft, #eff1f4);
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--ink-3, #667085);
+}
+
+/* 挂载资源面板：里面是 ResourceManager 自己的白面板，去掉嵌套边框 */
+.admin-shell .cfg-page .cfg-panel--res > .cfg-res {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  padding: 0;
+}
+
+/* ---------- 表单 ---------- */
+.admin-shell .cfg-page .cfg-form-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px 16px;
+}
+
+.admin-shell .cfg-page .cfg-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  font-size: 12.5px;
+}
+
+.admin-shell .cfg-page .cfg-field > span {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--ink-3, #667085);
+}
+
+.admin-shell .cfg-page .cfg-field--span2 {
+  grid-column: span 2;
+  min-width: 0;
+}
+/* 长 URL / 路径输入框：等宽字体 + 可截断，不撑破栅格 */
+.admin-shell .cfg-page .cfg-field .adm-input.mono {
+  min-width: 0;
+  width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.admin-shell .cfg-page .cfg-field--wide {
+  grid-column: 1 / -1;
+}
+
+.admin-shell .cfg-page .cfg-field--grow {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.admin-shell .cfg-page .cfg-node-prompt {
+  width: 100%;
+  min-height: 220px;
+  flex: 1 1 auto;
+  font-size: 12.5px;
+  line-height: 1.65;
+  resize: vertical;
+}
+
+.admin-shell .cfg-page .cfg-node-vars {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--ink-3, #667085);
+}
+
+.admin-shell .cfg-page .cfg-node-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.admin-shell .cfg-page .cfg-inline-note,
+.admin-shell .cfg-page .cfg-node-saved {
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--ink-3, #667085);
+}
+
+/* 槽位切换：小号分段控件，右侧对齐面板标题 */
+.admin-shell .cfg-page .cfg-seg {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--line, #e4e7ec);
+  border-radius: 6px;
+  background: #f9fafb;
+}
+
+.admin-shell .cfg-page .cfg-seg__item {
+  height: 24px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ink-3, #667085);
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.admin-shell .cfg-page .cfg-seg__item:hover {
+  color: var(--ink, #101828);
+}
+
+.admin-shell .cfg-page .cfg-seg__item.is-active {
+  border-color: var(--line, #e4e7ec);
+  background: #fff;
+  color: var(--ink, #101828);
+  font-weight: 600;
+}
+
+/* ---------- 提示词管理：左版本列表 / 右编辑区 ---------- */
+.admin-shell .cfg-page .cfg-prompt-layout {
+  display: grid;
+  grid-template-columns: 240px minmax(0, 1fr);
+  gap: 16px;
+  align-items: stretch;
+}
+
+.admin-shell .cfg-page .cfg-version-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding-right: 16px;
+  border-right: 1px solid var(--line, #e4e7ec);
+}
+
+.admin-shell .cfg-page .cfg-version {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  padding: 7px 9px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+.admin-shell .cfg-page .cfg-version:hover {
+  background: #f9fafb;
+}
+
+.admin-shell .cfg-page .cfg-version.is-active {
+  border-color: rgba(37, 99, 235, 0.22);
+  background: var(--accent-soft, #eff4ff);
+}
+
+.admin-shell .cfg-page .cfg-version b {
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--ink, #101828);
+}
+
+.admin-shell .cfg-page .cfg-version small {
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--ink-3, #667085);
+}
+
+.admin-shell .cfg-page .cfg-version .adm-state {
+  margin-top: 2px;
+  font-size: 11px;
+}
+
+.admin-shell .cfg-page .cfg-prompt-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+/* ---------- 资源管理器：左列表 / 右详情 ---------- */
+.admin-shell .cfg-page .cfg-res__body {
+  display: grid;
+  grid-template-columns: 232px minmax(0, 1fr);
+  gap: 16px;
+  align-items: stretch;
+  min-height: 380px;
+  padding: 12px 16px 14px;
+}
+
+/* 挂在节点页里的资源面板更矮，页面整体不被它拖太长 */
+.admin-shell .cfg-page .cfg-panel--res .cfg-res__body {
+  min-height: 240px;
+}
+
+.admin-shell .cfg-page .cfg-res__list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  overflow: hidden;
+  padding-right: 16px;
+  border-right: 1px solid var(--line, #e4e7ec);
+}
+
+.admin-shell .cfg-page .cfg-res__list-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--ink-3, #667085);
+}
+
+.admin-shell .cfg-page .cfg-res__kind-tabs {
+  display: flex;
+  gap: 2px;
+  margin: 0;
+  padding: 2px;
+  border: 1px solid var(--line, #e4e7ec);
+  border-radius: 6px;
+  background: #f9fafb;
+}
+
+.admin-shell .cfg-page .cfg-res__kind-tab {
+  flex: 1;
+  padding: 3px 6px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--ink-3, #667085);
+  font-size: 12px;
+  text-align: center;
+}
+
+.admin-shell .cfg-page .cfg-res__kind-tab:hover {
+  background: transparent;
+  color: var(--ink, #101828);
+}
+
+.admin-shell .cfg-page .cfg-res__kind-tab.is-active {
+  border-color: var(--line, #e4e7ec);
+  background: #fff;
+  box-shadow: none;
+  color: var(--ink, #101828);
+  font-weight: 600;
+}
+
+.admin-shell .cfg-page .cfg-res__rows {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+
+.admin-shell .cfg-page .cfg-res__row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+}
+
+.admin-shell .cfg-page .cfg-res__row:hover {
+  background: #f9fafb;
+}
+
+.admin-shell .cfg-page .cfg-res__row.is-active {
+  border-color: rgba(37, 99, 235, 0.22);
+  background: var(--accent-soft, #eff4ff);
+}
+
+.admin-shell .cfg-page .cfg-res__pick {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+.admin-shell .cfg-page .cfg-res__pick b {
+  overflow: hidden;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--ink, #101828);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.admin-shell .cfg-page .cfg-res__pick small {
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--ink-3, #667085);
+}
+
+.admin-shell .cfg-page .cfg-res__state {
+  flex: none;
+  font-size: 11px;
+  color: var(--ink-3, #667085);
+}
+
+.admin-shell .cfg-page .cfg-res__state.is-on {
+  color: #027a48;
+}
+
+.admin-shell .cfg-page .cfg-res__pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line-soft, #eff1f4);
+  font-size: 11.5px;
+  color: var(--ink-3, #667085);
+}
+
+.admin-shell .cfg-page .cfg-res__detail {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  overflow-y: auto;
+  padding-right: 4px;
+  scrollbar-gutter: stable;
+}
+
+.admin-shell .cfg-page .cfg-res__detail-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--line-soft, #eff1f4);
+}
+
+.admin-shell .cfg-page .cfg-res__detail-head b {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--ink, #101828);
+}
+
+.admin-shell .cfg-page .cfg-res__detail-head small {
+  display: block;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--ink-3, #667085);
+}
+
+.admin-shell .cfg-page .cfg-res__detail-switch {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--ink-3, #667085);
+}
+
+/* 启用状态在标题副行里已经写了，开关旁不再重复一遍文字 */
+.admin-shell .cfg-page .cfg-res__detail-switch > span {
+  display: none;
+}
+
+.admin-shell .cfg-page .switch {
+  position: relative;
+  width: 34px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(16, 24, 40, 0.16);
+  cursor: pointer;
+  flex: none;
+}
+
+.admin-shell .cfg-page .switch::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: none;
+}
+
+.admin-shell .cfg-page .switch.is-on {
+  background: var(--accent, #2563eb);
+}
+
+.admin-shell .cfg-page .switch.is-on::after {
+  left: 17px;
+}
+
+.admin-shell .cfg-page .cfg-res__cols {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  align-items: start;
+}
+
+.admin-shell .cfg-page .cfg-res__col {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.admin-shell .cfg-page .cfg-res__col .cfg-form-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 12px;
+}
+
+.admin-shell .cfg-page .cfg-res__fill {
+  flex: 1 1 auto;
+}
+
+.admin-shell .cfg-page .cfg-res__code {
+  min-height: 200px;
+  font-size: 12px;
+  line-height: 1.6;
+  resize: vertical;
+}
+
+.admin-shell .cfg-page .cfg-path {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.admin-shell .cfg-page .cfg-path .adm-input {
+  flex: 1;
+  min-width: 0;
+  font-size: 11.5px;
+}
+
+/* 技能里选工具：小号多选 chip */
+.admin-shell .cfg-page .cfg-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.admin-shell .cfg-page .cfg-chip {
+  height: 24px;
+  padding: 0 9px;
+  border: 1px solid var(--line, #e4e7ec);
+  border-radius: 6px;
+  background: #fff;
+  color: var(--ink-2, #344054);
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 22px;
+  cursor: pointer;
+}
+
+.admin-shell .cfg-page .cfg-chip:hover {
+  border-color: #d0d5dd;
+}
+
+.admin-shell .cfg-page .cfg-chip.is-on {
+  border-color: rgba(37, 99, 235, 0.4);
+  background: var(--accent-soft, #eff4ff);
+  color: var(--accent-deep, #1d4ed8);
+  font-weight: 500;
+}
+
+.admin-shell .cfg-page .cfg-asset-empty {
+  margin: 8px 0;
+  font-size: 12px;
+  color: var(--ink-3, #667085);
+}
+
+/* ---------- 连接器：单张平铺表格 ---------- */
+.admin-shell .cfg-page .cfg-table {
+  width: 100%;
+}
+
+.admin-shell .cfg-page .cfg-table th:first-child {
+  width: 220px;
+}
+
+.admin-shell .cfg-page .cfg-table th:last-child {
+  width: 140px;
+}
+
+.admin-shell .cfg-page .cfg-table td {
+  font-size: 12.5px;
+}
+
+.admin-shell .cfg-page .cfg-table td b {
+  font-weight: 600;
+  color: var(--ink, #101828);
+}
+
+.admin-shell .cfg-page .cfg-table__desc {
+  color: var(--ink-2, #344054);
+}

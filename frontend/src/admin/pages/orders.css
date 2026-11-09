@@ -1,0 +1,213 @@
+/* 订单页：页头 + 筛选条 + 平铺表格 + 分页。
+   白底、1px 边、8px 圆角；无阴影/玻璃，单元格 12.5px 紧凑。 */
+
+.admin-shell .adm-page.orders-page {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.admin-shell .orders-page .ord-tag {
+  padding: 1px 7px;
+  border-radius: 5px;
+  background: #f2f4f7;
+  color: var(--ink-3);
+  font-size: 11px;
+}
+
+.admin-shell .orders-page .adm-page-head {
+  margin: 0;
+  justify-content: flex-start;
+}
+
+/* 筛选 + 表格 + 分页同属一张平铺面板，避免一页三个卡片 */
+.admin-shell .ord-panel {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+  overflow: hidden;
+}
+
+.admin-shell .ord-toolbar {
+  display: grid;
+  grid-template-columns: 220px 200px 170px 160px minmax(0, 1fr);
+  gap: 12px;
+  align-items: end;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+}
+
+.admin-shell .ord-toolbar .ord-field {
+  gap: 4px;
+  min-width: 0;
+}
+
+.admin-shell .ord-toolbar .adm-field__label {
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+
+.admin-shell .ord-toolbar .adm-input {
+  width: 100%;
+}
+
+.admin-shell .ord-toolbar__go {
+  height: 30px;
+  justify-self: end;
+}
+
+/* 表格：12.5px / 紧凑行高 / 固定列宽 */
+.admin-shell .ord-table {
+  table-layout: fixed;
+  font-size: 12.5px;
+}
+
+.admin-shell .ord-table th {
+  padding: 7px 12px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--ink-3);
+  background: #fafbfc;
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+
+.admin-shell .ord-table td {
+  padding: 7px 12px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  border-bottom: 1px solid var(--line-soft);
+  vertical-align: middle;
+}
+
+.admin-shell .ord-table tbody tr:hover td {
+  background: #fafbfc;
+}
+
+.admin-shell .ord-table .num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.admin-shell .ord-table .strong {
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.admin-shell .ord-no {
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
+.admin-shell .ord-prod {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.admin-shell .ord-prod__name {
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.admin-shell .ord-prod__unit {
+  flex: none;
+  font-size: 11.5px;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.admin-shell .ord-date {
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.admin-shell .ord-channel {
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+
+.admin-shell .ord-table .adm-state {
+  font-size: 12px;
+}
+
+.admin-shell .ord-row-action {
+  height: 24px;
+  padding: 0 8px;
+  font-size: 12px;
+}
+
+.admin-shell .ord-empty {
+  padding: 28px 12px !important;
+  text-align: center;
+  color: var(--ink-3);
+  font-size: 12.5px;
+}
+
+/* 分页条：面板底栏，左总条数、右翻页 */
+.admin-shell .ord-pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 14px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+  color: var(--ink-3);
+}
+
+.admin-shell .ord-pager__btns {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.admin-shell .ord-pager__nav {
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #fff;
+  color: var(--ink-2);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.admin-shell .ord-pager__nav:hover:not(:disabled) {
+  background: var(--line-soft);
+  color: var(--ink);
+}
+
+.admin-shell .ord-pager__nav:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.admin-shell .ord-pager__num {
+  min-width: 26px;
+  height: 26px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-2);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.admin-shell .ord-pager__num:hover {
+  background: var(--line-soft);
+}
+
+.admin-shell .ord-pager__num.is-active {
+  background: var(--accent-soft);
+  color: var(--accent-deep);
+  font-weight: 600;
+}

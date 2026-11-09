@@ -1,0 +1,244 @@
+.admin-shell {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  background: #f4f6f9;
+  color: var(--text);
+}
+
+/* ---------- 顶部条 ---------- */
+.admin-top {
+  height: 48px;
+  flex: 0 0 48px;
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  padding: 0 18px;
+  background: #fff;
+  border-bottom: 1px solid var(--border);
+  position: sticky;
+  top: 0;
+  z-index: 20;
+}
+
+.admin-brand {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+.admin-brand__mark {
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.2px;
+}
+
+.admin-brand__sub {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.admin-nav {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+}
+
+.admin-nav__link {
+  padding: 6px 12px;
+  border-radius: 8px;
+  font-size: 13px;
+  color: var(--muted);
+  text-decoration: none;
+}
+
+.admin-nav__link:hover {
+  background: #f1f3f7;
+  color: var(--text);
+}
+
+.admin-nav__link.is-active {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.admin-user {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+
+.admin-user__avatar {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+  display: grid;
+  place-items: center;
+}
+
+.admin-user__text {
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+/* ---------- 出错条 ---------- */
+.admin-error {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 18px;
+  background: #fdf2f2;
+  border-bottom: 1px solid #f3d3d3;
+  color: #9b2c2c;
+  font-size: 12.5px;
+}
+
+.admin-error__retry {
+  height: 26px;
+  padding: 0 12px;
+  border: 1px solid #e3b4b4;
+  border-radius: 7px;
+  background: #fff;
+  color: #9b2c2c;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+/* ---------- 内容区 ---------- */
+.admin-main {
+  flex: 1;
+  min-height: 0;
+  padding: 18px 20px 28px;
+}
+
+/* 铺满型页面：工作台、顾客端自己撑满，不再套一层滚动容器 */
+.admin-shell--fill {
+  height: 100vh;
+  overflow: hidden;
+}
+
+.admin-shell--fill .admin-main {
+  flex: 1;
+  min-height: 0;
+}
+
+.admin-main--fill {
+  padding: 0;
+}
+
+.admin-main--fill > .wb-app {
+  height: 100%;
+}
+
+.admin-main--fill > .debug-layout {
+  height: 100%;
+  display: flex;
+}
+
+.admin-main--fill .customer-page {
+  flex: 1;
+  min-height: 0;
+}
+
+.admin-empty {
+  height: 100%;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+/* ---------- 右上角演示身份切换 ---------- */
+.admin-shell .admin-user-wrap {
+  position: fixed;
+  top: 18px;
+  right: 32px;
+  z-index: 61;
+}
+
+.admin-shell .admin-user-wrap .admin-user {
+  position: static;
+  top: auto;
+  right: auto;
+  cursor: pointer;
+}
+
+.admin-shell .admin-user-wrap .admin-user.is-open {
+  box-shadow: 0 0 0 3px rgba(59, 110, 168, 0.16), 0 14px 32px rgba(41, 61, 91, 0.12);
+}
+
+.admin-shell .admin-user__menu {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  width: 208px;
+  padding: 6px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.72);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.95), rgba(255, 255, 255, 0.86));
+  backdrop-filter: blur(20px) saturate(140%);
+  box-shadow: 0 18px 42px rgba(41, 61, 91, 0.16);
+}
+
+.admin-shell .admin-user__menu-title {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 8px 7px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.admin-shell .admin-user__opt {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+.admin-shell .admin-user__opt:hover {
+  background: rgba(59, 110, 168, 0.08);
+}
+
+.admin-shell .admin-user__opt.is-active {
+  background: rgba(59, 110, 168, 0.12);
+}
+
+.admin-shell .admin-user__opt:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.admin-shell .admin-user__opt-name {
+  font-size: 13px;
+  color: var(--text);
+}
+
+.admin-shell .admin-user__opt-role {
+  margin-left: auto;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.admin-shell .admin-user__opt-mark {
+  font-style: normal;
+  font-weight: 700;
+  color: var(--accent);
+}
+

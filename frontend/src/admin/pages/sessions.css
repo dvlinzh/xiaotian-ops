@@ -1,0 +1,470 @@
+/* 会话管理页：规则表 + 执行情况 + 近期处理。
+   白底面板、1px #e4e7ec 细线、8px 圆角、无阴影；12–13px 字号；平铺行列表，不嵌套卡片。 */
+
+.admin-shell .adm-page.sessions-page {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.admin-shell .sessions-head {
+  align-items: flex-start;
+  margin: 0;
+}
+
+.admin-shell .sessions-head__text {
+  min-width: 0;
+}
+
+.admin-shell .sessions-head .adm-page-sub {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+
+.admin-shell .sessions-rolehint {
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+
+/* ---------- 面板 ---------- */
+
+.admin-shell .sessions-panel {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+  overflow: hidden;
+}
+
+.admin-shell .sessions-panel__head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 14px;
+  border-bottom: 1px solid var(--line);
+}
+
+.admin-shell .sessions-panel__head h2 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+.admin-shell .sessions-panel__hint {
+  font-size: 11.5px;
+  color: var(--ink-3);
+  min-width: 0;
+}
+
+.admin-shell .sessions-panel__actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.admin-shell .sessions-notice {
+  margin: 0;
+  padding: 8px 14px;
+  background: #fef3e6;
+  border-bottom: 1px solid var(--line);
+  color: var(--warn);
+  font-size: 12px;
+}
+
+.admin-shell .sessions-empty {
+  margin: 0;
+  padding: 16px 14px;
+  font-size: 12.5px;
+  color: var(--ink-3);
+}
+
+/* ---------- 未保存提示条 ---------- */
+
+.admin-shell .sessions-dirtybar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 14px;
+  background: #fffaeb;
+  border-bottom: 1px solid #fedf89;
+  color: var(--warn);
+  font-size: 12px;
+}
+
+.admin-shell .sessions-dirtybar__text {
+  margin-right: auto;
+}
+
+/* ---------- 规则表 ---------- */
+
+.admin-shell .sessions-table {
+  font-size: 12.5px;
+}
+
+.admin-shell .sessions-table thead th {
+  padding: 7px 14px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--ink-3);
+  background: #fafbfc;
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+
+.admin-shell .sessions-table tbody td,
+.admin-shell .sessions-table tbody th {
+  padding: 7px 14px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  border-bottom: 1px solid var(--line-soft);
+  vertical-align: middle;
+  text-align: left;
+  font-weight: 400;
+}
+
+.admin-shell .sessions-table tbody tr:last-child td,
+.admin-shell .sessions-table tbody tr:last-child th {
+  border-bottom: 0;
+}
+
+.admin-shell .sessions-table tbody tr:hover td,
+.admin-shell .sessions-table tbody tr:hover th {
+  background: #fafbfc;
+}
+
+.admin-shell .sessions-table tbody tr.is-dirty td,
+.admin-shell .sessions-table tbody tr.is-dirty th {
+  background: #fffaeb;
+}
+
+.admin-shell .sessions-rule {
+  white-space: nowrap;
+}
+
+.admin-shell .sessions-rule__name {
+  display: block;
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.admin-shell .sessions-rule__key,
+.admin-shell .sessions-code,
+.admin-shell .sessions-modal__key {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  color: var(--ink-4);
+}
+
+.admin-shell .sessions-rule__key {
+  display: block;
+  margin-top: 1px;
+}
+
+.admin-shell .sessions-code {
+  margin-left: 5px;
+}
+
+.admin-shell .sessions-desc {
+  color: var(--ink-2);
+}
+
+.admin-shell .sessions-note {
+  color: var(--ink-2);
+}
+
+.admin-shell .sessions-default {
+  font-size: 11.5px;
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+
+/* 阈值输入 */
+.admin-shell .sessions-threshold {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.admin-shell .sessions-number {
+  width: 68px;
+  height: 28px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.admin-shell .sessions-number:disabled {
+  background: var(--line-soft);
+  color: var(--ink-4);
+  cursor: not-allowed;
+}
+
+.admin-shell .sessions-unit,
+.admin-shell .sessions-immediate {
+  font-size: 11.5px;
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+
+/* 开关 */
+.admin-shell .sessions-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.admin-shell .sessions-switch input {
+  position: absolute;
+  width: 0;
+  height: 0;
+  opacity: 0;
+}
+
+.admin-shell .sessions-switch__track {
+  width: 30px;
+  height: 17px;
+  padding: 2px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  border-radius: 9px;
+  background: #d0d5dd;
+  transition: background 0.12s ease;
+}
+
+.admin-shell .sessions-switch__thumb {
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: #fff;
+  transition: transform 0.12s ease;
+}
+
+.admin-shell .sessions-switch input:checked + .sessions-switch__track {
+  background: var(--accent);
+}
+
+.admin-shell .sessions-switch input:checked + .sessions-switch__track .sessions-switch__thumb {
+  transform: translateX(13px);
+}
+
+.admin-shell .sessions-switch input:focus-visible + .sessions-switch__track {
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.18);
+}
+
+.admin-shell .sessions-switch input:disabled + .sessions-switch__track {
+  opacity: 0.5;
+}
+
+.admin-shell .sessions-switch input:disabled ~ .sessions-switch__text {
+  color: var(--ink-4);
+}
+
+.admin-shell .sessions-switch__text {
+  font-size: 11.5px;
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+
+/* 小链接 */
+.admin-shell .sessions-link {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.admin-shell .sessions-link:hover:not(:disabled) {
+  text-decoration: underline;
+}
+
+.admin-shell .sessions-link:disabled {
+  color: var(--ink-4);
+  cursor: default;
+}
+
+/* ---------- 统计条 ---------- */
+
+.admin-shell .sessions-stats {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  border-bottom: 1px solid var(--line);
+}
+
+.admin-shell .sessions-stat {
+  padding: 10px 14px;
+  border-left: 1px solid var(--line-soft);
+}
+
+.admin-shell .sessions-stat:first-child {
+  border-left: 0;
+}
+
+.admin-shell .sessions-stat__label {
+  display: block;
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+
+.admin-shell .sessions-stat__val {
+  display: block;
+  margin-top: 1px;
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.admin-shell .sessions-runline {
+  margin: 0;
+  padding: 8px 14px;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
+/* ---------- 处理记录表 ---------- */
+
+.admin-shell .sessions-no {
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.admin-shell .sessions-flow,
+.admin-shell .sessions-time {
+  color: var(--ink-3);
+  white-space: nowrap;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- 提示条 ---------- */
+
+.admin-shell .sessions-flash {
+  margin: 0;
+  padding: 7px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+  color: var(--ink-2);
+  font-size: 12.5px;
+}
+
+.admin-shell .sessions-flash.is-ok {
+  border-color: #abefc6;
+  background: #ecfdf3;
+  color: #027a48;
+}
+
+.admin-shell .sessions-flash.is-bad {
+  border-color: #fecdca;
+  background: #fef3f2;
+  color: #b42318;
+}
+
+/* ---------- 二次确认弹窗 ---------- */
+
+.admin-shell .sessions-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgba(16, 24, 40, 0.32);
+}
+
+.admin-shell .sessions-modal__card {
+  width: 480px;
+  max-width: 100%;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 12px 32px -16px rgba(16, 24, 40, 0.4);
+}
+
+.admin-shell .sessions-modal__head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+}
+
+.admin-shell .sessions-modal__head h3 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.admin-shell .sessions-iconbtn {
+  margin-left: auto;
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-3);
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.admin-shell .sessions-iconbtn:hover {
+  background: var(--line-soft);
+  color: var(--ink);
+}
+
+.admin-shell .sessions-modal__body {
+  padding: 12px 14px;
+}
+
+.admin-shell .sessions-modal__warn {
+  margin: 0 0 10px;
+  font-size: 12.5px;
+  color: var(--warn);
+}
+
+.admin-shell .sessions-modal__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.admin-shell .sessions-modal__list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-size: 12.5px;
+  color: var(--ink-2);
+}
+
+.admin-shell .sessions-modal__list b {
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.admin-shell .sessions-modal__foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--line);
+}

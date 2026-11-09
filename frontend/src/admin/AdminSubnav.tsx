@@ -1,0 +1,50 @@
+import { Link, useLocation } from "react-router-dom";
+import { ADMIN_SUBS } from "./subs";
+
+/** 运营中心页内子导航（配置 / 评测中心 / 评测集 / 版本与发布）；数据看板已移到顶部主导航 */
+export default function AdminSubnav() {
+  const { pathname } = useLocation();
+  const current = ADMIN_SUBS.find((s) =>
+    s.routes.some((r) => pathname === r || pathname.startsWith(`${r}/`)),
+  );
+  if (!current) return null;
+
+  return (
+    <nav className="adm-subnav" aria-label="运营中心模块">
+      {ADMIN_SUBS.map((s) => (
+        <Link
+          key={s.key}
+          className={`adm-subnav__link${current?.key === s.key ? " is-active" : ""}`}
+          to={s.path}
+        >
+          {s.label}
+        </Link>
+      ))}
+    </nav>
+  );
+}
+
+/** 二级页签（配置|模型、评测中心|评测集） */
+export function AdminSubtabs() {
+  const { pathname } = useLocation();
+  const current = ADMIN_SUBS.find((s) =>
+    s.tabs?.some((t) => pathname === t.path || pathname.startsWith(`${t.path}/`)),
+  );
+  if (!current?.tabs) return null;
+
+  return (
+    <nav className="adm-subtabs" aria-label={`${current.label}子页`}>
+      {current.tabs.map((t) => (
+        <Link
+          key={t.key}
+          className={`adm-subtabs__link${
+            pathname === t.path || pathname.startsWith(`${t.path}/`) ? " is-active" : ""
+          }`}
+          to={t.path}
+        >
+          {t.label}
+        </Link>
+      ))}
+    </nav>
+  );
+}

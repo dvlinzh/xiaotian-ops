@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 
 import type { User } from "../../types";
 import CasePanel from "./CasePanel";
@@ -9,15 +10,18 @@ import StatusBar from "./StatusBar";
 import TicketDrawer from "./TicketDrawer";
 import { CloseDialog, HandbackDialog } from "./WorkbenchDialogs";
 import { matchesFilter, sortConversations } from "./listUtils";
+import { categoryOf, DEFAULT_CATEGORIES, queueRank } from "./queueCategories";
 import { useConversations } from "./useConversations";
 
 interface Props {
   user: User;
   onLogout: () => void;
   onStatus: (status: string) => void;
+  /** 队列范围：客服看自己的（mine），管理后台看全部（all） */
+  scope?: "mine" | "all";
 }
 
-export default function AgentWorkbench({ user, onLogout, onStatus }: Props) {
+export default function AgentWorkbench({ user, onLogout, onStatus, scope = "mine" }: Props) {
   const {
     items,
     detail,
@@ -38,8 +42,8 @@ export default function AgentWorkbench({ user, onLogout, onStatus }: Props) {
     failed,
     retry,
     close,
-  } = useConversations("mine", false);
-  const [segment, setSegment] = useState("pending_takeover");
+  } = useConversations(scope, scope === "all");
+  const [segment, setSegment] = useState("default");
   const [filter, setFilter] = useState("");
   const [ticketId, setTicketId] = useState<number | null>(null);
   const [closeOpen, setCloseOpen] = useState(false);
@@ -52,9 +56,14 @@ export default function AgentWorkbench({ user, onLogout, onStatus }: Props) {
 
   const visible = useMemo(() => {
     const scoped = items
-      .filter((item) => item.bucket === segment)
+      .filter((item) =>
+        segment === "default"
+          ? DEFAULT_CATEGORIES.includes(categoryOf(item))
+          : categoryOf(item) === segment,
+      )
       .filter((item) => matchesFilter(item, filter));
-    return sortConversations(scoped);
+    // 先按列表原有紧急度排序，再按分段归位（稳定排序）：待接管 > 接待中 > AI > 历史。
+    return sortConversations(scoped).sort((a, b) => queueRank(a) - queueRank(b));
   }, [items, segment, filter]);
 
   useEffect(() => {
@@ -85,12 +94,18 @@ export default function AgentWorkbench({ user, onLogout, onStatus }: Props) {
   };
 
   const statusMessage = connectionLost ? "连接中断，正在重试" : error;
-  const aiCount = items.filter(
-    (item) => item.bucket === "mine" && item.handling_mode === "ai",
-  ).length;
-
+  const aiCount = items.filter((item) => categoryOf(item) === "ai").length;
+  const [previewStatus, setPreviewStatus] = useState(user.status);
   return (
-    <div className="wb-app">
+    <div className="wb-app wb-app-cards">
+      {scope === "all" ? (
+        <header className="wb-page-title">
+          <h1>工作台</h1>
+          <span>主管视角 · 全部会话</span>
+        </header>
+      ) : (
+        <SharedHeader detail={detail} supervisor={false} items={items} agents={agents} summary={summary} />
+      )}
       <Rail
         user={user}
         items={items}
@@ -104,13 +119,16 @@ export default function AgentWorkbench({ user, onLogout, onStatus }: Props) {
         supervisor={false}
         groupBy="status"
         onGroupBy={() => undefined}
-        onStatus={onStatus}
+        onStatus={(next) => {
+          setPreviewStatus(next);
+          onStatus(next);
+        }}
+        status={previewStatus}
         onLogout={onLogout}
         loading={loading}
       />
       <div className="wb-workspace">
         <StatusBar message={statusMessage} onRetry={() => void refresh()} />
-        <SharedHeader detail={detail} supervisor={false} items={items} agents={agents} summary={summary} />
         {detailLoading && !detail ? (
           <main className="wb-chat">
             <div className="wb-messages">
@@ -125,6 +143,8 @@ export default function AgentWorkbench({ user, onLogout, onStatus }: Props) {
             readOnly={false}
             busy={busy}
             failed={failed}
+            hideSteps={scope === "all"}
+            showHead={scope === "all"}
             onTakeover={takeover}
             onHandback={() => {
               clearError();
@@ -136,16 +156,16 @@ export default function AgentWorkbench({ user, onLogout, onStatus }: Props) {
         ) : (
           <main className="wb-chat">
             <div className="wb-chat-empty">
-              {segment === "pending_takeover" && aiCount > 0 ? (
+              {segment === "default" && aiCount > 0 ? (
                 <>
-                  <p>暂无待接管</p>
-                  <p className="wb-empty-sub">AI 正在接待 {aiCount} 条会话</p>
+                  <p>暂无待接管或接待中会话</p>
+                  <p className="wb-empty-sub">AI 正在托管 {aiCount} 条会话</p>
                   <button
                     type="button"
                     className="wb-btn primary"
-                    onClick={() => setSegment("mine")}
+                    onClick={() => setSegment("ai")}
                   >
-                    查看我的会话
+                    查看 AI 托管
                   </button>
                 </>
               ) : (
@@ -162,7 +182,7 @@ export default function AgentWorkbench({ user, onLogout, onStatus }: Props) {
               <>
                 <button
                   type="button"
-                  className="wb-btn"
+                  className="wb-btn primary"
                   disabled={detail.tickets.length === 0}
                   onClick={() => detail.tickets[0] && setTicketId(detail.tickets[0].id)}
                 >
@@ -171,7 +191,7 @@ export default function AgentWorkbench({ user, onLogout, onStatus }: Props) {
                 {detail.handling_mode !== "closed" ? (
                   <button
                     type="button"
-                    className="wb-btn danger"
+                    className="wb-btn quiet"
                     onClick={() => {
                       clearError();
                       setCloseOpen(true);

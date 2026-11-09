@@ -1,0 +1,1269 @@
+/* 管理后台 /admin/workbench：LangSmith 式专业工作台（只重排本页视觉）。
+   本文件只由 AdminWorkbench.tsx 引入，/workbench 不加载；所有规则收在
+   .admin-shell.admin-pro .wb-app.wb-app-cards 下，不动共享组件本身。
+   视觉规则：白底 + 1px #e4e7ec + 8px 圆角，无玻璃 / 无阴影；字号 12–13px、行高 1.5。 */
+
+/* ================= 0. 本页设计 token ================= */
+.admin-shell.admin-pro .wb-app.wb-app-cards {
+  --wb-gap: 0px;
+  --wb-rail-w: 316px;
+  --wb-case-w: 380px;
+  --wb-surface: #ffffff;
+  --wb-rail: #ffffff;
+  --wb-ink: #101828;
+  --wb-text-2: #344054;
+  --wb-muted: #667085;
+  --wb-faint: #98a2b3;
+  --wb-line: #e4e7ec;
+  --wb-line-soft: #eff1f4;
+  --wb-blue: #2563eb;
+  --wb-blue-strong: #1d4ed8;
+  --wb-blue-soft: #eff4ff;
+  --wb-blue-line: #dbe7ff;
+  --wb-orange: #b54708;
+  --wb-orange-soft: #fffaeb;
+  --wb-red: #b42318;
+  --wb-red-soft: #fef3f2;
+  --wb-focus: rgba(37, 99, 235, 0.35);
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--ink);
+  background: var(--canvas);
+}
+
+/* ================= 1. 外壳铺满主区 ================= */
+/* 旧版在 1260px 居中限宽里垂直居中；工作台改成铺满右侧可用宽度。 */
+.admin-shell.admin-pro .admin-main--fill:has(> .wb-app.wb-app-cards) {
+  display: block;
+  height: 100%;
+  min-height: 0;
+  padding: 0;
+}
+
+.admin-shell.admin-pro .admin-main--fill > .wb-app.wb-app-cards,
+.admin-shell.admin-pro .admin-main--fill:has(> .wb-app.wb-app-cards) > .wb-app.wb-app-cards {
+  width: 100%;
+  max-width: none;
+  min-width: 0;
+  height: 100%;
+  min-height: 0;
+  flex: 1 1 auto;
+  border: 0;
+  border-radius: 0;
+  background: var(--canvas);
+  box-shadow: none;
+  backdrop-filter: none;
+}
+
+/* ================= 2. 三栏骨架 ================= */
+/* 顶部工具条 52px（与后台壳 .adp-top 同高）+ 下方三栏铺满。 */
+.admin-shell.admin-pro .wb-app.wb-app-cards {
+  grid-template-columns: var(--wb-rail-w) minmax(0, 1fr);
+  grid-template-rows: 52px minmax(0, 1fr);
+  gap: 0;
+  padding: 0;
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards > .wb-rail {
+  grid-column: 1;
+  grid-row: 2;
+  margin: 16px 0 16px 24px;
+  min-height: 0;
+  overflow: hidden;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: none;
+  backdrop-filter: none;
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-workspace {
+  grid-column: 2;
+  grid-row: 2;
+  grid-template-columns: minmax(0, 1fr) var(--wb-case-w);
+  grid-template-rows: minmax(0, 1fr);
+  gap: 12px;
+  margin: 16px 16px 16px 12px;
+  min-height: 0;
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-chat {
+  grid-column: 1;
+  grid-row: 1;
+  min-height: 0;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: none;
+  backdrop-filter: none;
+}
+
+/* 右栏是一张通高的信息面板（工单 / 顾客 / 订单三段用分隔线分区） */
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-case {
+  grid-column: 2;
+  grid-row: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  min-height: 0;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: none;
+  backdrop-filter: none;
+  overflow: hidden;
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-case-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  flex: 1;
+  min-height: 0;
+  padding: 0;
+  overflow: auto;
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-case-block {
+  flex: 0 0 auto;
+  padding: 12px 14px;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  backdrop-filter: none;
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-case-block + .wb-case-block {
+  border-top: 1px solid var(--line-soft);
+}
+
+/* 记录卡里的三段是同一块面板内的分组，不再各自成卡 */
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-case-block--records > .wb-case-block {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-case-block--records > .wb-case-block + .wb-case-block {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line-soft);
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-case-foot,
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-case-divider {
+  display: none;
+}
+
+/* ================= 3. 顶部工具条 ================= */
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-preview-head {
+  grid-column: 1 / -1;
+  grid-row: 1;
+  display: flex;
+  align-items: stretch;
+  justify-content: space-between;
+  gap: 16px;
+  min-width: 0;
+  height: 52px;
+  padding: 0 16px;
+  background: #fff;
+  border-bottom: 1px solid var(--line);
+}
+
+/* 「客服工作台 / 工单管理」= 视图切换，做成下划线 tab，不再是胶囊卡片 */
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-preview-title {
+  display: flex;
+  align-items: stretch;
+  gap: 0;
+  height: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-preview-tab {
+  height: auto;
+  margin-right: 20px;
+  padding: 0;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--ink-3);
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-preview-tab:hover {
+  color: var(--ink);
+  background: transparent;
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-preview-tab.is-active {
+  color: var(--ink);
+  font-weight: 600;
+  border-bottom-color: var(--accent);
+  background: transparent;
+  box-shadow: none;
+}
+
+/* 在线 / 忙碌 / 离开：功能控件，压成小分段；右侧「我的今日」示例数字是装饰，删掉 */
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-headbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-headbar__states {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #fff;
+  box-shadow: none;
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-headbar__state {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ink-3);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-headbar__state:hover {
+  background: var(--line-soft);
+  color: var(--ink);
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-headbar__state.is-active {
+  background: var(--accent-soft);
+  color: var(--accent-deep);
+  font-weight: 600;
+  box-shadow: none;
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-headbar__state .wb-dot {
+  width: 6px;
+  height: 6px;
+  box-shadow: none;
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-headbar__sep,
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-headbar__stats {
+  display: none;
+}
+
+/* ================= 4. 左栏：会话队列 ================= */
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-queue-head {
+  padding: 12px 12px 8px;
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-queue-title {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: 0;
+  color: var(--ink);
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-search {
+  padding: 0 12px 10px;
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-search input {
+  height: 28px;
+  padding: 0 8px 0 26px;
+  font-size: 12px;
+  color: var(--ink);
+  background-color: #fff;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background-position: 9px center;
+  background-size: 12px;
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-search input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.12);
+}
+
+/* 分段筛选压成一行标签 + 计数 */
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-seg {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin: 0 12px 8px;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #fff;
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-seg-item {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 3px 2px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ink-3);
+  font-size: 11.5px;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-seg-item b {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ink-3);
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-seg-item:hover {
+  background: var(--line-soft);
+  color: var(--ink);
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-seg-item.active {
+  background: var(--accent-soft);
+  color: var(--accent-deep);
+  font-weight: 600;
+  box-shadow: none;
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-seg-item.active b {
+  color: var(--accent-deep);
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-list {
+  padding: 0;
+}
+
+/* 会话行：紧凑列表行，用分隔线而不是卡片 */
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-queue-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  margin: 0;
+  padding: 8px 12px;
+  border: 0;
+  border-bottom: 1px solid var(--line-soft);
+  border-radius: 0;
+  background: transparent;
+  text-align: left;
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-queue-item:hover {
+  background: #fafbfc;
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-queue-item.active {
+  background: var(--accent-soft);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-queue-item.active .wb-qi-name {
+  color: var(--accent-deep);
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-qi-top {
+  gap: 6px;
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-qi-mark {
+  width: 12px;
+  height: 12px;
+  flex: 0 0 12px;
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-qi-dot {
+  width: 6px;
+  height: 6px;
+  background: var(--orange, #f79009);
+  box-shadow: none;
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-qi-ico {
+  width: 12px;
+  height: 12px;
+  color: var(--ink-3);
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-qi-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-qi-id {
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-qi-time {
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-qi-time.bad {
+  color: var(--danger);
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-qi-text {
+  padding-left: 18px;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-loading,
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-empty {
+  padding: 16px 12px;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+
+/* ================= 5. 中栏：会话 ================= */
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-conv-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+/* 头像只是首字装饰；会话号 / 等待时长左侧列表已经有，不重复 */
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-conv-avatar {
+  display: none;
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-conv-name {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--ink);
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-conv-sub {
+  display: none;
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-messages {
+  gap: 12px;
+  padding: 14px 16px 10px;
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-msg {
+  max-width: 78%;
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-msg-who {
+  margin-bottom: 3px;
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-bubble {
+  padding: 7px 10px;
+  font-size: 12.5px;
+  line-height: 1.55;
+  border-radius: 6px;
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-msg.customer .wb-bubble {
+  background: #f2f4f7;
+  border: 0;
+  border-radius: 6px;
+  color: var(--ink);
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-msg.bot .wb-bubble {
+  background: var(--accent-soft);
+  border: 1px solid var(--wb-blue-line);
+  border-radius: 6px;
+  color: var(--ink);
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-msg.agent .wb-bubble {
+  background: #101828;
+  border: 0;
+  border-radius: 6px;
+  color: #fff;
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-msg.failed .wb-bubble {
+  background: var(--wb-red-soft);
+  border: 1px dashed #fecdca;
+  color: var(--ink);
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-msg-time {
+  margin-top: 2px;
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-chat-empty {
+  font-size: 12px;
+  color: var(--ink-3);
+}
+
+/* 待接管 / AI 托管条 */
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-ai-hold {
+  margin: 8px 16px 12px;
+  padding: 8px 12px;
+  gap: 10px;
+  background: var(--accent-soft);
+  border: 1px solid var(--wb-blue-line);
+  border-radius: 6px;
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-ai-hold.wait {
+  background: var(--wb-orange-soft);
+  border-color: #fedf89;
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-ai-hold b {
+  font-size: 12px;
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-dot {
+  width: 6px;
+  height: 6px;
+  box-shadow: none;
+  animation: none;
+}
+
+/* 输入条（人工接待时） */
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-composer {
+  margin: 0 16px 12px;
+  gap: 6px;
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-sender {
+  padding: 5px 5px 5px 10px;
+  gap: 8px;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  box-shadow: none;
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-sender input {
+  font-size: 12.5px;
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-send {
+  width: 26px;
+  height: 26px;
+  font-size: 13px;
+  border-radius: 5px;
+  background: var(--accent);
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-closed-note {
+  margin: 8px 16px 12px;
+  padding: 8px 12px;
+  font-size: 12px;
+  color: var(--ink-3);
+  border: 1px dashed var(--line);
+  border-radius: 6px;
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-btn {
+  height: 26px;
+  padding: 0 10px;
+  font-size: 12px;
+  color: var(--ink-2);
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-btn:hover {
+  background: var(--line-soft);
+  border-color: #d0d5dd;
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-btn.primary {
+  color: #fff;
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-btn.primary:hover {
+  background: var(--accent-deep);
+  border-color: var(--accent-deep);
+  filter: none;
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-btn.danger {
+  color: var(--danger);
+  border-color: #fecdca;
+  background: #fff;
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-link {
+  font-size: 12px;
+  color: var(--accent-deep);
+}
+
+/* 断线 / 错误条（只在异常时出现） */
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-statusbar {
+  top: 0;
+  left: 0;
+  right: 0;
+  padding: 6px 12px;
+  font-size: 12px;
+  background: var(--wb-orange-soft);
+  border-bottom: 1px solid #fedf89;
+  border-radius: 8px 8px 0 0;
+}
+
+/* ================= 6. 右栏：工单 / 顾客 / 订单 ================= */
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-case-head {
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-case-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: 0;
+  color: var(--ink);
+}
+
+/* 会话号左栏与聊天头已有，右栏不再重复 */
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-case-hint {
+  display: none;
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-case-head-right {
+  gap: 6px;
+}
+
+/* 状态徽标：小号平色标签，不做胶囊 + 圆点 */
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-chip,
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-chip.warn {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.5;
+  color: var(--ink-3);
+  background: #f2f4f7;
+  border-radius: 4px;
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-chip:before {
+  display: none;
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-chip.warn {
+  color: var(--wb-orange);
+  background: var(--wb-orange-soft);
+}
+
+/* 原因和进度在聊天区已经能读到；这里只留工单元数据 */
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-case-reason,
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-case-request,
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-progress {
+  display: none;
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-case-figures {
+  gap: 2px 12px;
+  margin-top: 3px;
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+
+/* 订单号在下方「订单」分组里，工单头只留可退金额 */
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-case-block--ticket .wb-case-figure:first-child {
+  display: none;
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-case-figure .mono {
+  font-size: 12px;
+  color: var(--ink);
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-case-figure .amount {
+  font-weight: 600;
+}
+
+/* 工单进度：细字小点，当前步用品牌蓝 */
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-ticket-steps {
+  gap: 3px;
+  margin: 8px 0 0;
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-ticket-step {
+  gap: 4px;
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-ticket-step + .wb-ticket-step:before {
+  color: var(--ink-4);
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-ticket-step-dot {
+  width: 5px;
+  height: 5px;
+  background: var(--line);
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-ticket-step.done {
+  color: var(--ink-2);
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-ticket-step.done .wb-ticket-step-dot {
+  background: var(--accent);
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-ticket-step.now {
+  color: var(--accent-deep);
+  font-weight: 600;
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-ticket-step.now .wb-ticket-step-dot {
+  background: var(--accent);
+  box-shadow: none;
+}
+
+/* 工单元数据：标签 + 值两列网格，允许折行，不丢信息 */
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-case-kv2 {
+  gap: 4px;
+  margin-top: 8px;
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-kv2-row {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr);
+  gap: 8px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-kv2-k {
+  flex: none;
+  width: auto;
+  color: var(--ink-3);
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-kv2-v {
+  color: var(--ink-2);
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+}
+
+/* 最近审计：缩成一行一条，只留最近两条 */
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-case-audit {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line-soft);
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-cust-subhead {
+  margin: 0 0 4px;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.2px;
+  color: var(--ink-3);
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-audit-row {
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr);
+  gap: 8px;
+  padding: 1px 0;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--ink-2);
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-audit-time {
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+
+/* 工单动作：按状态机保留可执行操作（真实交互） */
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-ticket-actions {
+  gap: 6px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line-soft);
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-ticket-action-error {
+  font-size: 11.5px;
+  color: var(--danger);
+}
+
+/* 会话没有工单时只保留顾客 / 订单两块 */
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-case--plain .wb-case-block--ticket {
+  display: none;
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-case--plain .wb-case-block--customer {
+  border-top: 0;
+}
+
+/* 有工单时「可退金额 / 规则版本」已在工单卡里，关键信息不再重复 */
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-case--ticket .wb-case-keyfacts {
+  display: none;
+}
+
+/* ---- 顾客情况卡 ---- */
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-info-row {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr);
+  gap: 8px;
+  margin-bottom: 3px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-k {
+  width: auto;
+  flex: none;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-v {
+  color: var(--ink);
+  line-height: 1.5;
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-v .mono {
+  font-size: 11.5px;
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-cust {
+  display: flex;
+  flex-direction: column;
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-cust .wb-case-head {
+  margin-bottom: 8px;
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-case-keyfacts {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line-soft);
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-keyfact {
+  margin-bottom: 4px;
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-keyfact .k {
+  margin-bottom: 1px;
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-keyfact .v {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ink);
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-keyfact .v.amount {
+  font-family: var(--wb-mono);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-keyfact .v.mono {
+  font-size: 11.5px;
+}
+
+/* ---- 订单与记录卡 ---- */
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-case-block--records .wb-case-head {
+  margin-bottom: 8px;
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-case-section-title {
+  margin: 0 0 4px;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.2px;
+  color: var(--ink-3);
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-case-block--records .wb-info-row {
+  margin-bottom: 3px;
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-hist-row {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) auto;
+  gap: 8px;
+  padding: 1px 0;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-cust-history .wb-hist-row {
+  padding-left: 0;
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-hist-date {
+  width: auto;
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-hist-topic {
+  color: var(--ink-2);
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-hist-out {
+  font-size: 11.5px;
+  color: var(--ink-3);
+  text-align: right;
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-more summary {
+  padding: 2px 0;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-more details {
+  margin-top: 4px;
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-more-row,
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-event-row {
+  padding: 3px 0 0 14px;
+  font-size: 11.5px;
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-more-row .mono,
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-event-time,
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-event-note {
+  font-size: 11.5px;
+}
+
+/* ================= 7. 工单管理视图（同一个 tab 切换） ================= */
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-ticket-board {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  grid-template-columns: minmax(0, 1fr) 420px;
+  gap: 12px;
+  margin: 16px;
+  min-height: 0;
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-ticket-list-card,
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-ticket-detail-card {
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: none;
+  backdrop-filter: none;
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-ticket-list__head {
+  justify-content: flex-start;
+  padding: 12px 14px 8px;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+/* 视图 tab 已经写着「工单管理」，列表里不再重复一遍 */
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-ticket-list__title {
+  display: none;
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-ticket-list__hint {
+  margin-left: 0;
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-ticket-list__filters {
+  gap: 2px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-ticket-list__filter {
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ink-3);
+  font-size: 12px;
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-ticket-list__filter:hover {
+  background: var(--line-soft);
+  color: var(--ink);
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-ticket-list__filter.is-active {
+  color: var(--accent-deep);
+  background: var(--accent-soft);
+  font-weight: 600;
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-ticket-list__scroll {
+  gap: 0;
+  padding: 0;
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-ticket-item {
+  gap: 2px;
+  padding: 8px 14px;
+  border: 0;
+  border-bottom: 1px solid var(--line-soft);
+  border-radius: 0;
+  background: transparent;
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-ticket-item:hover {
+  background: #fafbfc;
+  border-color: var(--line-soft);
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-ticket-item.is-active {
+  background: var(--accent-soft);
+  border-color: var(--line-soft);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-ticket-item__top {
+  gap: 8px;
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-ticket-item__top b {
+  font-size: 12px;
+  color: var(--ink);
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-ticket-item__time {
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-ticket-item__line {
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-ticket-item__req {
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-ticket-list__empty {
+  padding: 32px 14px;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-ticket-detail__head {
+  padding: 12px 14px;
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-ticket-detail__title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-ticket-detail__sub {
+  margin-top: 2px;
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-ticket-detail__body {
+  padding: 12px 14px;
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-ticket-detail__reason {
+  margin-bottom: 10px;
+  font-size: 12.5px;
+  color: var(--ink);
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-ticket-detail__kv {
+  gap: 4px;
+  padding: 10px 0 0;
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-ticket-detail__kv > div {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr);
+  gap: 8px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-ticket-detail__kv span {
+  width: auto;
+  color: var(--ink-3);
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-ticket-detail__kv b {
+  min-width: 0;
+  color: var(--ink);
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-ticket-detail__sec {
+  margin-top: 10px;
+  padding-top: 10px;
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-ticket-detail__label {
+  margin-bottom: 4px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ink-3);
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-ticket-detail__sec p {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ink-2);
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-ticket-detail__audit {
+  display: grid;
+  grid-template-columns: 88px 64px minmax(0, 1fr);
+  gap: 8px;
+  padding: 1px 0;
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+/* ================= 8. 弹层（关闭会话 / 交还 AI）沿用同一套扁平面板 ================= */
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-overlay {
+  background: rgba(16, 24, 40, 0.4);
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-modal {
+  width: 380px;
+  padding: 16px;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 16px 40px -16px rgba(16, 24, 40, 0.3);
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-modal h3 {
+  margin: 0 0 10px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-modal label {
+  margin-bottom: 4px;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-modal select,
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-modal textarea {
+  width: 100%;
+  padding: 6px 8px;
+  font-size: 12.5px;
+  font-family: inherit;
+  color: var(--ink);
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-modal select {
+  height: 30px;
+  padding: 0 8px;
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-modal .actions {
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-modal-note {
+  margin-top: 8px;
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+
+.admin-shell.admin-pro .wb-app.wb-app-cards .wb-error {
+  font-size: 11.5px;
+  color: var(--danger);
+}
+
+/* ================= 9. 窄屏兜底 ================= */
+@media (max-width: 1440px) {
+  .admin-shell.admin-pro .wb-app.wb-app-cards {
+    --wb-rail-w: 296px;
+    --wb-case-w: 340px;
+  }
+
+  .admin-shell.admin-pro .wb-app.wb-app-cards .wb-ticket-board {
+    grid-template-columns: minmax(0, 1fr) 380px;
+  }
+}
+
+/* ================= 页面标题：浮在左上角，不占布局高度 ================= */
+.admin-shell.admin-pro .wb-app.wb-app-cards > .wb-page-title {
+  position: absolute;
+  top: 18px;
+  left: 24px;
+  z-index: 5;
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  pointer-events: none;
+}
+.admin-shell.admin-pro .wb-app.wb-app-cards > .wb-page-title h1 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 1.35;
+  color: var(--ink);
+}
+.admin-shell.admin-pro .wb-app.wb-app-cards > .wb-page-title span {
+  font-size: 11.5px;
+  color: var(--ink-3);
+}

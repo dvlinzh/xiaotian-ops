@@ -3,13 +3,7 @@ import type { KeyboardEvent } from "react";
 
 import type { ConversationListItem, User } from "../../types";
 import { serverDate } from "./listUtils";
-
-const AGENT_SEGMENTS = [
-  { key: "pending_takeover", label: "待接管" },
-  { key: "mine", label: "我的会话" },
-  { key: "pending", label: "待处理" },
-  { key: "history", label: "历史" },
-];
+import { AGENT_SEGMENTS, categoryOf } from "./queueCategories";
 
 const SUP_SEGMENTS = [
   { key: "active", label: "全部" },
@@ -26,13 +20,6 @@ const MODE_LABEL: Record<string, string> = {
   silent: "静默",
   closed: "已关闭",
 };
-
-const STATUS_OPTIONS = [
-  ["online", "在线"],
-  ["busy", "忙碌"],
-  ["away", "离开"],
-  ["offline", "离线"],
-];
 
 function formatRelative(iso: string | null): string {
   const date = serverDate(iso);
@@ -64,8 +51,8 @@ function stateLabel(item: ConversationListItem): { text: string; cls: string } {
 const EMPTY_LABELS: Record<string, string> = {
   active: "暂无进行中会话",
   waiting_human: "暂无待接管",
-  ai: "暂无 AI 会话",
-  human: "暂无人工会话",
+  ai: "暂无 AI 托管",
+  human: "暂无接待中会话",
   closed: "暂无历史",
   waiting: "暂无待接管",
   overdue: "暂无超时会话",
@@ -74,7 +61,57 @@ const EMPTY_LABELS: Record<string, string> = {
   mine: "暂无我的会话",
   pending: "暂无待处理",
   history: "暂无历史",
+  default: "暂无待接管或接待中会话",
 };
+
+function formatDuration(seconds: number): string {
+  const total = Math.max(0, Math.round(seconds));
+  if (total >= 86400) return `${Math.floor(total / 86400)} 天`;
+  if (total >= 3600) return `${Math.floor(total / 3600)} 小时 ${Math.floor((total % 3600) / 60)} 分`;
+  const mm = Math.floor(total / 60);
+  const ss = String(total % 60).padStart(2, "0");
+  return `${mm}:${ss}`;
+}
+
+/** 待接管给等待时长，其余用最后消息相对时间；历史用关闭时间。 */
+function queueTime(item: ConversationListItem): string {
+  const category = categoryOf(item);
+  if (category === "pending_takeover") return `等待 ${formatDuration(item.waiting_seconds)}`;
+  if (category === "history") return formatRelative(item.closed_at ?? item.last_message_at);
+  return formatRelative(item.last_message_at);
+}
+
+function queueSummary(item: ConversationListItem): string {
+  if (item.order_no && item.product_name) return `订单 ${item.order_no} · ${item.product_name}`;
+  if (item.order_no) return `订单 ${item.order_no}`;
+  if (item.product_name) return item.product_name;
+  return "未关联订单";
+}
+
+function QueueMark({ item }: { item: ConversationListItem }) {
+  const category = categoryOf(item);
+  if (category === "pending_takeover") {
+    return (
+      <span className="wb-qi-mark">
+        <i className="wb-qi-dot" />
+      </span>
+    );
+  }
+  if (category === "ai") {
+    return (
+      <span className="wb-qi-mark">
+        <svg className="wb-qi-ico" viewBox="0 0 16 16" aria-hidden="true">
+          <rect x="2.6" y="5" width="10.8" height="8.4" rx="2.4" fill="currentColor" />
+          <circle cx="6.2" cy="9.1" r="1.05" fill="var(--wb-surface)" />
+          <circle cx="9.8" cy="9.1" r="1.05" fill="var(--wb-surface)" />
+          <path d="M8 2v3" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
+          <circle cx="8" cy="1.9" r="1.1" fill="currentColor" />
+        </svg>
+      </span>
+    );
+  }
+  return <span className="wb-qi-mark" />;
+}
 
 const CLOSE_REASON_LABELS: Record<string, string> = {
   resolved: "已解决",
@@ -118,36 +155,6 @@ function groupRows(
     }));
 }
 
-function historyGroup(iso: string | null): string {
-  const date = serverDate(iso);
-  if (!date) return "更早";
-  const now = new Date();
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-  const value = date.getTime();
-  if (value >= today) return "今天";
-  const weekday = (now.getDay() + 6) % 7;
-  const weekStart = today - weekday * 86400000;
-  if (value >= weekStart) return "本周";
-  const monthStart = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
-  if (value >= monthStart) return "本月";
-  return "更早";
-}
-
-function groupHistoryRows(
-  items: ConversationListItem[],
-): { key: string; label: string; rows: ConversationListItem[] }[] {
-  const order = ["今天", "本周", "本月", "更早"];
-  const groups = new Map<string, ConversationListItem[]>();
-  for (const item of items) {
-    const key = historyGroup(item.last_message_at);
-    if (!groups.has(key)) groups.set(key, []);
-    groups.get(key)!.push(item);
-  }
-  return order
-    .filter((key) => groups.has(key))
-    .map((key) => ({ key, label: key, rows: groups.get(key)! }));
-}
-
 interface RailProps {
   user: User;
   items: ConversationListItem[];
@@ -164,10 +171,10 @@ interface RailProps {
   onStatus: (value: string) => void;
   onLogout: () => void;
   loading?: boolean;
+  /** 当前在线状态，用于高亮 */
+  status?: string;
 }
-
 export default function Rail({
-  user,
   items,
   visible,
   selectedId,
@@ -180,7 +187,7 @@ export default function Rail({
   groupBy,
   onGroupBy,
   onStatus,
-  onLogout,
+  status = "online",
   loading = false,
 }: RailProps) {
   const rowRefs = useRef(new Map<string, HTMLButtonElement>());
@@ -195,16 +202,13 @@ export default function Rail({
         ).length,
         closed: items.filter((item) => item.handling_mode === "closed").length,
       }
-    : {
-        pending_takeover: items.filter((item) => item.bucket === "pending_takeover").length,
-        mine: items.filter((item) => item.bucket === "mine").length,
-        pending: items.filter((item) => item.bucket === "pending").length,
-        history: items.filter((item) => item.bucket === "history").length,
-      };
-  const groups =
-    !supervisor && segment === "history"
-      ? groupHistoryRows(visible)
-      : groupRows(visible, supervisor ? groupBy : "status");
+    : Object.fromEntries(
+        AGENT_SEGMENTS.map((item) => [
+          item.key,
+          items.filter((row) => categoryOf(row) === item.key).length,
+        ]),
+      );
+  const groups = supervisor ? groupRows(visible, groupBy) : [];
   const onListKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
     const ids = visible.map((item) => item.session_id);
@@ -222,12 +226,8 @@ export default function Rail({
 
   return (
     <aside className="wb-rail">
-      <div className="wb-brand">
-        <span className="wb-mark">天</span>
-        <div>
-          <b>天天周末</b>
-          <span>{supervisor ? "主管工作台" : "客服工作台"}</span>
-        </div>
+      <div className="wb-queue-head">
+        <h2 className="wb-queue-title">会话队列</h2>
       </div>
       <div className="wb-search">
         <input
@@ -243,18 +243,38 @@ export default function Rail({
           </button>
         </nav>
       ) : null}
-      <nav className={`wb-tabs ${supervisor ? "wb-tabs-supervisor" : ""}`}>
-        {segments.map((item) => (
-          <button
-            key={item.key}
-            type="button"
-            className={`wb-tab ${segment === item.key ? "active" : ""}`}
-            onClick={() => onSegment(item.key)}
-          >
-            {item.label} <b>{counts[item.key] ?? 0}</b>
-          </button>
-        ))}
-      </nav>
+      {supervisor ? (
+        <nav className="wb-tabs wb-tabs-supervisor">
+          {segments.map((item) => (
+            <button
+              key={item.key}
+              type="button"
+              className={`wb-tab ${segment === item.key ? "active" : ""}`}
+              onClick={() => onSegment(item.key)}
+            >
+              {item.label} <b>{counts[item.key] ?? 0}</b>
+            </button>
+          ))}
+        </nav>
+      ) : (
+        <nav className="wb-seg" aria-label="会话分段">
+          {AGENT_SEGMENTS.map((item) => {
+            const active = segment === item.key;
+            return (
+              <button
+                key={item.key}
+                type="button"
+                className={`wb-seg-item ${active ? "active" : ""}`}
+                aria-pressed={active}
+                onClick={() => onSegment(active ? "default" : item.key)}
+              >
+                {item.label}
+                <b>{counts[item.key] ?? 0}</b>
+              </button>
+            );
+          })}
+        </nav>
+      )}
       {supervisor ? (
         <div className="wb-groupby">
           <span>分组</span>
@@ -279,7 +299,7 @@ export default function Rail({
           Array.from({ length: 4 }).map((_, index) => <div className="wb-skel" key={index} />)
         ) : visible.length === 0 ? (
           <div className="wb-loading">{EMPTY_LABELS[segment] ?? "暂无会话"}</div>
-        ) : (
+        ) : supervisor ? (
           groups.map((group) => (
             <div key={group.key}>
               <div className="wb-group">
@@ -314,7 +334,7 @@ export default function Rail({
                               ? ` · ${CLOSE_REASON_LABELS[item.close_reason] ?? item.close_reason}`
                               : ""
                           }`
-                        : supervisor && groupBy === "agent"
+                        : groupBy === "agent"
                           ? ` · 客服 ${item.owner?.name ?? "未分配"}`
                           : item.product_name
                             ? ` · ${item.product_name}`
@@ -322,7 +342,7 @@ export default function Rail({
                     </div>
                     <div className="wb-row-last">
                       <span className="wb-last">{item.last_message || "暂无消息"}</span>
-                      {supervisor && item.handling_mode === "waiting_human" ? (
+                      {item.handling_mode === "waiting_human" ? (
                         <span className={`wb-sla ${item.overdue ? "bad" : "warn"}`}>
                           {formatSla(
                             item.waiting_seconds,
@@ -339,30 +359,51 @@ export default function Rail({
               })}
             </div>
           ))
+        ) : (
+          visible.map((item) => (
+            <button
+              key={item.session_id}
+              type="button"
+              ref={(element) => {
+                if (element) rowRefs.current.set(item.session_id, element);
+                else rowRefs.current.delete(item.session_id);
+              }}
+              aria-current={selectedId === item.session_id ? "true" : undefined}
+              className={`wb-queue-item ${selectedId === item.session_id ? "active" : ""}`}
+              onClick={() => onSelect(item.session_id)}
+            >
+              <span className="wb-qi-top">
+                <QueueMark item={item} />
+                <span className="wb-qi-name">{item.customer_name ?? "顾客"}</span>
+                <span className="wb-qi-id">{item.conversation_no || "—"}</span>
+                <span className={`wb-qi-time ${item.overdue ? "bad" : ""}`}>
+                  {queueTime(item)}
+                </span>
+              </span>
+              <span className="wb-qi-text">{queueSummary(item)}</span>
+            </button>
+          ))
         )}
       </div>
-      <div className="wb-rail-foot">
-        <span className="wb-avatar">{user.name.slice(0, 1)}</span>
-        <div className="wb-who">
-          <div className="wb-who-name">{user.name}</div>
-          <div className="wb-who-sub">{user.role === "supervisor" ? "主管" : "客服"}</div>
-        </div>
-        <div className="wb-foot-right">
-          <select
-            className="wb-status"
-            value={user.status}
-            onChange={(event) => onStatus(event.target.value)}
-            title="在线状态"
-          >
-            {STATUS_OPTIONS.map(([value, label]) => (
-              <option key={value} value={value}>
-                {label}
-              </option>
-            ))}
-          </select>
-          <button type="button" className="wb-logout" onClick={onLogout}>
-            退出
-          </button>
+
+      <div className="wb-rail__foot">
+        <div className="wb-rail__states" role="group" aria-label="在线状态">
+          {[
+            { key: "online", label: "在线", dot: "on" },
+            { key: "busy", label: "忙碌", dot: "busy" },
+            { key: "away", label: "离开", dot: "off" },
+          ].map((item) => (
+            <button
+              key={item.key}
+              type="button"
+              className={`wb-rail__state${status === item.key ? " is-active" : ""}`}
+              aria-pressed={status === item.key}
+              onClick={() => onStatus(item.key)}
+            >
+              <i className={`wb-dot wb-dot--${item.dot}`} aria-hidden="true" />
+              {item.label}
+            </button>
+          ))}
         </div>
       </div>
     </aside>
