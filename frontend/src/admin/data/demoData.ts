@@ -3,6 +3,5 @@ export * from "./core";
 export * from "./orders";
 export * from "./permissions";
 export * from "./ops";
-export * from "./evaldata";
 export * from "./release";
 export * from "./configmodel";
