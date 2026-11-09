@@ -992,30 +992,24 @@
 
 /* ---------- 输入：顾客手机端聊天预览 ---------- */
 
+/* 只保留气泡，不做手机外框 */
 .evc-phone {
-  max-width: 400px;
-  border: 1px solid var(--line);
-  border-radius: 16px;
-  overflow: hidden;
-  background: #fff;
-  box-shadow: 0 1px 2px rgba(30, 42, 51, 0.05);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
 
 .evc-phone__bar {
   display: flex;
   align-items: center;
   gap: 6px;
-  height: 30px;
-  padding: 0 12px;
-  font-size: 11.5px;
-  color: var(--ink-2);
-  background: #f7f8fa;
-  border-bottom: 1px solid var(--line);
+  font-size: 11px;
+  color: var(--ink-3);
 }
 
 .evc-phone__dot {
-  width: 7px;
-  height: 7px;
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
   background: var(--accent);
 }
@@ -1029,17 +1023,13 @@
 .evc-phone__screen {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 12px 10px;
-  background: #eef0f3;
-  max-height: 380px;
-  overflow-y: auto;
+  gap: 7px;
 }
 
 .evc-phone__empty {
   margin: 0;
   text-align: center;
-  font-size: 11.5px;
+  font-size: 11px;
   color: var(--ink-3);
 }
 
@@ -1047,11 +1037,11 @@
   display: flex;
   flex-direction: column;
   gap: 3px;
-  max-width: 80%;
+  max-width: 86%;
   padding: 7px 10px;
   font-size: 12.5px;
-  line-height: 1.6;
-  border-radius: 10px;
+  line-height: 1.55;
+  border-radius: 12px;
   word-break: break-word;
 }
 
@@ -1078,11 +1068,199 @@
 }
 
 .evc-msg__tag {
-  font-size: 10px;
+  font-size: 9.5px;
   letter-spacing: 0.02em;
   color: rgba(255, 255, 255, 0.78);
 }
 
 .evc-msg__text {
   white-space: pre-wrap;
+}
+
+/* 每句话都能点开改 */
+.evc-msg__btn {
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  cursor: text;
+}
+
+.evc-msg__btn:hover .evc-msg__text {
+  text-decoration: underline;
+  text-decoration-style: dashed;
+  text-underline-offset: 2px;
+}
+
+/* 点开后就地展开编辑 */
+.evc-msg__edit {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 190px;
+}
+
+.evc-msg__edit select,
+.evc-msg__edit textarea {
+  font-size: 11.5px;
+  border-radius: 7px;
+}
+
+.evc-msg__edit textarea {
+  resize: vertical;
+  min-height: 46px;
+  line-height: 1.5;
+  color: var(--ink);
+}
+
+.evc-msg__actions {
+  display: flex;
+  gap: 4px;
+}
+
+.evc-msg__actions .adm-btn {
+  height: 24px;
+  padding: 0 8px;
+  font-size: 11px;
+}
+
+/* ---------- 版本入口与版本列表 ---------- */
+
+.evc-versionbtn {
+  margin-left: auto;
+  height: 24px;
+  padding: 0 9px;
+  font-size: 11.5px;
+  color: var(--ink-2);
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.evc-versionbtn:hover,
+.evc-versionbtn.is-open {
+  color: var(--accent-deep);
+  border-color: rgba(59, 110, 168, 0.4);
+  background: rgba(59, 110, 168, 0.06);
+}
+
+.evc-vlist {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.evc-vitem {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px 10px;
+  background: #fff;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.evc-vitem__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
+.evc-diffs {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.evc-diff {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px;
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+
+.evc-diff__label {
+  color: var(--ink-3);
+}
+
+.evc-diff__side {
+  border-radius: 6px;
+  padding: 4px 7px;
+  word-break: break-word;
+}
+
+.evc-diff__side--old {
+  background: rgba(196, 62, 62, 0.07);
+  color: var(--ink-2);
+}
+
+.evc-diff__side--new {
+  background: rgba(59, 110, 168, 0.09);
+  color: var(--ink);
+}
+
+.evc-versionbtn__more {
+  color: var(--ink-3);
+  margin: 0 3px;
+}
+
+/* ---------- 区块编辑 ---------- */
+
+.evc-form {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.evc-pick textarea.adm-input {
+  resize: vertical;
+  min-height: 64px;
+  line-height: 1.6;
+}
+
+.evc-pick > div.evc-chips {
+  padding-top: 2px;
+}
+
+/* 头部 Split 标签：可点开元信息编辑归属 */
+.evc-chip--split {
+  cursor: pointer;
+  border-style: dashed;
+}
+
+.evc-chip--split:hover {
+  color: var(--accent-deep);
+  border-color: rgba(59, 110, 168, 0.4);
+  background: rgba(59, 110, 168, 0.1);
+}
+
+.evc-chip--ghost {
+  color: var(--ink-3);
+  background: transparent;
+}
+
+
+/* 起草新的一轮上下文 */
+.evc-msg--new {
+  align-self: flex-start;
+  max-width: 100%;
+  padding: 0;
+  background: transparent;
+}
+
+.evc-msg--new .evc-msg__edit {
+  border: 1px dashed rgba(59, 110, 168, 0.4);
+  background: rgba(59, 110, 168, 0.05);
+  padding: 8px;
+  border-radius: 10px;
 }
