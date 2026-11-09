@@ -194,7 +194,7 @@ def test_example_keeps_criterion_tags(client, auth, db, base):
     assert expected["must_not_use"] == ["create_refund_ticket"]
 
 
-def test_patch_example_rejects_unknown_tool(client, auth, db, base):
+def test_patch_example_rejects_unknown_capability(client, auth, db, base):
     dataset, refund, nopromise = base
     _example(db, dataset)
 
@@ -204,7 +204,21 @@ def test_patch_example_rejects_unknown_tool(client, auth, db, base):
         headers=auth,
     )
     assert response.status_code == 400
-    assert "未知的工具名" in response.json()["detail"]
+    assert "未知的能力名" in response.json()["detail"]
+
+
+def test_patch_example_accepts_skill_name(client, auth, db, base):
+    """能力约束既能填工具名，也能填技能名。"""
+    dataset, refund, nopromise = base
+    _example(db, dataset)
+
+    response = client.patch(
+        "/api/eval/examples/R-001",
+        json={"expected_output": {"must_use": ["order_query"]}},
+        headers=auth,
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["example"]["expected_output"]["must_use"] == ["order_query"]
 
 
 def test_patch_example_rejects_unknown_level(client, auth, db, base):
@@ -331,10 +345,21 @@ def test_versions_are_capped_at_five(client, auth, db, base):
 # --- 工具与指标清单 ---
 
 
-def test_tools_endpoint_lists_real_tool_names(client, auth):
+def test_tools_endpoint_lists_capabilities(client, auth):
     response = client.get("/api/eval/tools", headers=auth)
     assert response.status_code == 200
-    tools = response.json()["tools"]
+    payload = response.json()
+    tools = payload["tools"]
     assert "get_order" in tools
     assert "create_refund_ticket" in tools
-    assert "查订单" not in tools  # 只给真工具名
+    assert "查订单" not in tools  # 只给真名
+
+    capabilities = payload["capabilities"]
+    names = [item["name"] for item in capabilities]
+    assert "order_query" in names  # 技能也在清单里
+    kinds = {item["kind"] for item in capabilities}
+    assert kinds == {"skill", "tool"}
+    # 每项都要有中文名与说明
+    for item in capabilities:
+        assert item["label"], item
+        assert item["desc"], item

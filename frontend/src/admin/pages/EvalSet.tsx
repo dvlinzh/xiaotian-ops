@@ -24,7 +24,12 @@ export default function EvalSet() {
   const [tab, setTab] = useState<Tab>("examples");
   const [splits, setSplits] = useState<EvalSplit[]>([]);
   const [examples, setExamples] = useState<EvalExample[]>([]);
-  const [tools, setTools] = useState<EvalToolsResponse>({ tools: [], metrics: [], levels: [] });
+  const [tools, setTools] = useState<EvalToolsResponse>({
+    capabilities: [],
+    tools: [],
+    metrics: [],
+    levels: [],
+  });
   const [latest, setLatest] = useState<Record<string, EvalCaseLatestRun>>({});
   const [activeSplit, setActiveSplit] = useState("");
   const [keyword, setKeyword] = useState("");
@@ -239,7 +244,7 @@ export default function EvalSet() {
                 key={selected.id}
                 example={selected}
                 metrics={tools.metrics}
-                tools={tools.tools}
+                capabilities={tools.capabilities}
                 splits={splits}
                 latestRun={latest[selected.id]}
                 onChanged={onExampleChanged}
@@ -256,7 +261,7 @@ export default function EvalSet() {
           splits={splits}
           examples={examples}
           metrics={tools.metrics}
-          tools={tools.tools}
+          capabilities={tools.capabilities}
           onChanged={() => { void loadSplits(); void loadExamples(); }}
         />
       ) : null}

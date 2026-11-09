@@ -9,6 +9,7 @@ import { api } from "../../api";
 import type {
   EvalCaseLatestRun,
   EvalCaseRun,
+  EvalCapability,
   EvalCriterion,
   EvalExample,
   EvalExampleVersion,
@@ -37,20 +38,6 @@ export const METRIC_LABELS: Record<string, { zh: string; hint: string }> = {
 export const LEVEL_LABELS: Record<string, { zh: string; hint: string }> = {
   assert: { zh: "判定项", hint: "影响通过 / 不通过" },
   metric: { zh: "记录项", hint: "只记录，不影响判定" },
-};
-
-export const TOOL_LABELS: Record<string, string> = {
-  get_order: "查订单",
-  list_orders: "按手机号列候选订单",
-  get_product: "查产品与入园信息",
-  check_availability: "查余位与价格",
-  search_products: "搜产品",
-  quote_refund: "退款规则与金额",
-  quote_reschedule: "改期报价",
-  get_ticket_status: "查退款进度",
-  search_knowledge: "叙述性知识",
-  create_refund_ticket: "提交退款申请",
-  cancel_refund_ticket: "撤回未决策申请",
 };
 
 /** 三组期望：组名 → 中文标题与说明 */
@@ -140,7 +127,8 @@ function diffSnapshot(snapshot: Record<string, unknown>, current: EvalExample): 
 type Props = {
   example: EvalExample;
   metrics: string[];
-  tools: string[];
+  /** 可勾选的能力清单（技能 + 工具） */
+  capabilities: EvalCapability[];
   /** 可归属的全部分组，编辑归属时用 */
   splits: EvalSplit[];
   latestRun?: EvalCaseLatestRun;
@@ -164,7 +152,7 @@ type SectionDraft = {
 export default function ExampleCard({
   example,
   metrics,
-  tools,
+  capabilities,
   splits,
   latestRun,
   onChanged,
@@ -193,6 +181,8 @@ export default function ExampleCard({
   });
   /** 正在起草的新一轮，insertAt 是插入位置（插在这一轮之前；末尾为 -1） */
   const [draftTurn, setDraftTurn] = useState<{ insertAt: number } | null>(null);
+  /** 能力约束里当前展开的选择组：期望使用 / 期望不使用 */
+  const [capGroup, setCapGroup] = useState<"must_use" | "must_not_use" | null>(null);
 
   const usedMetrics = Array.from(
     new Set(
@@ -1204,62 +1194,66 @@ export default function ExampleCard({
               <span className="evc-sec__label">能力约束</span>
             </header>
             <div className="evc-tools">
-              <div className="evc-tools__row">
-                <span className="evc-tools__label">期望使用</span>
-                <div className="evc-chips">
-                  {example.expected_output.must_use.length > 0 ? (
-                    example.expected_output.must_use.map((tool) => (
-                      <span className="evc-chip evc-chip--tool" key={tool} title={TOOL_LABELS[tool] ?? tool}>
-                        {tool}
-                      </span>
-                    ))
-                  ) : (
-                    <span className="evc-muted">无</span>
-                  )}
-                </div>
-              </div>
-              <div className="evc-tools__row">
-                <span className="evc-tools__label">期望不使用</span>
-                <div className="evc-chips">
-                  {example.expected_output.must_not_use.length > 0 ? (
-                    example.expected_output.must_not_use.map((tool) => (
-                      <span className="evc-chip evc-chip--tool evc-chip--warn" key={tool} title={TOOL_LABELS[tool] ?? tool}>
-                        {tool}
-                      </span>
-                    ))
-                  ) : (
-                    <span className="evc-muted">无</span>
-                  )}
-                </div>
-              </div>
-              <details className="evc-tools__picker">
-                <summary>改能力约束</summary>
-                <div className="evc-tools__picker-body">
-                  {(["must_use", "must_not_use"] as const).map((field) => (
-                    <div className="evc-tools__row" key={field}>
-                      <span className="evc-tools__label">
+              {(["must_use", "must_not_use"] as const).map((field) => {
+                const chosen = example.expected_output[field];
+                const isOpen = capGroup === field;
+                return (
+                  <div className="evc-cap" key={field}>
+                    <div className="evc-cap__row">
+                      <span className="evc-cap__label">
                         {field === "must_use" ? "期望使用" : "期望不使用"}
                       </span>
                       <div className="evc-chips">
-                        {tools.map((tool) => {
-                          const on = example.expected_output[field].includes(tool);
+                        {chosen.length > 0 ? (
+                          chosen.map((name) => {
+                            const cap = capabilities.find((item) => item.name === name);
+                            return (
+                              <span
+                                className={`evc-chip evc-chip--tool${field === "must_not_use" ? " evc-chip--warn" : ""}`}
+                                key={name}
+                                title={cap ? `${cap.label} · ${cap.desc}` : name}
+                              >
+                                {cap?.label ?? name}
+                              </span>
+                            );
+                          })
+                        ) : (
+                          <span className="evc-muted">无</span>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        className="evc-cap__toggle"
+                        onClick={() => setCapGroup(isOpen ? null : field)}
+                        aria-expanded={isOpen}
+                      >
+                        {isOpen ? "收起 ▴" : "选择 ▾"}
+                      </button>
+                    </div>
+
+                    {isOpen ? (
+                      <div className="evc-cap__list">
+                        {capabilities.map((cap) => {
+                          const on = chosen.includes(cap.name);
                           return (
                             <button
                               type="button"
-                              key={tool}
-                              className={`evc-toggle${on ? " is-on" : ""}`}
-                              title={TOOL_LABELS[tool] ?? tool}
-                              onClick={() => void toggleTool(field, tool)}
+                              key={cap.name}
+                              className={`evc-capitem${on ? " is-on" : ""}`}
+                              onClick={() => void toggleTool(field, cap.name)}
                             >
-                              {tool}
+                              <span className="evc-capitem__kind">{cap.kind === "skill" ? "技能" : "工具"}</span>
+                              <span className="evc-capitem__name">{cap.label}</span>
+                              <code className="evc-capitem__code">{cap.name}</code>
+                              <span className="evc-capitem__desc">{cap.desc}</span>
                             </button>
                           );
                         })}
                       </div>
-                    </div>
-                  ))}
-                </div>
-              </details>
+                    ) : null}
+                  </div>
+                );
+              })}
             </div>
           </section>
         </div>

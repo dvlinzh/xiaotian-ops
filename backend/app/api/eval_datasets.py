@@ -47,20 +47,101 @@ METRICS = (
 
 LEVELS = ("assert", "metric")
 
-# 能力约束只填代码里的真工具名，取自后端工具注册表。
-TOOL_NAMES = (
-    "get_order",
-    "list_orders",
-    "get_product",
-    "check_availability",
-    "search_products",
-    "quote_refund",
-    "quote_reschedule",
-    "get_ticket_status",
-    "search_knowledge",
-    "create_refund_ticket",
-    "cancel_refund_ticket",
+# 能力约束可勾选的能力清单：技能（skill）与工具（tool）。
+# 名字与说明都对着后端代码写，改代码时这里要跟着改。
+#   kind   能力类别：skill 是对外的业务能力，tool 是具体调用的工具
+#   name   代码里的真名，判分时按这个名比对
+#   label  中文名
+#   desc   一句话说明它能做什么
+CAPABILITIES = (
+    {
+        "kind": "skill",
+        "name": "order_query",
+        "label": "订单查询",
+        "desc": "查订单、退款进度、政策与产品信息，只读不改。",
+    },
+    {
+        "kind": "skill",
+        "name": "refund_apply",
+        "label": "退款办理",
+        "desc": "提交与撤回退款申请，会写工单。",
+    },
+    {
+        "kind": "skill",
+        "name": "presale_recommend",
+        "label": "售前推荐",
+        "desc": "按条件推荐可售产品，只读。",
+    },
+    {
+        "kind": "tool",
+        "name": "get_order",
+        "label": "查订单",
+        "desc": "按订单号定位订单，手机号可选但给了必须匹配。",
+    },
+    {
+        "kind": "tool",
+        "name": "list_orders",
+        "label": "列候选订单",
+        "desc": "按手机号列候选订单，不做身份校验。",
+    },
+    {
+        "kind": "tool",
+        "name": "get_product",
+        "label": "查产品",
+        "desc": "查产品类型、票面价、页面链接、入园方式。",
+    },
+    {
+        "kind": "tool",
+        "name": "check_availability",
+        "label": "查余位与价格",
+        "desc": "查某产品某天的余位，只读、不锁库存。",
+    },
+    {
+        "kind": "tool",
+        "name": "search_products",
+        "label": "搜产品",
+        "desc": "按城市、品类、价格筛产品。",
+    },
+    {
+        "kind": "tool",
+        "name": "quote_refund",
+        "label": "退款报价",
+        "desc": "按规则算可退金额与手续费，只读、不建单。",
+    },
+    {
+        "kind": "tool",
+        "name": "quote_reschedule",
+        "label": "改期报价",
+        "desc": "算改期到目标日期的差价，只读。",
+    },
+    {
+        "kind": "tool",
+        "name": "get_ticket_status",
+        "label": "查退款进度",
+        "desc": "按订单号或工单号查退款处理进度。",
+    },
+    {
+        "kind": "tool",
+        "name": "search_knowledge",
+        "label": "查知识库",
+        "desc": "全文检索仓库里的 Markdown 文档。",
+    },
+    {
+        "kind": "tool",
+        "name": "create_refund_ticket",
+        "label": "提交退款申请",
+        "desc": "建退款工单，会写数据。",
+    },
+    {
+        "kind": "tool",
+        "name": "cancel_refund_ticket",
+        "label": "撤回退款申请",
+        "desc": "撤回未决策的退款工单，会改数据。",
+    },
 )
+
+TOOL_NAMES = tuple(item["name"] for item in CAPABILITIES if item["kind"] == "tool")
+CAPABILITY_NAMES = tuple(item["name"] for item in CAPABILITIES)
 
 # 每条用例最多保留的历史版本数。
 MAX_VERSIONS = 5
@@ -291,8 +372,8 @@ def _validate_criteria(items: list, field: str) -> None:
 def _validate_tools(values: list, field: str) -> None:
     for value in values:
         name = str(value or "").strip()
-        if name not in TOOL_NAMES:
-            raise HTTPException(status_code=400, detail=f"未知的工具名：{name}（{field}）")
+        if name not in CAPABILITY_NAMES:
+            raise HTTPException(status_code=400, detail=f"未知的能力名：{name}（{field}）")
 
 
 def _validate_expected(expected: dict) -> None:
@@ -721,5 +802,10 @@ def rollback_example(
 def list_tools(
     _user: User = Depends(require_roles("agent", "supervisor")),
 ):
-    """能力约束可选的真工具名清单。"""
-    return {"tools": list(TOOL_NAMES), "metrics": list(METRICS), "levels": list(LEVELS)}
+    """能力约束可选的能力清单（技能 + 工具），以及指标与级别取值。"""
+    return {
+        "capabilities": [dict(item) for item in CAPABILITIES],
+        "tools": list(TOOL_NAMES),
+        "metrics": list(METRICS),
+        "levels": list(LEVELS),
+    }

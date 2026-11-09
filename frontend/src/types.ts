@@ -937,8 +937,20 @@ export interface EvalExampleVersionListResponse {
   versions: EvalExampleVersion[];
 }
 
-/** 能力约束可选的工具、指标、级别取值 */
+/** 一项可选能力：技能（对外业务能力）或工具（具体调用） */
+export interface EvalCapability {
+  kind: "skill" | "tool";
+  /** 代码里的真名，判分时按这个名比对 */
+  name: string;
+  /** 中文名 */
+  label: string;
+  /** 一句话说明 */
+  desc: string;
+}
+
+/** 能力约束可选的能力清单，以及指标与级别取值 */
 export interface EvalToolsResponse {
+  capabilities: EvalCapability[];
   tools: string[];
   metrics: string[];
   levels: string[];

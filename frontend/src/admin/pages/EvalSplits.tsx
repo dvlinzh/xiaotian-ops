@@ -3,7 +3,7 @@
 // 版式与用例页一致：左列表 + 右详情。
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../../api";
-import type { EvalExample, EvalSplit } from "../../types";
+import type { EvalCapability, EvalExample, EvalSplit } from "../../types";
 import ExampleCard from "./ExampleCard";
 import "./evalset.css";
 
@@ -11,11 +11,17 @@ type Props = {
   splits: EvalSplit[];
   examples: EvalExample[];
   metrics: string[];
-  tools: string[];
+  capabilities: EvalCapability[];
   onChanged: () => void;
 };
 
-export default function EvalSplits({ splits, examples, metrics, tools, onChanged }: Props) {
+export default function EvalSplits({
+  splits,
+  examples,
+  metrics,
+  capabilities,
+  onChanged,
+}: Props) {
   const [selectedId, setSelectedId] = useState("");
   const [creating, setCreating] = useState(false);
   const [draft, setDraft] = useState({ name: "", description: "" });
@@ -239,7 +245,7 @@ export default function EvalSplits({ splits, examples, metrics, tools, onChanged
                     key={item.id}
                     example={item}
                     metrics={metrics}
-                    tools={tools}
+                    capabilities={capabilities}
                     splits={splits}
                     compact
                     onChanged={() => onChanged()}
