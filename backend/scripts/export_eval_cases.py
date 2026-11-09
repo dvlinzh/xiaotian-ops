@@ -1,5 +1,9 @@
 """把产品库 eval_cases 表导出为评测机 YAML 测试集。
 
+上一代工具：评测已迁回产品后台（`/api/eval` 的 Dataset / Experiment / Evaluator），
+产品库不再有 eval_cases 表，本脚本默认读不到数据、只对旧库有效。兄弟仓库
+`../ttzmchatbot-eval` 也已是上一代形态，导出结果只作参考。
+
 用法：
     cd backend && ../.venv/Scripts/python.exe scripts/export_eval_cases.py [输出目录] [数据库路径]
 

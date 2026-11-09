@@ -1,6 +1,8 @@
 # 退款链路自动评测设计
 
 > 状态：ALIGNED（2026-10-22）；2026-10-23 更新为 v1.1 评测机形态。评测对象是顾客侧退款对话与工单生成，不评测人工退款决策质量，也不评测真实后端性能。评测机独立为兄弟仓库 `../ttzmchatbot-eval`，完整决策见 `docs/designs/eval-separation-and-agent-capability-gaps.md`。
+>
+> 2026-11-09 补注：评测已迁回产品后台（`/api/eval` 的评测集 / 评测中心 / 评分项，判定口径见 `docs/eval-scoring-standard.md`）。本文第 2 节起的兄弟仓库形态（YAML 测试集、独立后端 :8010）属上一代，保留作历史设计记录。
 
 ## 1. 评测单位与边界
 

@@ -103,7 +103,7 @@
 | 客服人设 | Reply Persona | 所有对客回复共用的版本化口吻来源（`PERSONA_VERSION`，当前 `2026-10-26-persona-3`）：简短口语、以「您」为主、不承诺、不用内部称谓、先查后台、信息不全补问。模型回复与确定性模板都遵守它。 |
 | 人设渲染器 | Persona Renderer | `backend/app/agent/persona.py` 中按语用分类的确定性文案函数（问候、追问、报价、确认、建单、材料、转人工等）；业务处理函数只传事实，不写整句口吻。 |
 | 措辞层 | Wording Layer | 在不改订单号、金额、规则与确认选项的前提下，按顾客原话选择不同说法的回复层。 |
-| 评测机 | Evaluation System | 独立仓库 ttzmchatbot-eval，有自己的后端与前端，用于管理用例、跑批、评审与校准；不属于产品角色功能。 |
+| 评测机 | Evaluation System | 已迁回产品后台「评测体系」组：评测集（用例库，一条用例一条 Example）、评测中心（跑批与成绩单）、评分项（评分器定义）、Observe（线上会话回溯与人工标注）；接口前缀 `/api/eval`。兄弟仓库 ttzmchatbot-eval 是上一代形态，只作参考。 |
 | badcase | Bad Case | 评测或生产中发现的失败用例，可加入测试集防止回归。 |
 | FastAPI | FastAPI | Python Web 框架，提供后端 JSON API 与 OpenAPI 文档。 |
 | LangGraph | LangGraph | 用图编排对话状态与工具调用的 Agent 框架；当前为单一主链（safety → route → think ⇄ act → verify → respond，另有追问与 handoff 出口）。 |

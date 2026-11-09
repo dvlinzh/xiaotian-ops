@@ -2,7 +2,7 @@
 
 目标：像正常客服一样接住场景库里的售前、售后与通用服务诉求——能查的查、能问的问、能办的办，办不了的把情况整理清楚交给人工。当前实现是覆盖售前推荐、查单、改期引导、退款申请与投诉转人工的全栈 demo；退款是其中链路最完整的一条，但不是全部。产品目标与完整的 P/A/G 目标能力矩阵见 `docs/design-intent.md`。
 
-评测机独立为兄弟仓库 `../ttzmchatbot-eval`（ADR-009）。
+评测已迁回产品：后台「评测体系」组四页（评测集 / 评测中心 / 评分项 / Observe），接口前缀 `/api/eval`。兄弟仓库 `../ttzmchatbot-eval` 是上一代的 YAML 跑批形态，保留作参考，不再与产品同步。
 
 ## 能力矩阵
 
@@ -63,30 +63,19 @@ npm run dev
 python scripts/dev_product.py
 ```
 
-### 评测机（独立仓库）
+### 评测（在产品后台内）
 
-```bash
-cd ../ttzmchatbot-eval
-python scripts/dev_eval.py
-```
+评测已迁回产品，接口前缀 `/api/eval`：
 
-评测机后端 `http://127.0.0.1:8010`，前端 `http://localhost:5175`；产品代码路径由 `PRODUCT_ROOT` 指定，默认指向本仓库 `backend/`。
+- **评测集（Dataset）**：一条用例就是一条 Example，带输入（历史 + 本轮消息）与期望（应做、应回复、硬边界、风险期望、必用/禁用能力、参考答案）。点「运行」会真跑一遍 agent，再用已配置的裁判模型按期望判分；没配模型返回 503，不伪造分数。运行记录落在 `eval_case_runs`。
+- **评测中心（Experiment）与评分项（Evaluator）目前是演示数据**：评分项只登记定义，尚未接进任何打分链路，实际判分用的是后端 `app/api/eval_cases.py` 里写死的裁判提示词。
+- **Observe** 是回溯那半条链：读线上真实会话与每轮轨迹，人工标通过/不通过并写下应该怎么答；标注还没回流成评测用例。
 
 默认模型是 DeepSeek（读取 `DEEPSEEK_API_KEY` 或 `LLM_API_KEY`，也可在设置页覆盖）。未配置 Key 时，确定性流程仍可运行，正常回复回落到带事实的最小句。
 
-### Jev 判断模型（可选，默认关闭）
+### Jev 判断模型（上一代配置，产品内未启用）
 
-摘要复核使用 Jev（TypeSafe SystemOne）的结构化判断模型，不是 OpenAI 兼容聊天接口。默认 `JUDGE_ENABLED=0`，不产生调用；启用时设置：
-
-```
-JUDGE_ENABLED=1
-JEV_API_KEY=<typesafe-key>
-JEV_BASE_URL=https://api.typesafe.ai
-JEV_PATH=/v1/systemone
-JEV_MODEL=jev-latest
-```
-
-也可走 OpenRouter：`JEV_BASE_URL=https://openrouter.ai`、`JEV_PATH=/api/alpha/decisions`、`JEV_MODEL=typesafe/jev-1.13`。Jev 只写 `judge_status`，不覆盖程序校验、不阻止人工批准；不可用时标 `judge_unavailable`。
+`JUDGE_ENABLED` 与 `JEV_*` 环境变量仍在 `backend/app/config.py` 里（ADR-003 的摘要复核），但产品代码现在没有调用它们：工单上的 `judge_status` 只展示不参与批准门禁，评测集页的裁判用的是已配置的对话模型。兄弟仓库里的跑批仍按 Jev 那套走。
 
 ### 对话过程面板（常驻）
 
@@ -119,18 +108,18 @@ pytest
 cd frontend
 npm run build
 
-# 发版前评测门禁（在评测机仓库内运行；未校准 judge 默认阻断）
+# 发版前评测门禁（上一代评测机仓库内运行；未校准 judge 默认阻断）
 cd ../ttzmchatbot-eval/backend
 python scripts/eval_gate.py
 ```
 
-评测机每次运行使用独立的内存数据库与干净示例数据；评测数据存放在评测机自己的 SQLite，不写产品库。门禁阈值是目标值，未经真实数据校准，文档中已注明。
+评测集页的跑批在产品内完成：每条用例用独立临时会话跑真实 agent，判分由已配置的裁判模型给出，结果落在产品库的 `eval_case_runs`；不写业务表，跑完清掉临时会话。
 
 ## 目录
 
 - `backend/`：FastAPI、SQLAlchemy/SQLite、LangGraph Agent（单一新主链，当前支持订单查询、退款办理与售前推荐）、模型设置、pytest
 - `frontend/`：React + Vite + TypeScript（顾客聊天、工作台、设置、产品页）
-- `../ttzmchatbot-eval/`：评测机（独立仓库：YAML 测试集、白盒跑批、规则 + Jev + 人工评审、校准、CLI 门禁）
+- `../ttzmchatbot-eval/`：上一代评测机（独立仓库：YAML 测试集、白盒跑批、规则 + Jev + 人工评审、CLI 门禁）；评测已迁回产品后台，这里只作参考
 - `docs/runtime-execution-steps.md`：新主链运行时步骤
 - `docs/ticket-schema.md`：工单字段与状态机
 - `docs/eval-refund.md`：自动评测设计
