@@ -33,6 +33,10 @@ import type {
   ObserveSessionDetail,
   ObserveSessionsResponse,
   ProductDetail,
+  ReleaseRollbackResult,
+  ReleaseSnapshot,
+  ReleaseSnapshotContent,
+  ReleaseSnapshotsResponse,
   Ticket,
   User,
 } from "./types";
@@ -469,5 +473,41 @@ export const api = {
   /** 手动触发一次会话规则扫描，返回本次处理明细 */
   runConversationRules(): Promise<ConversationRulesRunResult> {
     return request("/admin/conversation-rules/run", { method: "POST" });
+  },
+
+  /** 版本与发布：配置快照列表（仅主管） */
+  getReleaseSnapshots(): Promise<ReleaseSnapshotsResponse> {
+    return request("/admin/releases");
+  },
+
+  /** 版本与发布：当前生效的运行时配置（存快照时会存下来的那份） */
+  getReleaseCurrent(): Promise<{ content: ReleaseSnapshotContent }> {
+    return request("/admin/releases/current");
+  },
+
+  /** 版本与发布：发布——把当前配置存一份快照 */
+  createReleaseSnapshot(payload: {
+    name?: string;
+    note?: string;
+  }): Promise<{ snapshot: ReleaseSnapshot }> {
+    return request("/admin/releases", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  /** 版本与发布：快照详情（含存下来的配置内容） */
+  getReleaseSnapshot(id: number): Promise<{ snapshot: ReleaseSnapshot }> {
+    return request(`/admin/releases/${id}`);
+  },
+
+  /** 版本与发布：回滚——按快照还原配置（回滚前自动存一份，可再回滚） */
+  rollbackReleaseSnapshot(id: number): Promise<{ rollback: ReleaseRollbackResult }> {
+    return request(`/admin/releases/${id}/rollback`, { method: "POST" });
+  },
+
+  /** 健康检查：顺带带回 Agent 版本号 */
+  health(): Promise<{ ok: boolean; app: string; version: string }> {
+    return request("/health");
   },
 };

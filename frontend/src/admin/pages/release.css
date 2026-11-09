@@ -244,6 +244,18 @@
   color: var(--ink-3);
 }
 
+/* 操作结果与错误 */
+.admin-shell .rel-page .rel-flash{
+  margin: 8px 0 0;
+  font-size: 11.5px;
+  color: var(--wb-blue, #3b6ea8);
+}
+.admin-shell .rel-page .rel-error{
+  margin: 8px 0 0;
+  font-size: 11.5px;
+  color: var(--wb-red, #b0524a);
+}
+
 /* ---------- 对比数据：四列紧凑对照 ---------- */
 .admin-shell .rel-page .rel-compare{
   margin-top: 12px;

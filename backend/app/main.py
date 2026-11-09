@@ -17,6 +17,7 @@ from .api import (
     eval_datasets,
     observe,
     products,
+    releases,
     settings as settings_api,
     tickets,
 )
@@ -68,7 +69,7 @@ async def lifespan(app: FastAPI):
             await rules_task
 
 
-app = FastAPI(title=settings.app_name, version="0.2.0", lifespan=lifespan)
+app = FastAPI(title=settings.app_name, version=settings.version, lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins,
@@ -87,9 +88,10 @@ app.include_router(observe.router)
 app.include_router(tickets.router)
 app.include_router(products.router)
 app.include_router(settings_api.router)
+app.include_router(releases.router)
 app.include_router(demo.router)
 
 
 @app.get("/api/health")
 def health():
-    return {"ok": True, "app": settings.app_name}
+    return {"ok": True, "app": settings.app_name, "version": settings.version}

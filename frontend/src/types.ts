@@ -780,6 +780,52 @@ export interface ObserveRubric {
   enabled: boolean;
 }
 
+/* 版本与发布：配置快照与回滚（后端 /api/admin/releases） */
+
+/** 快照内容：运行时可改的配置（app_settings 白名单键 + 各 LLM 节点覆盖值） */
+export interface ReleaseSnapshotContent {
+  app_settings: Record<string, string>;
+  llm_nodes: Record<
+    string,
+    {
+      model?: string | null;
+      temperature?: number | null;
+      max_tokens?: number | null;
+      timeout_s?: number | null;
+      enabled?: boolean | null;
+    }
+  >;
+}
+
+/** 一份配置快照 */
+export interface ReleaseSnapshot {
+  id: number;
+  version: string;
+  name: string;
+  note: string;
+  /** 回滚前自动存档时，指向被回滚的那一版 */
+  rollback_of: number | null;
+  created_by_name: string;
+  created_at: string;
+  settings_count: number;
+  nodes_count: number;
+  /** 详情接口才带 */
+  content?: ReleaseSnapshotContent;
+}
+
+export interface ReleaseSnapshotsResponse {
+  snapshots: ReleaseSnapshot[];
+}
+
+/** 回滚结果：改了什么 */
+export interface ReleaseRollbackResult {
+  restored_from: string;
+  /** 回滚前自动存档的那一份 */
+  safety_snapshot_id: number;
+  changed_settings: string[];
+  changed_nodes: string[];
+}
+
 /* 评测集 · Dataset / Example（对齐 LangSmith 术语）
    后端 /api/eval/datasets 与 /api/eval/datasets/{id}/examples，字段名照后端契约。 */
 

@@ -10,6 +10,8 @@ DATA_DIR.mkdir(parents=True, exist_ok=True)
 
 class Settings:
     app_name: str = "TTZM Chatbot Demo"
+    # Agent 代码版本：发布快照与线上状态条都显示它。
+    version: str = "0.2.0"
     database_url: str = os.getenv(
         "DATABASE_URL", f"sqlite:///{(DATA_DIR / 'app.db').as_posix()}"
     )

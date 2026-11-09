@@ -492,6 +492,32 @@ class LLMNodeConfigEvent(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
 
 
+class ReleaseSnapshot(Base):
+    """发布快照：发布时存下的运行时配置，回滚时按它还原。
+
+    只覆盖存在库里、能在后台改的配置（app_settings 与各 LLM 节点的覆盖值）；
+    提示词与工具开关在代码里，不进快照。
+    """
+
+    __tablename__ = "release_snapshots"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    version: Mapped[str] = mapped_column(String(40), index=True)
+    name: Mapped[str] = mapped_column(String(120), default="")
+    note: Mapped[str] = mapped_column(Text, default="")
+    # 快照内容：{"app_settings": {...}, "llm_nodes": {...}}
+    content: Mapped[dict] = mapped_column(JSON, default=dict)
+    # 回滚前自动存的快照标记：rollback_of 指向被回滚的那一版。
+    rollback_of: Mapped[int | None] = mapped_column(
+        ForeignKey("release_snapshots.id"), nullable=True
+    )
+    created_by_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id"), nullable=True
+    )
+    created_by_name: Mapped[str] = mapped_column(String(60), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+
+
 class EvalDataset(Base):
     """评测数据集：LangSmith 式容器，一组样例归在一个集下。"""
 
