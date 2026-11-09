@@ -78,6 +78,11 @@
   .evs-split {
     grid-template-columns: 1fr;
   }
+
+  /* 窄屏时详情排在列表前面：选中用例后不用先滚过整份列表。 */
+  .evs-detail {
+    order: -1;
+  }
 }
 
 .evs-rail {
@@ -87,12 +92,14 @@
   position: sticky;
   top: 16px;
   max-height: calc(100vh - 132px);
+  min-height: 0;
 }
 
 .evs-rail__tools {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  flex: none;
   padding: 9px 10px;
   background: #fff;
   border: 1px solid var(--line);
@@ -115,6 +122,8 @@
   flex-direction: column;
   gap: 3px;
   overflow-y: auto;
+  min-height: 0;
+  flex: 1;
 }
 
 .evs-rail__item {
