@@ -1,4 +1,4 @@
-// 运营中心 · 配置 · LLM 节点：四个节点（safety / route / think / respond）共用一页，
+// 配置 · LLM 节点：四个节点（safety / route / think / respond）共用一页，
 // 页内切换节点；每个节点页内平铺 LLM 配置 / 提示词管理 / 挂载资源。
 import { useState } from "react";
 import { Navigate, useParams } from "react-router-dom";

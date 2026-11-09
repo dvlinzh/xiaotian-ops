@@ -1,4 +1,4 @@
-// 运营中心 · Evaluator：评分器定义（示例数据 · 非实测）。
+// 评测体系 · Evaluator：评分器定义（示例数据 · 非实测）。
 // 术语对齐 LangSmith：Evaluator = 打分器，产出某个 Feedback Key 的分数，可挂到多个 Dataset 上复用。
 // 诚实边界：本页只登记「定义」。这些定义没有接进任何打分链路 ——
 // 当前 Run 的分数来自后端 app/api/eval_cases.py 里写死的裁判提示词（_build_judge_prompt），

@@ -32,7 +32,7 @@ export default function Login() {
         <div className="login-brand">
           <span className="brand-mark">天天周末</span>
           <h1>客服工作台</h1>
-          <p className="muted">退款链路演示 · 示例数据 · 记忆重建</p>
+          <p className="muted">多场景演示 · 示例数据 · 记忆重建</p>
         </div>
         <form onSubmit={submit} className="form-stack">
           <label>

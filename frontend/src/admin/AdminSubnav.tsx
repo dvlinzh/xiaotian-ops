@@ -1,7 +1,7 @@
 import { Link, useLocation } from "react-router-dom";
 import { ADMIN_SUBS } from "./subs";
 
-/** 运营中心页内子导航（配置 / 评测中心 / 评测集 / 版本与发布）；数据看板已移到顶部主导航 */
+/** 页内子导航：LLM 节点 / 资源与工具 / 评测中心 / 评测集 / 版本与发布 */
 export default function AdminSubnav() {
   const { pathname } = useLocation();
   const current = ADMIN_SUBS.find((s) =>
@@ -10,7 +10,7 @@ export default function AdminSubnav() {
   if (!current) return null;
 
   return (
-    <nav className="adm-subnav" aria-label="运营中心模块">
+    <nav className="adm-subnav" aria-label="后台模块">
       {ADMIN_SUBS.map((s) => (
         <Link
           key={s.key}
@@ -24,7 +24,7 @@ export default function AdminSubnav() {
   );
 }
 
-/** 二级页签（配置|模型、评测中心|评测集） */
+/** 二级页签（LLM 节点四节点、资源与工具四类、评测中心|评测集） */
 export function AdminSubtabs() {
   const { pathname } = useLocation();
   const current = ADMIN_SUBS.find((s) =>

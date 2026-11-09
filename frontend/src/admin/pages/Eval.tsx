@@ -1,4 +1,4 @@
-// 运营中心 · Experiment：把一个 Dataset 整批跑一遍的实验列表 + 成绩单（示例数据 · 非实测）。
+// 评测体系 · Experiment：把一个 Dataset 整批跑一遍的实验列表 + 成绩单（示例数据 · 非实测）。
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import type { ReactNode } from "react";

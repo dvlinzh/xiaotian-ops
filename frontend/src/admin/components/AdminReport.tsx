@@ -1,4 +1,4 @@
-// 评测中心、评测集与数据与反馈共用的右侧报告窗；数据全部来自 evaldata.ts 的 EVAL_REPORTS。
+// 评测中心（Experiment）页的报告窗；数据来自 evaldata.ts 的 EVAL_REPORTS。
 import { useEffect } from "react";
 import { Link } from "react-router-dom";
 import { EVAL_REPORTS } from "../data/evaldata";

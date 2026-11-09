@@ -355,7 +355,7 @@
   outline-offset: 2px;
 }
 
-/* ---------- 页内子导航（运营中心） ---------- */
+/* ---------- 页内子导航（后台） ---------- */
 .admin-shell .subnav, .admin-shell .adm-subnav{
   display: inline-flex;
   align-items: center;
@@ -485,7 +485,7 @@
   border-top: 1px solid var(--line-soft);
 }.admin-shell .report__note, .admin-shell .adm-report__note{ font-size: 11.5px; color: var(--ink-3); }.admin-shell.report-open{ overflow: hidden; }
 
-/* ---------- 页内子导航（运营中心） ---------- */
+/* ---------- 页内子导航（后台） ---------- */
 
 /* ---------- DAG 运行图（顾客端 / 配置试运行 / 模型试运行共用） ---------- */
 .admin-shell .dag, .admin-shell .sf-dag, .admin-shell .cfg-dag, .admin-shell .mdl-dag{ display: flex; align-items: stretch; gap: 8px; }.admin-shell .dag__node, .admin-shell .sf-dag__node, .admin-shell .cfg-dag__node, .admin-shell .mdl-dag__node{

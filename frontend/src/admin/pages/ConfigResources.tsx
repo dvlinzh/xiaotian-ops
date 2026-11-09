@@ -1,4 +1,4 @@
-// 运营中心 · 配置 · 资源与工具：Tools / Skills / 知识库 / 连接器合并一页，页内切换。
+// 配置 · 资源与工具：Tools / Skills / 知识库 / 连接器合并一页，页内切换。
 import { useParams } from "react-router-dom";
 
 import { AdminSubtabs } from "../AdminSubnav";

@@ -1,4 +1,4 @@
-/* 运营中心 · Dataset 页（Example / Run / Version）
+/* 评测体系 · Dataset 页（Example / Run / Version）
    术语对齐 LangSmith：Dataset = Example 的集合；Example = 一条可编辑的样例；
    Run = 把一条 Example 真跑一次；Version = Example 的版本号。
    作用域：规则只写 evs-*，不依赖 .admin-shell 后代选择器——抽屉 portal 出去也能用。

@@ -9,7 +9,7 @@ DATA_DIR.mkdir(parents=True, exist_ok=True)
 
 
 class Settings:
-    app_name: str = "TTZM Refund Demo"
+    app_name: str = "TTZM Chatbot Demo"
     database_url: str = os.getenv(
         "DATABASE_URL", f"sqlite:///{(DATA_DIR / 'app.db').as_posix()}"
     )

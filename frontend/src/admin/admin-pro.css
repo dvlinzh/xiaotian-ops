@@ -433,7 +433,7 @@
   flex-shrink: 0;
 }
 
-/* ---------- 运营中心 tab ---------- */
+/* ---------- 页内子导航 ---------- */
 .admin-shell.admin-pro .adm-subnav,
 .admin-shell.admin-pro .subnav {
   display: flex;

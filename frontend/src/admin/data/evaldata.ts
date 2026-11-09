@@ -1,5 +1,5 @@
-// 测试中心 · 评测中心与评测集的演示数据。口径来源：docs/后台原型/演示数据口径.md、
-// eval.html 与 shell.html 里的报告窗；数字与数据与反馈页共用同一套。
+// 评测体系 · 评测中心与评测集的演示数据。口径来源：docs/后台原型/演示数据口径.md、
+// eval.html 与 shell.html 里的报告窗；这批数字与总览页共用同一套。
 import type { OpsTone } from "./ops";
 
 export type EvalSetSummary = {
@@ -190,7 +190,7 @@ export type EvalReport = {
   judge: string;
 };
 
-/** 判定报告：评测中心、评测集与数据与反馈页共用，内容照原型 shell.html 的报告窗 */
+/** 判定报告：评测中心页的报告窗，内容照原型 shell.html */
 export const EVAL_REPORTS: Record<string, EvalReport> = {
   "R-012": {
     id: "R-012",

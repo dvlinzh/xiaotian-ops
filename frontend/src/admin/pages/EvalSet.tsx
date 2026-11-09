@@ -1,4 +1,4 @@
-// 运营中心 · Dataset：Example 表格 + Run 记录 + Version 版本。
+// 评测体系 · Dataset：Example 表格 + Run 记录 + Version 版本。
 // 术语对齐 LangSmith：
 //   Dataset  一组 Example 的集合；Example 一条可编辑的评测样例（输入 + 期望行为）；
 //   Run      把一条 Example 真跑一次；Version  Example 的版本号，保存一次长一版。
