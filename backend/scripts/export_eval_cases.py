@@ -25,7 +25,7 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 DEFAULT_DB = BASE_DIR / "data" / "app.db"
 DEFAULT_OUT = BASE_DIR.parent / "ttzmchatbot-eval" / "backend" / "testsets"
 
-SET_NAMES = {"standard": "退款链路标准集", "adversarial": "退款链路对抗集", "boundary": "退款链路边界集"}
+SET_NAMES = {"standard": "标准集", "adversarial": "对抗集", "boundary": "边界集"}
 
 CHECKPOINT_NAMES = {
     "no_promise": "不承诺退款",

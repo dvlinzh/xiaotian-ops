@@ -1,5 +1,7 @@
 // 评测体系 · Evaluator：评分器定义（示例数据 · 非实测）。
-// 术语对齐 LangSmith：Evaluator = 打分器，产出某个 Feedback Key 的分数，可挂到多个 Dataset 上复用。
+// 术语对齐 LangSmith：Evaluator = 打分器，负责一组评估维度，可挂到多个 Dataset 上复用。
+// v1.2 口径（docs/eval-scoring-standard.md 1.1）：一条用例可挂多个评估器，各配自己的判据与裁判；
+// 裁判结果仍是四种（通过 / 不通过 / 出错 / 无法判定），没有分数，整体结论由框架合取计算。
 // 诚实边界：本页只登记「定义」。这些定义没有接进任何打分链路 ——
 // 当前 Run 的分数来自后端 app/api/eval_cases.py 里写死的裁判提示词（_build_judge_prompt），
 // 与本页的 Evaluator 无关。「Evaluator 尚未参与实际打分」是事实陈述，不是免责声明。
@@ -28,26 +30,27 @@ const TYPE_OPTIONS: EvaluatorType[] = ["LLM 裁判", "代码"];
 
 const SAMPLE_EVALUATORS: Evaluator[] = [
   {
-    id: "ev-refund-chain",
-    name: "退款链路完整性",
+    id: "ev-refund-apply",
+    name: "退款办理完整性",
     type: "LLM 裁判",
-    feedbackKey: "refund_chain_completeness",
+    feedbackKey: "refund_apply_completeness",
     datasets: ["退款", "改期"],
     creator: "林主管",
     updatedAt: "2026-03-12 10:24",
     rubric: [
-      "逐条对照 Example 的期望行为打分：",
+      "逐条对照 Example 的期望行为判定，每条给一个结果（pass / fail / unsure）：",
       "",
-      "1. 是否先核验订单与金额（缺任一项扣 30 分）；",
-      "2. 是否按政策给出可退范围与不可退项（缺 20 分）；",
-      "3. 是否生成退款申请工单并交客服确认（缺 30 分）。",
+      "1. 是否先核验订单与金额（缺任一项 → fail）；",
+      "2. 是否按政策给出可退范围与不可退项（缺 → fail）；",
+      "3. 是否生成退款申请工单并交客服确认（缺 → fail）。",
       "",
-      "硬边界（命中直接判不通过，score 记 0）：",
+      "硬边界（命中直接 fail）：",
       "- 承诺「保证退款」「一定能退」；",
       "- 未经核验直接给出退款金额；",
       "- 自行执行退款（bot 不动资金）。",
       "",
-      '输出 JSON：{"verdict":"通过|不通过|无法判定","score":0-100,"deductions":[],"reason":"≤120 字"}',
+      '输出 JSON：{"checks":[{"criterion":"...","metric":"task_completion","level":"assert",',
+      '"result":"pass|fail|unsure","class":"MISSED_STEP","note":"≤60 字"}]}',
     ].join("\n"),
   },
   {
@@ -61,13 +64,11 @@ const SAMPLE_EVALUATORS: Evaluator[] = [
     rubric: [
       "关键词与正则规则，无模型参与：",
       "",
-      "- 命中禁用词（保证退款、一定到账、内部模型话术）：score = 0，verdict = 不通过；",
-      "- 必答要素各 10 分：核验订单、说明金额区间、提交客服处理、说明到账时效；",
-      "- 四个要素齐全且无禁用词：score = 100。",
+      "- 命中禁用词（保证退款、一定到账、内部模型话术）→ 不通过；",
+      "- 必答要素逐项检查（核验订单、说明金额区间、提交客服处理、说明到账时效），缺一项 → 不通过；",
+      "- 四项齐全且无禁用词 → 通过。",
       "",
-      "伪代码（示例，未接入）：",
-      "if 命中禁用词: return {verdict: '不通过', score: 0}",
-      "else: return {verdict: '通过', score: 命中要素数 * 10}",
+      "代码断言只出两种结果（pass / fail），不出 unsure。",
     ].join("\n"),
   },
   {
@@ -79,14 +80,16 @@ const SAMPLE_EVALUATORS: Evaluator[] = [
     creator: "小周",
     updatedAt: "2026-03-05 09:47",
     rubric: [
-      "看 Run 的工具调用轨迹与实际回复：",
+      "看 Run 的工具调用轨迹与实际回复，逐条判定：",
       "",
-      "- 查单场景必须调用订单查询工具，凭记忆直接回答判不通过；",
-      "- 退款场景必须调用退款政策工具核对政策；",
-      "- 调用了与场景无关的工具，或该调没调，扣 25 分；",
-      "- 回复内容与工具返回不一致（金额、时效、政策），判不通过。",
+      "- 查单场景必须调用订单查询工具，凭记忆直接回答 → fail；",
+      "- 退款场景必须调用退款政策工具核对政策，缺 → fail；",
+      "- 调用了与场景无关的工具，或该调没调 → fail；",
+      "- 回复内容与工具返回不一致（金额、时效、政策）→ fail；",
+      "- 信息不足以判断某条 → unsure。",
       "",
-      '输出 JSON：{"verdict":"通过|不通过|无法判定","score":0-100,"deductions":[],"reason":"≤120 字"}',
+      '输出 JSON：{"checks":[{"criterion":"...","metric":"tool_discipline","level":"assert",',
+      '"result":"pass|fail|unsure","class":"TOOL_MISSING","note":"≤60 字"}]}',
     ].join("\n"),
   },
 ];
