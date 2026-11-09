@@ -44,6 +44,7 @@ node_modules/
 docs/designs/
 docs/adr/
 docs/archive/
+docs/后台原型/
 openspec/
 design.md
 docs/refund-chain-design.md
@@ -56,3 +57,9 @@ graphify-out/
 
 # 演示验收输出
 backend/scripts/*.out.json
+
+# 本地运行产物与一次性脚本
+backend/app.db
+*.bak
+/fix-fonts.py
+frontend/%TEMP%/
