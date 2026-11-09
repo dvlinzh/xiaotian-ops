@@ -47,4 +47,18 @@ def chat_completion(
             response = client.chat.completions.create(**kwargs)
         else:
             raise
+    # 把真实 token 用量记进本轮 debug 轨迹（评测单条测试与过程展示都用它，不估算）
+    usage = getattr(response, "usage", None)
+    if usage is not None:
+        try:
+            from .core import debug as core_debug
+
+            recorder = core_debug.current_recorder()
+            if recorder is not None:
+                recorder.record_usage(
+                    "",
+                    usage.model_dump() if hasattr(usage, "model_dump") else dict(usage),
+                )
+        except Exception:  # noqa: BLE001 - 记录失败不影响模型调用
+            pass
     return response.choices[0].message.content or ""

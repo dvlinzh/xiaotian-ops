@@ -109,6 +109,7 @@ def _debug_payload(
         "think_decision": result.get("think_decision"),
         "nodes": trace.get("nodes", []),
         "model_calls": trace.get("model_calls", []),
+        "usages": trace.get("usages", []),
         "snapshots": snapshots,
         "tasks": [conversation_state.serialize_task(item) for item in state.tasks],
         "facts": [conversation_state.serialize_fact(item) for item in state.facts],

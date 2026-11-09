@@ -54,10 +54,24 @@ class TurnRecorder:
     nodes: list[dict] = field(default_factory=list)
     model_calls: list[dict] = field(default_factory=list)
     snapshots: dict = field(default_factory=dict)
+    # 模型返回的 token 用量（有的实现不返回 usage 时为空列表）
+    usages: list[dict] = field(default_factory=list)
 
     def record_node(self, name: str, started: float, returned_keys=None) -> None:
         self.nodes.append(
             {"name": name, "ms": _round_ms(started), "keys": list(returned_keys or [])}
+        )
+
+    def record_usage(self, node_id: str, usage: object) -> None:
+        if not isinstance(usage, dict):
+            return
+        self.usages.append(
+            {
+                "node_id": node_id,
+                "prompt_tokens": int(usage.get("prompt_tokens") or 0),
+                "completion_tokens": int(usage.get("completion_tokens") or 0),
+                "total_tokens": int(usage.get("total_tokens") or 0),
+            }
         )
 
     def record_model_call(
@@ -86,6 +100,7 @@ class TurnRecorder:
             "nodes": list(self.nodes),
             "model_calls": list(self.model_calls),
             "snapshots": dict(self.snapshots),
+            "usages": list(self.usages),
         }
 
 
