@@ -680,7 +680,7 @@ export default function ExampleCard({
         >
           {example.version}
           <span className="evc-versionbtn__more">
-            {versions ? `· 历史 ${versions.length} 版` : "· 历史版本"}
+            {versions ? `历史 ${versions.length} 版` : "历史版本"}
           </span>
           {showVersions ? "▴" : "▾"}
         </button>

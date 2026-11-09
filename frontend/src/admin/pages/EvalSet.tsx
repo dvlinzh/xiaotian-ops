@@ -145,36 +145,6 @@ export default function EvalSet() {
             一份用例数据集，用 Split 划分；一条 Example 可同时属于多个 Split。
           </p>
         </div>
-        <div className="adm-page-actions">
-          <label className="evs-field-inline">
-            <span>Split</span>
-            <select
-              className="adm-input"
-              value={activeSplit}
-              onChange={(event) => setActiveSplit(event.target.value)}
-            >
-              <option value="">全部（{examples.length}）</option>
-              {splits.map((split) => (
-                <option key={split.id} value={split.id}>
-                  {split.name}（{split.example_count}）
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="evs-field-inline">
-            <span>风险</span>
-            <select
-              className="adm-input"
-              value={riskFilter}
-              onChange={(event) => setRiskFilter(event.target.value)}
-            >
-              <option value="全部">全部风险</option>
-              <option value="高">高风险</option>
-              <option value="中">中风险</option>
-              <option value="低">低风险</option>
-            </select>
-          </label>
-        </div>
       </header>
 
       <div className="evs-tabbar">
@@ -205,6 +175,32 @@ export default function EvalSet() {
                 value={keyword}
                 onChange={(event) => setKeyword(event.target.value)}
               />
+              <div className="evs-rail__filters">
+                <select
+                  className="adm-input"
+                  value={activeSplit}
+                  onChange={(event) => setActiveSplit(event.target.value)}
+                  aria-label="按 Split 筛选"
+                >
+                  <option value="">全部 Split</option>
+                  {splits.map((split) => (
+                    <option key={split.id} value={split.id}>
+                      {split.name}（{split.example_count}）
+                    </option>
+                  ))}
+                </select>
+                <select
+                  className="adm-input"
+                  value={riskFilter}
+                  onChange={(event) => setRiskFilter(event.target.value)}
+                  aria-label="按风险筛选"
+                >
+                  <option value="全部">全部风险</option>
+                  <option value="高">高风险</option>
+                  <option value="中">中风险</option>
+                  <option value="低">低风险</option>
+                </select>
+              </div>
               <span className="evc-muted">共 {filtered.length} 条 Examples</span>
             </div>
             <ul className="evs-rail__list">

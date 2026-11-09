@@ -113,6 +113,17 @@
   width: 100%;
 }
 
+.evs-rail__filters {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px;
+}
+
+.evs-rail__filters select {
+  width: 100%;
+  min-width: 0;
+}
+
 .evs-rail__tools .adm-btn {
   align-self: flex-start;
 }
