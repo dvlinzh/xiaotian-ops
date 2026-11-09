@@ -45,8 +45,8 @@ def test_supervisor_reads_node_configs(client, seeded):
         "respond",
     }
     think = next(item for item in body if item["node_id"] == "think")
-    assert think["max_tokens"] == 3000
-    assert think["timeout_s"] == 90
+    assert think["max_tokens"] == 8192
+    assert think["timeout_s"] == 180
     assert think["enabled"] is True
     assert "api_key" not in json.dumps(body, ensure_ascii=False)
 
@@ -62,18 +62,18 @@ def test_supervisor_updates_node_config_with_audit(client, db, seeded):
     body = response.json()
     assert body["temperature"] == 0.5
     assert body["max_tokens"] == 4096
-    assert body["timeout_s"] == 90  # 未覆盖字段保持默认
+    assert body["timeout_s"] == 180  # 未覆盖字段保持默认
 
     events = db.query(LLMNodeConfigEvent).all()
     assert len(events) == 1
     assert events[0].node_id == "think"
-    assert events[0].before["max_tokens"] == 3000
+    assert events[0].before["max_tokens"] == 8192
     assert events[0].after["max_tokens"] == 4096
 
     # 其他节点不受影响
     listing = client.get("/api/settings/llm-nodes", headers=headers).json()
     respond = next(item for item in listing if item["node_id"] == "respond")
-    assert respond["max_tokens"] == 2000
+    assert respond["max_tokens"] == 4096
 
 
 def test_invalid_node_values_rejected(client, seeded):

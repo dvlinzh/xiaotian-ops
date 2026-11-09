@@ -59,30 +59,44 @@ def test_chat_exposes_task_and_traces(client, seeded, monkeypatch):
             )
         if node_id == "think":
             calls["think"] += 1
+            understanding = {
+                "intent": "order_query",
+                "goal": "查订单并告知状态",
+                "entities": {"order_no": "8821"},
+                "missing": [],
+                "ambiguity": None,
+                "capabilities_needed": ["order_query"],
+                "confidence": 0.9,
+                "reason": "顾客报了订单号 8821",
+            }
             if calls["think"] == 1:
                 return json.dumps(
                     {
+                        "understanding": understanding,
+                        "thought": "顾客报了订单号 8821，先查订单。",
                         "action": "tool",
-                        "sop": "order_query",
-                        "goal": "查订单",
-                        "slots": [
-                            {"slot": "order_no", "value": "8821", "quote": "订单 8821"}
-                        ],
-                        "plan": {
+                        "plan": {"steps": ["get_order"], "current": 0},
+                        "plan_step": {
                             "tool": "get_order",
                             "args": {"order_no": "8821"},
                         },
+                        "slots": [
+                            {"slot": "order_no", "value": "8821", "quote": "订单 8821"}
+                        ],
+                        "ready_to_reply": False,
                     }
                 )
             return json.dumps(
                 {
+                    "understanding": understanding,
+                    "thought": "订单已查到，按 reply_intent 回状态与出行时间。",
                     "action": "reply",
-                    "sop": "order_query",
-                    "goal": "告知状态",
                     "reply_intent": {
                         "order_no": "8821",
                         "fields": ["status", "travel_time"],
                     },
+                    "plan": {"steps": [], "current": 0},
+                    "ready_to_reply": True,
                 }
             )
         if node_id == "respond":
@@ -314,7 +328,7 @@ def test_evidence_upload_rejects_bad_type(client, db, seeded, tmp_path, monkeypa
     db.commit()
     response = client.post(
         "/api/chat/S-evi-bad/evidence",
-        files={"file": ("notes.pdf", b"%PDF-1.4", "application/pdf")},
+        files={"file": ("notes.txt", b"plain text", "text/plain")},
     )
     assert response.status_code == 400
     assert "图片" in response.json()["detail"]

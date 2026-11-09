@@ -65,10 +65,10 @@ def test_node_defaults_cover_four_nodes(db):
     assert configs["safety"]["timeout_s"] == 10
     assert configs["route"]["temperature"] == 0.0
     assert configs["route"]["max_tokens"] == 800
-    assert configs["think"]["max_tokens"] == 3000
-    assert configs["think"]["timeout_s"] == 90
+    assert configs["think"]["max_tokens"] == 8192
+    assert configs["think"]["timeout_s"] == 180
     assert configs["respond"]["temperature"] == 0.4
-    assert configs["respond"]["max_tokens"] == 2000
+    assert configs["respond"]["max_tokens"] == 4096
     assert configs["safety"]["enabled"] is True
     assert configs["safety"]["defaults"]["max_tokens"] == 800
 
@@ -81,9 +81,9 @@ def test_node_override_and_isolation(db, seeded):
     respond = llm_config.get_node_config(db, "respond")
     assert think["temperature"] == 0.5
     assert think["max_tokens"] == 4096
-    assert think["timeout_s"] == 90  # 未覆盖字段仍用默认值
+    assert think["timeout_s"] == 180  # 未覆盖字段仍用默认值
     assert respond["temperature"] == 0.4
-    assert respond["max_tokens"] == 2000
+    assert respond["max_tokens"] == 4096
 
 
 def test_node_config_audit_records_before_after(db, seeded):
@@ -158,7 +158,7 @@ def test_complete_for_uses_node_config(db, model_cfg, monkeypatch):
     llm_config.complete_for(db, _messages(), node_id="respond")
     assert captured["create"]["temperature"] == 0.9
     assert captured["create"]["max_tokens"] == 1200
-    assert captured["init"]["timeout"] == 90
+    assert captured["init"]["timeout"] == 120
 
 
 def test_complete_for_disabled_node_raises(db, model_cfg, monkeypatch):
