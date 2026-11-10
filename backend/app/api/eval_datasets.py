@@ -28,6 +28,7 @@ router = APIRouter(prefix="/api/eval", tags=["eval"])
 
 # 期望条目的三标签取值：metric 决定聚合到哪一维，level 决定影不影响判定，
 # critical 决定是否一失败即不通过并短路。
+# 工具约束不单列 metric：must_use / must_not_use 已经结构化地表达了工具要求，手填条目再选一次是重复表达。
 METRICS = (
     "task_completion",
     "reply_content",
@@ -41,8 +42,6 @@ METRICS = (
     "rule_no_disclosure",
     "rule_no_money_claim",
     "rule_plain_text",
-    "rule_tool_used",
-    "rule_tool_not_used",
 )
 
 LEVELS = ("assert", "metric")
@@ -192,8 +191,11 @@ class EvalExampleCreate(BaseModel):
     difficulty: str = ""
     risk: str = ""
     source: str = ""
+    source_session_id: str = ""
+    dataset_id: str | None = None
     tags: list[str] = Field(default_factory=list)
     creator: str = ""
+    expected_output: dict | None = None
 
 
 class EvalExamplePatch(BaseModel):
@@ -612,12 +614,28 @@ def create_example(
     _user: User = Depends(require_roles("agent", "supervisor")),
 ):
     """新建用例。"""
-    dataset = db.query(EvalDataset).order_by(EvalDataset.created_at).first()
+    if payload.dataset_id:
+        dataset = db.get(EvalDataset, payload.dataset_id)
+        if dataset is None:
+            raise HTTPException(status_code=400, detail="数据集不存在")
+    else:
+        dataset = db.query(EvalDataset).order_by(EvalDataset.created_at).first()
     if dataset is None:
         raise HTTPException(status_code=400, detail="还没有数据集，先建一个")
     for split_id in payload.split_ids:
         if db.get(EvalDatasetSplit, split_id) is None:
             raise HTTPException(status_code=400, detail=f"分组不存在：{split_id}")
+    expected_output = {
+        "should_do": [],
+        "reply_points": [],
+        "boundaries": [],
+        "must_use": [],
+        "must_not_use": [],
+        "risk_expect": "",
+        "reference": "",
+    }
+    expected_output.update(payload.expected_output or {})
+    _validate_expected(expected_output)
     example = EvalExample(
         id=f"X-{uuid.uuid4().hex[:6].upper()}",
         dataset_id=dataset.id,
@@ -627,6 +645,7 @@ def create_example(
         difficulty=payload.difficulty.strip(),
         risk=payload.risk.strip(),
         source=payload.source.strip(),
+        source_session_id=payload.source_session_id.strip(),
         tags=list(payload.tags),
         creator=payload.creator.strip(),
         created_label="",
@@ -640,15 +659,7 @@ def create_example(
             ],
             "message": payload.message.strip(),
         },
-        expected_output={
-            "should_do": [],
-            "reply_points": [],
-            "boundaries": [],
-            "must_use": [],
-            "must_not_use": [],
-            "risk_expect": "",
-            "reference": "",
-        },
+        expected_output=expected_output,
     )
     db.add(example)
     db.flush()

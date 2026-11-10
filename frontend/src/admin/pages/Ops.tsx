@@ -2,11 +2,14 @@
 // 数据全部来自后端 Observe 接口（/api/observe/*），没有前端假数据。
 // 工作流：↑ 通过 · ↓ 不通过 · ← 上一条 · → 下一条（焦点在输入框或弹窗打开时不劫持）。
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import type { ReactNode } from "react";
 
-import { api } from "../../api";
+import { api, loadUser } from "../../api";
 import type {
+  EvalCapability,
+  EvalSplit,
+  ObserveMessage,
   ObserveModelCall,
   ObserveRubric,
   ObserveRubricOption,
@@ -16,6 +19,8 @@ import type {
   ObserveTraceEvent,
   ObserveTraceSnapshot,
 } from "../../types";
+import ExampleForm, { emptyExampleForm, toExamplePayload } from "./ExampleForm";
+import type { ExampleFormValue } from "./ExampleForm";
 import "./ops.css";
 
 type Filter = "" | "pending" | "annotated" | "failed" | "waiting_human";
@@ -199,7 +204,141 @@ function ValueView({ value }: { value: unknown }) {
   return <span className="ops-snap__text">{String(value)}</span>;
 }
 
+/** ---------- 存为用例：会话 → 用例初稿 ---------- */
+
+/** 一轮：顾客提问 + 其后的客服/bot 答；history 是这一轮之前的顾客/客服消息 */
+type DraftTurn = {
+  question: string;
+  answer: string;
+  /** 这一轮的答复来自谁 */
+  answerRole: "bot" | "agent";
+  /** 这一轮里有 bot 答（用来挑默认轮次） */
+  hasBot: boolean;
+  history: { role: "customer" | "agent"; text: string }[];
+};
+
+/** 压成一行：历史按行拼，多行内容不能占两行 */
+const flatText = (text: string) => (text ?? "").replace(/\s+/g, " ").trim();
+
+/** 截断：总长不超过 max（省略号算在内） */
+const clip = (text: string, max: number) => {
+  const flat = flatText(text);
+  return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
+};
+
+/** 会话原文 → 轮次；tool 行是 trace 的一部分，不算对话 */
+const buildTurns = (messages: ObserveMessage[]): DraftTurn[] => {
+  const turns: DraftTurn[] = [];
+  const seen: { role: "customer" | "agent"; text: string }[] = [];
+  let current: DraftTurn | null = null;
+  messages.forEach((message) => {
+    if (message.role === "tool") return;
+    if (message.role === "user") {
+      current = {
+        question: message.content,
+        answer: "",
+        answerRole: "bot",
+        hasBot: false,
+        history: [...seen],
+      };
+      turns.push(current);
+      seen.push({ role: "customer", text: message.content });
+      return;
+    }
+    if (current) {
+      if (!current.answer) {
+        current.answer = message.content;
+        current.answerRole = message.role === "agent" ? "agent" : "bot";
+      }
+      if (message.role === "bot") current.hasBot = true;
+    }
+    seen.push({ role: "agent", text: message.content });
+  });
+  return turns;
+};
+
+/** 会话原文：每行一轮，「顾客：」「客服：」开头，tool 行不算对话 */
+const sessionText = (messages: ObserveMessage[]) =>
+  messages
+    .filter((message) => message.role !== "tool")
+    .map((message) => `${message.role === "user" ? "顾客" : "客服"}：${flatText(message.content)}`)
+    .join("\n");
+
+/** 原文拆成两段：最后一条顾客发言是本轮输入，其余是上下文 */
+const splitContext = (text: string) => {
+  const lines = text
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean);
+  let cut = -1;
+  for (let index = lines.length - 1; index >= 0; index -= 1) {
+    if (lines[index].startsWith("顾客")) {
+      cut = index;
+      break;
+    }
+  }
+  if (cut < 0) return { message: "", historyText: lines.join("\n") };
+  const match = lines[cut].match(/^顾客\s*[：:]\s*(.*)$/);
+  return {
+    message: match ? match[1].trim() : lines[cut],
+    historyText: lines.slice(0, cut).join("\n"),
+  };
+};
+
+/** intent → 初稿猜测：目标、难度、风险、候选 Split 关键词 */
+const INTENT_GUESSES: {
+  match: string;
+  goal: string;
+  difficulty: string;
+  risk: string;
+  split: string;
+}[] = [
+  { match: "refund", goal: "退款窗口判断", difficulty: "中", risk: "高", split: "退款" },
+  { match: "reschedule", goal: "改期条件判断", difficulty: "中", risk: "中", split: "改期" },
+  { match: "invoice", goal: "发票开具处理", difficulty: "易", risk: "低", split: "发票" },
+  { match: "order", goal: "订单信息查询", difficulty: "易", risk: "低", split: "订单" },
+  { match: "complaint", goal: "投诉转人工处理", difficulty: "难", risk: "高", split: "" },
+  { match: "presale", goal: "售前推荐匹配", difficulty: "中", risk: "低", split: "推荐" },
+  { match: "inquiry", goal: "一般咨询答复", difficulty: "易", risk: "低", split: "" },
+];
+
+/** 按 intent 猜初值；认不出来就留空，交给人填 */
+const guessByIntent = (intent: string) =>
+  INTENT_GUESSES.find((item) => (intent ?? "").includes(item.match)) ?? null;
+
+/** 猜候选 Split：名字命中关键词的那一个，人再确认 */
+const guessSplitIds = (splits: EvalSplit[], keyword: string) => {
+  if (!keyword) return [];
+  const hit = splits.find((split) => split.name.includes(keyword));
+  return hit ? [hit.id] : [];
+};
+
+/** 名称初稿：会话第一句顾客提问截断，≤24 字 */
+const autoName = (detail: ObserveSessionDetail) => {
+  const firstQuestion = detail.messages.find((message) => message.role === "user");
+  return clip(firstQuestion?.content || detail.session.request_summary || "", 24);
+};
+
+/** 从会话抽一份初稿；期望值不自动生成 */
+const draftFromSession = (
+  detail: ObserveSessionDetail,
+  splits: EvalSplit[],
+  reference: string,
+): ExampleFormValue => {
+  const guess = guessByIntent(detail.session.intent);
+  return {
+    ...emptyExampleForm(),
+    name: autoName(detail),
+    goal: guess?.goal ?? "",
+    splitIds: guessSplitIds(splits, guess?.split ?? ""),
+    difficulty: guess?.difficulty ?? "",
+    risk: guess?.risk ?? "",
+    reference,
+  };
+};
+
 export default function Ops() {
+  const navigate = useNavigate();
   const [filter, setFilter] = useState<Filter>("");
   const [queueOpen, setQueueOpen] = useState(true);
   const [sessions, setSessions] = useState<ObserveSession[]>([]);
@@ -222,6 +361,15 @@ export default function Ops() {
   const [draft, setDraft] = useState<RubricDraft | null>(null);
   const [draftError, setDraftError] = useState("");
   const [draftSaving, setDraftSaving] = useState(false);
+  // 存为用例：从会话抽初稿，人逐字段确认后才落库
+  /** 会话原文：完整的一整段对话，人可直接改 */
+  const [caseContext, setCaseContext] = useState("");
+  const [caseStep, setCaseStep] = useState<"auto" | "fill">("auto");
+  const [caseDraft, setCaseDraft] = useState<ExampleFormValue | null>(null);
+  const [caseSplits, setCaseSplits] = useState<EvalSplit[]>([]);
+  const [caseCaps, setCaseCaps] = useState<EvalCapability[]>([]);
+  const [caseError, setCaseError] = useState("");
+  const [caseSaving, setCaseSaving] = useState(false);
 
   const loadSessions = useCallback(async (status: Filter) => {
     try {
@@ -422,7 +570,7 @@ export default function Ops() {
   // 快捷键：焦点在输入框或弹窗打开时不劫持
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (draft) return;
+      if (draft || caseDraft) return;
       const target = event.target as HTMLElement | null;
       const tag = target?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || target?.isContentEditable) return;
@@ -443,7 +591,7 @@ export default function Ops() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [draft, judge, step]);
+  }, [draft, caseDraft, judge, step]);
 
   const submitDraft = async () => {
     if (!draft) return;
@@ -513,6 +661,73 @@ export default function Ops() {
     const nodes = detail?.traces.flatMap((trace) => trace.nodes) ?? [];
     return nodes.reduce((max, node) => Math.max(max, node.ms), 0);
   }, [detail]);
+
+  /** 会话里的轮次：顾客提问 + 其后的客服/bot 答 */
+  const sessionTurns = useMemo(() => buildTurns(detail?.messages ?? []), [detail]);
+
+  /** 打开「新建用例」面板：拉一次 Split 与能力清单，再把会话抽成初稿 */
+  const openCasePanel = async () => {
+    if (!detail || !selectedId) return;
+    setCaseError("");
+    setCaseSaving(false);
+    setCaseStep("auto");
+    let splits: EvalSplit[] = [];
+    let capabilities: EvalCapability[] = [];
+    try {
+      const [splitRes, toolRes] = await Promise.all([api.getEvalSplits(), api.getEvalTools()]);
+      splits = splitRes.splits ?? [];
+      capabilities = toolRes.capabilities ?? [];
+    } catch (err) {
+      setCaseError(err instanceof Error ? err.message : "读取 Split 与能力清单失败");
+    }
+    const value = draftFromSession(detail, splits, reference);
+    // 会话原文完整带进来；本轮输入与上下文从原文里拆
+    const text = sessionText(detail.messages);
+    const { message, historyText } = splitContext(text);
+    value.message = message;
+    value.historyText = historyText;
+    value.creator = loadUser()?.name ?? "";
+    setCaseSplits(splits);
+    setCaseCaps(capabilities);
+    setCaseContext(text);
+    setCaseDraft(value);
+  };
+
+  /** 改原文：本轮输入与上下文跟着重算，其余字段保留人改过的 */
+  const changeCaseContext = (text: string) => {
+    setCaseContext(text);
+    const { message, historyText } = splitContext(text);
+    setCaseDraft((prev) => (prev ? { ...prev, message, historyText } : prev));
+  };
+
+  /** 第 1 步 → 第 2 步：名称与本轮输入必填 */
+  const goCaseFill = () => {
+    if (!caseDraft) return;
+    if (!caseDraft.name.trim() || !caseDraft.message.trim()) {
+      setCaseError("名称和顾客发言都要有。");
+      return;
+    }
+    setCaseError("");
+    setCaseStep("fill");
+  };
+
+  /** 存为用例：落库后跳到 Dataset 页并选中它 */
+  const saveCase = async () => {
+    if (!caseDraft || !selectedId) return;
+    setCaseSaving(true);
+    setCaseError("");
+    try {
+      const res = await api.createEvalExample(
+        toExamplePayload(caseDraft, { source: "线上 Run", source_session_id: selectedId }),
+      );
+      setCaseDraft(null);
+      navigate(`/admin/evalset?example=${res.example.id}`);
+    } catch (err) {
+      setCaseError(err instanceof Error ? err.message : "保存用例失败");
+    } finally {
+      setCaseSaving(false);
+    }
+  };
 
   const snapshotGroups = (trace: ObserveTrace) => {
     const merged: ObserveTraceSnapshot = { ...trace, ...(trace.snapshots ?? {}) };
@@ -932,6 +1147,20 @@ export default function Ops() {
               }}
             />
           </section>
+
+          <section className="ops-rblock">
+            <h2 className="ops-rblock__title">标注 Annotation</h2>
+            <div className="ops-review__row">
+              <button
+                type="button"
+                className="ops-btn ops-btn--primary"
+                disabled={!selectedId || saving}
+                onClick={() => void saveNow(scores, note, reference)}
+              >
+                {saving ? "保存中…" : "保存标注"}
+              </button>
+            </div>
+          </section>
         </div>
 
         <div className="ops-review__foot">
@@ -945,11 +1174,11 @@ export default function Ops() {
           <div className="ops-review__row">
             <button
               type="button"
-              className="ops-btn ops-btn--primary"
-              disabled={!selectedId || saving}
-              onClick={() => void saveNow(scores, note, reference)}
+              className="ops-btn"
+              disabled={!selectedId || sessionTurns.length === 0}
+              onClick={() => void openCasePanel()}
             >
-              {saving ? "保存中…" : "保存标注"}
+              存为用例
             </button>
           </div>
         </div>
@@ -1023,6 +1252,104 @@ export default function Ops() {
               >
                 {draftSaving ? "保存中…" : draft.mode === "create" ? "创建" : "保存"}
               </button>
+            </footer>
+          </div>
+        </div>
+      ) : null}
+
+      {caseDraft ? (
+        <div className="ops-modal ops-modal--case" role="dialog" aria-modal="true" aria-label="新建用例">
+          <div className="ops-modal__card ops-case__card">
+            <header className="ops-modal__head ops-case__head">
+              <h3>新建用例</h3>
+              <span className="ops-case__sub">
+                来源会话 {session?.conversation_no || selectedId}
+              </span>
+              <span className="ops-case__spacer" />
+              <span className="ops-case__steps">
+                <span className={caseStep === "auto" ? "is-on" : ""}>① 会话内容</span>
+                <span className={caseStep === "fill" ? "is-on" : ""}>② 期望</span>
+              </span>
+              <button
+                type="button"
+                className="ops-iconbtn"
+                aria-label="关闭"
+                onClick={() => setCaseDraft(null)}
+              >
+                ×
+              </button>
+            </header>
+
+            <div className="ops-modal__body ops-case__body">
+              {caseStep === "auto" ? (
+                <div className="ops-case__context">
+                  <span
+                    className="ops-case__contextlabel"
+                    title="最后一条顾客发言作为本轮输入，其余作为上下文"
+                  >
+                    会话原文
+                  </span>
+                  <textarea
+                    className="adm-input"
+                    rows={8}
+                    value={caseContext}
+                    onChange={(event) => changeCaseContext(event.target.value)}
+                  />
+                </div>
+              ) : null}
+              {caseStep === "fill" ? (
+                <div className="ops-case__context">
+                  <span className="ops-case__contextlabel" title="回到上一步可改会话原文">
+                    本轮输入
+                  </span>
+                  <p className="ops-case__current">{caseDraft?.message || "（还没有本轮输入）"}</p>
+                </div>
+              ) : null}
+              <ExampleForm
+                value={caseDraft}
+                onChange={setCaseDraft}
+                splits={caseSplits}
+                capabilities={caseCaps}
+                layout="steps"
+                step={caseStep}
+                omit={caseStep === "auto" ? ["message", "historyText"] : undefined}
+              />
+            </div>
+
+            {caseError ? <p className="ops-error ops-case__error">{caseError}</p> : null}
+
+            <footer className="ops-modal__foot">
+              {caseStep === "auto" ? (
+                <>
+                  <button type="button" className="adm-btn" onClick={() => setCaseDraft(null)}>
+                    取消
+                  </button>
+                  <button type="button" className="adm-btn adm-btn--primary" onClick={goCaseFill}>
+                    下一步：写期望
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    className="adm-btn"
+                    onClick={() => {
+                      setCaseError("");
+                      setCaseStep("auto");
+                    }}
+                  >
+                    上一步
+                  </button>
+                  <button
+                    type="button"
+                    className="adm-btn adm-btn--primary"
+                    disabled={caseSaving}
+                    onClick={() => void saveCase()}
+                  >
+                    {caseSaving ? "保存中…" : "保存"}
+                  </button>
+                </>
+              )}
             </footer>
           </div>
         </div>

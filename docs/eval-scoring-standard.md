@@ -78,6 +78,9 @@ v1.1 的形状是「一条用例 → 一份判据 → 一个裁判 → 一个结
 | 断言回复为中文主体 | `rule_language` | metric | 必要英文产品名/链接除外 |
 | 断言回复长度合理（≤ 800 字） | `rule_length` | metric | 口语客服不会长篇 |
 
+> **手填条目的 metric 只有语义指标**：`task_completion` / `reply_content` / `tool_discipline` / `risk_handling` / `handoff_clarify` / `boundary` / `factual` / `tone`。`rule_*` 是规则引擎自动跑出来的断言标签，不进下拉。
+> 工具约束只有一处来源：用例的「能力约束」（`must_use` / `must_not_use`，按能力名勾选），判分时拿它比对 `tools_used`；不再另写一条 metric 为「必用工具 / 禁用工具」的期望条目。库里已有的旧 metric 仍可显示与编辑。
+
 ### 2.2 裁判断言（LLM，语义）
 
 裁判只判规则查不了的部分，**不重复判规则已覆盖的项**。每条 criteria 独立判 Y/N。

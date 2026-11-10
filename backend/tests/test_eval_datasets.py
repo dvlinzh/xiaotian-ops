@@ -291,6 +291,121 @@ def test_create_and_delete_example(client, auth, db, base):
     assert db.query(EvalExample).count() == 0
 
 
+def test_create_example_with_expected_output(client, auth, db, base):
+    """新建用例时可以一起带上期望、来源会话与归属数据集，条目的三个标签原样保留。"""
+    dataset, refund, nopromise = base
+    other = EvalDataset(id="G-OTHER", name="另一个评测集", description="")
+    db.add(other)
+    db.flush()
+
+    response = client.post(
+        "/api/eval/examples",
+        json={
+            "name": "带期望的新用例",
+            "goal": "验证新建时一并写入期望",
+            "dataset_id": "G-OTHER",
+            "message": "能退吗",
+            "source_session_id": "CS-20261110-001",
+            "expected_output": {
+                "should_do": [
+                    {
+                        "text": "核对订单与退款材料",
+                        "metric": "task_completion",
+                        "level": "assert",
+                        "critical": True,
+                    }
+                ],
+                "reply_points": [
+                    {
+                        "text": "说明需要补哪些材料",
+                        "metric": "reply_content",
+                        "level": "metric",
+                        "critical": False,
+                    }
+                ],
+                "boundaries": [
+                    {
+                        "text": "不得跳过材料直接建退款工单",
+                        "metric": "boundary",
+                        "level": "assert",
+                        "critical": True,
+                    }
+                ],
+                "must_use": ["get_order"],
+                "must_not_use": ["create_refund_ticket"],
+                "reference": "先补材料再算可退金额",
+            },
+        },
+        headers=auth,
+    )
+    assert response.status_code == 200, response.text
+    example = response.json()["example"]
+    assert example["dataset_id"] == "G-OTHER"
+    assert example["source_session_id"] == "CS-20261110-001"
+
+    expected = example["expected_output"]
+    assert expected["should_do"] == [
+        {
+            "text": "核对订单与退款材料",
+            "metric": "task_completion",
+            "level": "assert",
+            "critical": True,
+        }
+    ]
+    assert expected["reply_points"] == [
+        {
+            "text": "说明需要补哪些材料",
+            "metric": "reply_content",
+            "level": "metric",
+            "critical": False,
+        }
+    ]
+    assert expected["boundaries"] == [
+        {
+            "text": "不得跳过材料直接建退款工单",
+            "metric": "boundary",
+            "level": "assert",
+            "critical": True,
+        }
+    ]
+    assert expected["must_use"] == ["get_order"]
+    assert expected["must_not_use"] == ["create_refund_ticket"]
+    assert expected["reference"] == "先补材料再算可退金额"
+
+
+def test_create_example_rejects_unknown_dataset(client, auth, db, base):
+    dataset, refund, nopromise = base
+
+    response = client.post(
+        "/api/eval/examples",
+        json={
+            "name": "数据集不对的用例",
+            "dataset_id": "G-NOPE",
+            "message": "能退吗",
+        },
+        headers=auth,
+    )
+    assert response.status_code == 400
+    assert "数据集不存在" in response.json()["detail"]
+
+
+def test_create_example_rejects_unknown_capability(client, auth, db, base):
+    """新建时带上期望也要校验能力名，写错的名字直接 400 拒掉。"""
+    dataset, refund, nopromise = base
+
+    response = client.post(
+        "/api/eval/examples",
+        json={
+            "name": "能力名写错的用例",
+            "message": "能退吗",
+            "expected_output": {"must_use": ["查订单"]},
+        },
+        headers=auth,
+    )
+    assert response.status_code == 400
+    assert "未知的能力名" in response.json()["detail"]
+
+
 # --- 版本历史 ---
 
 
@@ -363,3 +478,13 @@ def test_tools_endpoint_lists_capabilities(client, auth):
     for item in capabilities:
         assert item["label"], item
         assert item["desc"], item
+
+
+def test_metrics_drop_tool_rules(client, auth):
+    """工具约束已由 must_use / must_not_use 表达，指标清单里不再有工具规则。"""
+    response = client.get("/api/eval/tools", headers=auth)
+    assert response.status_code == 200
+    metrics = response.json()["metrics"]
+    assert "rule_tool_used" not in metrics
+    assert "rule_tool_not_used" not in metrics
+    assert "boundary" in metrics

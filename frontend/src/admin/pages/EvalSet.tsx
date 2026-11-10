@@ -6,6 +6,7 @@
 // 版式：左列表 + 右详情。左栏是紧凑列表（用例 / 分组），右栏是选中对象的完整内容。
 // 窄栏阅读更舒服，也避免一条用例铺满整个屏宽。
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { api } from "../../api";
 import type {
   EvalCaseLatestRun,
@@ -16,11 +17,16 @@ import type {
 } from "../../types";
 import ExampleCard from "./ExampleCard";
 import EvalSplits from "./EvalSplits";
+import ExampleForm, { emptyExampleForm, toExamplePayload } from "./ExampleForm";
+import type { ExampleFormValue } from "./ExampleForm";
 import "./evalset.css";
 
 type Tab = "examples" | "splits" | "runs";
 
 export default function EvalSet() {
+  const [searchParams] = useSearchParams();
+  /** Observe 那边存完用例会跳到 ?example=<用例 id> */
+  const urlExample = searchParams.get("example") ?? "";
   const [tab, setTab] = useState<Tab>("examples");
   const [splits, setSplits] = useState<EvalSplit[]>([]);
   const [examples, setExamples] = useState<EvalExample[]>([]);
@@ -35,6 +41,15 @@ export default function EvalSet() {
   const [keyword, setKeyword] = useState("");
   const [riskFilter, setRiskFilter] = useState("全部");
   const [selectedId, setSelectedId] = useState("");
+  /** URL 里指定的用例：等它加载出来再选 */
+  const [pendingSelectId, setPendingSelectId] = useState("");
+  /** 新建用例的草稿 */
+  const [creating, setCreating] = useState(false);
+  const [form, setForm] = useState<ExampleFormValue>(emptyExampleForm());
+  const [formError, setFormError] = useState("");
+  const [saving, setSaving] = useState(false);
+  /** 全量用例：Splits 页的候选清单要它，不受左栏筛选影响 */
+  const [allExamples, setAllExamples] = useState<EvalExample[]>([]);
   const [load, setLoad] = useState({ loading: true, error: "" });
   const [runs, setRuns] = useState<{ loading: boolean; error: string; rows: EvalCaseRun[] }>({
     loading: true,
@@ -54,11 +69,13 @@ export default function EvalSet() {
     }
   }, []);
 
-  const loadExamples = useCallback(async () => {
+  /** 读用例列表；splitId 传空串表示不要筛选。 */
+  const loadExamples = useCallback(async (splitId?: string) => {
+    const target = splitId === undefined ? activeSplit : splitId;
     setLoad((prev) => ({ ...prev, loading: true, error: "" }));
     try {
-      const resp = activeSplit
-        ? await api.getEvalExamplesBySplit(activeSplit)
+      const resp = target
+        ? await api.getEvalExamplesBySplit(target)
         : await api.getEvalExamples();
       setExamples(resp.examples ?? []);
       setLoad({ loading: false, error: "" });
@@ -71,6 +88,16 @@ export default function EvalSet() {
     }
   }, [activeSplit]);
 
+  /** 全量用例：Splits 页的候选清单要它，不受左栏筛选影响。 */
+  const loadAllExamples = useCallback(async () => {
+    try {
+      const resp = await api.getEvalExamples();
+      setAllExamples(resp.examples ?? []);
+    } catch {
+      setAllExamples([]);
+    }
+  }, []);
+
   useEffect(() => {
     void loadSplits();
     api
@@ -82,6 +109,19 @@ export default function EvalSet() {
   useEffect(() => {
     void loadExamples();
   }, [loadExamples]);
+
+  useEffect(() => {
+    if (tab !== "splits") return;
+    void loadAllExamples();
+  }, [tab, loadAllExamples]);
+
+  // 从 Observe 跳过来：切到 Examples 页签，清掉 Split 筛选（否则会把这条藏掉），选中它
+  useEffect(() => {
+    if (!urlExample) return;
+    setTab("examples");
+    setActiveSplit("");
+    setPendingSelectId(urlExample);
+  }, [urlExample]);
 
   useEffect(() => {
     api
@@ -120,8 +160,17 @@ export default function EvalSet() {
     });
   }, [examples, keyword, riskFilter]);
 
-  // 默认选中第一条
+  // 默认选中第一条；URL 指定的用例优先，等它加载出来再选
   useEffect(() => {
+    if (pendingSelectId) {
+      if (filtered.some((item) => item.id === pendingSelectId)) {
+        setSelectedId(pendingSelectId);
+        setPendingSelectId("");
+        return;
+      }
+      if (load.loading) return;
+      setPendingSelectId("");
+    }
     if (filtered.length === 0) {
       setSelectedId("");
       return;
@@ -129,14 +178,79 @@ export default function EvalSet() {
     if (!filtered.some((item) => item.id === selectedId)) {
       setSelectedId(filtered[0].id);
     }
-  }, [filtered, selectedId]);
+  }, [filtered, selectedId, pendingSelectId, load.loading]);
 
   const onExampleChanged = useCallback(
     (updated: EvalExample) => {
       setExamples((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+      setAllExamples((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
       void loadSplits();
     },
     [loadSplits],
+  );
+
+  /** 新建用例：保存后刷新左栏并选中新的一条。 */
+  const createExample = useCallback(async () => {
+    if (!form.name.trim()) {
+      setFormError("名称不能为空");
+      return;
+    }
+    if (!form.message.trim()) {
+      setFormError("本轮输入不能为空");
+      return;
+    }
+    setSaving(true);
+    setFormError("");
+    try {
+      const resp = await api.createEvalExample(toExamplePayload(form));
+      setForm(emptyExampleForm());
+      setCreating(false);
+      setPendingSelectId(resp.example.id);
+      // 新用例默认不属于任何 Split，筛选开着会把它藏掉：清掉筛选再刷新
+      setActiveSplit("");
+      void loadExamples("");
+      void loadSplits();
+      void loadAllExamples();
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : "新建失败，请重试");
+    } finally {
+      setSaving(false);
+    }
+  }, [form, loadExamples, loadSplits, loadAllExamples]);
+
+  /** 删掉一条用例：从列表里剔掉并清掉选中态。 */
+  const onExampleDeleted = useCallback(
+    (id: string) => {
+      setExamples((prev) => prev.filter((item) => item.id !== id));
+      setAllExamples((prev) => prev.filter((item) => item.id !== id));
+      setSelectedId("");
+      void loadSplits();
+    },
+    [loadSplits],
+  );
+
+  /** 新建表单上的两个动作：头尾各放一份，表单长，两头都能点到。 */
+  const formActions = (
+    <>
+      <button
+        type="button"
+        className="adm-btn adm-btn--sm adm-btn--primary"
+        onClick={() => void createExample()}
+        disabled={saving}
+      >
+        {saving ? "保存中…" : "保存"}
+      </button>
+      <button
+        type="button"
+        className="adm-btn adm-btn--sm adm-btn--ghost"
+        onClick={() => {
+          setCreating(false);
+          setFormError("");
+        }}
+      >
+        取消
+      </button>
+    </>
   );
 
   const selected = filtered.find((item) => item.id === selectedId);
@@ -210,7 +324,6 @@ export default function EvalSet() {
             </div>
             <ul className="evs-rail__list">
               {filtered.map((item) => {
-                const run = latest[item.id];
                 const isActive = item.id === selectedId;
                 return (
                   <li key={item.id}>
@@ -220,7 +333,6 @@ export default function EvalSet() {
                       onClick={() => setSelectedId(item.id)}
                       aria-current={isActive}
                     >
-                      <span className="evc-dot" data-tone={run ? (run.verdict === "通过" ? "ok" : run.verdict === "不通过" ? "bad" : "warn") : "muted"} />
                       <span className="evs-rail__id">{item.id}</span>
                       <span className="evs-rail__name">{item.name}</span>
                       <span className="evs-rail__meta">
@@ -236,10 +348,40 @@ export default function EvalSet() {
                 </li>
               ) : null}
             </ul>
+
+            <div className="evs-rail__foot">
+              <button
+                type="button"
+                className="adm-btn adm-btn--primary"
+                onClick={() => {
+                  setForm(emptyExampleForm());
+                  setFormError("");
+                  setCreating(true);
+                }}
+              >
+                ＋ 新建
+              </button>
+            </div>
           </aside>
 
           <section className="evs-detail">
-            {selected ? (
+            {creating ? (
+              <article className="evc-card evc-card--open">
+                <div className="evc-card__row">
+                  <h3 className="evc-card__name">新建用例</h3>
+                  <span className="evc-spacer" />
+                  {formActions}
+                </div>
+                {formError ? <p className="evc-error">{formError}</p> : null}
+                <ExampleForm
+                  value={form}
+                  onChange={setForm}
+                  splits={splits}
+                  capabilities={tools.capabilities}
+                />
+                <div className="evc-block__foot">{formActions}</div>
+              </article>
+            ) : selected ? (
               <ExampleCard
                 key={selected.id}
                 example={selected}
@@ -248,6 +390,7 @@ export default function EvalSet() {
                 splits={splits}
                 latestRun={latest[selected.id]}
                 onChanged={onExampleChanged}
+                onDeleted={onExampleDeleted}
               />
             ) : (
               <p className="evc-muted">左边选一条 Example。</p>
@@ -259,10 +402,14 @@ export default function EvalSet() {
       {tab === "splits" ? (
         <EvalSplits
           splits={splits}
-          examples={examples}
+          examples={allExamples}
           metrics={tools.metrics}
           capabilities={tools.capabilities}
-          onChanged={() => { void loadSplits(); void loadExamples(); }}
+          onChanged={() => {
+            void loadSplits();
+            void loadExamples();
+            void loadAllExamples();
+          }}
         />
       ) : null}
 

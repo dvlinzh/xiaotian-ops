@@ -16,7 +16,7 @@
 - `docs/observe.md`：Observe 模块说明（线上会话回溯 + 人工标注）
 - `docs/eval-scoring-standard.md`：评测判分标准（规则断言 + LLM 裁判）
 - `docs/demo-script-3min.md`：3 分钟演示脚本（四个演示场景）
-- `docs/后台信息架构-v2.md`：管理后台实现现状（v2 · 2026-11-09）；`docs/后台信息架构-v1.md` 是 v1 蓝图留档，不再修改
+- `docs/后台信息架构-v2.md`：管理后台实现现状（v2.1 · 2026-11-10）；`docs/后台信息架构-v1.md` 是 v1 蓝图留档，不再修改
 - `docs/后台配置清单-草案.md`：后台配置项全表
 - `docs/refund-chain-design.md`：退款链路的完整设计文档
 - `docs/runtime-execution-steps.md`：运行时执行步骤（新主链分步整理）

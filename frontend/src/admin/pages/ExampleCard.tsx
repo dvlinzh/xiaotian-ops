@@ -5,6 +5,7 @@
 // 关键项 critical（是否否决项）。点条目就地改；「加一条」先在本页起草，
 // 保存时才落库，不会给库里留下空条目。
 import { useCallback, useEffect, useMemo, useState } from "react";
+import type { ReactNode } from "react";
 import { api } from "../../api";
 import type {
   EvalCaseLatestRun,
@@ -39,6 +40,9 @@ export const LEVEL_LABELS: Record<string, { zh: string; hint: string }> = {
   assert: { zh: "判定项", hint: "影响通过 / 不通过" },
   metric: { zh: "记录项", hint: "只记录，不影响判定" },
 };
+
+/** 后端已去掉这两个 metric；老数据里还留着，编辑时要把当前这条补回选项里。 */
+const HIDDEN_METRICS = ["rule_tool_used", "rule_tool_not_used"];
 
 /** 三组期望：组名 → 中文标题与说明 */
 const GROUPS = [
@@ -149,6 +153,10 @@ type Props = {
   splits: EvalSplit[];
   latestRun?: EvalCaseLatestRun;
   onChanged: (example: EvalExample) => void;
+  /** 整条用例被删掉后通知父组件（不传就不管） */
+  onDeleted?: (id: string) => void;
+  /** 卡片头部右侧的额外操作（如分组页的「移出本组」） */
+  extraActions?: ReactNode;
   /** 紧凑模式：列表里的一条摘要 */
   compact?: boolean;
 };
@@ -171,6 +179,8 @@ export default function ExampleCard({
   splits,
   latestRun,
   onChanged,
+  onDeleted,
+  extraActions,
   compact = false,
 }: Props) {
   const [expanded, setExpanded] = useState(!compact);
@@ -204,6 +214,17 @@ export default function ExampleCard({
       ].map((item) => item.metric),
     ),
   );
+
+  /** 下拉里的指标：去掉已废弃的两个。 */
+  const baseMetrics = useMemo(
+    () => metrics.filter((metric) => !HIDDEN_METRICS.includes(metric)),
+    [metrics],
+  );
+  /** 老数据用到的 metric 要补回选项，否则编辑时下拉是空的。 */
+  const metricOptions = useMemo(() => {
+    const current = draft?.metric;
+    return current && !baseMetrics.includes(current) ? [...baseMetrics, current] : baseMetrics;
+  }, [baseMetrics, draft?.metric]);
 
   useEffect(() => {
     setEditing(null);
@@ -245,10 +266,6 @@ export default function ExampleCard({
     if (!section || !secDraft) return;
     if (section === "meta" && !secDraft.goal.trim()) {
       setError("目标不能为空");
-      return;
-    }
-    if (section === "meta" && secDraft.splitIds.length === 0) {
-      setError("至少归属一个 Split");
       return;
     }
     setSaving(true);
@@ -401,7 +418,7 @@ export default function ExampleCard({
     setSection(null);
     setSecDraft(null);
     setAdding(group);
-    setDraft({ text: "", metric: metrics[0] ?? "task_completion", level: "assert", critical: false });
+    setDraft({ text: "", metric: baseMetrics[0] ?? "task_completion", level: "assert", critical: false });
     setError("");
   };
 
@@ -528,6 +545,38 @@ export default function ExampleCard({
     }
   };
 
+  /** 删掉整条用例：历史版本一起没了，删掉后无法回滚。 */
+  const removeExample = async () => {
+    const ok = window.confirm(
+      `删掉用例「${example.name}」？\n连同它的历史版本一起删掉，删掉后无法回滚。`,
+    );
+    if (!ok) return;
+    setSaving(true);
+    setError("");
+    try {
+      await api.deleteEvalExample(example.id);
+      onDeleted?.(example.id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "删除失败，请重试");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const deleteBtn = (
+    <button
+      type="button"
+      className="adm-btn adm-btn--sm adm-btn--danger"
+      onClick={(event) => {
+        event.stopPropagation();
+        void removeExample();
+      }}
+      disabled={saving}
+    >
+      删除这条用例
+    </button>
+  );
+
   /* ---------- 折叠态：整条可点 ---------- */
   if (!expanded) {
     return (
@@ -550,7 +599,10 @@ export default function ExampleCard({
           <span className="evc-mono">{example.id}</span>
           <h3 className="evc-card__name">{example.name}</h3>
           <span className="evc-card__version">{example.version}</span>
+          <span className="evc-spacer" />
           <span className="evc-fold__hint">展开 ▾</span>
+          {extraActions}
+          {deleteBtn}
         </div>
         <p className="evc-card__goal">目标：{example.goal || "未填写"}</p>
         <div className="evc-card__row evc-card__row--foot">
@@ -616,6 +668,8 @@ export default function ExampleCard({
           {showVersions ? "▴" : "▾"}
         </button>
         {/* 列表里展开的卡要能收回摘要；详情区的卡常驻，不设收起。 */}
+        {extraActions}
+        {deleteBtn}
         {compact ? (
           <button
             type="button"
@@ -899,7 +953,7 @@ export default function ExampleCard({
                         setDraft((prev) => (prev ? { ...prev, metric: event.target.value } : prev))
                       }
                     >
-                      {metrics.map((metric) => (
+                      {metricOptions.map((metric) => (
                         <option key={metric} value={metric} title={metric}>
                           {metricName(metric)}
                         </option>

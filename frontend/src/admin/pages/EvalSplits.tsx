@@ -24,6 +24,10 @@ export default function EvalSplits({
 }: Props) {
   const [selectedId, setSelectedId] = useState("");
   const [creating, setCreating] = useState(false);
+  /** 展开「加入用例」的候选清单 */
+  const [adding, setAdding] = useState(false);
+  /** 候选清单里勾选的用例 id */
+  const [picked, setPicked] = useState<string[]>([]);
   const [draft, setDraft] = useState({ name: "", description: "" });
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -40,6 +44,8 @@ export default function EvalSplits({
 
   const selected = splits.find((item) => item.id === selectedId);
   const members = selected ? examples.filter((item) => item.split_ids.includes(selected.id)) : [];
+  /** 候选：不属于本组的用例 */
+  const candidates = selected ? examples.filter((item) => !item.split_ids.includes(selected.id)) : [];
 
   const create = useCallback(async () => {
     const name = draft.name.trim();
@@ -101,6 +107,49 @@ export default function EvalSplits({
     }
   }, [selected, onChanged]);
 
+  /** 把勾选的用例加进本组：split_ids 合并本组 id。 */
+  const join = useCallback(async () => {
+    if (!selected || picked.length === 0) return;
+    setBusy(true);
+    setError("");
+    try {
+      for (const id of picked) {
+        const target = examples.find((item) => item.id === id);
+        if (!target) continue;
+        await api.updateEvalExample(id, {
+          split_ids: [...target.split_ids, selected.id],
+        });
+      }
+      setPicked([]);
+      setAdding(false);
+      onChanged();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "加入失败，请重试");
+    } finally {
+      setBusy(false);
+    }
+  }, [selected, picked, examples, onChanged]);
+
+  /** 把一条用例移出本组。 */
+  const detach = useCallback(
+    async (item: EvalExample) => {
+      if (!selected) return;
+      setBusy(true);
+      setError("");
+      try {
+        await api.updateEvalExample(item.id, {
+          split_ids: item.split_ids.filter((id) => id !== selected.id),
+        });
+        onChanged();
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "移出失败，请重试");
+      } finally {
+        setBusy(false);
+      }
+    },
+    [selected, onChanged],
+  );
+
   useEffect(() => {
     if (!creating) return;
     const onKey = (event: KeyboardEvent) => {
@@ -157,12 +206,12 @@ export default function EvalSplits({
               <li key={split.id}>
                 <button
                   type="button"
-                  className={`evs-rail__item${isActive ? " is-active" : ""}`}
+                  className={`evs-rail__item evs-rail__item--split${isActive ? " is-active" : ""}`}
                   onClick={() => { setSelectedId(split.id); setEditing(false); }}
                   aria-current={isActive}
                 >
                   <span className="evs-rail__id evs-rail__id--name">{split.name}</span>
-                  <span className="evs-rail__meta">{split.example_count} 条 Examples</span>
+                  <span className="evs-rail__meta">{split.example_count} 条</span>
                 </button>
               </li>
             );
@@ -235,7 +284,76 @@ export default function EvalSplits({
               )}
             </article>
 
-            <h4 className="evc-detail__title">这个 Split 里的 Examples</h4>
+            <div className="evs-detail__head">
+              <h4 className="evc-detail__title">这个 Split 里的 Examples</h4>
+              <span className="evc-spacer" />
+              <button
+                type="button"
+                className="adm-btn adm-btn--sm adm-btn--ghost"
+                onClick={() => {
+                  setAdding((prev) => !prev);
+                  setPicked([]);
+                  setError("");
+                }}
+              >
+                ＋ 加入用例
+              </button>
+            </div>
+
+            {adding ? (
+              <div className="evc-split evc-split--new">
+                <div className="evc-split__row">
+                  <span className="evc-muted">
+                    {picked.length > 0 ? `已选 ${picked.length} 条` : "勾选要加入本组的用例"}
+                  </span>
+                  <span className="evc-spacer" />
+                  <button
+                    type="button"
+                    className="adm-btn adm-btn--sm adm-btn--primary"
+                    onClick={() => void join()}
+                    disabled={busy || picked.length === 0}
+                  >
+                    加入
+                  </button>
+                  <button
+                    type="button"
+                    className="adm-btn adm-btn--sm adm-btn--ghost"
+                    onClick={() => {
+                      setAdding(false);
+                      setPicked([]);
+                    }}
+                  >
+                    取消
+                  </button>
+                </div>
+                {candidates.length === 0 ? (
+                  <p className="evc-muted">没有别的用例可加了。</p>
+                ) : (
+                  <ul className="evc-list">
+                    {candidates.map((item) => (
+                      <li className="evc-item" key={item.id}>
+                        <label className="evc-item__row">
+                          <input
+                            type="checkbox"
+                            checked={picked.includes(item.id)}
+                            onChange={(event) =>
+                              setPicked((prev) =>
+                                event.target.checked
+                                  ? [...prev, item.id]
+                                  : prev.filter((id) => id !== item.id),
+                              )
+                            }
+                          />
+                          <span className="evc-mono">{item.id}</span>
+                          <span className="evc-item__text">{item.name}</span>
+                        </label>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            ) : null}
+
             {members.length === 0 ? (
               <p className="evc-muted">还没有 Example 属于这个 Split。</p>
             ) : (
@@ -249,6 +367,20 @@ export default function EvalSplits({
                     splits={splits}
                     compact
                     onChanged={() => onChanged()}
+                    onDeleted={() => onChanged()}
+                    extraActions={
+                      <button
+                        type="button"
+                        className="adm-btn adm-btn--sm adm-btn--ghost"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          void detach(item);
+                        }}
+                        disabled={busy}
+                      >
+                        移出本组
+                      </button>
+                    }
                   />
                 ))}
               </div>

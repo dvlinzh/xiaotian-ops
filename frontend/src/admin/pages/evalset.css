@@ -126,6 +126,18 @@
   width: 100%;
 }
 
+/* 左栏底部：新建用例 */
+.evs-rail__foot {
+  flex: none;
+  padding: 10px 12px;
+  border-top: 1px solid var(--line);
+}
+
+.evs-rail__foot .adm-btn {
+  width: 100%;
+  justify-content: center;
+}
+
 .evs-rail__filters {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
@@ -152,10 +164,10 @@
 .evs-rail__item {
   width: 100%;
   display: grid;
-  grid-template-columns: 10px 52px minmax(0, 1fr);
+  grid-template-columns: 52px minmax(0, 1fr);
   grid-template-areas:
-    "dot id name"
-    "dot meta meta";
+    "id name"
+    "meta meta";
   align-items: center;
   gap: 3px 7px;
   padding: 9px 10px;
@@ -168,6 +180,19 @@
 
 .evs-rail__item:hover {
   background: rgba(59, 110, 168, 0.06);
+}
+
+/* 分组页：分组名 + 条数一行放下（用例页那套是「编号 + 名称 + 归属」两行） */
+.evs-rail__item--split {
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: "name count";
+}
+.evs-rail__item--split .evs-rail__id--name {
+  grid-area: name;
+}
+.evs-rail__item--split .evs-rail__meta {
+  grid-area: count;
+  text-align: right;
 }
 
 .evs-rail__item.is-active {
@@ -230,6 +255,13 @@
   font-size: 12.5px;
   font-weight: 600;
   color: var(--ink);
+}
+
+/* 区块标题 + 右侧操作（如「＋ 加入用例」） */
+.evs-detail__head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
 }
 
 .evs-detail__cards {

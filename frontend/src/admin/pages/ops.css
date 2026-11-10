@@ -1037,3 +1037,103 @@ body .admin-shell.admin-pro .admin-main:has(.ops-page) {
   font-size: 11.5px;
   color: #a34a45;
 }
+
+/* ---------- 存为用例面板（会话 → 用例初稿） ---------- */
+.admin-shell.admin-pro .ops-page .ops-modal--case .ops-modal__card.ops-case__card {
+  width: min(1180px, 94vw);
+  max-width: calc(100% - 32px);
+  max-height: min(90vh, 100%);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.admin-shell.admin-pro .ops-page .ops-modal--case .ops-modal__head.ops-case__head {
+  justify-content: flex-start;
+  gap: 12px;
+}
+.admin-shell.admin-pro .ops-page .ops-case__head h3 {
+  flex: none;
+}
+.admin-shell.admin-pro .ops-page .ops-case__sub {
+  font-size: 11.5px;
+  color: var(--ops-ink-3);
+  white-space: nowrap;
+}
+.admin-shell.admin-pro .ops-page .ops-case__steps {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.admin-shell.admin-pro .ops-page .ops-case__steps span {
+  font-size: 11.5px;
+  color: var(--ops-ink-4);
+  white-space: nowrap;
+}
+.admin-shell.admin-pro .ops-page .ops-case__steps span.is-on {
+  color: var(--ops-ink);
+  font-weight: 600;
+}
+.admin-shell.admin-pro .ops-page .ops-case__spacer {
+  flex: 1;
+}
+.admin-shell.admin-pro .ops-page .ops-case__context {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.admin-shell.admin-pro .ops-page .ops-case__contextlabel {
+  font-size: 12.5px;
+  color: var(--ink-2);
+}
+.admin-shell.admin-pro .ops-page .ops-case__context textarea.adm-input {
+  resize: vertical;
+  min-height: 150px;
+  line-height: 1.6;
+}
+/* 第 2 步顶部那行只读的本轮输入 */
+.admin-shell.admin-pro .ops-page .ops-case__current {
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--ops-line-soft);
+  border-radius: 8px;
+  background: var(--ops-line-soft);
+  color: var(--ink-2);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.admin-shell.admin-pro .ops-page .ops-modal__body.ops-case__body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  /* 内容两列：表单自身的分组摊平，字段直接落到两列上 */
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px 20px;
+  align-items: start;
+  padding: 16px 18px 18px;
+}
+.admin-shell.admin-pro .ops-page .ops-modal__body.ops-case__body .exf,
+.admin-shell.admin-pro .ops-page .ops-modal__body.ops-case__body .exf-grid {
+  display: contents;
+}
+/* 会话原文占满两列 */
+.admin-shell.admin-pro .ops-page .ops-modal__body.ops-case__body .ops-case__context {
+  grid-column: 1 / -1;
+  order: 0;
+}
+/* 同样类型的输入方式排一块：多行文本 → 单行输入 → 标签选择 */
+.admin-shell.admin-pro .ops-page .ops-modal__body.ops-case__body .exf-field:has(textarea) {
+  order: 1;
+}
+.admin-shell.admin-pro .ops-page .ops-modal__body.ops-case__body .exf-field:has(input),
+.admin-shell.admin-pro .ops-page .ops-modal__body.ops-case__body .exf-field:has(select) {
+  order: 2;
+}
+.admin-shell.admin-pro .ops-page .ops-modal__body.ops-case__body .exf-field:has(.exf-chips) {
+  order: 3;
+}
+.admin-shell.admin-pro .ops-page .ops-case__error {
+  margin: 0;
+  padding: 8px 18px;
+  border-top: 1px solid var(--ops-line-soft);
+}

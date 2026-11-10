@@ -895,6 +895,26 @@ export interface EvalExpectedOutput {
   reference: string;
 }
 
+/** 新建用例的入参：字段与后端 EvalExampleCreate 一致 */
+export interface EvalExampleCreate {
+  name: string;
+  goal?: string;
+  split_ids?: string[];
+  message: string;
+  history?: { role: string; text: string }[];
+  difficulty?: string;
+  risk?: string;
+  source?: string;
+  /** 来源会话：Observe 存为用例时带上，可回溯 */
+  source_session_id?: string;
+  /** 归属数据集；不传则后端取最早那一份 */
+  dataset_id?: string;
+  tags?: string[];
+  creator?: string;
+  /** 期望：新建时一起写入 */
+  expected_output?: Partial<EvalExpectedOutput>;
+}
+
 /** Example：一条可编辑、可运行的评测样例 */
 export interface EvalExample {
   id: string;

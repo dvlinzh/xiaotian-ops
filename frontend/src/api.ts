@@ -19,6 +19,7 @@ import type {
   EvalDataset,
   EvalDatasetListResponse,
   EvalExample,
+  EvalExampleCreate,
   EvalExampleListResponse,
   EvalExamplePatch,
   EvalExampleVersionListResponse,
@@ -208,19 +209,8 @@ export const api = {
     });
   },
 
-  /** 评测集 · 新建用例 */
-  createEvalExample(payload: {
-    name: string;
-    goal?: string;
-    split_ids?: string[];
-    message: string;
-    history?: { role: string; text: string }[];
-    difficulty?: string;
-    risk?: string;
-    source?: string;
-    tags?: string[];
-    creator?: string;
-  }): Promise<{ example: EvalExample }> {
+  /** 评测集 · 新建用例（可带期望条目与来源会话） */
+  createEvalExample(payload: EvalExampleCreate): Promise<{ example: EvalExample }> {
     return request("/eval/examples", {
       method: "POST",
       body: JSON.stringify(payload),
