@@ -1,9 +1,9 @@
 // 评测体系 · Evaluator：评估器定义（接 /api/eval/evaluators）。
-// 一个评估器 = 一组判据 + 一个裁判（llm_judge）或一条内置规则（code）；挂到 Split（分组），聚合轴是 feedback_key。
+// 一个评估器 = 一组判据 + 一个裁判（llm_judge）或一条内置规则（code）；聚合轴是 feedback_key。
 // 判定四态：通过 / 不通过 / 不确定 / 错误；没有分数，测试层不给单一整体结论。
+// 版式：左列表 + 右详情（与 Dataset / 分组页一致），新建与编辑在右栏切表单态。
 import { useCallback, useEffect, useState } from "react";
-import { createPortal } from "react-dom";
-import { api, ApiError, loadUser } from "../../api";
+import { api, loadUser } from "../../api";
 import type {
   EvalCheck,
   EvalCriterion,
@@ -14,12 +14,11 @@ import type {
   EvalEvaluatorType,
   EvalFeedback,
   EvalRuleKey,
-  EvalSplit,
 } from "../../types";
 import "./evaluators.css";
 
 const TYPE_LABEL: Record<EvalEvaluatorType, string> = {
-  llm_judge: "LLM 裁判",
+  llm_judge: "模型裁判",
   code: "规则",
 };
 const TYPE_OPTIONS: EvalEvaluatorType[] = ["llm_judge", "code"];
@@ -59,8 +58,10 @@ type Draft = {
   few_shot: string;
   code_key: string;
   enabled: boolean;
-  split_ids: string[];
 };
+
+/** 右栏的三种形态。 */
+type Mode = "view" | "edit" | "create";
 
 const emptyCriterion = (): EvalCriterion => ({
   text: "",
@@ -85,7 +86,6 @@ function emptyDraft(dimensions: string[], ruleKeys: EvalRuleKey[]): Draft {
     few_shot: "",
     code_key: ruleKeys[0]?.key ?? "",
     enabled: true,
-    split_ids: [],
   };
 }
 
@@ -104,16 +104,10 @@ function draftFrom(item: EvalEvaluator): Draft {
     few_shot: item.few_shot?.length > 0 ? JSON.stringify(item.few_shot, null, 2) : "",
     code_key: item.code_key,
     enabled: item.enabled,
-    split_ids: item.bindings?.map((binding) => binding.split_id) ?? [],
   };
 }
 
-/** 后端字段缺失时按空数组兜底，避免页面整体崩掉。 */
-const bindingsOf = (item: EvalEvaluator) => item.bindings ?? [];
-const criteriaOf = (item: EvalEvaluator) => item.criteria ?? [];
-const fewShotOf = (item: EvalEvaluator) => item.few_shot ?? [];
-
-/** 判据行编辑器：增 / 删 / 改 / 指定位置插入 / 上下移。 */
+/** 判据编辑器：增 / 删 / 改 / 指定位置插入 / 上下移。 */
 function CriteriaEditor({
   criteria,
   levels,
@@ -315,13 +309,12 @@ export default function Evaluators() {
   const canWrite = loadUser()?.role === "supervisor";
 
   const [list, setList] = useState<EvalEvaluatorListResponse | null>(null);
-  const [splits, setSplits] = useState<EvalSplit[]>([]);
-  const [splitsError, setSplitsError] = useState("");
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [mode, setMode] = useState<"view" | "edit" | "create">("view");
+  const [mode, setMode] = useState<Mode>("view");
+  const [typeFilter, setTypeFilter] = useState<"all" | EvalEvaluatorType>("all");
   const [draft, setDraft] = useState<Draft | null>(null);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState("");
@@ -348,7 +341,7 @@ export default function Evaluators() {
   const dimensions = list?.dimensions ?? [];
   const levels = list?.levels?.length ? list.levels : ["assert", "metric"];
   const selected = selectedId ? evaluators.find((item) => item.id === selectedId) ?? null : null;
-  const drawerOpen = mode !== "view" || selected !== null;
+  const visible = typeFilter === "all" ? evaluators : evaluators.filter((item) => item.type === typeFilter);
 
   const reload = useCallback(async () => {
     try {
@@ -364,19 +357,9 @@ export default function Evaluators() {
 
   useEffect(() => {
     void reload();
-    api
-      .getEvalSplits()
-      .then((resp) => {
-        setSplits(resp.splits ?? []);
-        setSplitsError("");
-      })
-      .catch((err) => {
-        setSplits([]);
-        setSplitsError(errorText(err, "读取分组失败"));
-      });
   }, [reload]);
 
-  // 详情打开时读该评估器最近的判定记录。
+  // 选中评估器时读它最近的判定记录。
   useEffect(() => {
     if (mode !== "view" || !selectedId) return;
     let alive = true;
@@ -394,32 +377,37 @@ export default function Evaluators() {
     };
   }, [mode, selectedId]);
 
+  // 编辑态按 Esc 回详情。
   useEffect(() => {
-    if (!drawerOpen) return;
+    if (mode === "view") return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
-      setSelectedId(null);
       setMode("view");
       setDraft(null);
+      setFormError("");
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [drawerOpen]);
+  }, [mode]);
 
-  const resetDrawerState = () => {
-    setFormError("");
+  const clearAlerts = () => {
     setActionError("");
     setFlash("");
+  };
+
+  const resetPreview = () => {
     setPreview({ busy: false, error: "", result: null });
     setPreviewCaseId("");
     setPreviewReply("");
   };
 
-  const openView = (item: EvalEvaluator) => {
+  const select = (item: EvalEvaluator) => {
     setSelectedId(item.id);
     setMode("view");
     setDraft(null);
-    resetDrawerState();
+    setFormError("");
+    clearAlerts();
+    resetPreview();
   };
 
   const openCreate = () => {
@@ -427,21 +415,23 @@ export default function Evaluators() {
     setSelectedId(null);
     setMode("create");
     setDraft(emptyDraft(dimensions, ruleKeys));
-    resetDrawerState();
+    setFormError("");
+    clearAlerts();
+    resetPreview();
   };
 
   const startEdit = (item: EvalEvaluator) => {
+    setSelectedId(item.id);
     setMode("edit");
     setDraft(draftFrom(item));
     setFormError("");
-    setActionError("");
+    clearAlerts();
   };
 
-  const closeDrawer = () => {
-    setSelectedId(null);
+  const cancelEdit = () => {
     setMode("view");
     setDraft(null);
-    resetDrawerState();
+    setFormError("");
   };
 
   const save = async () => {
@@ -509,7 +499,7 @@ export default function Evaluators() {
     try {
       const resp =
         mode === "create"
-          ? await api.createEvalEvaluator({ ...payload, split_ids: draft.split_ids })
+          ? await api.createEvalEvaluator(payload)
           : await api.updateEvalEvaluator(selectedId ?? "", payload);
       await reload();
       setSelectedId(resp.evaluator.id);
@@ -538,21 +528,6 @@ export default function Evaluators() {
     }
   };
 
-  const toggleBinding = async (item: EvalEvaluator, splitId: string) => {
-    const bound = bindingsOf(item).some((binding) => binding.split_id === splitId);
-    setBusy(`bind:${splitId}`);
-    setActionError("");
-    try {
-      if (bound) await api.detachEvaluator(item.id, splitId);
-      else await api.attachEvaluator(item.id, [...bindingsOf(item).map((binding) => binding.split_id), splitId]);
-      await reload();
-    } catch (err) {
-      setActionError(errorText(err, "挂载失败"));
-    } finally {
-      setBusy("");
-    }
-  };
-
   const remove = async (item: EvalEvaluator) => {
     if (!window.confirm(`删掉评估器「${item.name}」？`)) return;
     setBusy("delete");
@@ -564,11 +539,7 @@ export default function Evaluators() {
       setDraft(null);
       await reload();
     } catch (err) {
-      if (err instanceof ApiError && err.status === 409) {
-        setActionError("还挂着分组：先在「挂载分组」里取消全部勾选，再删除。");
-      } else {
-        setActionError(errorText(err, "删除失败"));
-      }
+      setActionError(errorText(err, "删除失败"));
     } finally {
       setBusy("");
     }
@@ -591,7 +562,451 @@ export default function Evaluators() {
     }
   };
 
-  const bindCount = (item: EvalEvaluator) => bindingsOf(item).length;
+  const renderCriteria = (item: EvalEvaluator) => {
+    const criteria = item.criteria ?? [];
+    const asserts = criteria.filter((criterion) => criterion.level === "assert").length;
+    return (
+      <section className="evl-pane">
+        <header className="evl-pane__head">
+          <h3>判据</h3>
+          <span className="evl-pane__hint">
+            {asserts} 条判定 · {criteria.length - asserts} 条记录
+          </span>
+        </header>
+        {criteria.length === 0 ? (
+          <p className="evl-muted evl-pane__empty">还没有判据。</p>
+        ) : (
+          <ul className="evl-crits">
+            {criteria.map((criterion, index) => (
+              <li className="evl-crit" key={index}>
+                <span className="evl-crit__idx">{index + 1}</span>
+                <span className="evl-crit__text">{criterion.text}</span>
+                <span className="evl-crit__tags">
+                  <code className="evl-key">{criterion.level}</code>
+                  {criterion.critical ? <span className="evl-flag evl-flag--critical">否决</span> : null}
+                  {criterion.class ? <code className="evl-key">{criterion.class}</code> : null}
+                </span>
+                {criterion.note ? <span className="evl-crit__note">{criterion.note}</span> : null}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    );
+  };
+
+  const renderConfig = (item: EvalEvaluator) => (
+    <>
+      <section className="evl-pane">
+        <header className="evl-pane__head">
+          <h3>评分规则</h3>
+        </header>
+        {item.rubric ? (
+          <pre className="evl-rubric">{item.rubric}</pre>
+        ) : (
+          <p className="evl-muted evl-pane__empty">还没有写评分规则。</p>
+        )}
+      </section>
+      <section className="evl-pane">
+        <header className="evl-pane__head">
+          <h3>裁判配置</h3>
+        </header>
+        <div className="evl-pane__body">
+          <div className="evl-meta">
+            <div className="evl-meta__row">
+              <span className="evl-meta__k">裁判模型</span>
+              <span>{item.judge_model || "当前默认"}</span>
+            </div>
+            <div className="evl-meta__row">
+              <span className="evl-meta__k">温度</span>
+              <span>{item.judge_temperature}</span>
+            </div>
+            <div className="evl-meta__row">
+              <span className="evl-meta__k">max tokens</span>
+              <span>{item.judge_max_tokens}</span>
+            </div>
+          </div>
+        </div>
+      </section>
+      {(item.few_shot ?? []).length > 0 ? (
+        <section className="evl-pane">
+          <header className="evl-pane__head">
+            <h3>few-shot</h3>
+            <span className="evl-pane__hint">{(item.few_shot ?? []).length} 条</span>
+          </header>
+          <pre className="evl-rubric">{JSON.stringify(item.few_shot ?? [], null, 2)}</pre>
+        </section>
+      ) : null}
+    </>
+  );
+
+  const renderRule = (item: EvalEvaluator) => (
+    <section className="evl-pane">
+      <header className="evl-pane__head">
+        <h3>内置规则</h3>
+      </header>
+      <div className="evl-pane__body">
+        <RuleInfo rule={ruleKeys.find((rule) => rule.key === item.code_key)} codeKey={item.code_key} />
+      </div>
+    </section>
+  );
+
+  const renderJudge = () => (
+    <>
+      <section className="evl-pane">
+        <header className="evl-pane__head">
+          <h3>预览</h3>
+          <span className="evl-pane__hint">不写库</span>
+        </header>
+        <div className="evl-pane__body">
+          <div className="evl-form__grid">
+            <label className="evl-field">
+              <span className="evl-field__label">用例 ID</span>
+              <input
+                className="evl-input"
+                value={previewCaseId}
+                placeholder="如 R-001"
+                onChange={(event) => setPreviewCaseId(event.target.value)}
+              />
+            </label>
+            <label className="evl-field">
+              <span className="evl-field__label">或一段回复</span>
+              <textarea
+                className="evl-input"
+                rows={3}
+                value={previewReply}
+                placeholder="贴一段待判的回复"
+                onChange={(event) => setPreviewReply(event.target.value)}
+              />
+            </label>
+          </div>
+          <div className="evl-pv__actions">
+            <button type="button" className="evl-btn evl-btn--sm" onClick={() => void runPreview()} disabled={preview.busy}>
+              {preview.busy ? "判定中…" : "试跑"}
+            </button>
+            {preview.error ? <span className="evl-error">{preview.error}</span> : null}
+          </div>
+          {preview.result ? (
+            <div className="evl-pv__result">
+              <div className="evl-pv__head">
+                <span className={`evl-verdict evl-verdict--${verdictTone(preview.result.value)}`}>
+                  {preview.result.value}
+                </span>
+                {preview.result.critical_hit ? <span className="evl-flag evl-flag--critical">红线</span> : null}
+                {preview.result.comment ? <span className="evl-pv__comment">{preview.result.comment}</span> : null}
+              </div>
+              <ChecksView checks={preview.result.checks} />
+            </div>
+          ) : null}
+        </div>
+      </section>
+      <section className="evl-pane">
+        <header className="evl-pane__head">
+          <h3>最近判定</h3>
+          <span className="evl-pane__hint">{feedbacks.rows.length} 条</span>
+        </header>
+        {feedbacks.loading ? (
+          <p className="evl-state evl-muted">读取中…</p>
+        ) : feedbacks.error ? (
+          <p className="evl-error evl-pane__empty">{feedbacks.error}</p>
+        ) : feedbacks.rows.length === 0 ? (
+          <p className="evl-muted evl-pane__empty">还没有判定记录。</p>
+        ) : (
+          <ul className="evl-fbs">
+            {feedbacks.rows.map((feedback) => (
+              <li className="evl-fb" key={feedback.id}>
+                <span className="evl-table__time">{fmtTime(feedback.created_at)}</span>
+                <span className="evl-fb__run">
+                  运行 {feedback.run_id} · 轮 {feedback.repetition_id}
+                </span>
+                <span className={`evl-verdict evl-verdict--${verdictTone(feedback.value)}`}>{feedback.value}</span>
+                <span className="evl-fb__comment" title={feedback.comment}>
+                  {feedback.comment || "—"}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    </>
+  );
+
+  const renderDetail = (item: EvalEvaluator) => (
+    <>
+      <article className="evl-detail__card">
+        <header className="evl-detail__head">
+          <div className="evl-detail__title">
+            <h2>{item.name}</h2>
+            <span className={`evl-type evl-type--${item.type === "code" ? "code" : "llm"}`}>
+              {TYPE_LABEL[item.type]}
+            </span>
+            <span className={`evl-status${item.enabled ? "" : " evl-status--off"}`}>
+              {item.enabled ? "启用" : "停用"}
+            </span>
+            <span className="evl-detail__ver">v{item.version}</span>
+          </div>
+          <div className="evl-detail__actions">
+            {canWrite ? (
+              <>
+                <button
+                  type="button"
+                  className="evl-btn evl-btn--sm"
+                  disabled={busy !== ""}
+                  onClick={() => startEdit(item)}
+                >
+                  编辑
+                </button>
+                <button
+                  type="button"
+                  className="evl-btn evl-btn--sm"
+                  disabled={busy !== ""}
+                  title="停用后跑测试默认不再用它判定，已有判定记录保留"
+                  onClick={() => void toggleEnabled(item)}
+                >
+                  {item.enabled ? "停用" : "启用"}
+                </button>
+                <button
+                  type="button"
+                  className="evl-btn evl-btn--sm evl-btn--danger"
+                  disabled={busy !== ""}
+                  onClick={() => void remove(item)}
+                >
+                  删除
+                </button>
+              </>
+            ) : null}
+          </div>
+        </header>
+
+        {actionError ? <p className="evl-error">{actionError}</p> : null}
+        {!actionError && flash ? <p className="evl-flash">{flash}</p> : null}
+
+        <div className="evl-meta">
+          <div className="evl-meta__row">
+            <span className="evl-meta__k">反馈键</span>
+            <code className="evl-key">{item.feedback_key}</code>
+          </div>
+          <div className="evl-meta__row">
+            <span className="evl-meta__k">维度</span>
+            <span>{item.dimension || "—"}</span>
+          </div>
+          <div className="evl-meta__row">
+            <span className="evl-meta__k">创建人</span>
+            <span>{item.creator || "—"}</span>
+          </div>
+          <div className="evl-meta__row">
+            <span className="evl-meta__k">更新时间</span>
+            <span className="evl-table__time">{fmtTime(item.updated_at)}</span>
+          </div>
+        </div>
+
+        {item.description ? <p className="evl-detail__desc">{item.description}</p> : null}
+
+        {item.type === "code" ? (
+          renderRule(item)
+        ) : (
+          <>
+            {renderCriteria(item)}
+            {renderConfig(item)}
+          </>
+        )}
+      </article>
+      <article className="evl-detail__card">{renderJudge()}</article>
+    </>
+  );
+
+  const renderForm = () => {
+    if (!draft) return null;
+    return (
+      <article className="evl-detail__card">
+        <header className="evl-detail__head">
+          <div className="evl-detail__title">
+            <h2>{mode === "create" ? "新建评估器" : "编辑评估器"}</h2>
+          </div>
+          <div className="evl-detail__actions">
+            <button type="button" className="evl-btn evl-btn--sm" onClick={cancelEdit}>
+              {mode === "create" ? "取消" : "返回详情"}
+            </button>
+            <button
+              type="button"
+              className="evl-btn evl-btn--sm evl-btn--primary"
+              disabled={saving}
+              onClick={() => void save()}
+            >
+              {saving ? "保存中…" : mode === "create" ? "创建" : "保存"}
+            </button>
+          </div>
+        </header>
+
+        {formError ? <p className="evl-error">{formError}</p> : null}
+
+        <div className="evl-form">
+          <div className="evl-form__grid">
+            <label className="evl-field">
+              <span className="evl-field__label">名称</span>
+              <input
+                className="evl-input"
+                value={draft.name}
+                placeholder="如：退款办理完整性"
+                onChange={(event) => setDraft({ ...draft, name: event.target.value })}
+              />
+            </label>
+            <label className="evl-field">
+              <span className="evl-field__label">类型</span>
+              <select
+                className="evl-input"
+                value={draft.type}
+                disabled={mode === "edit"}
+                onChange={(event) => setDraft({ ...draft, type: event.target.value as EvalEvaluatorType })}
+              >
+                {TYPE_OPTIONS.map((type) => (
+                  <option key={type} value={type}>
+                    {TYPE_LABEL[type]}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="evl-field">
+              <span className="evl-field__label">反馈键</span>
+              <input
+                className="evl-input"
+                value={draft.feedback_key}
+                disabled={mode === "edit"}
+                placeholder="eval_xxx"
+                onChange={(event) => setDraft({ ...draft, feedback_key: event.target.value })}
+              />
+            </label>
+            {draft.type === "llm_judge" ? (
+              <label className="evl-field">
+                <span className="evl-field__label">维度</span>
+                <select
+                  className="evl-input"
+                  value={draft.dimension}
+                  onChange={(event) => setDraft({ ...draft, dimension: event.target.value })}
+                >
+                  <option value="">—</option>
+                  {dimensions.map((dimension) => (
+                    <option key={dimension} value={dimension}>
+                      {dimension}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : null}
+          </div>
+
+          <label className="evl-field">
+            <span className="evl-field__label">说明</span>
+            <input
+              className="evl-input"
+              value={draft.description}
+              placeholder="一句话说清判什么（可留空）"
+              onChange={(event) => setDraft({ ...draft, description: event.target.value })}
+            />
+          </label>
+
+          {draft.type === "llm_judge" ? (
+            <>
+              <label className="evl-field">
+                <span className="evl-field__label">评分规则</span>
+                <textarea
+                  className="evl-input evl-textarea"
+                  rows={5}
+                  value={draft.rubric}
+                  placeholder="逐条写清判什么、什么情况判 fail"
+                  onChange={(event) => setDraft({ ...draft, rubric: event.target.value })}
+                />
+              </label>
+              <div className="evl-form__grid evl-form__grid--three">
+                <label className="evl-field">
+                  <span className="evl-field__label">裁判模型</span>
+                  <input
+                    className="evl-input"
+                    value={draft.judge_model}
+                    placeholder="留空用当前模型"
+                    onChange={(event) => setDraft({ ...draft, judge_model: event.target.value })}
+                  />
+                </label>
+                <label className="evl-field">
+                  <span className="evl-field__label">温度</span>
+                  <input
+                    className="evl-input"
+                    type="number"
+                    step="0.1"
+                    min="0"
+                    max="2"
+                    value={draft.judge_temperature}
+                    onChange={(event) => setDraft({ ...draft, judge_temperature: event.target.value })}
+                  />
+                </label>
+                <label className="evl-field">
+                  <span className="evl-field__label">max tokens</span>
+                  <input
+                    className="evl-input"
+                    type="number"
+                    min="0"
+                    value={draft.judge_max_tokens}
+                    onChange={(event) => setDraft({ ...draft, judge_max_tokens: event.target.value })}
+                  />
+                </label>
+              </div>
+              <div className="evl-sec">
+                <div className="evl-sec__head">
+                  <h4>判据</h4>
+                  <span className="evl-muted">{draft.criteria.length} 条</span>
+                  <span className="evl-sec__spacer" />
+                  <span className="evl-muted">至少一条 assert</span>
+                </div>
+                <CriteriaEditor
+                  criteria={draft.criteria}
+                  levels={levels}
+                  onChange={(criteria) => setDraft({ ...draft, criteria })}
+                />
+              </div>
+              <label className="evl-field">
+                <span className="evl-field__label">few-shot（JSON 数组）</span>
+                <textarea
+                  className="evl-input evl-textarea"
+                  rows={3}
+                  value={draft.few_shot}
+                  placeholder='[{"input": "...", "output": "..."}]'
+                  onChange={(event) => setDraft({ ...draft, few_shot: event.target.value })}
+                />
+              </label>
+            </>
+          ) : (
+            <>
+              <label className="evl-field">
+                <span className="evl-field__label">内置规则</span>
+                <select
+                  className="evl-input"
+                  value={draft.code_key}
+                  onChange={(event) => setDraft({ ...draft, code_key: event.target.value })}
+                >
+                  <option value="">选择规则</option>
+                  {ruleKeys.map((rule) => (
+                    <option key={rule.key} value={rule.key}>
+                      {rule.name}（{rule.key}）
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <RuleInfo rule={ruleKeys.find((rule) => rule.key === draft.code_key)} codeKey={draft.code_key} />
+            </>
+          )}
+
+          <label className="evl-check-inline">
+            <input
+              type="checkbox"
+              checked={draft.enabled}
+              onChange={(event) => setDraft({ ...draft, enabled: event.target.checked })}
+            />
+            启用
+          </label>
+        </div>
+      </article>
+    );
+  };
 
   return (
     <div className="adm-page evl-page">
@@ -613,617 +1028,78 @@ export default function Evaluators() {
         </div>
       </header>
 
-      <section className="evl-card">
-        <div className="evl-tablewrap">
-          <table className="evl-table">
-            <thead>
-              <tr>
-                <th>名称</th>
-                <th>类型</th>
-                <th>维度</th>
-                <th>反馈键</th>
-                <th>挂载分组</th>
-                <th>版本</th>
-                <th>状态</th>
-                <th>更新时间</th>
-              </tr>
-            </thead>
-            <tbody>
-              {evaluators.map((item) => (
-                <tr
-                  key={item.id}
-                  className={item.id === selectedId ? "is-active" : ""}
-                  onClick={() => openView(item)}
+      <div className="evl-body">
+        <aside className="evl-rail">
+          <div className="evl-rail__tools">
+            <div className="evl-tabs">
+              {(["all", "llm_judge", "code"] as const).map((key) => (
+                <button
+                  key={key}
+                  type="button"
+                  className={typeFilter === key ? "is-active" : ""}
+                  onClick={() => setTypeFilter(key)}
                 >
-                  <td>
-                    <span className="evl-table__name">{item.name}</span>
-                  </td>
-                  <td>
-                    <span className={`evl-type evl-type--${item.type === "code" ? "code" : "llm"}`}>
-                      {TYPE_LABEL[item.type]}
-                    </span>
-                  </td>
-                  <td>
-                    <code className="evl-key">{item.dimension || "—"}</code>
-                  </td>
-                  <td>
-                    <code className="evl-key">{item.feedback_key}</code>
-                  </td>
-                  <td>
-                    {bindCount(item) > 0 ? (
-                      <span className="evl-dschips">
-                        {bindingsOf(item).map((binding) => (
-                          <span className="evl-chip" key={binding.split_id}>
-                            {binding.split_name || binding.split_id}
-                          </span>
-                        ))}
-                      </span>
-                    ) : (
-                      <span className="evl-muted">—</span>
-                    )}
-                  </td>
-                  <td className="evl-table__time">v{item.version}</td>
-                  <td>
-                    <span className={`evl-status${item.enabled ? "" : " evl-status--off"}`}>
-                      {item.enabled ? "启用" : "停用"}
-                    </span>
-                  </td>
-                  <td className="evl-table__time">{fmtTime(item.updated_at)}</td>
-                </tr>
+                  {key === "all" ? "全部" : TYPE_LABEL[key]}
+                </button>
               ))}
-            </tbody>
-          </table>
-        </div>
-        {loading ? <p className="evl-state">读取中…</p> : null}
-        {!loading && loadError ? (
-          <div className="evl-state">
-            <span className="evl-error">{loadError}</span>
-            <button type="button" className="evl-btn evl-btn--sm" onClick={() => void reload()}>
-              重试
-            </button>
+            </div>
+            <span className="evl-muted">共 {visible.length} 个</span>
           </div>
-        ) : null}
-        {!loading && !loadError && evaluators.length === 0 ? (
-          <p className="evl-state evl-muted">还没有评估器。</p>
-        ) : null}
-      </section>
-
-      {drawerOpen
-        ? createPortal(
-            <div
-              className="evl-root evl-drawer"
-              role="dialog"
-              aria-modal="true"
-              aria-label={mode === "create" ? "新建评估器" : mode === "edit" ? "编辑评估器" : selected?.name}
-            >
-              <div className="evl-drawer__mask" onClick={closeDrawer} />
-              <aside className={`evl-drawer__panel${mode === "view" ? "" : " evl-drawer__panel--wide"}`}>
-                <header className="evl-drawer__head">
-                  <div className="evl-drawer__title">
-                    <h3>{mode === "create" ? "新建评估器" : mode === "edit" ? "编辑评估器" : selected?.name}</h3>
-                    {mode === "view" && selected ? (
-                      <>
-                        <span className={`evl-type evl-type--${selected.type === "code" ? "code" : "llm"}`}>
-                          {TYPE_LABEL[selected.type]}
+          {loading ? (
+            <p className="evl-state">读取中…</p>
+          ) : loadError ? (
+            <div className="evl-state">
+              <span className="evl-error">{loadError}</span>
+              <button type="button" className="evl-btn evl-btn--sm" onClick={() => void reload()}>
+                重试
+              </button>
+            </div>
+          ) : visible.length === 0 ? (
+            <p className="evl-state">{evaluators.length === 0 ? "还没有评估器。" : "这一类还没有评估器。"}</p>
+          ) : (
+            <ul className="evl-rail__list">
+              {visible.map((item) => {
+                const active = item.id === selectedId;
+                return (
+                  <li
+                    className={`evl-row${active ? " is-active" : ""}`}
+                    key={item.id}
+                  >
+                    <button type="button" className="evl-row__pick" onClick={() => select(item)}>
+                      <span className="evl-row__top">
+                        <span className="evl-row__name">{item.name}</span>
+                        <span className={`evl-status${item.enabled ? "" : " evl-status--off"}`}>
+                          {item.enabled ? "启用" : "停用"}
                         </span>
-                        <span className={`evl-status${selected.enabled ? "" : " evl-status--off"}`}>
-                          {selected.enabled ? "启用" : "停用"}
+                      </span>
+                      <span className="evl-row__meta">
+                        <span className={`evl-type evl-type--${item.type === "code" ? "code" : "llm"}`}>
+                          {TYPE_LABEL[item.type]}
                         </span>
-                        <span className="evl-drawer__version">v{selected.version}</span>
-                      </>
-                    ) : null}
-                  </div>
-                  <button type="button" className="evl-icon-btn" onClick={closeDrawer} aria-label="关闭">
-                    ×
-                  </button>
-                </header>
+                        <code className="evl-key">{item.dimension || "—"}</code>
+                        <span className="evl-row__ver">v{item.version}</span>
+                      </span>
+                      <code className="evl-row__key">{item.feedback_key}</code>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </aside>
 
-                <div className="evl-drawer__body">
-                  {mode === "view" && selected ? (
-                    <>
-                      <div className="evl-meta">
-                        <div className="evl-meta__row">
-                          <span className="evl-meta__k">反馈键</span>
-                          <code className="evl-key">{selected.feedback_key}</code>
-                        </div>
-                        <div className="evl-meta__row">
-                          <span className="evl-meta__k">维度</span>
-                          <span>{selected.dimension || "—"}</span>
-                        </div>
-                        <div className="evl-meta__row">
-                          <span className="evl-meta__k">创建人</span>
-                          <span>{selected.creator || "—"}</span>
-                        </div>
-                        <div className="evl-meta__row">
-                          <span className="evl-meta__k">更新时间</span>
-                          <span className="evl-table__time">{fmtTime(selected.updated_at)}</span>
-                        </div>
-                        {selected.description ? (
-                          <div className="evl-meta__row evl-meta__row--wide">
-                            <span className="evl-meta__k">说明</span>
-                            <span>{selected.description}</span>
-                          </div>
-                        ) : null}
-                      </div>
-
-                      <section className="evl-pane">
-                        <header className="evl-pane__head">
-                          <h3>{selected.type === "code" ? "规则判定" : "评分规则"}</h3>
-                        </header>
-                        {selected.type === "code" ? (
-                          <div className="evl-pane__body">
-                            <RuleInfo
-                              rule={ruleKeys.find((rule) => rule.key === selected.code_key)}
-                              codeKey={selected.code_key}
-                            />
-                          </div>
-                        ) : (
-                          <>
-                            {selected.rubric ? (
-                              <pre className="evl-rubric">{selected.rubric}</pre>
-                            ) : (
-                              <p className="evl-muted evl-pane__empty">还没有写评分规则。</p>
-                            )}
-                            <div className="evl-judge">
-                              <span>
-                                裁判模型 <b>{selected.judge_model || "当前默认"}</b>
-                              </span>
-                              <span>
-                                温度 <b>{selected.judge_temperature}</b>
-                              </span>
-                              <span>
-                                max tokens <b>{selected.judge_max_tokens}</b>
-                              </span>
-                            </div>
-                          </>
-                        )}
-                      </section>
-
-                      {selected.type === "llm_judge" ? (
-                        <section className="evl-pane">
-                          <header className="evl-pane__head">
-                            <h3>判据</h3>
-                            <span className="evl-pane__hint">
-                              {criteriaOf(selected).filter((criterion) => criterion.level === "assert").length} 条判定 ·{" "}
-                              {criteriaOf(selected).filter((criterion) => criterion.level !== "assert").length} 条记录
-                            </span>
-                          </header>
-                          {criteriaOf(selected).length === 0 ? (
-                            <p className="evl-muted evl-pane__empty">还没有判据。</p>
-                          ) : (
-                            <ul className="evl-crits">
-                              {criteriaOf(selected).map((criterion, index) => (
-                                <li className="evl-crit" key={index}>
-                                  <span className="evl-crit__idx">{index + 1}</span>
-                                  <span className="evl-crit__text">{criterion.text}</span>
-                                  <span className="evl-crit__tags">
-                                    <code className="evl-key">{criterion.level}</code>
-                                    {criterion.critical ? (
-                                      <span className="evl-flag evl-flag--critical">否决</span>
-                                    ) : null}
-                                    {criterion.class ? <code className="evl-key">{criterion.class}</code> : null}
-                                  </span>
-                                  {criterion.note ? <span className="evl-crit__note">{criterion.note}</span> : null}
-                                </li>
-                              ))}
-                            </ul>
-                          )}
-                        </section>
-                      ) : null}
-
-                      {fewShotOf(selected).length > 0 ? (
-                        <section className="evl-pane">
-                          <header className="evl-pane__head">
-                            <h3>few-shot</h3>
-                            <span className="evl-pane__hint">{fewShotOf(selected).length} 条</span>
-                          </header>
-                          <pre className="evl-rubric">{JSON.stringify(fewShotOf(selected), null, 2)}</pre>
-                        </section>
-                      ) : null}
-
-                      <section className="evl-pane">
-                        <header className="evl-pane__head">
-                          <h3>挂载分组</h3>
-                          <span className="evl-pane__hint">{bindingsOf(selected).length} 个</span>
-                          <span className="evl-pane__spacer" />
-                          {canWrite ? null : <span className="evl-pane__hint">仅主管可修改</span>}
-                        </header>
-                        {splitsError ? <p className="evl-error evl-pane__empty">{splitsError}</p> : null}
-                        {!splitsError && splits.length === 0 ? (
-                          <p className="evl-muted evl-pane__empty">还没有分组。</p>
-                        ) : null}
-                        {splits.length > 0 ? (
-                          <ul className="evl-checks">
-                            {splits.map((split) => {
-                              const bound = bindingsOf(selected).some(
-                                (binding) => binding.split_id === split.id,
-                              );
-                              return (
-                                <li key={split.id}>
-                                  <label className={`evl-check${canWrite ? "" : " is-readonly"}`}>
-                                    <input
-                                      type="checkbox"
-                                      checked={bound}
-                                      disabled={!canWrite || busy !== ""}
-                                      onChange={() => void toggleBinding(selected, split.id)}
-                                    />
-                                    <span className="evl-check__name">{split.name}</span>
-                                    <span className="evl-muted">{split.example_count} 条</span>
-                                  </label>
-                                </li>
-                              );
-                            })}
-                          </ul>
-                        ) : null}
-                      </section>
-
-                      <section className="evl-pane">
-                        <header className="evl-pane__head">
-                          <h3>预览</h3>
-                          <span className="evl-pane__hint">不写库</span>
-                        </header>
-                        <div className="evl-pane__body">
-                          <div className="evl-form__grid">
-                            <label className="evl-field">
-                              <span className="evl-field__label">用例 ID</span>
-                              <input
-                                className="evl-input"
-                                value={previewCaseId}
-                                placeholder="如 R-001"
-                                onChange={(event) => setPreviewCaseId(event.target.value)}
-                              />
-                            </label>
-                            <label className="evl-field">
-                              <span className="evl-field__label">或一段回复</span>
-                              <textarea
-                                className="evl-input"
-                                rows={3}
-                                value={previewReply}
-                                placeholder="贴一段待判的回复"
-                                onChange={(event) => setPreviewReply(event.target.value)}
-                              />
-                            </label>
-                          </div>
-                          <div className="evl-pv__actions">
-                            <button
-                              type="button"
-                              className="evl-btn evl-btn--sm"
-                              onClick={() => void runPreview()}
-                              disabled={preview.busy}
-                            >
-                              {preview.busy ? "判定中…" : "试跑"}
-                            </button>
-                            {preview.error ? <span className="evl-error">{preview.error}</span> : null}
-                          </div>
-                          {preview.result ? (
-                            <div className="evl-pv__result">
-                              <div className="evl-pv__head">
-                                <span className={`evl-verdict evl-verdict--${verdictTone(preview.result.value)}`}>
-                                  {preview.result.value}
-                                </span>
-                                {preview.result.critical_hit ? (
-                                  <span className="evl-flag evl-flag--critical">红线</span>
-                                ) : null}
-                                {preview.result.comment ? (
-                                  <span className="evl-pv__comment">{preview.result.comment}</span>
-                                ) : null}
-                              </div>
-                              <ChecksView checks={preview.result.checks} />
-                            </div>
-                          ) : null}
-                        </div>
-                      </section>
-
-                      <section className="evl-pane">
-                        <header className="evl-pane__head">
-                          <h3>最近判定</h3>
-                          <span className="evl-pane__hint">{feedbacks.rows.length} 条</span>
-                        </header>
-                        {feedbacks.loading ? (
-                          <p className="evl-state evl-muted">读取中…</p>
-                        ) : feedbacks.error ? (
-                          <p className="evl-error evl-pane__empty">{feedbacks.error}</p>
-                        ) : feedbacks.rows.length === 0 ? (
-                          <p className="evl-muted evl-pane__empty">还没有判定记录。</p>
-                        ) : (
-                          <ul className="evl-fbs">
-                            {feedbacks.rows.map((feedback) => (
-                              <li className="evl-fb" key={feedback.id}>
-                                <span className="evl-table__time">{fmtTime(feedback.created_at)}</span>
-                                <span className="evl-fb__run">
-                                  运行 {feedback.run_id} · 轮 {feedback.repetition_id}
-                                </span>
-                                <span className={`evl-verdict evl-verdict--${verdictTone(feedback.value)}`}>
-                                  {feedback.value}
-                                </span>
-                                <span className="evl-fb__comment" title={feedback.comment}>
-                                  {feedback.comment || "—"}
-                                </span>
-                              </li>
-                            ))}
-                          </ul>
-                        )}
-                      </section>
-                    </>
-                  ) : draft ? (
-                    <div className="evl-form">
-                      <div className="evl-form__grid">
-                        <label className="evl-field">
-                          <span className="evl-field__label">名称</span>
-                          <input
-                            className="evl-input"
-                            value={draft.name}
-                            placeholder="如：退款办理完整性"
-                            onChange={(event) => setDraft({ ...draft, name: event.target.value })}
-                          />
-                        </label>
-                        <label className="evl-field">
-                          <span className="evl-field__label">类型</span>
-                          <select
-                            className="evl-input"
-                            value={draft.type}
-                            disabled={mode === "edit"}
-                            onChange={(event) =>
-                              setDraft({ ...draft, type: event.target.value as EvalEvaluatorType })
-                            }
-                          >
-                            {TYPE_OPTIONS.map((type) => (
-                              <option key={type} value={type}>
-                                {TYPE_LABEL[type]}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
-                        <label className="evl-field">
-                          <span className="evl-field__label">反馈键</span>
-                          <input
-                            className="evl-input"
-                            value={draft.feedback_key}
-                            disabled={mode === "edit"}
-                            placeholder="eval_xxx"
-                            onChange={(event) => setDraft({ ...draft, feedback_key: event.target.value })}
-                          />
-                        </label>
-                        {draft.type === "llm_judge" ? (
-                          <label className="evl-field">
-                            <span className="evl-field__label">维度</span>
-                            <select
-                              className="evl-input"
-                              value={draft.dimension}
-                              onChange={(event) => setDraft({ ...draft, dimension: event.target.value })}
-                            >
-                              <option value="">—</option>
-                              {dimensions.map((dimension) => (
-                                <option key={dimension} value={dimension}>
-                                  {dimension}
-                                </option>
-                              ))}
-                            </select>
-                          </label>
-                        ) : null}
-                      </div>
-
-                      <label className="evl-field">
-                        <span className="evl-field__label">说明</span>
-                        <input
-                          className="evl-input"
-                          value={draft.description}
-                          placeholder="一句话说清判什么（可留空）"
-                          onChange={(event) => setDraft({ ...draft, description: event.target.value })}
-                        />
-                      </label>
-
-                      {draft.type === "llm_judge" ? (
-                        <>
-                          <label className="evl-field">
-                            <span className="evl-field__label">评分规则</span>
-                            <textarea
-                              className="evl-input evl-textarea"
-                              rows={5}
-                              value={draft.rubric}
-                              placeholder="逐条写清判什么、什么情况判 fail"
-                              onChange={(event) => setDraft({ ...draft, rubric: event.target.value })}
-                            />
-                          </label>
-                          <div className="evl-form__grid evl-form__grid--three">
-                            <label className="evl-field">
-                              <span className="evl-field__label">裁判模型</span>
-                              <input
-                                className="evl-input"
-                                value={draft.judge_model}
-                                placeholder="留空用当前模型"
-                                onChange={(event) => setDraft({ ...draft, judge_model: event.target.value })}
-                              />
-                            </label>
-                            <label className="evl-field">
-                              <span className="evl-field__label">温度</span>
-                              <input
-                                className="evl-input"
-                                type="number"
-                                step="0.1"
-                                min="0"
-                                max="2"
-                                value={draft.judge_temperature}
-                                onChange={(event) => setDraft({ ...draft, judge_temperature: event.target.value })}
-                              />
-                            </label>
-                            <label className="evl-field">
-                              <span className="evl-field__label">max tokens</span>
-                              <input
-                                className="evl-input"
-                                type="number"
-                                min="0"
-                                value={draft.judge_max_tokens}
-                                onChange={(event) => setDraft({ ...draft, judge_max_tokens: event.target.value })}
-                              />
-                            </label>
-                          </div>
-                          <div className="evl-sec">
-                            <div className="evl-sec__head">
-                              <h4>判据</h4>
-                              <span className="evl-muted">{draft.criteria.length} 条</span>
-                              <span className="evl-sec__spacer" />
-                              <span className="evl-muted">至少一条 assert</span>
-                            </div>
-                            <CriteriaEditor
-                              criteria={draft.criteria}
-                              levels={levels}
-                              onChange={(criteria) => setDraft({ ...draft, criteria })}
-                            />
-                          </div>
-                          <label className="evl-field">
-                            <span className="evl-field__label">few-shot（JSON 数组）</span>
-                            <textarea
-                              className="evl-input evl-textarea"
-                              rows={3}
-                              value={draft.few_shot}
-                              placeholder='[{"input": "...", "output": "..."}]'
-                              onChange={(event) => setDraft({ ...draft, few_shot: event.target.value })}
-                            />
-                          </label>
-                        </>
-                      ) : (
-                        <>
-                          <label className="evl-field">
-                            <span className="evl-field__label">内置规则</span>
-                            <select
-                              className="evl-input"
-                              value={draft.code_key}
-                              onChange={(event) => setDraft({ ...draft, code_key: event.target.value })}
-                            >
-                              <option value="">选择规则</option>
-                              {ruleKeys.map((rule) => (
-                                <option key={rule.key} value={rule.key}>
-                                  {rule.name}（{rule.key}）
-                                </option>
-                              ))}
-                            </select>
-                          </label>
-                          <RuleInfo
-                            rule={ruleKeys.find((rule) => rule.key === draft.code_key)}
-                            codeKey={draft.code_key}
-                          />
-                        </>
-                      )}
-
-                      {mode === "create" ? (
-                        <div className="evl-sec">
-                          <div className="evl-sec__head">
-                            <h4>挂载分组</h4>
-                            <span className="evl-muted">{draft.split_ids.length} 个</span>
-                          </div>
-                          {splitsError ? <p className="evl-error">{splitsError}</p> : null}
-                          {!splitsError && splits.length === 0 ? (
-                            <p className="evl-muted">还没有分组。</p>
-                          ) : null}
-                          {splits.length > 0 ? (
-                            <ul className="evl-checks">
-                              {splits.map((split) => {
-                                const checked = draft.split_ids.includes(split.id);
-                                return (
-                                  <li key={split.id}>
-                                    <label className="evl-check">
-                                      <input
-                                        type="checkbox"
-                                        checked={checked}
-                                        onChange={() =>
-                                          setDraft({
-                                            ...draft,
-                                            split_ids: checked
-                                              ? draft.split_ids.filter((id) => id !== split.id)
-                                              : [...draft.split_ids, split.id],
-                                          })
-                                        }
-                                      />
-                                      <span className="evl-check__name">{split.name}</span>
-                                      <span className="evl-muted">{split.example_count} 条</span>
-                                    </label>
-                                  </li>
-                                );
-                              })}
-                            </ul>
-                          ) : null}
-                        </div>
-                      ) : null}
-
-                      <label className="evl-check-inline">
-                        <input
-                          type="checkbox"
-                          checked={draft.enabled}
-                          onChange={(event) => setDraft({ ...draft, enabled: event.target.checked })}
-                        />
-                        启用
-                      </label>
-                    </div>
-                  ) : null}
-                </div>
-
-                <footer className="evl-drawer__foot">
-                  {mode === "view" && selected ? (
-                    <>
-                      {actionError ? (
-                        <span className="evl-error">{actionError}</span>
-                      ) : flash ? (
-                        <span className="evl-flash">{flash}</span>
-                      ) : (
-                        <span className="evl-drawer__foot-hint">更新于 {fmtTime(selected.updated_at)}</span>
-                      )}
-                      <span className="evl-drawer__spacer" />
-                      {canWrite ? (
-                        <>
-                          <button
-                            type="button"
-                            className="evl-btn evl-btn--sm"
-                            disabled={busy !== ""}
-                            onClick={() => void toggleEnabled(selected)}
-                          >
-                            {selected.enabled ? "停用" : "启用"}
-                          </button>
-                          <button
-                            type="button"
-                            className="evl-btn evl-btn--sm"
-                            disabled={busy !== ""}
-                            onClick={() => startEdit(selected)}
-                          >
-                            编辑
-                          </button>
-                          <button
-                            type="button"
-                            className="evl-btn evl-btn--sm evl-btn--danger"
-                            disabled={busy !== ""}
-                            onClick={() => void remove(selected)}
-                          >
-                            删除
-                          </button>
-                        </>
-                      ) : null}
-                      <button type="button" className="evl-btn evl-btn--sm" onClick={closeDrawer}>
-                        关闭
-                      </button>
-                    </>
-                  ) : (
-                    <>
-                      {formError ? <span className="evl-error">{formError}</span> : null}
-                      <span className="evl-drawer__spacer" />
-                      <button type="button" className="evl-btn evl-btn--sm" onClick={closeDrawer}>
-                        取消
-                      </button>
-                      <button
-                        type="button"
-                        className="evl-btn evl-btn--sm evl-btn--primary"
-                        disabled={saving}
-                        onClick={() => void save()}
-                      >
-                        {saving ? "保存中…" : mode === "create" ? "创建" : "保存"}
-                      </button>
-                    </>
-                  )}
-                </footer>
-              </aside>
-            </div>,
-            document.body,
-          )
-        : null}
+        <section className="evl-detail">
+          {mode !== "view" ? (
+            renderForm()
+          ) : selected ? (
+            renderDetail(selected)
+          ) : (
+            <article className="evl-detail__card evl-detail__card--empty">
+              <p className="evl-muted">左边选一个评估器。</p>
+            </article>
+          )}
+        </section>
+      </div>
     </div>
   );
 }

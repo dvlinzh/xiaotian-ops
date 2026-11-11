@@ -37,7 +37,7 @@
 - Agent：LangGraph + DeepSeek（OpenAI 兼容，设置页可配）；单一主链 `safety → route → think ⇄ act → verify → respond`（另有追问与 `handoff` 出口），LLM 节点为 `safety` / `route` / `think` / `respond`；任务本与事实本（事实按 `key` 覆盖、覆盖历史进 `agent_events`）落 SQLite；当前实现 order_query、refund_apply、presale_recommend 三个 SOP；改期按「退旧买新」引导（不建改期工单），投诉等其余办理转人工；政策文本在 `refund_rules`，随工单快照，v1 不接向量检索。
 - 鉴权：JWT，角色 customer / agent / supervisor；测试：pytest、前端 `npm run build` 与 TypeScript 检查。
 - 管理后台：`frontend/src/admin/`，顶栏分总览 / 客服作业 / 评测体系 / 配置 / 系统。Observe 模块（`/api/observe`）读 `chat_sessions` + `agent_traces` 做线上会话回溯与人工标注；评测数据、评估器与单条测试在 `/api/eval`（评测会话用 `EVAL-` 前缀，靠前缀全链路过滤，不靠 `closed`）；提示词版本与节点参数在 `/api/settings/llm-nodes`（运行配置页）；发布快照与回滚在 `/api/admin/releases`。
-- 评测：已迁回产品后台「评测体系」组（Dataset / Experiment / Evaluator / Observe / 运行配置），接口前缀 `/api/eval`；兄弟仓库 `../ttzmchatbot-eval` 是上一代形态。评估器已落库（模型裁判 6 张 + 规则裁判 11 条内置白名单）、挂到 Split，统计按 `feedback_key` 聚合；单条测试 = 用例 × 配置 × N 轮异步运行，判定四态（通过 / 不通过 / 不确定 / 错误）、没有分数，测试层只给多轮汇总；判据删除 `metric` 归类字段；提示词按节点版本落库、agent 读库优先回落代码常量；写操作限 supervisor，跑测试允许 agent + supervisor。口径见 `docs/eval-scoring-standard.md` v1.3。
+- 评测：已迁回产品后台「评测体系」组（Dataset / Experiment / Evaluator / Observe / 运行配置），接口前缀 `/api/eval`；兄弟仓库 `../ttzmchatbot-eval` 是上一代形态。评估器已落库（模型裁判 6 张 + 规则裁判 11 条内置），单次测试时在向导里勾选本次用的评估器，统计按 `feedback_key` 聚合；单条测试 = 用例 × 配置 × N 轮异步运行，判定四态（通过 / 不通过 / 不确定 / 错误）、没有分数，测试层只给多轮汇总；判据删除 `metric` 归类字段；提示词按节点版本落库、agent 读库优先回落代码常量；写操作限 supervisor，跑测试允许 agent + supervisor。口径见 `docs/eval-scoring-standard.md` v1.3。
 
 ## 常用命令
 

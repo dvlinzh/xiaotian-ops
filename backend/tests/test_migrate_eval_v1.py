@@ -176,7 +176,6 @@ def test_migration_creates_new_tables_on_old_db(tmp_path):
         tables = set(inspect(engine).get_table_names())
         assert {
             "eval_evaluators",
-            "eval_evaluator_bindings",
             "eval_run_repetitions",
             "eval_feedbacks",
             "llm_node_prompts",

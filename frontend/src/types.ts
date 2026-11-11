@@ -532,16 +532,9 @@ export interface EvalRunNode {
 }
 
 /* 评测体系 v1 · 评估器（后端 /api/eval/evaluators）
-   一个评估器 = 一组判据 + 一个裁判；挂载到 Split，聚合轴是 feedback_key。 */
+   一个评估器 = 一组判据 + 一个裁判；聚合轴是 feedback_key。 */
 
 export type EvalEvaluatorType = "llm_judge" | "code";
-
-/** 评估器挂到哪个分组（Split） */
-export interface EvalEvaluatorBinding {
-  split_id: string;
-  split_name: string;
-  enabled: boolean;
-}
 
 /** 一条反馈：一次轮次 × 一个评估器 */
 export type EvalFeedbackValue = "通过" | "不通过" | "不确定" | "错误";
@@ -612,7 +605,6 @@ export interface EvalEvaluator {
   creator: string;
   created_at: string | null;
   updated_at: string | null;
-  bindings: EvalEvaluatorBinding[];
 }
 
 /** 列表响应顺带带出 11 条内置规则、维度与级别清单，供编辑页下拉 */
@@ -638,8 +630,6 @@ export interface EvalEvaluatorIn {
   code_key?: string;
   enabled?: boolean;
   creator?: string;
-  /** 新建时可一并挂载的分组 */
-  split_ids?: string[];
 }
 
 /** 预览：用一条示例试跑，不落库；case_id 或 reply 二选一 */
@@ -663,7 +653,7 @@ export interface EvalEvaluatorPreviewResponse {
 
 export interface EvalRunRequest {
   case_id: string;
-  /** 空 = 该用例所属 Split 上挂载且启用的评估器并集 */
+  /** 空 = 默认评估器（库里全部启用的评估器；库空时用内置默认集） */
   evaluator_ids?: string[];
   repetitions?: number;
   /** 逐节点提示词版本，空 = 当前生效 */
@@ -671,6 +661,10 @@ export interface EvalRunRequest {
   model?: string;
   temperature?: number;
   baseline_run_id?: number | null;
+  /** 逐节点的运行变量（模型与参数）；空 = 节点当前生效值 */
+  node_configs?: Record<string, EvalConfigNodeVars>;
+  /** 用一份已有的配置快照跑（4 个节点的全部变量） */
+  snapshot_id?: number;
 }
 
 export interface EvalRunSubmitResponse {
@@ -724,6 +718,10 @@ export interface EvalRunConfigSnapshot {
   repetitions: number;
   /** explicit | split | default */
   evaluator_source: string;
+  /** 这次跑的是哪份配置：逐节点最终生效值 */
+  node_configs?: Record<string, EvalConfigNodeVars>;
+  /** 用了哪份运行配置快照；null = 没用快照 */
+  snapshot_id?: number | null;
 }
 
 /** 轮询进度：第几轮、已判评估器数、当前阶段 */
@@ -835,6 +833,72 @@ export interface EvalRunConfigEvaluatorOption {
   dimension: string;
 }
 
+/** 一条已有的模型配置（只选，不填空） */
+export interface EvalNodeModelOption {
+  /** 选项值：global | node | snapshot:<id> */
+  value: string;
+  label: string;
+  /** 来源：全局配置 / 节点配置 / 配置快照 */
+  source: string;
+  model: string;
+  temperature: number;
+  max_tokens: number;
+  timeout_s: number;
+}
+
+/** 节点的一个提示词版本（带正文，配置页完整展示） */
+export interface EvalNodePromptVersion {
+  version: string;
+  body: string;
+  is_current: boolean;
+  /** 来源：代码基线 / 库里版本 */
+  source: string;
+  created_by: string;
+  created_at: string | null;
+}
+
+/** 节点配置页的一份数据：模型设置 + 提示词设置 */
+export interface EvalRunConfigNode {
+  node_id: string;
+  name: string;
+  /** 可选的模型配置（不填空，只选） */
+  model_options: EvalNodeModelOption[];
+  /** 节点当前生效参数 */
+  current: {
+    model: string;
+    temperature: number;
+    max_tokens: number;
+    timeout_s: number;
+    enabled: boolean;
+  };
+  /** 提示词版本（含正文） */
+  prompts: EvalNodePromptVersion[];
+  /** 当前生效的提示词版本 */
+  current_prompt_version: string;
+}
+
+/** 一个节点的运行变量 */
+export interface EvalConfigNodeVars {
+  model: string;
+  temperature: number;
+  max_tokens: number;
+  timeout_s: number;
+  prompt_version: string;
+  /** 提示词正文：改了提示词时随快照一起存，保证那次运行可复现 */
+  prompt_body?: string;
+}
+
+/** 运行配置快照：4 个节点的全部变量存成一份 */
+export interface EvalConfigSnapshot {
+  id: number;
+  name: string;
+  /** node_id → 该节点的变量 */
+  nodes: Record<string, EvalConfigNodeVars>;
+  repetitions: number;
+  created_by: string;
+  created_at: string | null;
+}
+
 /** 单次测试配置层的默认值 */
 export interface EvalRunConfig {
   model: string;
@@ -844,6 +908,10 @@ export interface EvalRunConfig {
   evaluator_ids: string[];
   evaluator_options: EvalRunConfigEvaluatorOption[];
   evaluator_source: string;
+  /** 逐节点配置：模型设置 + 提示词设置 */
+  nodes: EvalRunConfigNode[];
+  /** 已有配置快照（选择而不是填空） */
+  snapshots: EvalConfigSnapshot[];
 }
 
 export interface EvalCaseRunHistoryResponse {
@@ -903,6 +971,25 @@ export interface LLMNodePromptListResponse {
   node_id: string;
   current_version: string;
   prompts: LLMNodePrompt[];
+}
+
+/** 节点模型配置的一个已存版本 */
+export interface LLMNodeConfigVersion {
+  id: number;
+  node_id: string;
+  version: string;
+  model: string;
+  temperature: number;
+  max_tokens: number;
+  timeout_s: number;
+  enabled: boolean;
+  created_by: string;
+  created_at: string | null;
+}
+
+export interface LLMNodeConfigVersionListResponse {
+  node_id: string;
+  versions: LLMNodeConfigVersion[];
 }
 
 /* Observe：线上真实会话回溯 + 人工标注（后端 /api/observe） */

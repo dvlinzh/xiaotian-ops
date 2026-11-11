@@ -34,10 +34,11 @@ from ..models import (
     EvalCaseRun,
     EvalDataset,
     EvalEvaluator,
-    EvalEvaluatorBinding,
     EvalExample,
     EvalFeedback,
     EvalRunRepetition,
+    LLMNodePrompt,
+    LLMRunConfigSnapshot,
     User,
 )
 from ..security import require_roles
@@ -53,14 +54,35 @@ _RUN_LOCK = threading.Lock()
 MAX_REPETITIONS = 10
 
 
+class EvalNodeVarsIn(BaseModel):
+    """一个节点的运行变量；prompt_body 只随配置快照留档，运行期只认版本。"""
+
+    model: str | None = None
+    temperature: float | None = None
+    max_tokens: int | None = None
+    timeout_s: int | None = None
+    prompt_version: str | None = None
+    prompt_body: str | None = None
+
+
 class EvalRunRequest(BaseModel):
     case_id: str = Field(min_length=1, max_length=64)
     evaluator_ids: list[str] = Field(default_factory=list)
-    repetitions: int = Field(default=1, ge=1, le=MAX_REPETITIONS)
+    # 不传（None）时按快照带的轮次，再退默认 1：显式传了才覆盖。
+    repetitions: int | None = Field(default=None, ge=1, le=MAX_REPETITIONS)
     prompt_versions: dict[str, str] = Field(default_factory=dict)
     model: str = Field(default="", max_length=100)
     temperature: float | None = None
     baseline_run_id: int | None = None
+    # 逐节点运行变量；给了 snapshot_id 时请求里显式给的字段优先于快照。
+    node_configs: dict[str, EvalNodeVarsIn] = Field(default_factory=dict)
+    snapshot_id: int | None = None
+
+
+class RunConfigSnapshotIn(BaseModel):
+    name: str = ""
+    nodes: dict[str, EvalNodeVarsIn] = Field(default_factory=dict)
+    repetitions: int | None = Field(default=None, ge=1, le=MAX_REPETITIONS)
 
 
 class RescoreRequest(BaseModel):
@@ -100,12 +122,22 @@ def _default_snapshots() -> list[dict]:
     ]
 
 
-def _resolve_evaluators(
-    db: Session, example: EvalExample, requested_ids: list[str]
-) -> tuple[list[dict], str]:
-    """用例 → split_ids → 各 split 上挂载且启用的评估器并集；显式 id 优先。
+def _library_evaluator_rows(db: Session) -> list[EvalEvaluator]:
+    return (
+        db.query(EvalEvaluator)
+        .order_by(EvalEvaluator.created_at.asc(), EvalEvaluator.id.asc())
+        .all()
+    )
 
-    没有任何挂载时回退到内置默认评估器（11 条规则 + 6 个模型裁判），来源标 default。
+
+def _resolve_evaluators(
+    db: Session, requested_ids: list[str]
+) -> tuple[list[dict], str]:
+    """选评估器：显式 id 优先；否则库里 enabled 的评估器；库空才用内置默认。
+
+    显式 id 支持库里真实 id（ev-xxx）与内置默认伪 id（default:<key>），可混传。
+    没传时库里一个评估器都没有（新库/未 seed 的测试库）才回退 17 条内置默认；
+    source 取 "explicit"（显式）或 "default"（库里默认勾选 / 内置默认）。
     """
     if requested_ids:
         rows = (
@@ -113,35 +145,44 @@ def _resolve_evaluators(
             .filter(EvalEvaluator.id.in_(requested_ids))
             .all()
         )
-        if not rows:
-            raise HTTPException(status_code=400, detail="指定的评估器都不存在")
-        return [_snapshot_from_model(row) for row in rows], "explicit"
-
-    split_ids = [str(item) for item in (example.split_ids or []) if str(item)]
-    if split_ids:
-        rows = (
-            db.query(EvalEvaluator)
-            .join(
-                EvalEvaluatorBinding,
-                EvalEvaluatorBinding.evaluator_id == EvalEvaluator.id,
-            )
-            .filter(
-                EvalEvaluatorBinding.split_id.in_(split_ids),
-                EvalEvaluatorBinding.enabled.is_(True),
-                EvalEvaluator.enabled.is_(True),
-            )
-            .order_by(EvalEvaluator.created_at.asc(), EvalEvaluator.id.asc())
-            .all()
-        )
-        seen: set[str] = set()
+        by_id = {row.id: row for row in rows}
+        # 内置默认评估器没有库行，用 default:<key> 指名；两类的混合请求也支持。
+        defaults = {
+            f"default:{item['key']}": item
+            for item in default_evaluators()
+        }
         snapshots: list[dict] = []
-        for row in rows:
-            if row.id in seen:
+        missing: list[str] = []
+        for evaluator_id in requested_ids:
+            row = by_id.get(evaluator_id)
+            if row is not None:
+                snapshots.append(_snapshot_from_model(row))
                 continue
-            seen.add(row.id)
-            snapshots.append(_snapshot_from_model(row))
-        if snapshots:
-            return snapshots, "split"
+            default_item = defaults.get(evaluator_id)
+            if default_item is not None:
+                snapshots.append(
+                    {
+                        **default_item,
+                        "id": evaluator_id,
+                        "criteria_version": CRITERIA_VERSION,
+                    }
+                )
+                continue
+            missing.append(evaluator_id)
+        if missing:
+            raise HTTPException(
+                status_code=400,
+                detail=f"指定的评估器都不存在：{'、'.join(missing)}",
+            )
+        if not snapshots:
+            raise HTTPException(status_code=400, detail="指定的评估器都不存在")
+        return snapshots, "explicit"
+
+    rows = _library_evaluator_rows(db)
+    if rows:
+        return [
+            _snapshot_from_model(row) for row in rows if row.enabled
+        ], "default"
     return _default_snapshots(), "default"
 
 
@@ -151,6 +192,281 @@ def _current_prompt_versions(db: Session, overrides: dict[str, str]) -> dict[str
         _body, version = core_prompts.get_system_prompt(db, node_id)
         versions[node_id] = str(overrides.get(node_id) or version or "")
     return versions
+
+
+# ---------------------------------------------------------------------------
+# 运行配置：逐节点变量 + 配置快照
+# ---------------------------------------------------------------------------
+
+NODE_NAMES = {"safety": "安全", "route": "分流", "think": "思考", "respond": "回复"}
+NODE_VAR_FIELDS = ("model", "temperature", "max_tokens", "timeout_s", "prompt_version")
+
+
+def _iso(value) -> str | None:
+    return value.isoformat() if value else None
+
+
+def _node_current_vars(db: Session, node_id: str, global_model: str) -> dict:
+    """节点当前生效的完整变量（模型空时回落到全局模型）。"""
+    cfg = llm_config.get_node_config(db, node_id)
+    _body, version = core_prompts.get_system_prompt(db, node_id)
+    return {
+        "model": cfg.get("model") or global_model or "",
+        "temperature": cfg["temperature"],
+        "max_tokens": cfg["max_tokens"],
+        "timeout_s": cfg["timeout_s"],
+        "prompt_version": version,
+    }
+
+
+def _node_prompts(db: Session, node_id: str) -> tuple[list[dict], str]:
+    """该节点全部提示词版本（含正文）；DB 没有生效版本时补一条代码基线。"""
+    rows = (
+        db.query(LLMNodePrompt)
+        .filter(LLMNodePrompt.node_id == node_id)
+        .order_by(LLMNodePrompt.id.desc())
+        .all()
+    )
+    prompts = [
+        {
+            "version": row.version,
+            "body": row.body or "",
+            "is_current": bool(row.is_current),
+            "source": "库里版本",
+            "created_by": row.created_by or "",
+            "created_at": _iso(row.created_at),
+        }
+        for row in rows
+    ]
+    current = next((row.version for row in rows if row.is_current), "")
+    if not current:
+        body, version = core_prompts.CODE_PROMPTS[node_id]
+        prompts.append(
+            {
+                "version": version,
+                "body": body,
+                "is_current": True,
+                "source": "代码基线",
+                "created_by": "",
+                "created_at": None,
+            }
+        )
+        current = version
+    return prompts, current
+
+
+def _snapshot_nodes(
+    db: Session, payload: dict | None, global_model: str
+) -> dict[str, dict]:
+    """快照 payload 归一成 4 个节点的完整变量；老快照缺的节点/字段用当前生效值补齐。"""
+    payload = payload or {}
+    nodes: dict[str, dict] = {}
+    for node_id in llm_config.NODE_IDS:
+        item = _node_current_vars(db, node_id, global_model)
+        raw = payload.get(node_id)
+        if isinstance(raw, dict):
+            for field in NODE_VAR_FIELDS:
+                if raw.get(field) is not None:
+                    item[field] = raw[field]
+            if isinstance(raw.get("prompt_body"), str) and raw["prompt_body"].strip():
+                item["prompt_body"] = raw["prompt_body"]
+        nodes[node_id] = item
+    return nodes
+
+
+def _snapshot_repetitions(payload: dict | None) -> int:
+    try:
+        value = int((payload or {}).get("repetitions") or 1)
+    except (TypeError, ValueError):
+        value = 1
+    return max(1, min(MAX_REPETITIONS, value))
+
+
+def _snapshot_out(
+    db: Session, row: LLMRunConfigSnapshot, global_model: str
+) -> dict:
+    return {
+        "id": row.id,
+        "name": row.name or "",
+        "nodes": _snapshot_nodes(db, row.payload, global_model),
+        "repetitions": _snapshot_repetitions(row.payload),
+        "created_by": row.created_by or "",
+        "created_at": _iso(row.created_at),
+    }
+
+
+def _model_options(
+    db: Session, node_id: str, global_cfg: dict, snapshots: list[dict]
+) -> list[dict]:
+    """可选模型配置：全局 / 节点当前 / 已有快照；按变量组合去重，不允许自由填。"""
+    options: list[dict] = []
+    seen: set[tuple] = set()
+
+    def add(
+        value: str,
+        label: str,
+        source: str,
+        model: str,
+        temperature: float,
+        max_tokens: int,
+        timeout_s: int,
+    ) -> None:
+        key = (str(model), round(float(temperature), 4), int(max_tokens), int(timeout_s))
+        if key in seen:
+            return
+        seen.add(key)
+        options.append(
+            {
+                "value": value,
+                "label": label,
+                "source": source,
+                "model": str(model),
+                "temperature": float(temperature),
+                "max_tokens": int(max_tokens),
+                "timeout_s": int(timeout_s),
+            }
+        )
+
+    node_cfg = llm_config.get_node_config(db, node_id)
+    global_model = global_cfg["model"]
+    # 全局配置只有模型与温度，max_tokens/timeout_s 沿用节点当前值。
+    add(
+        "global",
+        f"全局 · {global_model}",
+        "全局配置",
+        global_model,
+        global_cfg["temperature"],
+        node_cfg["max_tokens"],
+        node_cfg["timeout_s"],
+    )
+    add(
+        "node",
+        "节点当前",
+        "节点配置",
+        node_cfg.get("model") or global_model,
+        node_cfg["temperature"],
+        node_cfg["max_tokens"],
+        node_cfg["timeout_s"],
+    )
+    for snapshot in snapshots:
+        values = snapshot["nodes"][node_id]
+        add(
+            f"snapshot:{snapshot['id']}",
+            f"快照 · {snapshot['name']}",
+            "配置快照",
+            values["model"],
+            values["temperature"],
+            values["max_tokens"],
+            values["timeout_s"],
+        )
+    return options
+
+
+def _validate_snapshot_nodes(nodes: dict[str, EvalNodeVarsIn]) -> dict[str, dict]:
+    """校验快照里的节点变量；非法值抛 400。prompt_body 可选，原样留档。"""
+    if not nodes:
+        raise HTTPException(status_code=400, detail="至少需要一个节点的配置")
+    cleaned: dict[str, dict] = {}
+    for node_id, item in nodes.items():
+        if node_id not in llm_config.NODE_IDS:
+            raise HTTPException(status_code=400, detail=f"未知节点：{node_id}")
+        model = (item.model or "").strip()
+        if len(model) > 100:
+            raise HTTPException(status_code=400, detail=f"{node_id}.model 不能超过 100 个字符")
+        if item.temperature is None or not 0 <= float(item.temperature) <= 2:
+            raise HTTPException(
+                status_code=400, detail=f"{node_id}.temperature 必须在 0 到 2 之间"
+            )
+        if item.max_tokens is None or not 64 <= int(item.max_tokens) <= 8192:
+            raise HTTPException(
+                status_code=400, detail=f"{node_id}.max_tokens 必须在 64 到 8192 之间"
+            )
+        if item.timeout_s is None or not 5 <= int(item.timeout_s) <= 300:
+            raise HTTPException(
+                status_code=400, detail=f"{node_id}.timeout_s 必须在 5 到 300 之间"
+            )
+        if item.prompt_version is None:
+            raise HTTPException(
+                status_code=400, detail=f"{node_id}.prompt_version 必填"
+            )
+        values = {
+            "model": model,
+            "temperature": float(item.temperature),
+            "max_tokens": int(item.max_tokens),
+            "timeout_s": int(item.timeout_s),
+            "prompt_version": item.prompt_version,
+        }
+        if isinstance(item.prompt_body, str) and item.prompt_body.strip():
+            values["prompt_body"] = item.prompt_body
+        cleaned[node_id] = values
+    return cleaned
+
+
+def _resolve_run_node_configs(
+    db: Session, payload: EvalRunRequest, global_model: str
+) -> tuple[dict[str, dict], int | None, int]:
+    """合并「快照 + 请求显式 node_configs」；返回 (节点变量, 快照 id, 轮次)。
+
+    快照给底、请求显式字段覆盖；没有快照时只带显式给出的节点，其余沿用当前值。
+    """
+    explicit: dict[str, dict] = {}
+    for node_id, item in payload.node_configs.items():
+        if node_id not in llm_config.NODE_IDS:
+            raise HTTPException(status_code=400, detail=f"未知节点：{node_id}")
+        values = item.model_dump(exclude_none=True)
+        values.pop("prompt_body", None)  # 正文只随快照留档，运行期只认版本
+        if values:
+            explicit[node_id] = values
+
+    snapshot_row: LLMRunConfigSnapshot | None = None
+    if payload.snapshot_id is not None:
+        snapshot_row = db.get(LLMRunConfigSnapshot, payload.snapshot_id)
+        if snapshot_row is None:
+            raise HTTPException(status_code=404, detail="配置快照不存在")
+
+    if snapshot_row is not None:
+        snapshot_nodes = _snapshot_nodes(db, snapshot_row.payload, global_model)
+        node_configs = {
+            node_id: {**snapshot_nodes[node_id], **explicit.get(node_id, {})}
+            for node_id in llm_config.NODE_IDS
+        }
+        snapshot_repetitions = _snapshot_repetitions(snapshot_row.payload)
+    else:
+        node_configs = dict(explicit)
+        snapshot_repetitions = 1
+    repetitions = payload.repetitions or snapshot_repetitions
+    return node_configs, payload.snapshot_id, repetitions
+
+
+def _effective_node_configs(
+    db: Session, node_configs: dict[str, dict], prompt_versions: dict[str, str]
+) -> dict[str, dict]:
+    """这次运行最终生效的 4 个节点变量，写进运行记录便于复盘。"""
+    cfg = get_model_config(db)
+    effective: dict[str, dict] = {}
+    for node_id in llm_config.NODE_IDS:
+        base = _node_current_vars(db, node_id, cfg["model"])
+        override = node_configs.get(node_id) or {}
+        effective[node_id] = {
+            "model": override.get("model") or base["model"],
+            "temperature": (
+                override["temperature"]
+                if override.get("temperature") is not None
+                else base["temperature"]
+            ),
+            "max_tokens": (
+                override["max_tokens"]
+                if override.get("max_tokens") is not None
+                else base["max_tokens"]
+            ),
+            "timeout_s": (
+                override["timeout_s"]
+                if override.get("timeout_s") is not None
+                else base["timeout_s"]
+            ),
+            "prompt_version": prompt_versions.get(node_id) or base["prompt_version"],
+        }
+    return effective
 
 
 # ---------------------------------------------------------------------------
@@ -243,6 +559,8 @@ def _run_out(run: EvalCaseRun, repetitions: list[EvalRunRepetition]) -> dict:
             "temperature": config.get("temperature"),
             "repetitions": config.get("repetitions") or run.repetitions or 1,
             "evaluator_source": config.get("evaluator_source") or "default",
+            "node_configs": config.get("node_configs") or {},
+            "snapshot_id": config.get("snapshot_id"),
         },
         "criteria_version": run.criteria_version or "",
         "dataset_revision": run.dataset_revision or 0,
@@ -373,11 +691,14 @@ def _execute_round(
     db.commit()
 
     prompt_versions = options.get("prompt_versions") or {}
+    node_overrides = options.get("node_overrides") or {}
     try:
         if options.get("model"):
             set_model_override({"model": options["model"]})
         if options.get("temperature") is not None:
             llm_config.set_run_override({"temperature": options["temperature"]})
+        if node_overrides:
+            llm_config.set_node_overrides(node_overrides)
         if prompt_versions:
             core_prompts.set_prompt_overrides(prompt_versions)
         started = time.perf_counter()
@@ -386,6 +707,7 @@ def _execute_round(
     finally:
         set_model_override(None)
         llm_config.clear_run_override()
+        llm_config.clear_node_overrides()
         core_prompts.clear_prompt_overrides()
 
     # 节点/模型调用/用量/事件只在 agent_traces 的 debug 里，run_chat 返回值不含。
@@ -466,6 +788,18 @@ def _execute_round(
     composed = compose.compose_round(feedbacks)
 
     error = _error_comment(feedbacks) if composed["verdict"] == "错误" else ""
+    if composed["verdict"] == "错误" and not error:
+        # 合成阶段的错误来自配置本身（没有可判定项），把原因写清楚，别让页面显示空错误。
+        assert_checks = [
+            check
+            for feedback in feedbacks
+            for check in (feedback.get("checks") or [])
+            if check.get("level") == "assert"
+        ]
+        if not assert_checks:
+            error = "所选评估器没有 level=assert 的判据，无法合成结论"
+        else:
+            error = "本轮判定为错误"
     rep = EvalRunRepetition(
         run_id=run.id,
         repetition=repetition,
@@ -649,25 +983,51 @@ def run_case(
         if baseline is None or baseline.case_id != payload.case_id:
             raise HTTPException(status_code=400, detail="基线运行不存在或不属于该用例")
 
-    snapshots, source = _resolve_evaluators(db, example, payload.evaluator_ids)
-    prompt_versions = _current_prompt_versions(db, payload.prompt_versions)
+    snapshots, source = _resolve_evaluators(db, payload.evaluator_ids)
+    node_configs, snapshot_id, repetitions = _resolve_run_node_configs(
+        db, payload, cfg["model"]
+    )
+    requested_prompt = {
+        node_id: str(version)
+        for node_id, version in payload.prompt_versions.items()
+        if version
+    }
+    for node_id, values in node_configs.items():
+        version = values.get("prompt_version")
+        if version:
+            requested_prompt[node_id] = str(version)
+    prompt_versions = _current_prompt_versions(db, requested_prompt)
     model = (payload.model or "").strip() or cfg["model"]
     temperature = (
         payload.temperature if payload.temperature is not None else cfg["temperature"]
     )
+    node_overrides = {
+        node_id: {
+            field: values[field]
+            for field in llm_config.NODE_OVERRIDE_FIELDS
+            if values.get(field) is not None
+        }
+        for node_id, values in node_configs.items()
+    }
+    node_overrides = {
+        node_id: values for node_id, values in node_overrides.items() if values
+    }
     run = EvalCaseRun(
         case_id=example.id,
         case_name=example.name,
         status="running",
         stage="agent",
-        repetitions=payload.repetitions,
+        repetitions=repetitions,
         evaluator_snapshots=snapshots,
         config_snapshot={
             "prompt_versions": prompt_versions,
             "model": model,
             "temperature": temperature,
-            "repetitions": payload.repetitions,
+            "repetitions": repetitions,
             "evaluator_source": source,
+            # 这次跑的是哪份配置：逐节点最终生效值 + 用了哪份快照。
+            "node_configs": _effective_node_configs(db, node_configs, prompt_versions),
+            "snapshot_id": snapshot_id,
         },
         dataset_revision=(dataset.revision or 1) if dataset else 1,
         criteria_version=CRITERIA_VERSION,
@@ -686,11 +1046,8 @@ def run_case(
     options = {
         "model": model,
         "temperature": temperature,
-        "prompt_versions": {
-            node_id: version
-            for node_id, version in prompt_versions.items()
-            if version and payload.prompt_versions.get(node_id)
-        },
+        "prompt_versions": requested_prompt,
+        "node_overrides": node_overrides,
     }
     background.add_task(_execute_run, run.id, options, db.get_bind())
     return {"run_id": run.id, "status": "running"}
@@ -702,16 +1059,28 @@ def get_run_config(
     db: Session = Depends(get_db),
     _user: User = Depends(require_roles("agent", "supervisor")),
 ):
-    """单次测试配置层的默认值：当前生效模型/温度/提示词版本 + 可选评估器。"""
+    """单次测试配置层的默认值：当前生效模型/温度/提示词版本 + 可选评估器 + 逐节点配置。"""
     cfg = get_model_config(db)
     versions = _current_prompt_versions(db, {})
+    # 评估器不由用例决定：默认勾选库里 enabled 的；库空时是 17 条内置默认。
     evaluator_ids: list[str] = []
     options: list[dict] = []
-    source = "default"
-    example = db.get(EvalExample, case_id) if case_id else None
-    if example is not None:
-        snapshots, source = _resolve_evaluators(db, example, [])
-        evaluator_ids = [str(item.get("id")) for item in snapshots]
+    rows = _library_evaluator_rows(db)
+    if rows:
+        evaluator_ids = [row.id for row in rows if row.enabled]
+        options = [
+            {
+                "id": row.id,
+                "name": row.name or "",
+                "type": row.type or "",
+                "feedback_key": row.feedback_key or "",
+                "dimension": row.dimension or "",
+            }
+            for row in rows
+        ]
+    else:
+        defaults = _default_snapshots()
+        evaluator_ids = [str(item.get("id")) for item in defaults]
         options = [
             {
                 "id": str(item.get("id")),
@@ -720,8 +1089,37 @@ def get_run_config(
                 "feedback_key": str(item.get("feedback_key") or ""),
                 "dimension": str(item.get("dimension") or ""),
             }
-            for item in snapshots
+            for item in defaults
         ]
+    source = "default"
+    snapshot_items = [
+        _snapshot_out(db, row, cfg["model"])
+        for row in (
+            db.query(LLMRunConfigSnapshot)
+            .order_by(LLMRunConfigSnapshot.id.desc())
+            .all()
+        )
+    ]
+    nodes: list[dict] = []
+    for node_id in llm_config.NODE_IDS:
+        node_cfg = llm_config.get_node_config(db, node_id)
+        prompts, current_prompt_version = _node_prompts(db, node_id)
+        nodes.append(
+            {
+                "node_id": node_id,
+                "name": NODE_NAMES[node_id],
+                "model_options": _model_options(db, node_id, cfg, snapshot_items),
+                "current": {
+                    "model": node_cfg.get("model") or cfg["model"],
+                    "temperature": node_cfg["temperature"],
+                    "max_tokens": node_cfg["max_tokens"],
+                    "timeout_s": node_cfg["timeout_s"],
+                    "enabled": bool(node_cfg.get("enabled", True)),
+                },
+                "prompts": prompts,
+                "current_prompt_version": current_prompt_version,
+            }
+        )
     return {
         "model": cfg["model"],
         "temperature": cfg["temperature"],
@@ -730,7 +1128,65 @@ def get_run_config(
         "evaluator_ids": evaluator_ids,
         "evaluator_options": options,
         "evaluator_source": source,
+        "nodes": nodes,
+        "snapshots": snapshot_items,
     }
+
+
+@router.get("/run-config/snapshots")
+def list_run_config_snapshots(
+    db: Session = Depends(get_db),
+    _user: User = Depends(require_roles("agent", "supervisor")),
+):
+    """已有的运行配置快照，新的在前。"""
+    cfg = get_model_config(db)
+    rows = (
+        db.query(LLMRunConfigSnapshot)
+        .order_by(LLMRunConfigSnapshot.id.desc())
+        .all()
+    )
+    return {"snapshots": [_snapshot_out(db, row, cfg["model"]) for row in rows]}
+
+
+@router.post("/run-config/snapshots")
+def create_run_config_snapshot(
+    payload: RunConfigSnapshotIn,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_roles("agent", "supervisor")),
+):
+    """把 4 个节点的全部变量存成一份快照；快照只作评测预设，不改全局配置。"""
+    name = payload.name.strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="快照名称不能为空")
+    if len(name) > 80:
+        raise HTTPException(status_code=400, detail="快照名称不能超过 80 个字符")
+    nodes = _validate_snapshot_nodes(payload.nodes)
+    repetitions = payload.repetitions or 1
+    row = LLMRunConfigSnapshot(
+        name=name,
+        # 表里没有 repetitions 列，和节点变量一起放 payload；读取时只取 NODE_IDS 键。
+        payload={**nodes, "repetitions": repetitions},
+        created_by=user.name or user.email or "",
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    cfg = get_model_config(db)
+    return {"snapshot": _snapshot_out(db, row, cfg["model"])}
+
+
+@router.delete("/run-config/snapshots/{snapshot_id}")
+def delete_run_config_snapshot(
+    snapshot_id: int,
+    db: Session = Depends(get_db),
+    _user: User = Depends(require_roles("agent", "supervisor")),
+):
+    row = db.get(LLMRunConfigSnapshot, snapshot_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="配置快照不存在")
+    db.delete(row)
+    db.commit()
+    return {"deleted": 1}
 
 
 @router.get("/runs/compare")
@@ -889,6 +1345,27 @@ def mark_baseline(
     db.commit()
     repetitions = _repetitions_by_run(db, [run_id]).get(run_id, [])
     return {"run": _run_out(run, repetitions)}
+
+
+@router.delete("/runs/{run_id}")
+def delete_run(
+    run_id: int,
+    db: Session = Depends(get_db),
+    _user: User = Depends(require_roles("agent", "supervisor")),
+):
+    """删除一次运行：连同它的全部轮次与反馈（含重判历史批次）一起删。"""
+    run = db.get(EvalCaseRun, run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="运行记录不存在")
+    db.query(EvalFeedback).filter(
+        EvalFeedback.run_id == run_id
+    ).delete(synchronize_session=False)
+    db.query(EvalRunRepetition).filter(
+        EvalRunRepetition.run_id == run_id
+    ).delete(synchronize_session=False)
+    db.delete(run)
+    db.commit()
+    return {"deleted": run_id}
 
 
 @router.post("/repetitions/{repetition_id}/rescore")

@@ -22,6 +22,8 @@ import type {
   EvalRunTraceResponse,
   EvalSplit,
 } from "../../types";
+import EvalRunWizard from "./EvalRunWizard";
+import type { WizardSubmit } from "./EvalRunWizard";
 import "./evalset.css";
 
 /** 级别的取值 → 中文名与一句话解释 */
@@ -140,6 +142,14 @@ const CHECK_TONE: Record<string, "ok" | "bad" | "warn"> = {
   unsure: "warn",
 };
 
+/** 判决排序：不通过的在前，通过的在后 */
+const JUDGE_RANK: Record<string, number> = {
+  不通过: 0,
+  错误: 1,
+  不确定: 2,
+  通过: 3,
+};
+
 const CHECK_LABEL: Record<string, string> = {
   pass: "通过",
   fail: "不通过",
@@ -168,11 +178,10 @@ const NODE_LABELS: Record<string, string> = {
   output: "输出",
 };
 
-/** 评估器集合从哪来：请求显式指定 / Split 挂载 / 内置默认 */
+/** 评估器集合从哪来：请求显式指定 / 默认评估器 */
 const EVALUATOR_SOURCE_LABEL: Record<string, string> = {
   explicit: "手动指定",
-  split: "Split 挂载",
-  default: "内置默认",
+  default: "默认评估器",
 };
 
 const fmtMs = (ms: number) =>
@@ -207,43 +216,6 @@ const batchInfoOf = (rep: EvalRunRepetition) => {
   return { batches, latest };
 };
 
-/** 配置层草稿：空串 = 该次运行回退到当前生效值 */
-type CfgDraft = {
-  promptVersions: Record<string, string>;
-  model: string;
-  temperature: string;
-  repetitions: number;
-  evaluatorIds: string[];
-};
-
-const draftFromConfig = (config: EvalRunConfig): CfgDraft => ({
-  promptVersions: { ...(config.prompt_versions ?? {}) },
-  model: config.model ?? "",
-  temperature: config.temperature == null ? "" : String(config.temperature),
-  repetitions: Math.min(10, Math.max(1, config.repetitions || 1)),
-  evaluatorIds: [...(config.evaluator_ids ?? [])],
-});
-
-/** 空值不传：后端按请求契约回退到当前生效配置，不会因为空值报错 */
-const buildRunPayload = (caseId: string, cfg: CfgDraft, baselineRunId: number | null): EvalRunRequest => {
-  const payload: EvalRunRequest = { case_id: caseId };
-  payload.repetitions = Math.min(10, Math.max(1, Math.round(cfg.repetitions || 1)));
-  const evaluatorIds = cfg.evaluatorIds.filter(Boolean);
-  if (evaluatorIds.length > 0) payload.evaluator_ids = evaluatorIds;
-  const promptVersions = Object.fromEntries(
-    Object.entries(cfg.promptVersions)
-      .map(([node, version]) => [node, version.trim()])
-      .filter(([, version]) => Boolean(version)),
-  );
-  if (Object.keys(promptVersions).length > 0) payload.prompt_versions = promptVersions;
-  const model = cfg.model.trim();
-  if (model) payload.model = model;
-  const temperature = cfg.temperature.trim();
-  if (temperature !== "" && Number.isFinite(Number(temperature))) payload.temperature = Number(temperature);
-  if (baselineRunId) payload.baseline_run_id = baselineRunId;
-  return payload;
-};
-
 /** 后端对「哪次是基线」的落点有两种可能：标基线的那条自带值，或后续运行记录基线 run_id。都认。 */
 const baselineFromRuns = (rows: EvalRun[]): number | null => {
   const selfMarked = rows.find((run) => run.baseline_of != null && run.baseline_of === run.id);
@@ -254,7 +226,10 @@ const baselineFromRuns = (rows: EvalRun[]): number | null => {
 
 const runSummaryText = (run: EvalRun): string => {
   if (run.status === "running") {
-    return `第 ${Math.min((run.done_rounds || 0) + 1, run.repetitions || 1)}/${run.repetitions || 1} 轮 · ${STAGE_LABEL[run.stage] ?? run.stage}`;
+    const total = run.repetitions || 1;
+    const round = Math.min(run.progress?.round || (run.done_rounds || 0) + 1, total);
+    const phase = run.progress?.phase || run.stage;
+    return `第 ${round}/${total} 轮 · ${STAGE_LABEL[phase] ?? phase}`;
   }
   if (run.status === "failed") return run.error || "运行失败";
   const summary = run.summary;
@@ -279,7 +254,19 @@ function RunProgress({ run }: { run: EvalRun }) {
   const progress = run.progress;
   const current = Math.min(progress?.round || (run.done_rounds || 0) + 1, total);
   const stage = progress?.phase || run.stage;
-  const percent = Math.round(((run.done_rounds || 0) / total) * 100);
+  const done = progress?.evaluators_done ?? 0;
+  const judgesTotal = progress?.evaluators_total ?? 0;
+  const phaseRatio =
+    run.status === "done"
+      ? 1
+      : stage === "aggregate"
+        ? 0.9
+        : stage === "judges"
+          ? 0.3 + (judgesTotal > 0 ? 0.6 * (done / judgesTotal) : 0)
+          : stage === "rules"
+            ? 0.15
+            : 0.05;
+  const percent = Math.round(((Math.max(current - 1, 0) + Math.min(phaseRatio, 1)) / total) * 100);
   return (
     <div className="evc-progress">
       <div className="evc-progress__row">
@@ -287,7 +274,8 @@ function RunProgress({ run }: { run: EvalRun }) {
         <span className="evc-progress__stage">{STAGE_LABEL[stage] ?? stage}</span>
         {stage === "judges" && progress ? (
           <span className="evc-progress__more">
-            （已判 {progress.evaluators_done}/{progress.evaluators_total} 个）
+            （已判 {done}
+            {judgesTotal > 0 ? `/${judgesTotal}` : ""} 个）
           </span>
         ) : null}
         <span className="evc-spacer" />
@@ -326,51 +314,91 @@ function SummaryBlock({ run }: { run: EvalRun }) {
   );
 }
 
-/** 一个评估器一条反馈：结论 + 理由 + 逐条判据（规则带证据） */
-function FeedbackCard({
+/** 一个评估器一条判决：通过的默认折叠，不通过的默认展开；两种都能手动收起。 */
+function FeedbackRow({
   feedback,
   evaluator,
 }: {
   feedback: EvalFeedback;
   evaluator?: EvalEvaluatorSnapshot;
 }) {
+  const [open, setOpen] = useState(feedback.value === "不通过" || feedback.value === "错误");
+  const [passOpen, setPassOpen] = useState(false);
   const isRule = evaluator?.type === "code";
+  const failed = feedback.checks.filter((check) => check.result !== "pass");
+  const passed = feedback.checks.filter((check) => check.result === "pass");
+  const peek = failed[0]?.criterion || feedback.comment || `${feedback.checks.length} 条判据通过`;
   return (
-    <article className="evc-fb">
-      <div className="evc-fb__head">
+    <article className={`evc-fb${open ? " is-open" : ""}`}>
+      <button type="button" className="evc-fb__head" onClick={() => setOpen((prev) => !prev)} aria-expanded={open}>
         <span className="evc-fb__name">{evaluator?.name ?? feedback.feedback_key}</span>
         <span className="evc-fb__type">{isRule ? "规则" : evaluator ? "模型" : "评估器"}</span>
         <StateChip value={feedback.value} />
         {feedback.critical_hit ? <span className="evc-flag">红线</span> : null}
         {feedback.rescore_of != null ? <span className="evc-chip">重判</span> : null}
+        <span className="evc-fb__peek">{peek}</span>
         <span className="evc-spacer" />
-        <span className="evc-muted">
-          {feedback.dimension || feedback.feedback_key} · 批次 {feedback.batch}
-        </span>
-      </div>
-      {feedback.comment ? <p className="evc-fb__comment">{feedback.comment}</p> : null}
-      {feedback.checks.length > 0 ? (
-        <ul className="evc-checks">
-          {feedback.checks.map((check, index) => (
-            <li className="evc-check" key={`${check.criterion}-${index}`}>
-              <div className="evc-check__row">
-                <span className="evc-check__result" data-tone={CHECK_TONE[check.result] ?? "warn"}>
-                  {CHECK_LABEL[check.result] ?? check.result}
-                </span>
-                <span className="evc-check__text">{check.criterion}</span>
-                <span className="evc-check__tags">
-                  <span className="evc-tag">{check.level === "assert" ? "判定" : "记录"}</span>
-                  {check.critical ? <span className="evc-tag evc-tag--critical">关键</span> : null}
-                  {check.class ? <code className="evc-code">{check.class}</code> : null}
-                </span>
-              </div>
-              {check.note ? <span className="evc-check__note">{check.note}</span> : null}
-              {check.evidence != null ? (
-                <span className="evc-check__evidence">证据：{fmtEvidence(check.evidence)}</span>
+        <span className="evc-fb__toggle">{open ? "收起 ▴" : "展开 ▾"}</span>
+      </button>
+      {open ? (
+        <div className="evc-fb__body">
+          {/* comment 与失败判据同源，失败时不再重复一遍 */}
+          {failed.length === 0 && feedback.comment ? (
+            <p className="evc-fb__comment">{feedback.comment}</p>
+          ) : null}
+          {failed.length > 0 ? (
+            <ul className="evc-checks">
+              {failed.map((check, index) => (
+                <li className="evc-check" key={`${check.criterion}-${index}`}>
+                  <div className="evc-check__row">
+                    <span className="evc-check__result" data-tone={CHECK_TONE[check.result] ?? "warn"}>
+                      {CHECK_LABEL[check.result] ?? check.result}
+                    </span>
+                    <span className="evc-check__text">{check.criterion}</span>
+                    <span className="evc-check__tags">
+                      <span className="evc-tag">{check.level === "assert" ? "判定" : "记录"}</span>
+                      {check.critical ? <span className="evc-tag evc-tag--critical">关键</span> : null}
+                      {check.class ? <code className="evc-code">{check.class}</code> : null}
+                    </span>
+                  </div>
+                  {check.note ? <span className="evc-check__note">{check.note}</span> : null}
+                  {check.evidence != null ? (
+                    <span className="evc-check__evidence">证据：{fmtEvidence(check.evidence)}</span>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          ) : null}
+          {passed.length > 0 ? (
+            <>
+              <button type="button" className="evc-linkbtn" onClick={() => setPassOpen((prev) => !prev)}>
+                {passOpen ? "收起通过的判据" : `${passed.length} 条判据通过`}
+              </button>
+              {passOpen ? (
+                <ul className="evc-checks">
+                  {passed.map((check, index) => (
+                    <li className="evc-check" key={`${check.criterion}-${index}`}>
+                      <div className="evc-check__row">
+                        <span className="evc-check__result" data-tone="ok">
+                          通过
+                        </span>
+                        <span className="evc-check__text">{check.criterion}</span>
+                        <span className="evc-check__tags">
+                          <span className="evc-tag">{check.level === "assert" ? "判定" : "记录"}</span>
+                          {check.critical ? <span className="evc-tag evc-tag--critical">关键</span> : null}
+                        </span>
+                      </div>
+                      {check.note ? <span className="evc-check__note">{check.note}</span> : null}
+                    </li>
+                  ))}
+                </ul>
               ) : null}
-            </li>
-          ))}
-        </ul>
+            </>
+          ) : null}
+          <span className="evc-muted">
+            {feedback.dimension || feedback.feedback_key} · 批次 {feedback.batch}
+          </span>
+        </div>
       ) : null}
     </article>
   );
@@ -478,6 +506,257 @@ function TracePanel({
   );
 }
 
+/** 一轮结果：左边输出与 trace，右边各裁判判决（不通过在上、通过在下）。 */
+function RoundCard({
+  rep,
+  run,
+  total,
+  evaluatorMap,
+  onRescored,
+}: {
+  rep: EvalRunRepetition;
+  run: EvalRun;
+  total: number;
+  evaluatorMap: Map<string, EvalEvaluatorSnapshot>;
+  onRescored: (rep: EvalRunRepetition) => void;
+}) {
+  const [traceOpen, setTraceOpen] = useState(false);
+  const [trace, setTrace] = useState<{
+    loading: boolean;
+    error: string;
+    data: EvalRunTraceResponse | null;
+  }>({ loading: false, error: "", data: null });
+  const [batch, setBatch] = useState<number | null>(null);
+  const [rescoreOpen, setRescoreOpen] = useState(false);
+  const [rescoreIds, setRescoreIds] = useState<string[]>([]);
+  const [rescoring, setRescoring] = useState(false);
+  const [error, setError] = useState("");
+  const [baseOpen, setBaseOpen] = useState(false);
+  // 不通过的轮默认展开，通过的轮收起；轮次多时一眼扫完
+  const [open, setOpen] = useState(rep.verdict === "不通过" || rep.verdict === "错误");
+
+  const info = batchInfoOf(rep);
+  const activeBatch = batch ?? info.latest;
+  const feedbacks = rep.feedbacks
+    .filter((item) => item.batch === activeBatch)
+    .sort((a, b) => (JUDGE_RANK[a.value] ?? 9) - (JUDGE_RANK[b.value] ?? 9));
+
+  // 打开 trace 时按轮取；收起就不再请求
+  useEffect(() => {
+    if (!traceOpen) return;
+    let cancelled = false;
+    setTrace({ loading: true, error: "", data: null });
+    api
+      .getEvalRunTrace(run.id, rep.repetition)
+      .then((data) => {
+        if (!cancelled) setTrace({ loading: false, error: "", data });
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) {
+          setTrace({
+            loading: false,
+            error: err instanceof Error ? err.message : "读取 trace 失败",
+            data: null,
+          });
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [traceOpen, run.id, rep.repetition]);
+
+  const submitRescore = async () => {
+    if (rescoreIds.length === 0) return;
+    setRescoring(true);
+    setError("");
+    try {
+      const resp = await api.rescoreRepetition(rep.id, rescoreIds);
+      onRescored(resp.repetition);
+      setBatch(null);
+      setRescoreOpen(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "重判失败");
+    } finally {
+      setRescoring(false);
+    }
+  };
+
+  return (
+    <section className={`evc-rcard${open ? " is-open" : ""}`}>
+      <header className="evc-rcard__head">
+        <button
+          type="button"
+          className="evc-rcard__no"
+          onClick={() => setOpen((prev) => !prev)}
+          aria-expanded={open}
+        >
+          <span className="evc-rcard__caret">{open ? "▾" : "▸"}</span>
+          第 {rep.repetition} 轮
+        </button>
+        {total > 1 ? (
+          <span className="evc-muted" title="本次运行一共跑了几遍用例">
+            共 {total} 轮
+          </span>
+        ) : null}
+        <StateChip value={rep.verdict} />
+        {rep.critical_hit ? <span className="evc-flag">命中红线</span> : null}
+        {open ? null : <span className="evc-rcard__peek">{rep.reply || "（没有回复）"}</span>}
+        {open ? null : (
+          <span className="evc-rcard__verdicts">
+            {feedbacks.map((item) => (
+              <span
+                className="evc-vdot"
+                key={item.id}
+                data-tone={FEEDBACK_TONE[item.value] ?? "muted"}
+                title={`${evaluatorMap.get(item.evaluator_id)?.name ?? item.feedback_key}：${item.value}`}
+              >
+                {evaluatorMap.get(item.evaluator_id)?.name ?? item.feedback_key}
+              </span>
+            ))}
+          </span>
+        )}
+        <span className="evc-spacer" />
+        <span className="evc-muted">
+          {fmtMs((rep.agent_ms || 0) + (rep.judge_ms || 0))} · token{" "}
+          {rep.prompt_tokens}+{rep.completion_tokens}
+        </span>
+        <button
+          type="button"
+          className="evc-linkbtn"
+          onClick={() => {
+            setRescoreOpen((prev) => !prev);
+            setRescoreIds((prev) =>
+              prev.length > 0 ? prev : run.evaluators.map((item) => item.id),
+            );
+          }}
+        >
+          重判本轮
+        </button>
+      </header>
+
+      {rep.error ? <p className="evc-error">本轮执行错误：{rep.error}</p> : null}
+      {error ? <p className="evc-error">{error}</p> : null}
+
+      {open ? (
+      <div className="evc-rcard__body">
+        {/* 左：输出与 trace */}
+        <div className="evc-rcard__out">
+          <div className="evc-rcard__labelrow">
+            <span className="evc-rcard__label">输出</span>
+            <span className="evc-spacer" />
+            <button
+              type="button"
+              className="evc-linkbtn"
+              onClick={() => setTraceOpen((prev) => !prev)}
+            >
+              {traceOpen ? "收起 trace" : "查看 trace"}
+            </button>
+          </div>
+          <p className="evc-reply">{rep.reply || "（没有回复）"}</p>
+          {traceOpen ? (
+            trace.loading ? (
+              <p className="evc-muted">读取 trace…</p>
+            ) : trace.error ? (
+              <p className="evc-error">{trace.error}</p>
+            ) : (
+              <TracePanel trace={trace} toolEvents={rep.tool_events} />
+            )
+          ) : null}
+          <button
+            type="button"
+            className="evc-linkbtn"
+            onClick={() => setBaseOpen((prev) => !prev)}
+          >
+            {baseOpen ? "收起基础数据" : "基础数据"}
+          </button>
+          {baseOpen ? <BaseData run={run} rep={rep} /> : null}
+        </div>
+
+        {/* 右：各裁判判决 */}
+        <div className="evc-rcard__judges">
+          <div className="evc-rcard__labelrow">
+            <span className="evc-rcard__label">裁判判决</span>
+            {info.batches.length > 1 ? (
+              <span className="evc-batchbar">
+                {info.batches.map((item) => (
+                  <button
+                    type="button"
+                    key={item}
+                    className={`evc-batch${activeBatch === item ? " is-active" : ""}`}
+                    onClick={() => setBatch(item)}
+                  >
+                    批次 {item}
+                  </button>
+                ))}
+                {activeBatch === info.latest ? <span className="evc-chip">最新</span> : null}
+              </span>
+            ) : null}
+          </div>
+
+          {rescoreOpen ? (
+            <div className="evc-rescore">
+              <span className="evc-rescore__label">选择要重判的评估器</span>
+              <div className="evc-picks">
+                {run.evaluators.map((item) => {
+                  const on = rescoreIds.includes(item.id);
+                  return (
+                    <button
+                      type="button"
+                      key={item.id}
+                      className={`evc-pickbtn${on ? " is-on" : ""}`}
+                      onClick={() =>
+                        setRescoreIds(
+                          on
+                            ? rescoreIds.filter((id) => id !== item.id)
+                            : [...rescoreIds, item.id],
+                        )
+                      }
+                    >
+                      {item.name}
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="evc-block__foot">
+                <button
+                  type="button"
+                  className="adm-btn adm-btn--sm adm-btn--primary"
+                  onClick={() => void submitRescore()}
+                  disabled={rescoring || rescoreIds.length === 0}
+                >
+                  {rescoring ? "重判中…" : "重判"}
+                </button>
+                <button
+                  type="button"
+                  className="adm-btn adm-btn--sm adm-btn--ghost"
+                  onClick={() => setRescoreOpen(false)}
+                >
+                  取消
+                </button>
+              </div>
+            </div>
+          ) : null}
+
+          <div className="evc-fbs">
+            {feedbacks.length > 0 ? (
+              feedbacks.map((item) => (
+                <FeedbackRow
+                  key={item.id}
+                  feedback={item}
+                  evaluator={evaluatorMap.get(item.evaluator_id)}
+                />
+              ))
+            ) : (
+              <p className="evc-muted">这一批没有反馈。</p>
+            )}
+          </div>
+        </div>
+      </div>
+      ) : null}
+    </section>
+  );
+}
+
 /** 与基线的 diff：逐轮结论、回复文本、耗时、逐条判据 */
 function CompareBlock({ data }: { data: EvalRunCompareResponse }) {
   return (
@@ -556,8 +835,12 @@ function BaseData({
         <span className="evc-basedata__v">{fmtMs((rep.agent_ms || 0) + (rep.judge_ms || 0))}</span>
       </div>
       <div className="evc-basedata__item">
-        <span className="evc-basedata__k">判分耗时（规则 + 模型）</span>
-        <span className="evc-basedata__v">{fmtMs(rep.judge_ms || 0)}</span>
+        <span className="evc-basedata__k">规则判分耗时</span>
+        <span className="evc-basedata__v">{fmtMs(rep.rules_ms ?? 0)}</span>
+      </div>
+      <div className="evc-basedata__item">
+        <span className="evc-basedata__k">模型判分耗时</span>
+        <span className="evc-basedata__v">{fmtMs(rep.judges_ms ?? 0)}</span>
       </div>
       <div className="evc-basedata__item">
         <span className="evc-basedata__k">节点耗时</span>
@@ -682,10 +965,8 @@ export default function ExampleCard({
   /** 单次测试配置层 */
   const [testOpen, setTestOpen] = useState(false);
   const [runConfig, setRunConfig] = useState<EvalRunConfig | null>(null);
-  const [cfg, setCfg] = useState<CfgDraft | null>(null);
   const [cfgLoading, setCfgLoading] = useState(false);
   const [cfgError, setCfgError] = useState("");
-  const [promptOptions, setPromptOptions] = useState<Record<string, string[]>>({});
   const [submitting, setSubmitting] = useState(false);
   /** 正在看的运行（点历史或刚跑完） */
   const [detail, setDetail] = useState<{ run: EvalRun; reps: EvalRunRepetition[] | null } | null>(null);
@@ -695,17 +976,6 @@ export default function ExampleCard({
   const [polling, setPolling] = useState<{ id: number; repetitions: number } | null>(null);
   const [baselineId, setBaselineId] = useState<number | null>(null);
   const [baselineBusy, setBaselineBusy] = useState(false);
-  const [repNo, setRepNo] = useState(1);
-  const [batch, setBatch] = useState<number | null>(null);
-  const [traceOpen, setTraceOpen] = useState(false);
-  const [trace, setTrace] = useState<{
-    loading: boolean;
-    error: string;
-    data: EvalRunTraceResponse | null;
-  }>({ loading: false, error: "", data: null });
-  const [rescoreOpen, setRescoreOpen] = useState(false);
-  const [rescoreIds, setRescoreIds] = useState<string[]>([]);
-  const [rescoring, setRescoring] = useState(false);
   const [compare, setCompare] = useState<{
     loading: boolean;
     error: string;
@@ -733,18 +1003,10 @@ export default function ExampleCard({
     setRuns(null);
     setTestOpen(false);
     setRunConfig(null);
-    setCfg(null);
     setCfgError("");
-    setPromptOptions({});
     setDetail(null);
     setPolling(null);
     setBaselineId(null);
-    setRepNo(1);
-    setBatch(null);
-    setTraceOpen(false);
-    setTrace({ loading: false, error: "", data: null });
-    setRescoreOpen(false);
-    setRescoreIds([]);
     setCompare({ loading: false, error: "", data: null });
     setRunError("");
     setExpanded(!compact);
@@ -971,12 +1233,6 @@ export default function ExampleCard({
   const openRun = useCallback(
     (run: EvalRun) => {
       setRunError("");
-      setRescoreOpen(false);
-      setRescoreIds([]);
-      setRepNo(1);
-      setBatch(null);
-      setTraceOpen(false);
-      setTrace({ loading: false, error: "", data: null });
       setCompare({ loading: false, error: "", data: null });
       setDetail({ run, reps: null });
       if (run.status === "running") {
@@ -993,27 +1249,12 @@ export default function ExampleCard({
     [loadCompare, loadReps],
   );
 
-  const fetchPromptOptions = async (config: EvalRunConfig) => {
-    const nodes = Object.keys(config.prompt_versions ?? {});
-    if (nodes.length === 0) return;
-    const results = await Promise.allSettled(nodes.map((node) => api.getLlmNodePrompts(node)));
-    const options: Record<string, string[]> = {};
-    results.forEach((result, index) => {
-      if (result.status === "fulfilled") {
-        options[nodes[index]] = (result.value.prompts ?? []).map((item) => item.version);
-      }
-    });
-    setPromptOptions(options);
-  };
-
   const loadRunConfig = async () => {
     setCfgLoading(true);
     setCfgError("");
     try {
       const config = await api.getEvalRunConfig(example.id);
       setRunConfig(config);
-      setCfg(draftFromConfig(config));
-      void fetchPromptOptions(config);
     } catch (err) {
       setCfgError(err instanceof Error ? err.message : "读取运行配置失败");
     } finally {
@@ -1021,30 +1262,33 @@ export default function ExampleCard({
     }
   };
 
-  const openTest = async () => {
+  const openTest = () => {
     setTestOpen(true);
     setCfgError("");
-    if (cfgLoading) return;
     // 每次打开都按当前生效配置重填默认值
-    await loadRunConfig();
+    void loadRunConfig();
   };
 
-  const startRun = async () => {
-    if (!cfg) return;
+  const startRun = async (result: WizardSubmit) => {
     setSubmitting(true);
     setCfgError("");
     setRunError("");
     try {
-      const payload = buildRunPayload(example.id, cfg, baselineId);
+      const repetitions = Math.min(10, Math.max(1, Math.round(result.repetitions || 1)));
+      const payload: EvalRunRequest = { case_id: example.id, repetitions };
+      if (result.evaluatorIds.length > 0) payload.evaluator_ids = result.evaluatorIds;
+      if (result.snapshotId != null) payload.snapshot_id = result.snapshotId;
+      else if (Object.keys(result.nodeConfigs).length > 0) payload.node_configs = result.nodeConfigs;
+      const temperature = result.temperature.trim();
+      if (temperature !== "" && Number.isFinite(Number(temperature))) {
+        payload.temperature = Number(temperature);
+      }
+      if (result.baselineRunId) payload.baseline_run_id = result.baselineRunId;
       const resp = await api.submitEvalRun(payload);
       setTestOpen(false);
       setDetail(null);
       setCompare({ loading: false, error: "", data: null });
-      setTrace({ loading: false, error: "", data: null });
-      setRescoreOpen(false);
-      setRepNo(1);
-      setBatch(null);
-      setPolling({ id: resp.run_id, repetitions: payload.repetitions ?? 1 });
+      setPolling({ id: resp.run_id, repetitions });
       void loadRuns();
     } catch (err) {
       setCfgError(err instanceof Error ? err.message : "启动测试失败");
@@ -1070,31 +1314,6 @@ export default function ExampleCard({
     }
   };
 
-  const submitRescore = async (repetitionId: number) => {
-    if (rescoreIds.length === 0) {
-      setRunError("先选要重判的评估器");
-      return;
-    }
-    setRescoring(true);
-    setRunError("");
-    try {
-      const resp = await api.rescoreRepetition(repetitionId, rescoreIds);
-      setDetail((prev) => {
-        if (!prev) return prev;
-        const reps = (prev.reps ?? []).map((item) =>
-          item.id === repetitionId ? resp.repetition : item,
-        );
-        return { run: prev.run, reps };
-      });
-      setBatch(null);
-      setRescoreOpen(false);
-    } catch (err) {
-      setRunError(err instanceof Error ? err.message : "重判失败");
-    } finally {
-      setRescoring(false);
-    }
-  };
-
   /** 轮询运行进度：done/failed 停止；失败把原因留在结果区，不一直转圈 */
   useEffect(() => {
     if (!polling) return;
@@ -1116,8 +1335,6 @@ export default function ExampleCard({
         setPolling(null);
         if (viewing) {
           setDetail({ run, reps: null });
-          setRepNo(1);
-          setBatch(null);
           void loadReps(run.id);
           const base = run.baseline_of ?? run.compared_to_run_id ?? baselineRef.current;
           if (run.status === "done" && base && base !== run.id) void loadCompare(base, run.id);
@@ -1137,39 +1354,6 @@ export default function ExampleCard({
     };
   }, [polling, loadCompare, loadReps, loadRuns]);
 
-  /** 打开 trace 或切换轮次时，跟着当前轮次重新取 */
-  useEffect(() => {
-    if (!traceOpen || !detail) return;
-    const runId = detail.run.id;
-    const current = detail.reps?.find((item) => item.repetition === repNo);
-    if (!current) return;
-    let cancelled = false;
-    setTrace({ loading: true, error: "", data: null });
-    api
-      .getEvalRunTrace(runId, repNo)
-      .then((data) => {
-        if (!cancelled) setTrace({ loading: false, error: "", data });
-      })
-      .catch((err: unknown) => {
-        if (!cancelled) {
-          setTrace({
-            loading: false,
-            error: err instanceof Error ? err.message : "读取 trace 失败",
-            data: null,
-          });
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [traceOpen, detail, repNo]);
-
-  const activeRep = detail?.reps?.find((item) => item.repetition === repNo) ?? null;
-  const batchInfo = activeRep ? batchInfoOf(activeRep) : null;
-  const activeBatch = batchInfo ? (batch ?? batchInfo.latest) : 1;
-  const visibleFeedbacks = activeRep
-    ? activeRep.feedbacks.filter((item) => item.batch === activeBatch)
-    : [];
   const evaluatorMap = new Map((detail?.run.evaluators ?? []).map((item) => [item.id, item]));
   const feedbackNameMap = new Map(
     (detail?.run.evaluators ?? []).map((item) => [item.feedback_key, item.name]),
@@ -1422,18 +1606,15 @@ export default function ExampleCard({
           </span>
           {showVersions ? "▴" : "▾"}
         </button>
-        {/* 列表里展开的卡要能收回摘要；详情区的卡常驻，不设收起。 */}
         {extraActions}
         {deleteBtn}
-        {compact ? (
-          <button
-            type="button"
-            className="adm-btn adm-btn--sm adm-btn--ghost"
-            onClick={() => setExpanded(false)}
-          >
-            收起
-          </button>
-        ) : null}
+        <button
+          type="button"
+          className="adm-btn adm-btn--sm adm-btn--ghost"
+          onClick={() => setExpanded(false)}
+        >
+          收起
+        </button>
       </div>
 
       {error ? <p className="evc-error">{error}</p> : null}
@@ -1889,8 +2070,12 @@ export default function ExampleCard({
           </button>
           {polling ? (
             <span className="evc-test__status">
-              运行中 · 第 {Math.min((progressRun?.done_rounds ?? 0) + 1, polling.repetitions)}/
-              {polling.repetitions} 轮
+              运行中 · 第{" "}
+              {Math.min(
+                progressRun?.progress?.round ?? (progressRun?.done_rounds ?? 0) + 1,
+                polling.repetitions,
+              )}
+              /{polling.repetitions} 轮
             </span>
           ) : null}
         </div>
@@ -1930,7 +2115,10 @@ export default function ExampleCard({
                 <i className="adm-state__dot" />
                 {RUN_STATUS_LABEL[detail.run.status] ?? detail.run.status}
               </span>
-              <span className="evc-muted">
+              <span
+                className="evc-muted"
+                title="一轮 = 用例跑一遍，每轮独立跑 agent 并由所有裁判各判一次"
+              >
                 {fmtTime(detail.run.ran_at)} · {detail.run.repetitions} 轮
               </span>
               <span className="evc-spacer" />
@@ -1962,6 +2150,10 @@ export default function ExampleCard({
 
             {detail.run.summary && detail.run.summary.failure_top.length > 0 ? (
               <div className="evc-failtop">
+                <div className="evc-failtop__head">
+                  <span className="evc-sec__label">失败判据</span>
+                  <span className="evc-muted">按失败轮次排序 · 右边是失败轮数</span>
+                </div>
                 {detail.run.summary.failure_top.map((item, index) => (
                   <div
                     className="evc-failtop__row"
@@ -1983,149 +2175,29 @@ export default function ExampleCard({
             ) : detail.reps.length === 0 ? (
               <p className="evc-muted">这次运行没有轮次记录。</p>
             ) : (
-              <>
-                <div className="evc-rounds">
-                  {detail.reps.map((rep) => (
-                    <button
-                      type="button"
-                      key={rep.id}
-                      className={`evc-roundtab${rep.repetition === repNo ? " is-active" : ""}`}
-                      onClick={() => {
-                        setRepNo(rep.repetition);
-                        setBatch(null);
-                        setRescoreOpen(false);
-                      }}
-                    >
-                      <span>第 {rep.repetition} 轮</span>
-                      <StateChip value={rep.verdict} />
-                      {rep.critical_hit ? <i className="evc-redline">红线</i> : null}
-                    </button>
-                  ))}
-                </div>
-
-                {activeRep ? (
-                  <div className="evc-round">
-                    <div className="evc-round__head">
-                      <span className="evc-round__title">第 {activeRep.repetition} 轮</span>
-                      <StateChip value={activeRep.verdict} />
-                      {activeRep.critical_hit ? <span className="evc-flag">命中红线</span> : null}
-                      <span className="evc-muted">
-                        {fmtMs((activeRep.agent_ms || 0) + (activeRep.judge_ms || 0))} · token{" "}
-                        {activeRep.prompt_tokens}+{activeRep.completion_tokens}
-                      </span>
-                      <span className="evc-spacer" />
-                      <button
-                        type="button"
-                        className="evc-linkbtn"
-                        onClick={() => setTraceOpen((prev) => !prev)}
-                      >
-                        {traceOpen ? "收起 trace" : "查看 trace"}
-                      </button>
-                      <button
-                        type="button"
-                        className="evc-linkbtn"
-                        onClick={() => {
-                          setRescoreOpen((prev) => !prev);
-                          setRescoreIds((prev) =>
-                            prev.length > 0 ? prev : detail.run.evaluators.map((item) => item.id),
-                          );
-                        }}
-                      >
-                        重判本轮
-                      </button>
-                    </div>
-
-                    {activeRep.error ? (
-                      <p className="evc-error">本轮执行错误：{activeRep.error}</p>
-                    ) : null}
-
-                    <p className="evc-reply">{activeRep.reply || "（没有回复）"}</p>
-
-                    {batchInfo && batchInfo.batches.length > 1 ? (
-                      <div className="evc-batchbar">
-                        <span className="evc-muted">判分批次</span>
-                        {batchInfo.batches.map((item) => (
-                          <button
-                            type="button"
-                            key={item}
-                            className={`evc-batch${activeBatch === item ? " is-active" : ""}`}
-                            onClick={() => setBatch(item)}
-                          >
-                            批次 {item}
-                          </button>
-                        ))}
-                        {activeBatch === batchInfo.latest ? (
-                          <span className="evc-chip">最新</span>
-                        ) : null}
-                      </div>
-                    ) : null}
-
-                    {rescoreOpen ? (
-                      <div className="evc-rescore">
-                        <span className="evc-rescore__label">选择要重判的评估器</span>
-                        <div className="evc-picks">
-                          {detail.run.evaluators.map((item) => {
-                            const on = rescoreIds.includes(item.id);
-                            return (
-                              <button
-                                type="button"
-                                key={item.id}
-                                className={`evc-pickbtn${on ? " is-on" : ""}`}
-                                onClick={() =>
-                                  setRescoreIds(
-                                    on
-                                      ? rescoreIds.filter((id) => id !== item.id)
-                                      : [...rescoreIds, item.id],
-                                  )
-                                }
-                              >
-                                {item.name}
-                              </button>
-                            );
-                          })}
-                        </div>
-                        <div className="evc-block__foot">
-                          <button
-                            type="button"
-                            className="adm-btn adm-btn--sm adm-btn--primary"
-                            onClick={() => void submitRescore(activeRep.id)}
-                            disabled={rescoring || rescoreIds.length === 0}
-                          >
-                            {rescoring ? "重判中…" : "重判"}
-                          </button>
-                          <button
-                            type="button"
-                            className="adm-btn adm-btn--sm adm-btn--ghost"
-                            onClick={() => setRescoreOpen(false)}
-                          >
-                            取消
-                          </button>
-                        </div>
-                      </div>
-                    ) : null}
-
-                    <div className="evc-fbs">
-                      {visibleFeedbacks.length > 0 ? (
-                        visibleFeedbacks.map((item) => (
-                          <FeedbackCard
-                            key={item.id}
-                            feedback={item}
-                            evaluator={evaluatorMap.get(item.evaluator_id)}
-                          />
-                        ))
-                      ) : (
-                        <p className="evc-muted">这一批没有反馈。</p>
-                      )}
-                    </div>
-
-                    <BaseData run={detail.run} rep={activeRep} />
-
-                    {traceOpen ? (
-                      <TracePanel trace={trace} toolEvents={activeRep.tool_events} />
-                    ) : null}
-                  </div>
-                ) : null}
-              </>
+              <div className="evc-reps">
+                {detail.reps.map((rep) => (
+                  <RoundCard
+                    key={rep.id}
+                    rep={rep}
+                    run={detail.run}
+                    total={detail.run.repetitions}
+                    evaluatorMap={evaluatorMap}
+                    onRescored={(next) =>
+                      setDetail((prev) =>
+                        prev
+                          ? {
+                              ...prev,
+                              reps: (prev.reps ?? []).map((item) =>
+                                item.id === next.id ? next : item,
+                              ),
+                            }
+                          : prev,
+                      )
+                    }
+                  />
+                ))}
+              </div>
             )}
 
             {compare.loading ? <p className="evc-muted">读取基线对比…</p> : null}
@@ -2188,198 +2260,18 @@ export default function ExampleCard({
       </section>
 
       {testOpen ? (
-        <div className="evc-modal" role="dialog" aria-modal="true" aria-label="单次测试配置">
-          <div className="evc-modal__mask" onClick={() => setTestOpen(false)} />
-          <div className="evc-modal__card">
-            <header className="evc-modal__head">
-              <div>
-                <h3>单次测试</h3>
-                <span className="evc-muted">
-                  {example.id} · {example.name}
-                </span>
-              </div>
-              <button
-                type="button"
-                className="adm-btn adm-btn--sm adm-btn--ghost"
-                onClick={() => setTestOpen(false)}
-              >
-                关闭
-              </button>
-            </header>
-            <div className="evc-modal__body">
-              {cfgError ? <p className="evc-error">{cfgError}</p> : null}
-              {cfgLoading ? <p className="evc-muted">读取当前生效配置…</p> : null}
-              {cfg ? (
-                <>
-                  <div className="evc-cfgrow">
-                    <label className="evc-pick">
-                      <span>模型</span>
-                      <input
-                        className="adm-input"
-                        value={cfg.model}
-                        placeholder={runConfig?.model || "当前生效"}
-                        onChange={(event) => setCfg({ ...cfg, model: event.target.value })}
-                      />
-                    </label>
-                    <label className="evc-pick">
-                      <span>温度</span>
-                      <input
-                        className="adm-input"
-                        type="number"
-                        min="0"
-                        max="2"
-                        step="0.1"
-                        value={cfg.temperature}
-                        placeholder={
-                          runConfig?.temperature == null ? "节点默认" : String(runConfig.temperature)
-                        }
-                        onChange={(event) => setCfg({ ...cfg, temperature: event.target.value })}
-                      />
-                    </label>
-                    <label className="evc-pick">
-                      <span>轮次</span>
-                      <select
-                        className="adm-input"
-                        value={cfg.repetitions}
-                        onChange={(event) =>
-                          setCfg({ ...cfg, repetitions: Number(event.target.value) })
-                        }
-                      >
-                        {Array.from({ length: 10 }, (_, index) => index + 1).map((count) => (
-                          <option key={count} value={count}>
-                            {count}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                  </div>
-
-                  {Object.keys(cfg.promptVersions).length > 0 ? (
-                    <div className="evc-cfgsec">
-                      <span className="evc-cfgsec__label">提示词版本</span>
-                      <div className="evc-nodevers">
-                        {Object.keys(cfg.promptVersions).map((node) => (
-                          <label className="evc-pick" key={node}>
-                            <span>{NODE_LABELS[node] ?? node}</span>
-                            <select
-                              className="adm-input"
-                              value={cfg.promptVersions[node]}
-                              onChange={(event) =>
-                                setCfg({
-                                  ...cfg,
-                                  promptVersions: {
-                                    ...cfg.promptVersions,
-                                    [node]: event.target.value,
-                                  },
-                                })
-                              }
-                            >
-                              <option value="">当前生效</option>
-                              {(promptOptions[node] ?? []).map((version) => (
-                                <option key={version} value={version}>
-                                  {version}
-                                </option>
-                              ))}
-                              {cfg.promptVersions[node] &&
-                              !(promptOptions[node] ?? []).includes(cfg.promptVersions[node]) ? (
-                                <option value={cfg.promptVersions[node]}>
-                                  {cfg.promptVersions[node]}
-                                </option>
-                              ) : null}
-                            </select>
-                          </label>
-                        ))}
-                      </div>
-                    </div>
-                  ) : null}
-
-                  <div className="evc-cfgsec">
-                    <span className="evc-cfgsec__label">
-                      评估器
-                      <span className="evc-cfgsec__hint">不勾选时按 Split 挂载执行</span>
-                    </span>
-                    {runConfig && runConfig.evaluator_options.length > 0 ? (
-                      <div className="evc-evalopts">
-                        {runConfig.evaluator_options.map((item) => {
-                          const on = cfg.evaluatorIds.includes(item.id);
-                          return (
-                            <label className={`evc-evalopt${on ? " is-on" : ""}`} key={item.id}>
-                              <input
-                                type="checkbox"
-                                checked={on}
-                                onChange={() =>
-                                  setCfg({
-                                    ...cfg,
-                                    evaluatorIds: on
-                                      ? cfg.evaluatorIds.filter((id) => id !== item.id)
-                                      : [...cfg.evaluatorIds, item.id],
-                                  })
-                                }
-                              />
-                              <span className="evc-evalopt__name">{item.name}</span>
-                              <span className="evc-muted">
-                                {item.type === "code" ? "规则" : "模型"}
-                              </span>
-                              <span className="evc-evalopt__key">{item.feedback_key}</span>
-                            </label>
-                          );
-                        })}
-                      </div>
-                    ) : (
-                      <p className="evc-muted">没有可选的评估器。</p>
-                    )}
-                  </div>
-                </>
-              ) : !cfgLoading ? (
-                <div className="evc-block__foot">
-                  <button
-                    type="button"
-                    className="adm-btn adm-btn--sm"
-                    onClick={() => void loadRunConfig()}
-                  >
-                    重新读取
-                  </button>
-                  <button
-                    type="button"
-                    className="adm-btn adm-btn--sm adm-btn--ghost"
-                    onClick={() =>
-                      setCfg({
-                        promptVersions: {},
-                        model: "",
-                        temperature: "",
-                        repetitions: 1,
-                        evaluatorIds: [],
-                      })
-                    }
-                  >
-                    用当前生效配置
-                  </button>
-                </div>
-              ) : null}
-            </div>
-            <footer className="evc-modal__foot">
-              <span className="evc-muted">
-                {baselineId ? `跑完与基线 #${baselineId} 对比` : ""}
-              </span>
-              <span className="evc-spacer" />
-              <button
-                type="button"
-                className="adm-btn adm-btn--sm adm-btn--ghost"
-                onClick={() => setTestOpen(false)}
-              >
-                取消
-              </button>
-              <button
-                type="button"
-                className="adm-btn adm-btn--sm adm-btn--primary"
-                onClick={() => void startRun()}
-                disabled={!cfg || submitting || cfgLoading}
-              >
-                {submitting ? "启动中…" : "开始测试"}
-              </button>
-            </footer>
-          </div>
-        </div>
+        <EvalRunWizard
+          caseId={example.id}
+          caseName={example.name}
+          config={runConfig}
+          loading={cfgLoading}
+          error={cfgError}
+          submitting={submitting}
+          baselineId={baselineId}
+          onClose={() => setTestOpen(false)}
+          onReload={() => void loadRunConfig()}
+          onSubmit={(result) => void startRun(result)}
+        />
       ) : null}
     </article>
   );

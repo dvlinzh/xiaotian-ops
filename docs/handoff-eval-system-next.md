@@ -5,7 +5,7 @@
 - 交接原因：用户要求「把这些想法打包成交接文档」，由新会话动手
 - 关联 OpenSpec change：`openspec/changes/eval-langsmith-alignment/`（当前 2/22 tasks，实际完成度更高，见第五节）
 
-> **2026-11-11 标注（已由 `eval-evaluator-v1` 实现）**：本文中「Evaluator 纯前端、不参与打分」「判分写死在 `eval_cases.py`」「单条测试用临时会话、跑完清理」「按 metric 聚合通过率」等描述已过时。现状：评估器落库并参与打分（模型裁判 6 张 + 规则裁判 11 条内置）、统计按 `feedback_key` 聚合、单条测试异步多轮并保留 `EVAL-` 会话、判据删除 `metric` 归类字段、判定四态（通过 / 不通过 / 不确定 / 错误）。以 `docs/eval-scoring-standard.md` v1.3 与 `docs/后台信息架构-v2.md` v2.2 为准，本文其余内容仅作历史参考，未重写。
+> **2026-11-11 标注（已由 `eval-evaluator-v1` 实现）**：本文中「Evaluator 纯前端、不参与打分」「判分写死在 `eval_cases.py`」「单条测试用临时会话、跑完清理」「按 metric 聚合通过率」等描述已过时。现状：评估器落库并参与打分（模型裁判 6 张 + 规则裁判 11 条内置）、不按分组预设（单次测试时在向导的评估器页勾选）、统计按 `feedback_key` 聚合、单条测试异步多轮并保留 `EVAL-` 会话、判据删除 `metric` 归类字段、判定四态（通过 / 不通过 / 不确定 / 错误）。以 `docs/eval-scoring-standard.md` v1.3 与 `docs/后台信息架构-v2.md` v2.2 为准，本文其余内容仅作历史参考，未重写。
 
 ---
 

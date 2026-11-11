@@ -15,7 +15,6 @@ from app.models import (
     EvalDataset,
     EvalDatasetSplit,
     EvalEvaluator,
-    EvalEvaluatorBinding,
     EvalExample,
     EvalExampleVersion,
     EvalFeedback,
@@ -111,12 +110,6 @@ def _add_code_evaluator(db, split, *, code_key="rule_not_empty", critical=None):
     )
     db.add(evaluator)
     db.flush()
-    db.add(
-        EvalEvaluatorBinding(
-            evaluator_id=evaluator.id, split_id=split.id, enabled=True
-        )
-    )
-    db.flush()
     return evaluator
 
 
@@ -141,12 +134,6 @@ def _add_judge_evaluator(db, split):
     )
     db.add(evaluator)
     db.flush()
-    db.add(
-        EvalEvaluatorBinding(
-            evaluator_id=evaluator.id, split_id=split.id, enabled=True
-        )
-    )
-    db.flush()
     return evaluator
 
 
@@ -166,18 +153,43 @@ class _PatchedSettings:
         )
 
 
+def _start_run(client, auth, example, **body):
+    response = client.post(
+        "/api/eval/run-case", json={"case_id": example.id, **body}, headers=auth
+    )
+    assert response.status_code == 202, response.text
+    run_id = response.json()["run_id"]
+    return client.get(f"/api/eval/runs/{run_id}", headers=auth).json()["run"]
+
+
 def test_run_config(client, auth, db, base):
     _dataset, split, example = base
     evaluator = _add_code_evaluator(db, split)
+    disabled = EvalEvaluator(
+        id="ev-disabled",
+        key="rule_length",
+        name="停用的评估器",
+        type="code",
+        feedback_key="eval_rule_length",
+        dimension="reply_content",
+        criteria=[],
+        code_key="rule_length",
+        enabled=False,
+    )
+    db.add(disabled)
+    db.commit()
     response = client.get(
         f"/api/eval/run-config?case_id={example.id}", headers=auth
     )
     assert response.status_code == 200, response.text
     data = response.json()
     assert set(data["prompt_versions"]) == {"safety", "route", "think", "respond"}
+    # 选项列全部评估器；默认勾选只含启用中的真实 id。
+    options = {item["id"]: item for item in data["evaluator_options"]}
+    assert set(options) == {evaluator.id, disabled.id}
     assert data["evaluator_ids"] == [evaluator.id]
-    assert data["evaluator_source"] == "split"
-    assert data["evaluator_options"][0]["feedback_key"] == "eval_rule_not_empty"
+    assert data["evaluator_source"] == "default"
+    assert options[evaluator.id]["feedback_key"] == "eval_rule_not_empty"
 
 
 def test_run_case_requires_configured_model(client, auth, db, base, monkeypatch):
@@ -275,7 +287,7 @@ def test_run_case_multi_round_persists_three_layers(
 def test_run_case_falls_back_to_default_evaluators(
     client, auth, db, base, monkeypatch
 ):
-    _dataset, _split, example = base  # 不挂任何评估器
+    _dataset, _split, example = base  # 库里没有评估器
     _PatchedSettings(monkeypatch)
 
     monkeypatch.setattr(
@@ -300,6 +312,69 @@ def test_run_case_falls_back_to_default_evaluators(
     assert run["config_snapshot"]["evaluator_source"] == "default"
     # 11 条规则 + 6 个模型裁判
     assert len(run["evaluators"]) == 17
+
+
+def test_evaluator_resolution_rules(client, auth, db, base, monkeypatch):
+    """不传 evaluator_ids：库里 enabled 优先，库空才 17 条内置默认；伪 id 可解析。"""
+    _dataset, split, example = base
+    _PatchedSettings(monkeypatch)
+    monkeypatch.setattr(
+        eval_cases,
+        "run_chat",
+        lambda *_args, **_kwargs: {"reply": "好的，收到。"},
+    )
+
+    # 库里一个评估器都没有 → 17 条内置默认，id 形如 default:<key>
+    run = _start_run(client, auth, example)
+    assert run["config_snapshot"]["evaluator_source"] == "default"
+    assert len(run["evaluators"]) == 17
+    assert all(item["id"].startswith("default:") for item in run["evaluators"])
+
+    # 库里有评估器 → 默认用启用中的真实 id，停用的不勾
+    enabled = _add_code_evaluator(db, split)
+    db.add(
+        EvalEvaluator(
+            id="ev-disabled",
+            key="rule_length",
+            name="停用的评估器",
+            type="code",
+            feedback_key="eval_rule_length",
+            dimension="reply_content",
+            criteria=[],
+            code_key="rule_length",
+            enabled=False,
+        )
+    )
+    db.commit()
+    run = _start_run(client, auth, example)
+    assert [item["id"] for item in run["evaluators"]] == [enabled.id]
+    assert run["config_snapshot"]["evaluator_source"] == "default"
+
+    # 显式 default:<key> 伪 id 可解析，也能与真实 id 混传
+    run = _start_run(
+        client,
+        auth,
+        example,
+        evaluator_ids=["default:rule_not_empty", enabled.id],
+    )
+    assert {item["id"] for item in run["evaluators"]} == {
+        "default:rule_not_empty",
+        enabled.id,
+    }
+    assert run["config_snapshot"]["evaluator_source"] == "explicit"
+
+
+def test_evaluator_resolution_rejects_unknown_ids(
+    client, auth, db, base, monkeypatch
+):
+    _dataset, _split, example = base
+    _PatchedSettings(monkeypatch)
+    response = client.post(
+        "/api/eval/run-case",
+        json={"case_id": example.id, "evaluator_ids": ["ev-nope"]},
+        headers=auth,
+    )
+    assert response.status_code == 400
 
 
 def test_agent_failure_marks_run_failed(client, auth, db, base, monkeypatch):
@@ -481,6 +556,47 @@ def test_baseline_and_compare(client, auth, db, base, monkeypatch):
     assert data["rounds"][0]["base_reply"] == "第一版回复"
     assert data["rounds"][0]["target_reply"] == "第二版回复"
     assert data["summary"]["base"]["scored_rounds"] == 1
+
+
+def test_delete_run_removes_run_rounds_and_feedbacks(
+    client, auth, db, base, monkeypatch
+):
+    _dataset, split, example = base
+    _add_code_evaluator(db, split)
+    _PatchedSettings(monkeypatch)
+    monkeypatch.setattr(
+        eval_cases,
+        "run_chat",
+        lambda *_args, **_kwargs: {
+            "reply": "好的，收到。",
+            "usages": [],
+            "events": [],
+            "nodes": [],
+            "model_calls": [],
+        },
+    )
+    run_id = client.post(
+        "/api/eval/run-case",
+        json={"case_id": example.id, "repetitions": 2},
+        headers=auth,
+    ).json()["run_id"]
+    assert db.query(EvalRunRepetition).count() == 2
+    assert db.query(EvalFeedback).count() == 2
+
+    response = client.delete(f"/api/eval/runs/{run_id}", headers=auth)
+    assert response.status_code == 200, response.text
+    assert response.json() == {"deleted": run_id}
+    # 运行、轮次、反馈三层都删干净
+    assert db.query(EvalCaseRun).count() == 0
+    assert db.query(EvalRunRepetition).count() == 0
+    assert db.query(EvalFeedback).count() == 0
+    assert client.get(f"/api/eval/runs/{run_id}", headers=auth).status_code == 404
+
+
+def test_delete_run_not_found(client, auth):
+    response = client.delete("/api/eval/runs/99999", headers=auth)
+    assert response.status_code == 404
+    assert response.json()["detail"] == "运行记录不存在"
 
 
 def test_run_and_case_history_lists(client, auth, db, base, monkeypatch):

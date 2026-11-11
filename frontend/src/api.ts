@@ -14,6 +14,8 @@ import type {
   DemoState,
   DemoStepResult,
   EvalCaseRunHistoryResponse,
+  EvalConfigNodeVars,
+  EvalConfigSnapshot,
   EvalDataset,
   EvalDatasetListResponse,
   EvalEvaluator,
@@ -179,9 +181,31 @@ export const api = {
     });
   },
 
-  /** 单次测试的配置默认值：当前生效模型/温度/提示词版本 + 该用例可选评估器 */
+  /** 单次测试的配置默认值：当前生效模型/温度/提示词版本 + 该用例可选评估器 + 逐节点配置 */
   getEvalRunConfig(caseId: string): Promise<EvalRunConfig> {
     return request(`/eval/run-config?case_id=${encodeURIComponent(caseId)}`);
+  },
+
+  /** 已有运行配置快照（4 个节点的全部变量存成一份） */
+  getEvalRunConfigSnapshots(): Promise<{ snapshots: EvalConfigSnapshot[] }> {
+    return request("/eval/run-config/snapshots");
+  },
+
+  /** 把 4 个节点的全部变量存成一份快照 */
+  createEvalRunConfigSnapshot(payload: {
+    name: string;
+    nodes: Record<string, EvalConfigNodeVars>;
+    repetitions?: number;
+  }): Promise<{ snapshot: EvalConfigSnapshot }> {
+    return request("/eval/run-config/snapshots", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  /** 删一份运行配置快照 */
+  deleteEvalRunConfigSnapshot(snapshotId: number): Promise<{ deleted: number }> {
+    return request(`/eval/run-config/snapshots/${snapshotId}`, { method: "DELETE" });
   },
 
   /** 某次运行的当前状态、进度与多轮汇总（轮询用） */
@@ -350,27 +374,6 @@ export const api = {
     return request(`/eval/evaluators/${encodeURIComponent(evaluatorId)}`, {
       method: "DELETE",
     });
-  },
-
-  /** 挂载到分组（Split）；已挂的传 split_ids 全量即可 */
-  attachEvaluator(
-    evaluatorId: string,
-    splitIds: string[],
-  ): Promise<{ evaluator: EvalEvaluator }> {
-    return request(`/eval/evaluators/${encodeURIComponent(evaluatorId)}/attach`, {
-      method: "POST",
-      body: JSON.stringify({ split_ids: splitIds }),
-    });
-  },
-
-  detachEvaluator(
-    evaluatorId: string,
-    splitId: string,
-  ): Promise<{ evaluator: EvalEvaluator }> {
-    return request(
-      `/eval/evaluators/${encodeURIComponent(evaluatorId)}/attach/${encodeURIComponent(splitId)}`,
-      { method: "DELETE" },
-    );
   },
 
   /** 预览：用一条示例试跑该评估器，返回逐条结论，不落库 */

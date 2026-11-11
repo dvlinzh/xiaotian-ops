@@ -3,7 +3,7 @@
 // 版式与用例页一致：左列表 + 右详情。
 import { useCallback, useEffect, useState } from "react";
 import { api, loadUser } from "../../api";
-import type { EvalCapability, EvalEvaluator, EvalExample, EvalSplit } from "../../types";
+import type { EvalCapability, EvalExample, EvalSplit } from "../../types";
 import ExampleCard from "./ExampleCard";
 import "./evalset.css";
 
@@ -31,11 +31,7 @@ export default function EvalSplits({
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState(false);
   const [editDraft, setEditDraft] = useState({ name: "", description: "" });
-  // 评估器挂载：按评估器列出勾选，读写 eval_evaluator_bindings。
   const canWrite = loadUser()?.role === "supervisor";
-  const [evaluators, setEvaluators] = useState<EvalEvaluator[]>([]);
-  const [evLoad, setEvLoad] = useState({ loading: true, error: "" });
-  const [mountBusy, setMountBusy] = useState("");
 
   useEffect(() => {
     if (splits.length === 0) {
@@ -151,50 +147,6 @@ export default function EvalSplits({
       }
     },
     [selected, onChanged],
-  );
-
-  /** 评估器清单：勾选状态 = 是否挂到当前分组。 */
-  const loadEvaluators = useCallback(async () => {
-    setEvLoad({ loading: true, error: "" });
-    try {
-      const resp = await api.getEvalEvaluators();
-      setEvaluators(resp.evaluators ?? []);
-      setEvLoad({ loading: false, error: "" });
-    } catch (err) {
-      setEvaluators([]);
-      setEvLoad({ loading: false, error: err instanceof Error ? err.message : "读取评估器失败" });
-    }
-  }, []);
-
-  useEffect(() => {
-    void loadEvaluators();
-  }, [loadEvaluators]);
-
-  /** 勾上 = 挂到本组（attach 传全量 split_ids），取消 = 单个摘除。 */
-  const toggleMount = useCallback(
-    async (item: EvalEvaluator) => {
-      if (!selected) return;
-      const bound = (item.bindings ?? []).some((binding) => binding.split_id === selected.id);
-      setMountBusy(item.id);
-      setError("");
-      try {
-        if (bound) {
-          await api.detachEvaluator(item.id, selected.id);
-        } else {
-          await api.attachEvaluator(item.id, [
-            ...(item.bindings ?? []).map((binding) => binding.split_id),
-            selected.id,
-          ]);
-        }
-        const resp = await api.getEvalEvaluators();
-        setEvaluators(resp.evaluators ?? []);
-      } catch (err) {
-        setError(err instanceof Error ? err.message : "挂载失败，请重试");
-      } finally {
-        setMountBusy("");
-      }
-    },
-    [selected],
   );
 
   useEffect(() => {
@@ -330,55 +282,6 @@ export default function EvalSplits({
                 <p className="evc-text">{selected.description || "这个 Split 还没写说明。"}</p>
               )}
             </article>
-
-            <div className="evs-detail__head">
-              <h4 className="evc-detail__title">评估器挂载</h4>
-              <span className="evc-spacer" />
-              {evLoad.loading ? (
-                <span className="evc-muted">读取中…</span>
-              ) : (
-                <span className="evc-muted">
-                  {evaluators.filter((item) =>
-                    (item.bindings ?? []).some((binding) => binding.split_id === selected.id),
-                  ).length}{" "}
-                  / {evaluators.length}
-                </span>
-              )}
-              {canWrite ? null : <span className="evc-muted">仅主管可修改</span>}
-            </div>
-
-            {evLoad.error ? <p className="evc-error">{evLoad.error}</p> : null}
-            {!evLoad.loading && !evLoad.error && evaluators.length === 0 ? (
-              <p className="evc-muted">还没有评估器。</p>
-            ) : null}
-            {evaluators.length > 0 ? (
-              <div className="evc-split">
-                <ul className="evc-list">
-                  {evaluators.map((item) => {
-                    const bound = (item.bindings ?? []).some(
-                      (binding) => binding.split_id === selected.id,
-                    );
-                    return (
-                      <li className="evc-item" key={item.id}>
-                        <label className="evc-item__row">
-                          <input
-                            type="checkbox"
-                            checked={bound}
-                            disabled={!canWrite || mountBusy === item.id}
-                            onChange={() => void toggleMount(item)}
-                          />
-                          <span className="evc-item__text">{item.name}</span>
-                          <span className="evc-chip">
-                            {item.type === "llm_judge" ? "LLM 裁判" : "规则"}
-                          </span>
-                          <span className="evc-mono">{item.feedback_key}</span>
-                        </label>
-                      </li>
-                    );
-                  })}
-                </ul>
-              </div>
-            ) : null}
 
             <div className="evs-detail__head">
               <h4 className="evc-detail__title">这个 Split 里的 Examples</h4>

@@ -123,8 +123,10 @@ class LLMNodePromptOut(BaseModel):
 
 
 class LLMNodePromptListOut(BaseModel):
+    """某节点的提示词版本列表：带当前生效版本，前端配置页直接用。"""
+
     node_id: str
-    current_version: str
+    current_version: str = ""
     prompts: list[LLMNodePromptOut]
 
 
@@ -164,14 +166,6 @@ def _clean_prompt_payload(payload: LLMNodePromptIn) -> tuple[str, str]:
     return version, body
 
 
-class LLMNodePromptListOut(BaseModel):
-    """某节点的提示词版本列表：带当前生效版本，前端配置页直接用。"""
-
-    node_id: str
-    current_version: str = ""
-    prompts: list[LLMNodePromptOut]
-
-
 @router.get("/llm-nodes/{node_id}/prompts", response_model=LLMNodePromptListOut)
 def list_llm_node_prompts(
     node_id: str,
@@ -192,7 +186,7 @@ def list_llm_node_prompts(
     )
 
 
-@router.post("/llm-nodes/{node_id}/prompts", response_model=LLMNodePromptOut)
+@router.post("/llm-nodes/{node_id}/prompts", response_model=LLMNodePromptEnvelopeOut)
 def create_llm_node_prompt(
     node_id: str,
     payload: LLMNodePromptIn,
@@ -221,10 +215,13 @@ def create_llm_node_prompt(
     db.add(row)
     db.commit()
     db.refresh(row)
-    return _prompt_out(row)
+    return LLMNodePromptEnvelopeOut(prompt=_prompt_out(row))
 
 
-@router.post("/llm-nodes/{node_id}/prompts/{version}/activate", response_model=LLMNodePromptOut)
+@router.post(
+    "/llm-nodes/{node_id}/prompts/{version}/activate",
+    response_model=LLMNodePromptEnvelopeOut,
+)
 def activate_llm_node_prompt(
     node_id: str,
     version: str,
@@ -257,4 +254,4 @@ def activate_llm_node_prompt(
     row.is_current = True
     db.commit()
     db.refresh(row)
-    return _prompt_out(row)
+    return LLMNodePromptEnvelopeOut(prompt=_prompt_out(row))

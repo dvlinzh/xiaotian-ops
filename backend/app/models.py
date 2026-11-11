@@ -653,6 +653,22 @@ class EvalCaseRun(Base):
     progress: Mapped[dict] = mapped_column(JSON, default=dict)
 
 
+class LLMRunConfigSnapshot(Base):
+    """运行配置快照：一次存 4 个节点的全部变量（模型参数 + 提示词版本）。
+
+    快照是整份的——改了一个节点就整份重存，不按节点拆版本。
+    """
+
+    __tablename__ = "llm_run_config_snapshots"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(80), default="")
+    # {node_id: {"model", "temperature", "max_tokens", "timeout_s", "prompt_version"}}
+    payload: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_by: Mapped[str] = mapped_column(String(60), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
 class EvalEvaluator(Base):
     """评估器：一组判据 + 一个裁判（模型裁判或内置规则），落库可复用。"""
 
@@ -682,21 +698,6 @@ class EvalEvaluator(Base):
     creator: Mapped[str] = mapped_column(String(60), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
-
-
-class EvalEvaluatorBinding(Base):
-    """评估器挂载：挂到 Split（场景族），不挂 Dataset。"""
-
-    __tablename__ = "eval_evaluator_bindings"
-    __table_args__ = (UniqueConstraint("evaluator_id", "split_id", name="uq_eval_binding"),)
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    evaluator_id: Mapped[str] = mapped_column(String(64), index=True)
-    split_id: Mapped[str] = mapped_column(String(64), index=True)
-    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
-    # 预留：采样率与过滤器，v1 不生效。
-    sampling_rate: Mapped[float] = mapped_column(Float, default=1.0)
-    filter: Mapped[dict] = mapped_column(JSON, default=dict)
 
 
 class EvalRunRepetition(Base):

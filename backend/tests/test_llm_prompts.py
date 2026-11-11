@@ -228,7 +228,7 @@ def test_prompt_versions_crud_and_activate(client, db, seeded):
         headers=headers,
     )
     assert created.status_code == 200, created.text
-    body = created.json()
+    body = created.json()["prompt"]
     assert body["node_id"] == "think"
     assert body["version"] == "think-v7"
     assert body["body"] == "新 think 提示词"
@@ -257,9 +257,11 @@ def test_prompt_versions_crud_and_activate(client, db, seeded):
         "/api/settings/llm-nodes/think/prompts/think-v7/activate", headers=headers
     )
     assert first.status_code == 200, first.text
-    assert first.json()["is_current"] is True
+    assert first.json()["prompt"]["is_current"] is True
     # 激活后 agent 实际读 DB 当前版本
     assert prompts.get_system_prompt(db, "think") == ("新 think 提示词", "think-v7")
+    listing = client.get("/api/settings/llm-nodes/think/prompts", headers=headers).json()
+    assert listing["current_version"] == "think-v7"
 
     second = client.post(
         "/api/settings/llm-nodes/think/prompts/think-v8/activate", headers=headers

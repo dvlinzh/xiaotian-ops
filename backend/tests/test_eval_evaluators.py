@@ -1,4 +1,4 @@
-"""评估器管理 API 测试：CRUD、校验、挂载、预览、最近反馈与权限。"""
+"""评估器管理 API 测试：CRUD、校验、预览、最近反馈与权限。"""
 
 from __future__ import annotations
 
@@ -13,7 +13,6 @@ from app.models import (
     EvalDataset,
     EvalDatasetSplit,
     EvalEvaluator,
-    EvalEvaluatorBinding,
     EvalExample,
     EvalFeedback,
     User,
@@ -178,10 +177,10 @@ def test_list_returns_rule_keys_dimensions_levels(client, agent_headers):
 # --- 新建 ---
 
 
-def test_create_code_evaluator_with_binding(client, supervisor_headers, splits):
+def test_create_code_evaluator(client, supervisor_headers, splits):
     response = client.post(
         "/api/eval/evaluators",
-        json=_code_payload(split_ids=["S-REFUND"]),
+        json=_code_payload(),
         headers=supervisor_headers,
     )
     assert response.status_code == 200, response.text
@@ -196,13 +195,15 @@ def test_create_code_evaluator_with_binding(client, supervisor_headers, splits):
     assert evaluator["enabled"] is True
     assert evaluator["feedback_key"] == "eval_demo_no_promise"
     assert evaluator["creator"] == "林主管"
-    assert evaluator["bindings"] == [
-        {"split_id": "S-REFUND", "split_name": "退款", "enabled": True}
-    ]
+    # 挂载概念已删：输出里不再有 bindings。
+    assert "bindings" not in evaluator
+
+    listing = client.get("/api/eval/evaluators", headers=supervisor_headers)
+    assert "bindings" not in listing.json()["evaluators"][0]
 
 
 def test_create_llm_judge_keeps_criteria_fields(client, supervisor_headers, splits):
-    evaluator = _create(client, supervisor_headers, _judge_payload(split_ids=["S-NOPROMISE"]))
+    evaluator = _create(client, supervisor_headers, _judge_payload())
     assert evaluator["type"] == "llm_judge"
     assert evaluator["code_key"] == ""
     assert evaluator["criteria"] == [
@@ -221,7 +222,6 @@ def test_create_llm_judge_keeps_criteria_fields(client, supervisor_headers, spli
             "note": "",
         },
     ]
-    assert evaluator["bindings"][0]["split_id"] == "S-NOPROMISE"
 
 
 @pytest.mark.parametrize(
@@ -232,7 +232,6 @@ def test_create_llm_judge_keeps_criteria_fields(client, supervisor_headers, spli
         (_code_payload(feedback_key="human_score"), 400, "human_"),
         (_code_payload(code_key="rule_not_exists"), 400, "内置规则"),
         (_code_payload(code_key=""), 400, "内置规则"),
-        (_code_payload(split_ids=["S-NOT-EXIST"]), 400, "分组不存在"),
         (_judge_payload(criteria=[]), 400, "assert"),
         (
             _judge_payload(
@@ -346,64 +345,31 @@ def test_patch_feedback_key_conflict(client, supervisor_headers, splits):
     assert response.status_code == 409
 
 
-# --- 删除与挂载 ---
+# --- 删除 ---
 
 
-def test_delete_with_binding_conflicts_then_detach_then_delete(
-    client, supervisor_headers, db, splits
-):
-    created = _create(client, supervisor_headers, _code_payload(split_ids=["S-REFUND"]))
-    blocked = client.delete(
-        f"/api/eval/evaluators/{created['id']}", headers=supervisor_headers
-    )
-    assert blocked.status_code == 409
-    assert "先摘除挂载" in blocked.json()["detail"]
-    detached = client.delete(
-        f"/api/eval/evaluators/{created['id']}/attach/S-REFUND",
-        headers=supervisor_headers,
-    )
-    assert detached.status_code == 200
-    assert detached.json()["evaluator"]["bindings"] == []
+def test_delete_evaluator_directly(client, supervisor_headers, db, splits):
+    created = _create(client, supervisor_headers, _code_payload())
     deleted = client.delete(
         f"/api/eval/evaluators/{created['id']}", headers=supervisor_headers
     )
     assert deleted.status_code == 200
     assert deleted.json()["deleted"] == created["id"]
     assert db.get(EvalEvaluator, created["id"]) is None
-
-
-def test_attach_is_full_sync(client, supervisor_headers, db, splits):
-    created = _create(client, supervisor_headers, _code_payload())
-    attached = client.post(
-        f"/api/eval/evaluators/{created['id']}/attach",
-        json={"split_ids": ["S-REFUND", "S-NOPROMISE"]},
-        headers=supervisor_headers,
+    # 历史反馈按 feedback_key 留档，不随评估器删除。
+    db.add(
+        EvalFeedback(
+            repetition_id=1,
+            run_id=1,
+            feedback_key=created["feedback_key"],
+            evaluator_id=created["id"],
+            value="通过",
+            source="evaluator",
+            criteria_version=CRITERIA_VERSION,
+        )
     )
-    assert attached.status_code == 200
-    assert [item["split_id"] for item in attached.json()["evaluator"]["bindings"]] == [
-        "S-NOPROMISE",
-        "S-REFUND",
-    ]
-    synced = client.post(
-        f"/api/eval/evaluators/{created['id']}/attach",
-        json={"split_ids": ["S-NOPROMISE"]},
-        headers=supervisor_headers,
-    )
-    assert [item["split_id"] for item in synced.json()["evaluator"]["bindings"]] == [
-        "S-NOPROMISE"
-    ]
-    assert (
-        db.query(EvalEvaluatorBinding)
-        .filter(EvalEvaluatorBinding.evaluator_id == created["id"])
-        .count()
-        == 1
-    )
-    empty = client.post(
-        f"/api/eval/evaluators/{created['id']}/attach",
-        json={"split_ids": []},
-        headers=supervisor_headers,
-    )
-    assert empty.json()["evaluator"]["bindings"] == []
+    db.commit()
+    assert db.query(EvalFeedback).count() == 1
 
 
 # --- 预览 ---
@@ -591,14 +557,6 @@ def test_agent_cannot_write(client, agent_headers, supervisor_headers, splits):
         client.patch(
             f"/api/eval/evaluators/{created['id']}",
             json={"name": "改名字"},
-            headers=agent_headers,
-        ).status_code
-        == 403
-    )
-    assert (
-        client.post(
-            f"/api/eval/evaluators/{created['id']}/attach",
-            json={"split_ids": ["S-REFUND"]},
             headers=agent_headers,
         ).status_code
         == 403

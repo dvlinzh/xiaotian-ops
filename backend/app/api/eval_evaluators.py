@@ -1,23 +1,22 @@
 """评测体系 v1 · 评估器管理（交接 §六 / §八 / §九）。
 
-一个评估器 = 一组判据 + 一个裁判（模型裁判或内置规则），落库可复用，
-挂载到 Split（场景族），聚合轴是 ``feedback_key``。11 条内置规则与 6 个默认
-模型裁判的基线只在 ``eval_engine.contracts`` 里定义一份，这里只落库与校验。
+一个评估器 = 一组判据 + 一个裁判（模型裁判或内置规则），落库可复用，聚合轴是
+``feedback_key``；评估器在单次测试向导的评估器页被勾选，不存在「挂载到分组」。
+11 条内置规则与 6 个默认模型裁判的基线只在 ``eval_engine.contracts`` 里定义一份，
+这里只落库与校验。
 
 接口（前端 api.ts / types.ts 已按此写死）::
 
     GET    /api/eval/evaluators                 列表 + 规则键/维度/级别清单
     GET    /api/eval/evaluators/{id}
-    POST   /api/eval/evaluators                 新建（可带 split_ids 一并挂载）
+    POST   /api/eval/evaluators                 新建
     PATCH  /api/eval/evaluators/{id}            局部更新，version +1
-    DELETE /api/eval/evaluators/{id}            有挂载 → 409
-    POST   /api/eval/evaluators/{id}/attach     split_ids 全量同步挂载
-    DELETE /api/eval/evaluators/{id}/attach/{split_id}
+    DELETE /api/eval/evaluators/{id}            直接删除（历史反馈按 feedback_key 留档）
     POST   /api/eval/evaluators/{id}/preview    示例试跑，不落库
     GET    /api/eval/evaluators/{id}/feedbacks  最近判定
 
-权限：写操作（新建/编辑/删除/挂载）限 supervisor；列表、详情、预览与
-最近反馈是读操作，跑测试的 agent 也需要，因此放开到 agent + supervisor。
+权限：写操作（新建/编辑/删除）限 supervisor；列表、详情、预览与最近反馈是读操作，
+跑测试的 agent 也需要，因此放开到 agent + supervisor。
 """
 
 from __future__ import annotations
@@ -39,9 +38,7 @@ from ..eval_engine.contracts import (
     LEVEL_ASSERT,
 )
 from ..models import (
-    EvalDatasetSplit,
     EvalEvaluator,
-    EvalEvaluatorBinding,
     EvalExample,
     EvalFeedback,
     User,
@@ -82,7 +79,6 @@ class EvalEvaluatorIn(BaseModel):
     code_key: str = ""
     enabled: bool = True
     creator: str = ""
-    split_ids: list[str] = Field(default_factory=list)
 
 
 class EvalEvaluatorPatch(BaseModel):
@@ -100,11 +96,6 @@ class EvalEvaluatorPatch(BaseModel):
     code_key: str | None = None
     enabled: bool | None = None
     creator: str | None = None
-    split_ids: list[str] | None = None
-
-
-class EvalAttachIn(BaseModel):
-    split_ids: list[str] = Field(default_factory=list)
 
 
 class EvalPreviewIn(BaseModel):
@@ -151,11 +142,7 @@ def _rule_keys() -> list[dict]:
     ]
 
 
-def _evaluator_out(
-    row: EvalEvaluator,
-    bindings: list[EvalEvaluatorBinding],
-    split_names: dict[str, str],
-) -> dict:
+def _evaluator_out(row: EvalEvaluator) -> dict:
     return {
         "id": row.id,
         "key": row.key,
@@ -176,31 +163,7 @@ def _evaluator_out(
         "creator": row.creator or "",
         "created_at": _iso(row.created_at),
         "updated_at": _iso(row.updated_at),
-        "bindings": [
-            {
-                "split_id": binding.split_id,
-                "split_name": split_names.get(binding.split_id, ""),
-                "enabled": bool(binding.enabled),
-            }
-            for binding in sorted(bindings, key=lambda item: item.split_id)
-        ],
     }
-
-
-def _evaluators_out(db: Session, rows: list[EvalEvaluator]) -> list[dict]:
-    ids = [row.id for row in rows]
-    split_names = {split.id: split.name for split in db.query(EvalDatasetSplit).all()}
-    bindings: dict[str, list[EvalEvaluatorBinding]] = {}
-    if ids:
-        for binding in (
-            db.query(EvalEvaluatorBinding)
-            .filter(EvalEvaluatorBinding.evaluator_id.in_(ids))
-            .all()
-        ):
-            bindings.setdefault(binding.evaluator_id, []).append(binding)
-    return [
-        _evaluator_out(row, bindings.get(row.id, []), split_names) for row in rows
-    ]
 
 
 def _get_evaluator(db: Session, evaluator_id: str) -> EvalEvaluator:
@@ -320,48 +283,6 @@ def _validate_code_key(raw: str) -> str:
     return key
 
 
-def _validate_split_ids(db: Session, raw: list[str] | None) -> list[str]:
-    ids: list[str] = []
-    for item in raw or []:
-        split_id = str(item or "").strip()
-        if split_id and split_id not in ids:
-            ids.append(split_id)
-    if not ids:
-        return ids
-    found = {
-        row.id
-        for row in db.query(EvalDatasetSplit)
-        .filter(EvalDatasetSplit.id.in_(ids))
-        .all()
-    }
-    missing = [split_id for split_id in ids if split_id not in found]
-    if missing:
-        raise HTTPException(status_code=400, detail=f"分组不存在：{'、'.join(missing)}")
-    return ids
-
-
-def _sync_bindings(db: Session, evaluator_id: str, split_ids: list[str]) -> None:
-    """全量同步挂载：缺的建、多的删、已有的恢复启用。"""
-    existing = {
-        binding.split_id: binding
-        for binding in db.query(EvalEvaluatorBinding)
-        .filter(EvalEvaluatorBinding.evaluator_id == evaluator_id)
-        .all()
-    }
-    for split_id, binding in existing.items():
-        if split_id not in split_ids:
-            db.delete(binding)
-        elif not binding.enabled:
-            binding.enabled = True
-    for split_id in split_ids:
-        if split_id not in existing:
-            db.add(
-                EvalEvaluatorBinding(
-                    evaluator_id=evaluator_id, split_id=split_id, enabled=True
-                )
-            )
-
-
 # --- 接口 ---
 
 
@@ -377,7 +298,7 @@ def list_evaluators(
         .all()
     )
     return {
-        "evaluators": _evaluators_out(db, rows),
+        "evaluators": [_evaluator_out(row) for row in rows],
         "rule_keys": _rule_keys(),
         "dimensions": list(DIMENSIONS),
         "levels": list(LEVELS),
@@ -391,7 +312,7 @@ def get_evaluator(
     _user: User = Depends(require_roles("agent", "supervisor")),
 ):
     row = _get_evaluator(db, evaluator_id)
-    return {"evaluator": _evaluators_out(db, [row])[0]}
+    return {"evaluator": _evaluator_out(row)}
 
 
 @router.post("/evaluators")
@@ -414,7 +335,6 @@ def create_evaluator(
             dimension = RULE_SPECS[code_key]["dimension"]
     else:
         _validate_llm_assert(criteria)
-    split_ids = _validate_split_ids(db, payload.split_ids)
     evaluator = EvalEvaluator(
         id=f"ev-{uuid.uuid4().hex[:10]}",
         key=f"custom_{uuid.uuid4().hex[:8]}",
@@ -436,11 +356,9 @@ def create_evaluator(
     )
     db.add(evaluator)
     db.flush()
-    if split_ids:
-        _sync_bindings(db, evaluator.id, split_ids)
     db.commit()
     db.refresh(evaluator)
-    return {"evaluator": _evaluators_out(db, [evaluator])[0]}
+    return {"evaluator": _evaluator_out(evaluator)}
 
 
 @router.patch("/evaluators/{evaluator_id}")
@@ -506,13 +424,11 @@ def update_evaluator(
         row.enabled = bool(payload.enabled)
     if payload.creator is not None:
         row.creator = payload.creator.strip()
-    if payload.split_ids is not None:
-        _sync_bindings(db, row.id, _validate_split_ids(db, payload.split_ids))
 
     row.version = int(row.version or 1) + 1
     db.commit()
     db.refresh(row)
-    return {"evaluator": _evaluators_out(db, [row])[0]}
+    return {"evaluator": _evaluator_out(row)}
 
 
 @router.delete("/evaluators/{evaluator_id}")
@@ -523,58 +439,9 @@ def delete_evaluator(
 ):
     """删除评估器；历史反馈按 feedback_key 留档，不跟着删。"""
     row = _get_evaluator(db, evaluator_id)
-    mounted = (
-        db.query(EvalEvaluatorBinding)
-        .filter(EvalEvaluatorBinding.evaluator_id == evaluator_id)
-        .count()
-    )
-    if mounted:
-        raise HTTPException(
-            status_code=409,
-            detail=f"评估器还挂在 {mounted} 个分组上，请先摘除挂载再删除",
-        )
     db.delete(row)
     db.commit()
     return {"deleted": evaluator_id}
-
-
-@router.post("/evaluators/{evaluator_id}/attach")
-def attach_evaluator(
-    evaluator_id: str,
-    payload: EvalAttachIn,
-    db: Session = Depends(get_db),
-    _user: User = Depends(require_roles("supervisor")),
-):
-    """按 split_ids 全量同步挂载：缺的建、多的删、已有的恢复启用。"""
-    row = _get_evaluator(db, evaluator_id)
-    _sync_bindings(db, row.id, _validate_split_ids(db, payload.split_ids))
-    db.commit()
-    db.refresh(row)
-    return {"evaluator": _evaluators_out(db, [row])[0]}
-
-
-@router.delete("/evaluators/{evaluator_id}/attach/{split_id}")
-def detach_evaluator(
-    evaluator_id: str,
-    split_id: str,
-    db: Session = Depends(get_db),
-    _user: User = Depends(require_roles("supervisor")),
-):
-    """摘掉一个分组的挂载；没挂也返回当前评估器（重复点不报错）。"""
-    row = _get_evaluator(db, evaluator_id)
-    binding = (
-        db.query(EvalEvaluatorBinding)
-        .filter(
-            EvalEvaluatorBinding.evaluator_id == evaluator_id,
-            EvalEvaluatorBinding.split_id == split_id,
-        )
-        .first()
-    )
-    if binding is not None:
-        db.delete(binding)
-        db.commit()
-        db.refresh(row)
-    return {"evaluator": _evaluators_out(db, [row])[0]}
 
 
 def _preview_context(db: Session, payload: EvalPreviewIn) -> dict:

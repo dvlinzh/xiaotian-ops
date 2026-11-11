@@ -46,6 +46,42 @@ NODE_DEFAULTS: dict[str, dict] = {
 
 NODE_IDS: tuple[str, ...] = tuple(NODE_DEFAULTS)
 
+# 评测运行可逐节点覆盖模型与参数；只影响当前执行线程，不改全局配置。
+_node_current: ContextVar[dict | None] = ContextVar("llm_node_override", default=None)
+NODE_OVERRIDE_FIELDS = ("model", "temperature", "max_tokens", "timeout_s")
+
+
+def set_node_overrides(overrides: dict | None) -> None:
+    """按节点写入覆盖值：未知节点与非法字段忽略，None 值丢弃。"""
+    cleaned: dict[str, dict] = {}
+    for node_id, values in (overrides or {}).items():
+        if node_id not in NODE_DEFAULTS or not isinstance(values, dict):
+            continue
+        item = {
+            key: value
+            for key, value in values.items()
+            if key in NODE_OVERRIDE_FIELDS and value is not None
+        }
+        if item:
+            cleaned[node_id] = item
+    _node_current.set(cleaned or None)
+
+
+def get_node_overrides() -> dict:
+    return {
+        node_id: dict(values)
+        for node_id, values in (_node_current.get() or {}).items()
+    }
+
+
+def get_node_override(node_id: str) -> dict:
+    return dict((_node_current.get() or {}).get(node_id) or {})
+
+
+def clear_node_overrides() -> None:
+    _node_current.set(None)
+
+
 FIELD_RANGES: dict[str, tuple[float, float]] = {
     "temperature": (0.0, 2.0),
     "max_tokens": (64, 8192),
@@ -145,15 +181,22 @@ def save_node_config(db: Session, node_id: str, values: dict, user=None) -> dict
 def complete_for(db: Session, messages: list[dict], *, node_id: str, **kwargs):
     """节点级模型入口：读配置并调用 chat_completion；停用节点抛 NodeDisabled。
 
-    参数优先序：调用方显式传入 > 运行期覆盖（评测）> 节点配置/默认值。
-    模型覆盖走 ``services.settings.set_model_override``，这里不读。
+    参数优先序：调用方显式传入 > 逐节点覆盖 > 全局运行期覆盖（评测）> 节点配置/默认值。
     """
     config = get_node_config(db, node_id)
     if not config["enabled"]:
         raise NodeDisabled(f"节点 {node_id} 已停用")
-    override = _current.get() or {}
-    kwargs.setdefault("temperature", override.get("temperature", config["temperature"]))
-    kwargs.setdefault("max_tokens", override.get("max_tokens", config["max_tokens"]))
-    kwargs.setdefault("timeout", override.get("timeout_s", config["timeout_s"]))
-    kwargs.setdefault("model", config["model"])
+    node_override = get_node_override(node_id)
+    run_override = _current.get() or {}
+
+    def pick(field: str):
+        value = node_override.get(field)
+        if value is None:
+            value = run_override.get(field)
+        return value if value is not None else config[field]
+
+    kwargs.setdefault("temperature", pick("temperature"))
+    kwargs.setdefault("max_tokens", pick("max_tokens"))
+    kwargs.setdefault("timeout", pick("timeout_s"))
+    kwargs.setdefault("model", node_override.get("model") or config["model"])
     return chat_completion(db, messages, **kwargs)
