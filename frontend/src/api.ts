@@ -228,6 +228,11 @@ export const api = {
     return request(`/eval/runs/${runId}/baseline`, { method: "POST" });
   },
 
+  /** 删一次运行：连同轮次与判定记录一起删 */
+  deleteEvalRun(runId: number): Promise<{ deleted: number }> {
+    return request(`/eval/runs/${runId}`, { method: "DELETE" });
+  },
+
   /** 两次运行的 diff（逐轮结论、逐条判据、回复文本、耗时 token） */
   compareEvalRuns(base: number, target: number): Promise<EvalRunCompareResponse> {
     return request(`/eval/runs/compare?base=${base}&target=${target}`);

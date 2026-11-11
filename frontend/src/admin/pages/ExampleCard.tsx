@@ -3,6 +3,7 @@
 // 展开后两列排：左边是输入与说明，右边是期望与判据，底部是 Run 与版本。
 // 每条期望带两个标签：级别 level（影不影响判定）、关键项 critical（是否否决项）。
 // 点条目就地改；「加一条」先在本页起草，保存时才落库，不会给库里留下空条目。
+// Run 区只放运行记录与结果，运行明细在 Dataset 页 Runs 页签展开看（RunDetail）。
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { api } from "../../api";

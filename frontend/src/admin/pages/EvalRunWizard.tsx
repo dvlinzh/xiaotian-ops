@@ -385,7 +385,6 @@ export default function EvalRunWizard({
     | { kind: "node"; key: string; node: EvalRunConfigNode; group: string }
     | { kind: "nodeEmpty"; key: string; group: string }
     | { kind: "evaluators"; key: string; group: string }
-    | { kind: "confirm"; key: string; group: string }
   > = [
     ...(nodes.length > 0
       ? nodes.map((node) => ({
@@ -396,7 +395,6 @@ export default function EvalRunWizard({
         }))
       : [{ kind: "nodeEmpty" as const, key: "nodes-empty", group: "节点配置" }]),
     { kind: "evaluators" as const, key: "evaluators", group: "评估器" },
-    { kind: "confirm" as const, key: "confirm", group: "确认" },
   ];
   const safeStepIndex = Math.min(stepIndex, steps.length - 1);
   const step = steps[safeStepIndex];
@@ -667,13 +665,7 @@ export default function EvalRunWizard({
   };
 
   const stepLabel = (item: (typeof steps)[number]) =>
-    item.kind === "node"
-      ? item.node.name
-      : item.kind === "nodeEmpty"
-        ? "节点配置"
-        : item.kind === "evaluators"
-          ? "评估器"
-          : "确认";
+    item.kind === "node" ? item.node.name : item.kind === "nodeEmpty" ? "节点配置" : "评估器";
 
   const renderStepButton = (item: (typeof steps)[number], index: number) => (
     <button
@@ -1101,15 +1093,6 @@ export default function EvalRunWizard({
                       ) : null}
                     </>
                   )}
-                </div>
-              ) : null}
-              {step?.kind === "confirm" ? (
-                <div className="evc-wz__page">
-                  <header className="evc-wz__pagehead">
-                    <h4>第 {safeStepIndex + 1} 步 · 确认</h4>
-                    <span className="evc-spacer" />
-                    <span className="evc-muted">确认配置后开始测试</span>
-                  </header>
 
                   <section className="evc-wz__block">
                     <div className="evc-wz__round">
@@ -1140,69 +1123,6 @@ export default function EvalRunWizard({
                         </label>
                       ) : null}
                     </div>
-                  </section>
-
-                  <section className="evc-wz__block">
-                    <div className="evc-wz__blockhead">
-                      <span className="evc-wz__label">节点配置</span>
-                      <span className="evc-spacer" />
-                      <span className="evc-chip">来源：{sourceLabel}</span>
-                    </div>
-                    {nodes.length === 0 ? (
-                      <p className="evc-muted">暂无可选配置</p>
-                    ) : (
-                      <div className="evc-wz__sum">
-                        <div className="evc-wz__sumrow evc-wz__sumrow--head">
-                          <span>节点</span>
-                          <span>模型</span>
-                          <span>温度</span>
-                          <span>max_tokens</span>
-                          <span>超时（秒）</span>
-                          <span>提示词</span>
-                        </div>
-                        {nodes.map((node) => {
-                          const vars = selectedVars(node);
-                          return (
-                            <div className="evc-wz__sumrow" key={node.node_id}>
-                              <span className="evc-wz__sumrow__node">
-                                {node.name}
-                                {nodeChanged(node) ? (
-                                  <span className="evc-chip evc-chip--warn">已改</span>
-                                ) : null}
-                              </span>
-                              <span className="evc-wz__sumrow__model">{vars.model || "—"}</span>
-                              <span>{vars.temperature}</span>
-                              <span>{vars.max_tokens}</span>
-                              <span>{vars.timeout_s}</span>
-                              <span className="evc-mono">{vars.prompt_version || "—"}</span>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </section>
-
-                  <section className="evc-wz__block">
-                    <div className="evc-wz__blockhead">
-                      <span className="evc-wz__label">评估器</span>
-                      <span className="evc-spacer" />
-                      <span className="evc-muted">
-                        规则 {ruleSelectedCount}/{ruleEvaluators.length} · 模型{" "}
-                        {modelSelectedCount}/{modelEvaluators.length}
-                      </span>
-                    </div>
-                    {selectedEvaluators.length === 0 ? (
-                      <p className="evc-muted">未勾选评估器 · 按默认评估器执行</p>
-                    ) : (
-                      <div className="evc-wz__sumchips">
-                        {selectedEvaluators.map((item) => (
-                          <span className="evc-chip" key={item.id}>
-                            {item.name}
-                            <span className="evc-mono">{item.feedback_key}</span>
-                          </span>
-                        ))}
-                      </div>
-                    )}
                   </section>
                 </div>
               ) : null}
