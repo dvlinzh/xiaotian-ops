@@ -75,6 +75,13 @@ const ICONS: Record<string, ReactNode> = {
       <path d="m9 10 2 2 4-4" />
     </>
   ),
+  runconfig: (
+    <>
+      <path d="M4 7h9M17 7h3M4 17h3M11 17h9" />
+      <circle cx="15" cy="7" r="2" />
+      <circle cx="9" cy="17" r="2" />
+    </>
+  ),
   release: (
     <>
       <path d="M5 15c-1 1-1 4-1 4s3 0 4-1M14 4c3 0 6 3 6 6-3 5-8 8-8 8l-4-4s3-5 6-10Z" />
@@ -94,6 +101,7 @@ const NAV_ICON: Record<string, string> = {
   "/admin/eval": "eval",
   "/admin/evalset": "evalset",
   "/admin/evaluators": "evaluator",
+  "/admin/run-config": "runconfig",
   "/admin/release": "release",
 };
 

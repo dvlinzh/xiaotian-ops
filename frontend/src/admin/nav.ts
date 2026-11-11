@@ -37,6 +37,7 @@ export const ADMIN_NAV_GROUPS: AdminNavGroup[] = [
       { label: "Dataset", to: "/admin/evalset", match: ["/admin/evalset"] },
       { label: "Experiment", to: "/admin/eval", match: ["/admin/eval"] },
       { label: "Evaluator", to: "/admin/evaluators", match: ["/admin/evaluators"] },
+      { label: "运行配置", to: "/admin/run-config" },
       { label: "Observe", to: "/admin/ops", match: ["/admin/ops"] },
     ],
   },

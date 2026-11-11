@@ -525,94 +525,384 @@ export interface ChatDebugResponse {
 
 
 
-/* 评测集：单条用例真实运行结果（后端 /api/eval/run-case） */
-export interface EvalRunPayload {
-  case_id: string;
-  name: string;
-  goal: string;
-  message: string;
-  history: { role: "customer" | "agent"; text: string }[];
-  should_do: EvalCriterion[];
-  reply_points: EvalCriterion[];
-  boundaries: EvalCriterion[];
-  risk_expect: string;
-  must_use: string[];
-  must_not_use: string[];
-  reference: string;
-}
-
+/** 运行节点耗时（基础数据与 trace 共用） */
 export interface EvalRunNode {
   name: string;
   ms: number;
 }
 
-export interface EvalRunResult {
-  run_id: number | null;
-  ran_at: string | null;
+/* 评测体系 v1 · 评估器（后端 /api/eval/evaluators）
+   一个评估器 = 一组判据 + 一个裁判；挂载到 Split，聚合轴是 feedback_key。 */
+
+export type EvalEvaluatorType = "llm_judge" | "code";
+
+/** 评估器挂到哪个分组（Split） */
+export interface EvalEvaluatorBinding {
+  split_id: string;
+  split_name: string;
+  enabled: boolean;
+}
+
+/** 一条反馈：一次轮次 × 一个评估器 */
+export type EvalFeedbackValue = "通过" | "不通过" | "不确定" | "错误";
+
+/** 逐条判据结果；level=assert 参与判定，level=metric 只记录 */
+export interface EvalCheck {
+  criterion: string;
+  result: "pass" | "fail" | "unsure";
+  level: string;
+  critical: boolean;
+  class: string;
+  note: string;
+  /** 规则评估器的证据：命中词、缺失工具等 */
+  evidence?: unknown;
+  feedback_key?: string;
+  evaluator_id?: string;
+}
+
+export interface EvalFeedback {
+  id: number;
+  run_id: number;
+  repetition_id: number;
+  evaluator_id: string;
+  feedback_key: string;
+  dimension: string;
+  value: EvalFeedbackValue;
+  comment: string;
+  checks: EvalCheck[];
+  critical_hit: boolean;
+  source: "evaluator" | "human";
+  reviewer: string;
+  criteria_version: string;
+  /** 第几批判定；重判会新增批次，不覆盖历史 */
+  batch: number;
+  rescore_of: number | null;
+  created_at: string | null;
+}
+
+export interface EvalFeedbackListResponse {
+  feedbacks: EvalFeedback[];
+}
+
+export interface EvalRuleKey {
+  key: string;
+  name: string;
+  dimension: string;
+  level: string;
+  critical: boolean;
+}
+
+export interface EvalEvaluator {
+  id: string;
+  key: string;
+  name: string;
+  description: string;
+  type: EvalEvaluatorType;
+  feedback_key: string;
+  dimension: string;
+  rubric: string;
+  criteria: EvalCriterion[];
+  judge_model: string;
+  judge_temperature: number;
+  judge_max_tokens: number;
+  few_shot: Record<string, unknown>[];
+  code_key: string;
+  version: number;
+  enabled: boolean;
+  creator: string;
+  created_at: string | null;
+  updated_at: string | null;
+  bindings: EvalEvaluatorBinding[];
+}
+
+/** 列表响应顺带带出 11 条内置规则、维度与级别清单，供编辑页下拉 */
+export interface EvalEvaluatorListResponse {
+  evaluators: EvalEvaluator[];
+  rule_keys: EvalRuleKey[];
+  dimensions: string[];
+  levels: string[];
+}
+
+export interface EvalEvaluatorIn {
+  name: string;
+  description?: string;
+  type: EvalEvaluatorType;
+  feedback_key: string;
+  dimension?: string;
+  rubric?: string;
+  criteria?: EvalCriterion[];
+  judge_model?: string;
+  judge_temperature?: number;
+  judge_max_tokens?: number;
+  few_shot?: Record<string, unknown>[];
+  code_key?: string;
+  enabled?: boolean;
+  creator?: string;
+  /** 新建时可一并挂载的分组 */
+  split_ids?: string[];
+}
+
+/** 预览：用一条示例试跑，不落库；case_id 或 reply 二选一 */
+export interface EvalEvaluatorPreviewIn {
+  case_id?: string;
+  reply?: string;
+  tool_events?: { tool: string; args: Record<string, unknown> }[];
+  history?: { role: string; text: string }[];
+}
+
+export interface EvalEvaluatorPreviewResponse {
+  evaluator_id: string;
+  value: EvalFeedbackValue;
+  comment: string;
+  checks: EvalCheck[];
+  critical_hit: boolean;
+}
+
+/* 评测体系 v1 · 运行（后端 /api/eval/run-case，异步）
+   Run = 用例 × 配置 × N 轮；判定粒度是轮次，测试层不给单一整体判定。 */
+
+export interface EvalRunRequest {
   case_id: string;
-  elapsed_ms: number;
+  /** 空 = 该用例所属 Split 上挂载且启用的评估器并集 */
+  evaluator_ids?: string[];
+  repetitions?: number;
+  /** 逐节点提示词版本，空 = 当前生效 */
+  prompt_versions?: Record<string, string>;
+  model?: string;
+  temperature?: number;
+  baseline_run_id?: number | null;
+}
+
+export interface EvalRunSubmitResponse {
+  run_id: number;
+  status: "running";
+}
+
+export type EvalRunStatus = "running" | "done" | "failed";
+export type EvalRunStage = "agent" | "rules" | "judges" | "aggregate" | "done";
+
+/** 失败判据 Top N：按 (feedback_key, criterion) 统计 fail 的轮次数 */
+export interface EvalFailureTop {
+  feedback_key: string;
+  criterion: string;
+  count: number;
+}
+
+/** 多轮汇总；不确定/错误单列，不进通过率分母 */
+export interface EvalRunSummary {
+  scored_rounds: number;
+  passed: number;
+  failed: number;
+  unsure: number;
+  errors: number;
+  /** 分母为 0 时后端返回 null，页面显示 — */
+  pass_rate: number | null;
+  /** 0.0 / 1.0（单次运行内 N 轮）；无轮次时 null */
+  pass_at_k: number | null;
+  pass_pow_k: number | null;
+  /** 稳定 / 不稳定；轮次 < 2 时 null */
+  stability: string | null;
+  critical_hits: number;
+  failure_top: EvalFailureTop[];
+}
+
+/** 运行时的评估器快照：id/version/rubric/criteria/judge_model/few_shot/code_key */
+export interface EvalEvaluatorSnapshot {
+  id: string;
+  name: string;
+  type: EvalEvaluatorType;
+  feedback_key: string;
+  dimension: string;
+  version: number;
+  [key: string]: unknown;
+}
+
+export interface EvalRunConfigSnapshot {
+  prompt_versions: Record<string, string>;
+  model: string;
+  temperature: number | null;
+  repetitions: number;
+  /** explicit | split | default */
+  evaluator_source: string;
+}
+
+/** 轮询进度：第几轮、已判评估器数、当前阶段 */
+export interface EvalRunProgress {
+  round: number;
+  evaluators_done: number;
+  evaluators_total: number;
+  phase: string;
+}
+
+export interface EvalRun {
+  id: number;
+  case_id: string;
+  case_name: string;
+  ran_at: string | null;
+  status: EvalRunStatus;
+  stage: EvalRunStage;
+  done_rounds: number;
+  repetitions: number;
+  evaluators: EvalEvaluatorSnapshot[];
+  config_snapshot: EvalRunConfigSnapshot;
+  criteria_version: string;
+  dataset_revision: number;
+  /** 本次运行被标为基线的用例 id 位置；null = 未标 */
+  baseline_of: number | null;
+  compared_to_run_id: number | null;
+  latest_batch: number;
+  /** 轮询进度（运行中每判完一个评估器更新一次） */
+  progress: EvalRunProgress;
+  summary: EvalRunSummary | null;
+  error: string | null;
+}
+
+export interface EvalToolEvent {
+  tool: string;
+  args: Record<string, unknown>;
+  act_count?: number;
+}
+
+export interface EvalRunRepetition {
+  id: number;
+  run_id: number;
+  repetition: number;
+  verdict: EvalFeedbackValue | "";
+  critical_hit: boolean;
   reply: string;
   route: string | null;
   mode: string | null;
-  intent: string | null;
-  handoff: boolean;
+  nodes: EvalRunNode[];
+  tool_events: EvalToolEvent[];
+  model_calls: { node_id: string; ms: number; prompt_tokens?: number; completion_tokens?: number }[];
+  prompt_tokens: number;
+  completion_tokens: number;
+  agent_ms: number;
+  judge_ms: number;
+  /** 判分耗时拆开：规则 / 模型 */
+  rules_ms: number;
+  judges_ms: number;
+  error: string;
+  latest_batch: number;
+  feedbacks: EvalFeedback[];
+}
+
+/** 某轮的完整 trace（数据来自该轮 EVAL- 会话） */
+export interface EvalRunTraceResponse {
+  run_id: number;
+  repetition: number;
+  session_id: string;
   nodes: EvalRunNode[];
   model_calls: { node_id: string; ms: number }[];
-  tools_used: string[];
-  tokens: { prompt: number; completion: number; total: number };
   events: { type: string; summary: string | null; created_at: string | null }[];
-  judge: {
-    verdict: string;
-    score: number | null;
-    reason: string;
-    deductions: string[];
-    source: string;
+  usages: { node_id?: string; prompt_tokens?: number; completion_tokens?: number }[];
+}
+
+export interface EvalRunCompareRound {
+  repetition: number;
+  base_verdict: string | null;
+  target_verdict: string | null;
+  base_reply: string;
+  target_reply: string;
+  base_elapsed_ms: number;
+  target_elapsed_ms: number;
+  base_critical_hit: boolean;
+  target_critical_hit: boolean;
+  checks: {
+    feedback_key: string;
+    criterion: string;
+    base_result: string | null;
+    target_result: string | null;
+  }[];
+}
+
+export interface EvalRunCompareResponse {
+  base_run_id: number;
+  target_run_id: number;
+  rounds: EvalRunCompareRound[];
+  summary: { base: EvalRunSummary | null; target: EvalRunSummary | null };
+  tokens: {
+    base: { prompt: number; completion: number };
+    target: { prompt: number; completion: number };
   };
-  model: { name: string; temperature: number | null; source: string };
-  case_snapshot: { message: string; history_turns: number; hard_boundaries: string[] };
 }
 
-/** 单条用例的历史测试记录（只含单条测试，不含批次跑批） */
-export interface EvalCaseRun {
-  id: number;
-  case_id?: string;
-  case_name?: string;
-  ran_at: string | null;
-  verdict: string;
-  score: number | null;
-  reason: string;
-  deductions: string[];
-  elapsed_ms: number;
-  tokens: { prompt: number; completion: number; total: number };
-  tools_used: string[];
-  nodes: EvalRunNode[];
-  reply: string;
-  route: string | null;
-  mode: string | null;
+export interface EvalRunConfigEvaluatorOption {
+  id: string;
+  name: string;
+  type: EvalEvaluatorType;
+  feedback_key: string;
+  dimension: string;
 }
 
-export interface EvalCaseRunsResponse {
+/** 单次测试配置层的默认值 */
+export interface EvalRunConfig {
+  model: string;
+  temperature: number | null;
+  prompt_versions: Record<string, string>;
+  repetitions: number;
+  evaluator_ids: string[];
+  evaluator_options: EvalRunConfigEvaluatorOption[];
+  evaluator_source: string;
+}
+
+export interface EvalCaseRunHistoryResponse {
   case_id: string;
-  runs: EvalCaseRun[];
+  runs: EvalRun[];
 }
 
-/** 跨用例的最近单条测试记录 */
-export interface EvalAllRunsResponse {
-  runs: EvalCaseRun[];
+export interface EvalRunHistoryResponse {
+  runs: EvalRun[];
 }
 
-/** 评测集总览：每道题最近一次单条测试的结果（没测过的题不返回） */
-export interface EvalCaseLatestRun {
+/** 总览里每道用例最近一次运行 */
+export interface EvalLatestRun {
   case_id: string;
-  verdict: string;
-  score: number | null;
+  run_id: number;
   ran_at: string | null;
-  elapsed_ms: number;
-  tokens_total: number;
+  status: EvalRunStatus;
+  summary: EvalRunSummary | null;
 }
 
-export interface EvalCaseLatestResponse {
-  cases: EvalCaseLatestRun[];
+export interface EvalLatestRunsResponse {
+  cases: EvalLatestRun[];
+}
+
+/* 评测体系 v1 · 提示词版本与节点参数（后端 /api/settings/llm-nodes） */
+
+export interface LLMNodeConfig {
+  node_id: string;
+  model: string | null;
+  enabled: boolean;
+  temperature: number;
+  max_tokens: number;
+  timeout_s: number;
+  /** 全局模型名（节点未单独指定时用它） */
+  global_model: string;
+  defaults: { temperature: number; max_tokens: number; timeout_s: number };
+}
+
+export interface LLMNodeConfigIn {
+  model?: string | null;
+  enabled?: boolean;
+  temperature?: number;
+  max_tokens?: number;
+  timeout_s?: number;
+}
+
+export interface LLMNodePrompt {
+  node_id: string;
+  version: string;
+  body: string;
+  is_current: boolean;
+  created_by: string;
+  created_at: string | null;
+}
+
+export interface LLMNodePromptListResponse {
+  node_id: string;
+  current_version: string;
+  prompts: LLMNodePrompt[];
 }
 
 /* Observe：线上真实会话回溯 + 人工标注（后端 /api/observe） */
@@ -835,6 +1125,8 @@ export interface EvalDataset {
   id: string;
   name: string;
   description: string;
+  /** 用例内容每改一次 +1，运行记录带 revision */
+  revision?: number;
   example_count: number;
   split_count: number;
   created_at: string;
@@ -861,15 +1153,17 @@ export interface EvalSplitListResponse {
   examples: EvalExample[];
 }
 
-/** 一条期望：文本 + 三个标签 */
+/** 一条期望：文本 + 两个标签（评估器判据带 class/note） */
 export interface EvalCriterion {
   text: string;
-  /** 指标 metric：归入哪个指标，聚合时按它算通过率 */
-  metric: string;
   /** 级别 level：assert = 判定项；metric = 记录项（只记录不影响判定） */
   level: string;
   /** 关键项 critical：是否否决项，失败立即判不通过并短路 */
   critical: boolean;
+  /** 失败原因码，用于失败原因分布，不影响判定 */
+  class?: string;
+  /** 失败/存疑的一句话说明 */
+  note?: string;
 }
 
 /** Example 的输入：上下文历史 + 本轮输入 */
@@ -968,11 +1262,10 @@ export interface EvalCapability {
   desc: string;
 }
 
-/** 能力约束可选的能力清单，以及指标与级别取值 */
+/** 能力约束可选的能力清单，以及级别取值 */
 export interface EvalToolsResponse {
   capabilities: EvalCapability[];
   tools: string[];
-  metrics: string[];
   levels: string[];
 }
 

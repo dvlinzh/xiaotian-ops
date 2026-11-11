@@ -52,6 +52,13 @@ _DEBUG_SNAPSHOT_KEYS = (
 )
 
 
+def _prompt_trace_version(db: Session) -> str:
+    """trace 的提示词版本写实际使用值：运行期指定版本优先，其次 DB 当前版本。"""
+    think_version = core_prompts.get_system_prompt(db, "think")[1]
+    respond_version = core_prompts.get_system_prompt(db, "respond")[1]
+    return f"think@{think_version}/respond@{respond_version}"
+
+
 def _turn_agent_events(db: Session, session_id: str, since_id: int) -> list[dict]:
     rows = (
         db.query(AgentEvent)
@@ -297,11 +304,7 @@ def run_chat(
                 reply=reply,
                 reply_mode=result.get("reply_mode") or "",
                 reply_meta=reply_meta,
-                prompt_version=(
-                    core_prompts.THINK_PROMPT_VERSION
-                    + "/"
-                    + core_prompts.RESPOND_PROMPT_VERSION
-                ),
+                prompt_version=_prompt_trace_version(db),
             )
         except Exception:  # noqa: BLE001 - 审计失败不阻断回复
             pass

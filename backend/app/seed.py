@@ -11,12 +11,14 @@ from sqlalchemy.pool import StaticPool
 
 from .agent.tools import build_ticket_content, get_rule
 from .db import Base, SessionLocal, engine, ensure_schema
+from .eval_engine.contracts import default_evaluators
 from .models import (
     AppSetting,
     ChatSession,
     ConversationMessage,
     EvalDataset,
     EvalDatasetSplit,
+    EvalEvaluator,
     EvalExample,
     EvalExampleVersion,
     Order,
@@ -223,6 +225,37 @@ def _seed_eval_data(db: Session) -> tuple[int, int]:
         )
     db.flush()
     return len(datasets), len(examples)
+
+
+def _seed_evaluators(db: Session) -> int:
+    """内置评估器（11 条规则 + 6 个模型裁判）首次入库；已有评估器就不重复写。"""
+    if db.query(EvalEvaluator).count():
+        return 0
+    items = default_evaluators()
+    for item in items:
+        db.add(
+            EvalEvaluator(
+                id=f"ev-{item['key']}",
+                key=str(item["key"]),
+                name=str(item.get("name") or ""),
+                description=str(item.get("description") or ""),
+                type=str(item["type"]),
+                feedback_key=str(item["feedback_key"]),
+                dimension=str(item.get("dimension") or ""),
+                rubric=str(item.get("rubric") or ""),
+                criteria=list(item.get("criteria") or []),
+                judge_model=str(item.get("judge_model") or ""),
+                judge_temperature=float(item.get("judge_temperature") or 0.0),
+                judge_max_tokens=int(item.get("judge_max_tokens") or 0),
+                few_shot=list(item.get("few_shot") or []),
+                code_key=str(item.get("code_key") or ""),
+                version=int(item.get("version") or 1),
+                enabled=bool(item.get("enabled", True)),
+                creator="系统内置",
+            )
+        )
+    db.flush()
+    return len(items)
 
 
 def populate(
@@ -651,6 +684,7 @@ def populate(
                 sync_ticket_assignee(db, session)
 
     eval_datasets, eval_examples = _seed_eval_data(db)
+    eval_evaluators = _seed_evaluators(db)
 
     return {
         "users": 3,
@@ -661,6 +695,7 @@ def populate(
         "sessions": 4 if with_tickets and with_conversations else 0,
         "eval_datasets": eval_datasets,
         "eval_examples": eval_examples,
+        "eval_evaluators": eval_evaluators,
     }
 
 
@@ -681,8 +716,9 @@ def seed_if_empty(force: bool = False) -> None:
     db = SessionLocal()
     try:
         if db.query(User).count() and not force:
-            # 演示数据已在的老库可能还没有评测数据集，这里单独补一次。
+            # 演示数据已在的老库可能还没有评测数据集与内置评估器，这里单独补一次。
             _seed_eval_data(db)
+            _seed_evaluators(db)
             db.commit()
             return
         counts = populate(db)

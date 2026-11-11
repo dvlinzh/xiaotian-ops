@@ -103,8 +103,15 @@
 | 客服人设 | Reply Persona | 所有对客回复共用的版本化口吻来源（`PERSONA_VERSION`，当前 `2026-10-26-persona-3`）：简短口语、以「您」为主、不承诺、不用内部称谓、先查后台、信息不全补问。模型回复与确定性模板都遵守它。 |
 | 人设渲染器 | Persona Renderer | `backend/app/agent/persona.py` 中按语用分类的确定性文案函数（问候、追问、报价、确认、建单、材料、转人工等）；业务处理函数只传事实，不写整句口吻。 |
 | 措辞层 | Wording Layer | 在不改订单号、金额、规则与确认选项的前提下，按顾客原话选择不同说法的回复层。 |
-| 评测机 | Evaluation System | 已迁回产品后台「评测体系」组：评测集（用例库，一条用例一条 Example）、评测中心（跑批与成绩单）、评分项（评分器定义）、Observe（线上会话回溯与人工标注）；接口前缀 `/api/eval`。兄弟仓库 ttzmchatbot-eval 是上一代形态，只作参考。 |
+| 评测机 | Evaluation System | 已迁回产品后台「评测体系」组：评测集（用例库，一条用例一条 Example）、评估器（判分规则）、单次测试（用例 × 配置 × N 轮真实运行）、运行配置（提示词版本与节点参数）、Observe（线上会话回溯与人工标注）；接口前缀 `/api/eval`。兄弟仓库 ttzmchatbot-eval 是上一代形态，只作参考。 |
 | badcase | Bad Case | 评测或生产中发现的失败用例，可加入测试集防止回归。 |
+| 评估器 | Evaluator | 一条可复用的判分单元（一组判据 + 一个裁判：模型裁判或内置规则），挂到分组（Split）上参与判分；产出的反馈按反馈键（`feedback_key`）聚合。 |
+| 评测数据集 | Eval Dataset | 一组评测用例的集合，页面上叫 Dataset；用例可同时属于多个分组（Split）。 |
+| 评测实验 | Eval Experiment | 把一个评测数据集整批跑一遍的结果，用于出成绩单与跟基线对比；v1 未实现，页面留空态。 |
+| 评测反馈 | Eval Feedback | 一次轮次 × 一个评估器上的一条判分结论，含反馈键、维度、结论（通过 / 不通过 / 不确定 / 错误）与逐条判据；机器与人工的反馈同表存放，重判新增批次不覆盖历史。 |
+| 单次测试 | Single Case Run | 一条用例按一份配置（提示词版本 + 模型 + 温度 + 评估器集合）真实执行 N 轮并逐轮判分；判定粒度是轮次，测试层只给多轮汇总，不给单一整体判定与分数。 |
+| 运行配置 | Run Config | 评测体系组下集中管理全局生效的提示词版本（按节点 safety / route / think / respond）与节点模型参数的页面。 |
+| 提示词版本 | Prompt Version | 按节点存进 `llm_node_prompts` 的提示词正文版本；agent 读库优先、回落代码常量，`agent_traces.prompt_version` 记录实际版本。 |
 | FastAPI | FastAPI | Python Web 框架，提供后端 JSON API 与 OpenAPI 文档。 |
 | LangGraph | LangGraph | 用图编排对话状态与工具调用的 Agent 框架；当前为单一主链（safety → route → think ⇄ act → verify → respond，另有追问与 handoff 出口）。 |
 | JWT | JSON Web Token | 客服/主管登录令牌，带角色与过期时间。 |

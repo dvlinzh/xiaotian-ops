@@ -74,7 +74,7 @@ export const parseHistoryText = (value: string): { role: string; text: string }[
 
 /** 期望条目：新建时统一用默认标签，用户再逐条改。 */
 const toCriteria = (lines: string[]) =>
-  lines.map((text) => ({ text, metric: "task_completion", level: "assert", critical: false }));
+  lines.map((text) => ({ text, level: "assert", critical: false }));
 
 /** 表单值 → 后端入参。meta 由调用方补：来源与来源会话。 */
 export function toExamplePayload(

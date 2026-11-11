@@ -321,11 +321,12 @@ def safety_node(state: AgentState, db: Session, complete) -> AgentState:
         "message": message,
         "recent_turns": _recent_turns(state, limit=4),
     }
+    safety_prompt, _ = prompts.get_system_prompt(db, "safety")
     attempt_errors: list[str] = []
     decision = None
     for _attempt in (1, 2):
         try:
-            text = complete(db, _messages(prompts.SAFETY_SYSTEM, payload))
+            text = complete(db, _messages(safety_prompt, payload))
             decision = contracts.parse_safety(text)
             if decision is not None:
                 break
@@ -438,8 +439,9 @@ def route_node(state: AgentState, db: Session, complete) -> AgentState:
     reason = ""
     risk_flags: list[str] = []
     doc_query = ""
+    route_prompt, _ = prompts.get_system_prompt(db, "route")
     try:
-        text = complete(db, _messages(prompts.ROUTE_SYSTEM, payload))
+        text = complete(db, _messages(route_prompt, payload))
         decision = contracts.parse_route(text)
         if decision is not None:
             model_route = decision.route
@@ -997,11 +999,12 @@ def think_node(state: AgentState, db: Session, complete) -> AgentState:
         "turn_run": _turn_run_prompt(turn_run),
     }
     decision = None
+    think_prompt, _ = prompts.get_system_prompt(db, "think")
     for _attempt in range(2):
         try:
             text = complete(
                 db,
-                _messages(prompts.THINK_SYSTEM, payload),
+                _messages(think_prompt, payload),
                 response_format={"type": "json_object"},
             )
         except NodeDisabled:
@@ -2209,6 +2212,7 @@ def _ask_reply(state: AgentState, db: Session, complete) -> str:
         "known_slots": dict(task.slots or {}) if task is not None else {},
     }
     try:
+        # ASK/HANDOFF 是 think 节点管辖的从属提示词，没有独立版本行，固定用代码常量。
         text = complete(db, _messages(prompts.ASK_SYSTEM, payload))
         reply = str(text or "").strip()
         if reply:
@@ -2228,9 +2232,10 @@ def _material_reply(state: AgentState, db: Session, complete) -> str:
         "material_pack": material_pack,
     }
     try:
+        respond_prompt, _ = prompts.get_system_prompt(db, "respond")
         text = complete(
             db,
-            _messages(prompts.RESPOND_SYSTEM, payload),
+            _messages(respond_prompt, payload),
         )
         reply = str(text or "").strip()
         if reply:
@@ -2360,6 +2365,7 @@ def _handoff_reply(
         },
     }
     try:
+        # ASK/HANDOFF 是 think 节点管辖的从属提示词，没有独立版本行，固定用代码常量。
         text = complete(db, _messages(prompts.HANDOFF_SYSTEM, payload))
         reply = str(text or "").strip()
         if reply:

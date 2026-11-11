@@ -17,6 +17,10 @@ class Base(DeclarativeBase):
 def ensure_schema() -> None:
     """建新表，并给旧 SQLite 库补列；不做破坏性迁移。"""
     Base.metadata.create_all(bind=engine)
+    # 评测 v1 的列（eval_datasets / eval_case_runs）由独立迁移模块补，幂等。
+    from .eval_engine.migrate import migrate as migrate_eval_v1
+
+    migrate_eval_v1(engine)
     inspector = inspect(engine)
     if "products" in inspector.get_table_names():
         product_columns = {

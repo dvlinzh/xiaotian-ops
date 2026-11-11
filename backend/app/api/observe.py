@@ -24,6 +24,7 @@ from ..models import (
     User,
 )
 from ..security import require_roles
+from ..services.tickets import not_eval_session
 
 router = APIRouter(prefix="/api/observe", tags=["observe"])
 
@@ -465,13 +466,14 @@ def ensure_default_rubrics(db: Session) -> None:
 
 
 def _message_stats(db: Session) -> dict[str, dict[str, int]]:
-    """每个会话的消息条数（按 role 分组）。"""
+    """每个会话的消息条数（按 role 分组）；评测会话不进 Observe。"""
     rows = (
         db.query(
             ConversationMessage.session_id,
             ConversationMessage.role,
             func.count(ConversationMessage.id),
         )
+        .filter(not_eval_session(ConversationMessage.session_id))
         .group_by(ConversationMessage.session_id, ConversationMessage.role)
         .all()
     )
@@ -523,8 +525,12 @@ def _aggregate(
 
 
 def _session_rows(db: Session) -> list[dict]:
-    """全部会话的汇总行，按最后一条消息时间倒序。"""
-    sessions = db.query(ChatSession).all()
+    """全部会话的汇总行，按最后一条消息时间倒序；评测会话不进 Observe。"""
+    sessions = (
+        db.query(ChatSession)
+        .filter(not_eval_session(ChatSession.session_id))
+        .all()
+    )
     traces = (
         db.query(AgentTrace)
         .order_by(AgentTrace.created_at, AgentTrace.id)

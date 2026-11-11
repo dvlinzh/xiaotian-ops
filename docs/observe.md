@@ -1,6 +1,6 @@
 # Observe：线上会话回溯与人工标注
 
-- 版本：v1（2026-11-09 实现，尚未发布）
+- 版本：v1.1（2026-11-11 补评测会话过滤说明；v1 于 2026-11-09 实现）
 - 位置：后端 `backend/app/api/observe.py`，接口前缀 `/api/observe`；前端 `frontend/src/admin/pages/Ops.tsx`，页面路径 `/admin/ops`
 - 归属：管理后台「评测体系 → Observe」。客服工作台负责「把工单办完」，Observe 负责「回头看这一轮 bot 答得对不对」。
 
@@ -20,6 +20,14 @@ Observe 把线上真实会话连同 bot 每轮的运行轨迹摊开，人工给�
 | `agent_traces.reply_meta.debug` | 该轮的节点耗时、模型调用、快照、事件（仅新版本 trace 有） |
 | `session_annotations` | 人工标注：各评分项取值 + 批注 + 参考答案 |
 | `eval_rubrics` | 评分项定义，可随时增删改 |
+
+## 评测会话（EVAL-）不进入 Observe
+
+单条测试会用 `EVAL-` 前缀的评测会话执行真实 agent，跑完保留该会话、工单、trace 与事件（不再清理）。Observe 的会话队列与统计按前缀排除这些会话，不依赖 `handling_mode=closed`：
+
+- 会话队列（`_session_rows`）、消息与 token 统计（`_message_stats`）都不含 `EVAL-` 会话；
+- 会话列表、工单列表与计数、自动分配、客服负载与数据看板同样按前缀排除（见 `docs/后台信息架构-v2.md` 评测一节）；
+- 评测运行的过程看「评测集 → 单次测试」结果区里的每轮 trace，不在 Observe 里找；排查时仍可直接查库里的 `EVAL-` 会话。
 
 ## 接口
 
@@ -49,6 +57,6 @@ Observe 把线上真实会话连同 bot 每轮的运行轨迹摊开，人工给�
 
 - 列表接口一次性把全部会话、轨迹、标注查出来在内存里聚合，`limit` 只是最后截断；真实线上数据量大时会变慢，也没有翻页。`limit` 传 0 或负数等于不限制（返回全部）。
 - 老会话没有 `reply_meta.debug`，这类 trace 的节点耗时、模型调用、快照是空的，只有回复原文和工具调用。
-- 标注只存在本项目库里，尚未回流成评测用例；评测口径（见 `docs/eval-scoring-standard.md`）里的原因归类码（`class`）与各指标通过率聚合也还没接进来。
+- 标注只存在本项目库里，尚未回流成评测用例；评测 v1 的原因归类码（`class`）与按 `feedback_key` 聚合的通过率也还没接到人工标注上（见 `docs/eval-scoring-standard.md` v1.3）。
 - 评分项的 `required` 字段目前只做展示，不强制必填。
 - 评分项默认两条由服务启动后的第一次读写补上；新库上第一次标注会自动补默认值，不会报错。

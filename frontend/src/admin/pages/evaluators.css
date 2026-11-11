@@ -1,6 +1,6 @@
-/* Evaluator 页：评分器定义（示例数据 · 非实测）
+/* Evaluator 页：评估器定义与挂载（接 /api/eval/evaluators）
    作用域：所有规则挂在 .evl-page / .evl-root 上，不依赖 .admin-shell 后代选择器——
-   抽屉与新建弹窗用 createPortal 挂到 body，样式照样生效。
+   抽屉用 createPortal 挂到 body，样式照样生效。
    配色沿用 admin-pro：1px #e4e7ec 边线、8px 圆角、白底、无阴影、12–13px 字号。 */
 
 .evl-page,
@@ -14,6 +14,7 @@
   --evl-accent-deep: #1d4ed8;
   --evl-warn: #b54708;
   --evl-danger: #b42318;
+  --evl-ok: #067647;
 
   font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei",
     "Segoe UI", system-ui, sans-serif;
@@ -32,7 +33,7 @@
 .evl-page {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 16px;
   min-width: 0;
 }
 
@@ -51,19 +52,6 @@
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
-}
-.evl-head__title {
-  margin: 0;
-  font-size: 18px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-  line-height: 1.35;
-  color: var(--evl-ink);
-}
-.evl-head__hint {
-  margin: 3px 0 0;
-  font-size: 12px;
-  color: var(--evl-ink-3);
 }
 .evl-head__actions {
   display: flex;
@@ -106,6 +94,14 @@
   background: var(--evl-accent-deep);
   border-color: var(--evl-accent-deep);
 }
+.evl-btn--danger {
+  color: var(--evl-danger);
+  border-color: rgba(180, 35, 24, 0.28);
+}
+.evl-btn--danger:hover {
+  background: rgba(180, 35, 24, 0.06);
+  border-color: rgba(180, 35, 24, 0.4);
+}
 .evl-btn--sm {
   height: 26px;
   padding: 0 9px;
@@ -132,37 +128,19 @@
   border-color: var(--evl-accent);
   box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.12);
 }
+.evl-input:disabled {
+  background: #f9fafb;
+  color: var(--evl-ink-3);
+  cursor: default;
+}
 textarea.evl-input {
   height: auto;
   padding: 7px 9px;
   line-height: 1.55;
   resize: vertical;
 }
-
-/* ---------- 提示条 ---------- */
-.evl-notice {
-  margin: 0;
-  padding: 9px 12px;
-  border: 1px solid rgba(180, 71, 8, 0.24);
-  border-radius: 8px;
-  background: rgba(180, 71, 8, 0.06);
-  font-size: 12.5px;
-  line-height: 1.6;
-  color: var(--evl-warn);
-}
-.evl-notice b {
-  font-weight: 600;
-}
-.evl-notice code {
-  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
-  font-size: 11.5px;
-  padding: 0 3px;
-  border-radius: 4px;
-  background: rgba(180, 71, 8, 0.1);
-}
-.evl-notice--inline {
-  padding: 8px 10px;
-  font-size: 12px;
+.evl-textarea {
+  min-height: 76px;
 }
 
 /* ---------- 面板与表格 ---------- */
@@ -172,32 +150,6 @@ textarea.evl-input {
   background: #fff;
   overflow: hidden;
 }
-.evl-card__head {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-  padding: 10px 14px;
-  border-bottom: 1px solid var(--evl-line);
-  flex-wrap: wrap;
-}
-.evl-card__head h2 {
-  margin: 0;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--evl-ink);
-}
-.evl-card__hint {
-  font-size: 11.5px;
-  color: var(--evl-ink-3);
-}
-.evl-card__foot {
-  padding: 9px 14px;
-  border-top: 1px solid var(--evl-line);
-  background: #f9fafb;
-  font-size: 11.5px;
-  color: var(--evl-ink-3);
-}
-
 .evl-tablewrap {
   overflow-x: auto;
 }
@@ -244,8 +196,23 @@ textarea.evl-input {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+/* 抽屉里的明细表：更紧凑，不显示悬停底色 */
+.evl-table--mini {
+  font-size: 12px;
+}
+.evl-table--mini th {
+  padding: 6px 9px;
+  font-size: 10.5px;
+}
+.evl-table--mini td {
+  padding: 6px 9px;
+  cursor: default;
+}
+.evl-table--mini tbody tr:hover {
+  background: transparent;
+}
 
-/* ---------- 徽标 / 类型 ---------- */
+/* ---------- 徽标 / 类型 / 状态 ---------- */
 .evl-type {
   display: inline-block;
   padding: 1px 7px;
@@ -262,6 +229,20 @@ textarea.evl-input {
   background: rgba(16, 24, 40, 0.06);
   color: var(--evl-ink-2);
 }
+.evl-status {
+  display: inline-block;
+  padding: 1px 7px;
+  border-radius: 5px;
+  background: rgba(6, 118, 71, 0.09);
+  color: var(--evl-ok);
+  font-size: 11px;
+  line-height: 17px;
+  white-space: nowrap;
+}
+.evl-status--off {
+  background: rgba(16, 24, 40, 0.06);
+  color: var(--evl-ink-3);
+}
 .evl-chip {
   display: inline-block;
   margin-right: 4px;
@@ -272,10 +253,6 @@ textarea.evl-input {
   font-size: 11px;
   line-height: 18px;
   white-space: nowrap;
-}
-.evl-chip--local {
-  background: rgba(180, 71, 8, 0.1);
-  color: var(--evl-warn);
 }
 .evl-dschips {
   display: inline-flex;
@@ -298,8 +275,21 @@ textarea.evl-input {
   font-size: 11.5px;
   color: var(--evl-danger);
 }
+.evl-flash {
+  font-size: 11.5px;
+  color: var(--evl-ok);
+}
+.evl-state {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  padding: 16px;
+  font-size: 12.5px;
+  color: var(--evl-ink-3);
+}
 
-/* ---------- 抽屉（Evaluator 详情） ---------- */
+/* ---------- 抽屉 ---------- */
 .evl-drawer {
   position: fixed;
   inset: 0;
@@ -315,13 +305,16 @@ textarea.evl-input {
   top: 0;
   right: 0;
   bottom: 0;
-  width: min(620px, 92vw);
+  width: min(640px, 94vw);
   display: flex;
   flex-direction: column;
   background: #fff;
   border-left: 1px solid var(--evl-line);
   box-shadow: -16px 0 40px -24px rgba(16, 24, 40, 0.45);
   overflow: hidden;
+}
+.evl-drawer__panel--wide {
+  width: min(880px, 98vw);
 }
 .evl-drawer__head {
   display: flex;
@@ -345,13 +338,17 @@ textarea.evl-input {
   line-height: 1.4;
   color: var(--evl-ink);
 }
+.evl-drawer__version {
+  font-size: 11px;
+  color: var(--evl-ink-3);
+}
 .evl-drawer__body {
   flex: 1 1 auto;
   min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 12px 16px;
+  gap: 16px;
+  padding: 16px;
   overflow: auto;
 }
 .evl-drawer__foot {
@@ -363,9 +360,11 @@ textarea.evl-input {
   background: #fff;
 }
 .evl-drawer__foot-hint {
-  margin-right: auto;
   font-size: 11px;
   color: var(--evl-ink-3);
+}
+.evl-drawer__spacer {
+  flex: 1;
 }
 .evl-icon-btn {
   width: 26px;
@@ -384,8 +383,13 @@ textarea.evl-input {
   background: rgba(16, 24, 40, 0.06);
   color: var(--evl-ink);
 }
+.evl-icon-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+  background: transparent;
+}
 
-/* ---------- 抽屉里的内容块 ---------- */
+/* ---------- 抽屉里的信息块 ---------- */
 .evl-meta {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -399,17 +403,21 @@ textarea.evl-input {
   display: flex;
   align-items: baseline;
   gap: 8px;
-  padding: 7px 10px;
+  padding: 8px 12px;
   background: #fff;
   font-size: 12px;
   color: var(--evl-ink);
   min-width: 0;
+}
+.evl-meta__row--wide {
+  grid-column: 1 / -1;
 }
 .evl-meta__k {
   flex: none;
   font-size: 10.5px;
   color: var(--evl-ink-3);
 }
+
 .evl-pane {
   border: 1px solid var(--evl-line);
   border-radius: 8px;
@@ -420,7 +428,8 @@ textarea.evl-input {
   display: flex;
   align-items: baseline;
   gap: 8px;
-  padding: 7px 10px 0;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--evl-line-soft);
 }
 .evl-pane__head h3 {
   margin: 0;
@@ -432,9 +441,24 @@ textarea.evl-input {
   font-size: 10.5px;
   color: var(--evl-ink-3);
 }
+.evl-pane__spacer {
+  flex: 1;
+}
+.evl-pane__body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 16px 16px;
+}
+.evl-pane__empty {
+  padding: 12px 16px;
+}
+.evl-pane__head + .evl-pane__empty {
+  padding: 12px 16px;
+}
 .evl-rubric {
   margin: 0;
-  padding: 8px 10px 10px;
+  padding: 12px 16px;
   font-family: inherit;
   font-size: 12px;
   line-height: 1.6;
@@ -442,86 +466,135 @@ textarea.evl-input {
   white-space: pre-wrap;
   word-break: break-word;
 }
-.evl-dslist {
-  margin: 0;
-  padding: 6px 10px 9px;
+.evl-judge {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  padding: 0 16px 12px;
+  font-size: 11.5px;
+  color: var(--evl-ink-3);
+}
+.evl-judge b {
+  font-weight: 500;
+  color: var(--evl-ink-2);
+}
+
+/* 判据（只读行） */
+.evl-crits {
   list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.evl-crit {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) auto;
+  gap: 3px 10px;
+  align-items: baseline;
+  padding: 12px 16px;
+  border-top: 1px solid var(--evl-line-soft);
+}
+.evl-crit:first-child {
+  border-top: 0;
+}
+.evl-crit__idx {
+  font-size: 11px;
+  color: var(--evl-ink-3);
+  font-variant-numeric: tabular-nums;
+}
+.evl-crit__text {
+  font-size: 12.5px;
+  color: var(--evl-ink);
+  line-height: 1.55;
+}
+.evl-crit__tags {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.evl-crit__note {
+  grid-column: 2 / -1;
+  font-size: 11.5px;
+  color: var(--evl-ink-3);
+}
+.evl-flag {
+  display: inline-block;
+  padding: 0 6px;
+  border-radius: 5px;
+  font-size: 10.5px;
+  line-height: 17px;
+  white-space: nowrap;
+}
+.evl-flag--critical {
+  color: var(--evl-danger);
+  background: rgba(180, 35, 24, 0.08);
+}
+
+/* 挂载勾选清单 */
+.evl-checks {
+  list-style: none;
+  margin: 0;
+  padding: 4px 16px 16px;
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 4px;
 }
-.evl-dslist li {
+.evl-check {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: rgba(16, 24, 40, 0.028);
+  font-size: 12.5px;
+  color: var(--evl-ink);
+  cursor: pointer;
+}
+.evl-check:hover {
+  background: rgba(37, 99, 235, 0.055);
+}
+.evl-check.is-readonly {
+  cursor: default;
+}
+.evl-check.is-readonly:hover {
+  background: rgba(16, 24, 40, 0.028);
+}
+.evl-check input {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  accent-color: var(--evl-accent);
+}
+.evl-check__name {
+  flex: 1;
+  min-width: 0;
+}
+.evl-check-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   font-size: 12.5px;
   color: var(--evl-ink-2);
 }
-.evl-dslist__dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 2px;
-  background: var(--evl-accent);
-  opacity: 0.55;
-  flex: none;
+.evl-check-inline input {
+  width: 14px;
+  height: 14px;
+  accent-color: var(--evl-accent);
 }
 
-/* ---------- 新建 Evaluator 弹窗 ---------- */
-.evl-modal {
-  position: fixed;
-  inset: 0;
-  z-index: 220;
+/* ---------- 表单 ---------- */
+.evl-form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.evl-form__grid {
   display: grid;
-  place-items: center;
-  padding: 24px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 16px;
 }
-.evl-modal__mask {
-  position: absolute;
-  inset: 0;
-  background: rgba(16, 24, 40, 0.34);
-}
-.evl-modal__card {
-  position: relative;
-  width: min(520px, 100%);
-  max-height: min(760px, 90vh);
-  display: flex;
-  flex-direction: column;
-  border-radius: 8px;
-  background: #fff;
-  box-shadow: 0 24px 60px -24px rgba(16, 24, 40, 0.45);
-  overflow: hidden;
-}
-.evl-modal__head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 12px 16px;
-  border-bottom: 1px solid var(--evl-line);
-}
-.evl-modal__head h3 {
-  margin: 0 0 2px;
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--evl-ink);
-}
-.evl-modal__body {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 14px 16px;
-  overflow: auto;
-}
-.evl-modal__foot {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  padding: 10px 16px;
-  border-top: 1px solid var(--evl-line);
-}
-.evl-modal__foot .evl-muted {
-  margin-right: auto;
+.evl-form__grid--three {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 .evl-field {
   display: flex;
@@ -533,6 +606,158 @@ textarea.evl-input {
   font-size: 10.5px;
   color: var(--evl-ink-3);
 }
-.evl-textarea {
-  min-height: 76px;
+.evl-sec {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.evl-sec__head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.evl-sec__head h4 {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--evl-ink);
+}
+.evl-sec__spacer {
+  flex: 1;
+}
+
+/* 判据编辑器 */
+.evl-crit-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px;
+  border: 1px solid var(--evl-line);
+  border-radius: 8px;
+}
+.evl-crit-editor__row {
+  display: grid;
+  grid-template-columns: 20px minmax(120px, 2fr) 74px 56px minmax(88px, 0.9fr) minmax(110px, 1.2fr) auto;
+  gap: 6px;
+  align-items: center;
+  padding: 5px 0;
+  border-bottom: 1px solid var(--evl-line-soft);
+}
+.evl-crit-editor__row:last-of-type {
+  border-bottom: 0;
+}
+.evl-crit-editor__row .evl-input {
+  height: 28px;
+  font-size: 12px;
+}
+.evl-crit-editor__idx {
+  font-size: 11px;
+  color: var(--evl-ink-3);
+  font-variant-numeric: tabular-nums;
+}
+.evl-crit-editor__flag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--evl-ink-3);
+  white-space: nowrap;
+}
+.evl-crit-editor__flag input {
+  width: 13px;
+  height: 13px;
+  accent-color: var(--evl-accent);
+}
+.evl-crit-editor__ops {
+  display: flex;
+  gap: 2px;
+}
+.evl-crit-editor__ops .evl-icon-btn {
+  width: 24px;
+  height: 24px;
+  font-size: 13px;
+}
+.evl-crit-editor__foot {
+  display: flex;
+  gap: 6px;
+  padding-top: 6px;
+}
+
+/* ---------- 预览 ---------- */
+.evl-pv__actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.evl-pv__result {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--evl-line);
+  border-radius: 8px;
+  background: #f9fafb;
+}
+.evl-pv__head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.evl-pv__comment {
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--evl-ink-2);
+  flex: 1 1 100%;
+}
+.evl-verdict {
+  display: inline-block;
+  padding: 0 7px;
+  border-radius: 5px;
+  font-size: 11px;
+  line-height: 18px;
+  white-space: nowrap;
+}
+.evl-verdict--ok {
+  background: rgba(6, 118, 71, 0.09);
+  color: var(--evl-ok);
+}
+.evl-verdict--bad {
+  background: rgba(180, 35, 24, 0.08);
+  color: var(--evl-danger);
+}
+.evl-verdict--warn {
+  background: rgba(181, 71, 8, 0.09);
+  color: var(--evl-warn);
+}
+
+/* ---------- 最近判定 ---------- */
+.evl-fbs {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.evl-fb {
+  display: grid;
+  grid-template-columns: 120px 150px 62px minmax(0, 1fr);
+  gap: 10px;
+  align-items: center;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--evl-line-soft);
+  font-size: 12px;
+}
+.evl-fb:last-child {
+  border-bottom: 0;
+}
+.evl-fb__run {
+  color: var(--evl-ink-3);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.evl-fb__comment {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--evl-ink-2);
 }

@@ -7,9 +7,35 @@
 
 from __future__ import annotations
 
+from contextvars import ContextVar
+
 from sqlalchemy.orm import Session
 
 from ..llm import chat_completion
+
+# 评测运行可临时覆盖节点参数；只影响当前执行线程，不改全局配置（模型覆盖走 services.settings）。
+_current: ContextVar[dict | None] = ContextVar("llm_run_override", default=None)
+RUN_OVERRIDE_FIELDS = ("temperature", "max_tokens", "timeout_s")
+
+
+def set_run_override(overrides: dict | None) -> None:
+    _current.set(
+        {
+            key: value
+            for key, value in (overrides or {}).items()
+            if key in RUN_OVERRIDE_FIELDS and value is not None
+        }
+        or None
+    )
+
+
+def get_run_override() -> dict:
+    return dict(_current.get() or {})
+
+
+def clear_run_override() -> None:
+    _current.set(None)
+
 
 NODE_DEFAULTS: dict[str, dict] = {
     "safety": {"temperature": 0.0, "max_tokens": 800, "timeout_s": 10},
@@ -117,16 +143,17 @@ def save_node_config(db: Session, node_id: str, values: dict, user=None) -> dict
 
 
 def complete_for(db: Session, messages: list[dict], *, node_id: str, **kwargs):
-    """节点级模型入口：读配置并调用 chat_completion；停用节点抛 NodeDisabled。"""
+    """节点级模型入口：读配置并调用 chat_completion；停用节点抛 NodeDisabled。
+
+    参数优先序：调用方显式传入 > 运行期覆盖（评测）> 节点配置/默认值。
+    模型覆盖走 ``services.settings.set_model_override``，这里不读。
+    """
     config = get_node_config(db, node_id)
     if not config["enabled"]:
         raise NodeDisabled(f"节点 {node_id} 已停用")
-    kwargs.setdefault("temperature", config["temperature"])
-    return chat_completion(
-        db,
-        messages,
-        max_tokens=config["max_tokens"],
-        timeout=config["timeout_s"],
-        model=config["model"],
-        **kwargs,
-    )
+    override = _current.get() or {}
+    kwargs.setdefault("temperature", override.get("temperature", config["temperature"]))
+    kwargs.setdefault("max_tokens", override.get("max_tokens", config["max_tokens"]))
+    kwargs.setdefault("timeout", override.get("timeout_s", config["timeout_s"]))
+    kwargs.setdefault("model", config["model"])
+    return chat_completion(db, messages, **kwargs)

@@ -30,7 +30,7 @@ from ..models import (
     User,
 )
 from . import ledger as ledger_service
-from .tickets import OPEN_STATUSES, add_event as add_ticket_event
+from .tickets import OPEN_STATUSES, add_event as add_ticket_event, not_eval_session
 
 CONVERSATION_CLOSE_REASONS = {
     "resolved",
@@ -253,6 +253,7 @@ def pick_conversation_agent(db: Session) -> User | None:
             .filter(
                 ChatSession.owner_id == user.id,
                 ChatSession.handling_mode != "closed",
+                not_eval_session(ChatSession.session_id),
             )
             .scalar()
             or 0
@@ -1149,7 +1150,7 @@ def apply_human_timeouts(
 def list_conversations(
     db: Session, user: User, scope: str = "mine", status: str | None = None
 ) -> list[dict]:
-    query = db.query(ChatSession)
+    query = db.query(ChatSession).filter(not_eval_session(ChatSession.session_id))
     if user.role != "supervisor" or scope == "mine":
         query = query.filter(ChatSession.owner_id == user.id)
     sessions = (
@@ -1388,7 +1389,10 @@ def summary(db: Session) -> dict:
     counts = {
         mode: (
             db.query(func.count(ChatSession.session_id))
-            .filter(ChatSession.handling_mode == mode)
+            .filter(
+                ChatSession.handling_mode == mode,
+                not_eval_session(ChatSession.session_id),
+            )
             .scalar()
             or 0
         )
@@ -1396,7 +1400,11 @@ def summary(db: Session) -> dict:
     }
     waiting = (
         db.query(ChatSession)
-        .filter(ChatSession.handling_mode == "waiting_human", ChatSession.waiting_since.isnot(None))
+        .filter(
+            ChatSession.handling_mode == "waiting_human",
+            ChatSession.waiting_since.isnot(None),
+            not_eval_session(ChatSession.session_id),
+        )
         .all()
     )
     overdue = sum(
@@ -1406,7 +1414,11 @@ def summary(db: Session) -> dict:
     )
     today_closed = (
         db.query(func.count(ChatSession.session_id))
-        .filter(ChatSession.handling_mode == "closed", ChatSession.closed_at >= today)
+        .filter(
+            ChatSession.handling_mode == "closed",
+            ChatSession.closed_at >= today,
+            not_eval_session(ChatSession.session_id),
+        )
         .scalar()
         or 0
     )

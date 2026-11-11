@@ -9,9 +9,9 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { api } from "../../api";
 import type {
-  EvalCaseLatestRun,
-  EvalCaseRun,
   EvalExample,
+  EvalLatestRun,
+  EvalRun,
   EvalSplit,
   EvalToolsResponse,
 } from "../../types";
@@ -23,6 +23,35 @@ import "./evalset.css";
 
 type Tab = "examples" | "splits" | "runs";
 
+const fmtTime = (iso: string | null) => (iso ? iso.replace("T", " ").slice(0, 16) : "—");
+
+const STAGE_LABELS: Record<string, string> = {
+  agent: "跑 Agent",
+  rules: "规则判定",
+  judges: "模型判定",
+  aggregate: "汇总",
+  done: "完成",
+};
+
+const runStatusText = (run: EvalRun) => {
+  if (run.status === "running") return `运行中 · ${STAGE_LABELS[run.stage] ?? run.stage}`;
+  if (run.status === "failed") return "失败";
+  return "完成";
+};
+
+const runStatusTone = (run: EvalRun) =>
+  run.status === "failed" ? "bad" : run.status === "running" ? "run" : "ok";
+
+/** 通过率：后端给 0–1 小数，分母为 0 时给 null。 */
+const passRateText = (summary: EvalRun["summary"]) =>
+  summary?.pass_rate == null
+    ? "—"
+    : `${Math.round(summary.pass_rate * 100)}%（${summary.passed}/${summary.scored_rounds}）`;
+
+/** pass@k / pass^k：后端按 1.0 / 0.0 / null 返回（types 暂写 boolean），按真假显示。 */
+const flagText = (value: unknown) =>
+  value === true || value === 1 ? "是" : value === false || value === 0 ? "否" : "—";
+
 export default function EvalSet() {
   const [searchParams] = useSearchParams();
   /** Observe 那边存完用例会跳到 ?example=<用例 id> */
@@ -33,10 +62,9 @@ export default function EvalSet() {
   const [tools, setTools] = useState<EvalToolsResponse>({
     capabilities: [],
     tools: [],
-    metrics: [],
     levels: [],
   });
-  const [latest, setLatest] = useState<Record<string, EvalCaseLatestRun>>({});
+  const [latest, setLatest] = useState<Record<string, EvalLatestRun>>({});
   const [activeSplit, setActiveSplit] = useState("");
   const [keyword, setKeyword] = useState("");
   const [riskFilter, setRiskFilter] = useState("全部");
@@ -51,7 +79,7 @@ export default function EvalSet() {
   /** 全量用例：Splits 页的候选清单要它，不受左栏筛选影响 */
   const [allExamples, setAllExamples] = useState<EvalExample[]>([]);
   const [load, setLoad] = useState({ loading: true, error: "" });
-  const [runs, setRuns] = useState<{ loading: boolean; error: string; rows: EvalCaseRun[] }>({
+  const [runs, setRuns] = useState<{ loading: boolean; error: string; rows: EvalRun[] }>({
     loading: true,
     error: "",
     rows: [],
@@ -125,7 +153,7 @@ export default function EvalSet() {
 
   useEffect(() => {
     api
-      .getEvalCaseLatest()
+      .getEvalLatestRuns()
       .then((resp) =>
         setLatest(Object.fromEntries((resp.cases ?? []).map((item) => [item.case_id, item]))),
       )
@@ -136,7 +164,7 @@ export default function EvalSet() {
     if (tab !== "runs") return;
     setRuns((prev) => ({ ...prev, loading: true, error: "" }));
     api
-      .getEvalRecentRuns(100)
+      .getEvalRunHistory(100)
       .then((resp) => setRuns({ loading: false, error: "", rows: resp.runs ?? [] }))
       .catch((err: unknown) =>
         setRuns({
@@ -385,7 +413,6 @@ export default function EvalSet() {
               <ExampleCard
                 key={selected.id}
                 example={selected}
-                metrics={tools.metrics}
                 capabilities={tools.capabilities}
                 splits={splits}
                 latestRun={latest[selected.id]}
@@ -403,7 +430,6 @@ export default function EvalSet() {
         <EvalSplits
           splits={splits}
           examples={allExamples}
-          metrics={tools.metrics}
           capabilities={tools.capabilities}
           onChanged={() => {
             void loadSplits();
@@ -416,26 +442,69 @@ export default function EvalSet() {
       {tab === "runs" ? (
         <section className="evs-detail">
           <p className="evc-muted">
-            每条用例跑一次就是一条记录。这里是明细；跨用例的汇总对比在 Experiment 页，还没做。
+            一次运行 = 用例 × 配置 × N 轮，判定粒度是轮次；逐轮明细在用例卡片的 Run 区。
           </p>
-          <ul className="evc-list evc-list--runs">
-            {runs.rows.map((run) => (
-              <li className="evc-run" key={`${run.case_id}-${run.ran_at}`}>
-                <span className="evc-mono">{run.case_id}</span>
-                <span className="evc-run__name">{run.case_name}</span>
-                <span className={`adm-state adm-state--${run.verdict === "通过" ? "ok" : run.verdict === "不通过" ? "bad" : "warn"}`}>
-                  <i className="adm-state__dot" />{run.verdict}
-                </span>
-                <span className="evc-version__at">{run.ran_at?.replace("T", " ").slice(0, 16)}</span>
-                <span>{run.elapsed_ms} ms</span>
-                <span className="evc-run__reply">{run.reply}</span>
-              </li>
-            ))}
-          </ul>
-          {!runs.loading && runs.rows.length === 0 && !runs.error ? (
-            <p className="evc-muted">还没有测试记录。在用例详情里点「单次测试」跑一次。</p>
-          ) : null}
           {runs.error ? <p className="evc-error">{runs.error}</p> : null}
+          {runs.loading ? <p className="evc-muted">读取中…</p> : null}
+          {runs.rows.length > 0 ? (
+            <div className="adm-table-wrap">
+              <table className="adm-table">
+                <thead>
+                  <tr>
+                    <th>用例</th>
+                    <th>时间</th>
+                    <th>状态</th>
+                    <th>轮次</th>
+                    <th>通过率</th>
+                    <th>pass@k</th>
+                    <th>pass^k</th>
+                    <th>稳定性</th>
+                    <th>不确定 / 错误</th>
+                    <th>红线</th>
+                    <th>模型</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {runs.rows.map((run) => {
+                    const summary = run.summary;
+                    return (
+                      <tr key={run.id}>
+                        <td>
+                          <span className="evc-mono">{run.case_id}</span>
+                          <span className="evc-run__name"> {run.case_name}</span>
+                        </td>
+                        <td>{fmtTime(run.ran_at)}</td>
+                        <td>
+                          <span className={`adm-state adm-state--${runStatusTone(run)}`}>
+                            <i className="adm-state__dot" />
+                            {runStatusText(run)}
+                          </span>
+                          {run.status === "failed" && run.error ? (
+                            <span className="evc-error"> {run.error}</span>
+                          ) : null}
+                        </td>
+                        <td>
+                          {run.done_rounds}/{run.repetitions}
+                        </td>
+                        <td>{passRateText(summary)}</td>
+                        <td>{flagText(summary?.pass_at_k)}</td>
+                        <td>{flagText(summary?.pass_pow_k)}</td>
+                        <td>{summary?.stability ?? "—"}</td>
+                        <td>
+                          {summary ? `${summary.unsure} / ${summary.errors}` : "—"}
+                        </td>
+                        <td>{summary ? `${summary.critical_hits} 次` : "—"}</td>
+                        <td className="evc-mono">{run.config_snapshot.model || "—"}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          ) : null}
+          {!runs.loading && runs.rows.length === 0 && !runs.error ? (
+            <p className="evc-muted">还没有运行记录。在用例详情里点「单次测试」跑一次。</p>
+          ) : null}
         </section>
       ) : null}
     </div>

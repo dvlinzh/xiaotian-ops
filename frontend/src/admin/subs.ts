@@ -49,6 +49,12 @@ export const ADMIN_SUBS: AdminSub[] = [
     routes: ["/admin/evalset"],
   },
   {
+    key: "run-config",
+    label: "运行配置",
+    path: "/admin/run-config",
+    routes: ["/admin/run-config"],
+  },
+  {
     key: "release",
     label: "版本与发布",
     path: "/admin/release",

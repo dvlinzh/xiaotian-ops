@@ -20,6 +20,7 @@ from ..schemas import (
 from ..security import require_roles
 from ..services import conversations as svc
 from ..services import traces as trace_service
+from ..services.tickets import not_eval_session
 
 router = APIRouter(prefix="/api/conversations", tags=["conversations"])
 agents_router = APIRouter(prefix="/api/agents", tags=["agents"])
@@ -110,6 +111,7 @@ def list_agents(
             .filter(
                 ChatSession.owner_id == agent.id,
                 ChatSession.handling_mode != "closed",
+                not_eval_session(ChatSession.session_id),
             )
             .scalar()
             or 0

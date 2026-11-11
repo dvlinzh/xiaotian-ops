@@ -6,10 +6,16 @@ safety / route / think / respond 只从这里取 system prompt 与固定句；�
 
 from __future__ import annotations
 
+from contextvars import ContextVar
+
+from sqlalchemy.orm import Session
+
 from .. import persona
 
 THINK_PROMPT_VERSION = "think-v6"
 RESPOND_PROMPT_VERSION = "respond-v2"
+SAFETY_PROMPT_VERSION = "safety-v1"
+ROUTE_PROMPT_VERSION = "route-v1"
 
 # --- 固定话术（不调模型） ---
 BLOCK_REPLY = persona.screening_block()
@@ -286,3 +292,60 @@ HANDOFF_SYSTEM = (
 2. 不使用「工单」「系统」「后台」「内部」等内部称谓；可以说「人工客服」「同事」。
 3. 只输出对客文本，不输出 JSON、解释、标题或 Markdown。"""
 )
+
+# --- 版本读取：运行期指定版本 > DB 当前版本 > 代码常量 ---
+
+# DB 化只覆盖 4 个节点的系统提示词；代码常量是回落基线，后台写入的版本号另起（如 think-v7）。
+CODE_PROMPTS: dict[str, tuple[str, str]] = {
+    "safety": (SAFETY_SYSTEM, SAFETY_PROMPT_VERSION),
+    "route": (ROUTE_SYSTEM, ROUTE_PROMPT_VERSION),
+    "think": (THINK_SYSTEM, THINK_PROMPT_VERSION),
+    "respond": (RESPOND_SYSTEM, RESPOND_PROMPT_VERSION),
+}
+
+# 评测运行可临时指定各节点提示词版本（node_id → version），只影响当前执行线程。
+_current_versions: ContextVar[dict[str, str] | None] = ContextVar(
+    "llm_prompt_overrides", default=None
+)
+
+
+def set_prompt_overrides(versions: dict[str, str] | None) -> None:
+    _current_versions.set(dict(versions) if versions else None)
+
+
+def clear_prompt_overrides() -> None:
+    _current_versions.set(None)
+
+
+def get_system_prompt(db: Session, node_id: str) -> tuple[str, str]:
+    """返回 (提示词正文, 实际版本号)。
+
+    优先序：运行期指定版本（DB 里查不到则回落代码常量）→ DB 当前版本 → 代码常量。
+    ASK/HANDOFF 是 think 节点管辖的从属提示词，没有独立版本行，不在这里读取。
+    """
+    if node_id not in CODE_PROMPTS:
+        raise KeyError(node_id)
+    from ...models import LLMNodePrompt
+
+    body, version = CODE_PROMPTS[node_id]
+    wanted = (_current_versions.get() or {}).get(node_id)
+    if wanted:
+        row = (
+            db.query(LLMNodePrompt)
+            .filter(
+                LLMNodePrompt.node_id == node_id,
+                LLMNodePrompt.version == wanted,
+            )
+            .first()
+        )
+        # 指定了不存在的版本：按「取不到」处理，回落到代码常量而不是当前版本。
+        return (row.body, row.version) if row is not None else (body, version)
+    row = (
+        db.query(LLMNodePrompt)
+        .filter(
+            LLMNodePrompt.node_id == node_id,
+            LLMNodePrompt.is_current.is_(True),
+        )
+        .first()
+    )
+    return (row.body, row.version) if row is not None else (body, version)

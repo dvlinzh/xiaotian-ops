@@ -526,6 +526,8 @@ class EvalDataset(Base):
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     name: Mapped[str] = mapped_column(String(120))
     description: Mapped[str] = mapped_column(Text, default="")
+    # 用例内容每改一次 revision +1；运行记录带 revision，旧结果能对回当时的题。
+    revision: Mapped[int] = mapped_column(Integer, default=1)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
 
@@ -635,3 +637,138 @@ class EvalCaseRun(Base):
     reply: Mapped[str] = mapped_column(Text, default="")
     route: Mapped[str | None] = mapped_column(String(20), nullable=True)
     mode: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    # --- v1 运行模型：一次测试 = 用例 × 配置 × N 轮；逐轮数据在 eval_run_repetitions ---
+    repetitions: Mapped[int] = mapped_column(Integer, default=1)
+    evaluator_snapshots: Mapped[list] = mapped_column(JSON, default=list)
+    config_snapshot: Mapped[dict] = mapped_column(JSON, default=dict)
+    dataset_revision: Mapped[int] = mapped_column(Integer, default=0)
+    # running | done | failed；stage: agent | rules | judges | aggregate | done
+    status: Mapped[str] = mapped_column(String(20), default="done")
+    stage: Mapped[str] = mapped_column(String(20), default="done")
+    baseline_of: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    compared_to_run_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    criteria_version: Mapped[str] = mapped_column(String(20), default="")
+    experiment_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # 轮询进度：{round, evaluators_done, evaluators_total, phase}
+    progress: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
+class EvalEvaluator(Base):
+    """评估器：一组判据 + 一个裁判（模型裁判或内置规则），落库可复用。"""
+
+    __tablename__ = "eval_evaluators"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    key: Mapped[str] = mapped_column(String(80), unique=True, index=True)
+    name: Mapped[str] = mapped_column(String(120), default="")
+    description: Mapped[str] = mapped_column(Text, default="")
+    # llm_judge | code
+    type: Mapped[str] = mapped_column(String(20), default="llm_judge")
+    # 聚合轴：一个评估器一个反馈键，统计按它分组。
+    feedback_key: Mapped[str] = mapped_column(String(80), unique=True, index=True)
+    # 可选展示标签，不落到判据上。
+    dimension: Mapped[str] = mapped_column(String(40), default="")
+    rubric: Mapped[str] = mapped_column(Text, default="")
+    # [{text, level: assert|metric, critical: bool, class, note}]
+    criteria: Mapped[list] = mapped_column(JSON, default=list)
+    judge_model: Mapped[str] = mapped_column(String(100), default="")
+    judge_temperature: Mapped[float] = mapped_column(Float, default=0.0)
+    judge_max_tokens: Mapped[int] = mapped_column(Integer, default=2500)
+    few_shot: Mapped[list] = mapped_column(JSON, default=list)
+    # code 类型的规则键：11 条内置规则之一。
+    code_key: Mapped[str] = mapped_column(String(60), default="")
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    creator: Mapped[str] = mapped_column(String(60), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+
+class EvalEvaluatorBinding(Base):
+    """评估器挂载：挂到 Split（场景族），不挂 Dataset。"""
+
+    __tablename__ = "eval_evaluator_bindings"
+    __table_args__ = (UniqueConstraint("evaluator_id", "split_id", name="uq_eval_binding"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    evaluator_id: Mapped[str] = mapped_column(String(64), index=True)
+    split_id: Mapped[str] = mapped_column(String(64), index=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    # 预留：采样率与过滤器，v1 不生效。
+    sampling_rate: Mapped[float] = mapped_column(Float, default=1.0)
+    filter: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
+class EvalRunRepetition(Base):
+    """一轮真实执行：执行结果 + 判分输入快照 + 该轮合成结论。"""
+
+    __tablename__ = "eval_run_repetitions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    run_id: Mapped[int] = mapped_column(Integer, index=True)
+    repetition: Mapped[int] = mapped_column(Integer, default=1)
+    session_id: Mapped[str] = mapped_column(String(100), default="")
+    reply: Mapped[str] = mapped_column(Text, default="")
+    route: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    mode: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    nodes: Mapped[list] = mapped_column(JSON, default=list)
+    # [{tool, args, act_count}]，顺序即调用顺序。
+    tool_events: Mapped[list] = mapped_column(JSON, default=list)
+    model_calls: Mapped[list] = mapped_column(JSON, default=list)
+    # 重判依据：含用例期望快照 + 回复 + 工具事件 + 节点轨迹。
+    judge_input: Mapped[dict] = mapped_column(JSON, default=dict)
+    prompt_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    completion_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    agent_ms: Mapped[int] = mapped_column(Integer, default=0)
+    judge_ms: Mapped[int] = mapped_column(Integer, default=0)
+    rules_ms: Mapped[int] = mapped_column(Integer, default=0)
+    judges_ms: Mapped[int] = mapped_column(Integer, default=0)
+    # 通过 | 不通过 | 不确定 | 错误
+    verdict: Mapped[str] = mapped_column(String(20), default="")
+    critical_hit: Mapped[bool] = mapped_column(Boolean, default=False)
+    # 该轮全部评估器的逐条判据（最新批次）。
+    checks: Mapped[list] = mapped_column(JSON, default=list)
+    criteria_version: Mapped[str] = mapped_column(String(20), default="")
+    error: Mapped[str] = mapped_column(Text, default="")
+    latest_feedback_batch: Mapped[int] = mapped_column(Integer, default=1)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+
+
+class EvalFeedback(Base):
+    """一条反馈：一次轮次 × 一个评估器；重判新增批次，不覆盖历史。"""
+
+    __tablename__ = "eval_feedbacks"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    repetition_id: Mapped[int] = mapped_column(Integer, index=True)
+    run_id: Mapped[int] = mapped_column(Integer, index=True)
+    feedback_key: Mapped[str] = mapped_column(String(80), index=True)
+    evaluator_id: Mapped[str] = mapped_column(String(64), default="")
+    dimension: Mapped[str] = mapped_column(String(40), default="")
+    # 通过 | 不通过 | 不确定 | 错误
+    value: Mapped[str] = mapped_column(String(20), default="")
+    comment: Mapped[str] = mapped_column(Text, default="")
+    checks: Mapped[list] = mapped_column(JSON, default=list)
+    critical_hit: Mapped[bool] = mapped_column(Boolean, default=False)
+    # evaluator | human
+    source: Mapped[str] = mapped_column(String(20), default="evaluator")
+    reviewer: Mapped[str] = mapped_column(String(60), default="")
+    criteria_version: Mapped[str] = mapped_column(String(20), default="")
+    batch: Mapped[int] = mapped_column(Integer, default=1)
+    rescore_of: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+
+
+class LLMNodePrompt(Base):
+    """按节点的提示词版本：agent 按当前版本读取，旧版本留档可切回。"""
+
+    __tablename__ = "llm_node_prompts"
+    __table_args__ = (UniqueConstraint("node_id", "version", name="uq_llm_node_prompt"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    node_id: Mapped[str] = mapped_column(String(40), index=True)
+    version: Mapped[str] = mapped_column(String(50))
+    body: Mapped[str] = mapped_column(Text)
+    is_current: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_by: Mapped[str] = mapped_column(String(60), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)

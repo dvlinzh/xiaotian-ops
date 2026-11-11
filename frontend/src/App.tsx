@@ -25,6 +25,7 @@ const AdminConfigResources = lazy(() => import("./admin/pages/ConfigResources"))
 const AdminEval = lazy(() => import("./admin/pages/Eval"));
 const AdminEvalSet = lazy(() => import("./admin/pages/EvalSet"));
 const AdminEvaluators = lazy(() => import("./admin/pages/Evaluators"));
+const AdminRunConfig = lazy(() => import("./admin/pages/RunConfig"));
 const AdminRelease = lazy(() => import("./admin/pages/Release"));
 
 function AdminPage({ children }: { children: ReactNode }) {
@@ -182,6 +183,8 @@ export default function App() {
         <Route path="/admin/eval" element={<AdminPage><AdminEval /></AdminPage>} />
         <Route path="/admin/evalset" element={<AdminPage><AdminEvalSet /></AdminPage>} />
         <Route path="/admin/evaluators" element={<AdminPage><AdminEvaluators /></AdminPage>} />
+        {/* 运行配置不能挂 /admin/eval/ 前缀：会与 Experiment 的路径前缀匹配冲突 */}
+        <Route path="/admin/run-config" element={<AdminPage><AdminRunConfig /></AdminPage>} />
         <Route path="/admin/release" element={<AdminPage><AdminRelease /></AdminPage>} />
         <Route path="/admin/*" element={<Navigate to="/admin/overview" replace />} />
         <Route path="*" element={<Navigate to="/admin/overview" replace />} />

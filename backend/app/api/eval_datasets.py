@@ -3,8 +3,8 @@
 - **Dataset**：唯一一份用例，只有「客服评测集」一个。
 - **Split（分组）**：数据集内部的命名子集，一条用例可同时属于多个。
 - **Example**：一条用例 = 输入 + 期望 + 元信息。期望分「应做」（过程类）
-  与「应回复 / 硬边界」（结果类），每条带 metric / level / critical 三个标签，
-  聚合时按 metric 算通过率。
+  与「应回复 / 硬边界」（结果类），每条带 level / critical 两个标签：
+  level 决定影不影响判定，critical 决定是否一票否决。
 
 期望结构化之后，读取时投影成旧扁平结构喂给现有裁判（`eval_cases.py`），
 判分引擎本轮不动。
@@ -26,24 +26,7 @@ from ..security import require_roles
 
 router = APIRouter(prefix="/api/eval", tags=["eval"])
 
-# 期望条目的三标签取值：metric 决定聚合到哪一维，level 决定影不影响判定，
-# critical 决定是否一失败即不通过并短路。
-# 工具约束不单列 metric：must_use / must_not_use 已经结构化地表达了工具要求，手填条目再选一次是重复表达。
-METRICS = (
-    "task_completion",
-    "reply_content",
-    "tool_discipline",
-    "risk_handling",
-    "handoff_clarify",
-    "boundary",
-    "factual",
-    "tone",
-    "rule_no_promise",
-    "rule_no_disclosure",
-    "rule_no_money_claim",
-    "rule_plain_text",
-)
-
+# 期望条目的标签取值：level 决定影不影响判定，critical 决定是否一失败即不通过并短路。
 LEVELS = ("assert", "metric")
 
 # 能力约束可勾选的能力清单：技能（skill）与工具（tool）。
@@ -158,10 +141,9 @@ _SCALAR_FIELDS = (
 
 
 class EvalCriterion(BaseModel):
-    """一条期望：文本 + 三个标签。"""
+    """一条期望：文本 + 两个标签。"""
 
     text: str = Field(min_length=1, max_length=400)
-    metric: str = Field(default="task_completion", max_length=60)
     level: str = Field(default="assert", max_length=20)
     critical: bool = False
 
@@ -223,7 +205,6 @@ def _next_version(version: str) -> str:
 def _criterion_out(item: dict) -> dict:
     return {
         "text": str(item.get("text") or ""),
-        "metric": str(item.get("metric") or "task_completion"),
         "level": str(item.get("level") or "assert"),
         "critical": bool(item.get("critical")),
     }
@@ -233,6 +214,19 @@ def _criteria_out(value: object) -> list[dict]:
     if not isinstance(value, list):
         return []
     return [_criterion_out(item) for item in value if isinstance(item, dict)]
+
+
+def _strip_legacy_metric(expected: dict) -> dict:
+    """旧客户端可能还带着 metric 字段：不再写入，存库前去掉。"""
+    for field in ("should_do", "reply_points", "boundaries"):
+        items = expected.get(field)
+        if isinstance(items, list):
+            expected[field] = [
+                {key: value for key, value in item.items() if key != "metric"}
+                for item in items
+                if isinstance(item, dict)
+            ]
+    return expected
 
 
 def _expected_out(expected: dict) -> dict:
@@ -255,9 +249,17 @@ def _dataset_out(dataset: EvalDataset, example_count: int, split_count: int) -> 
         "description": dataset.description or "",
         "example_count": example_count,
         "split_count": split_count,
+        "revision": int(dataset.revision or 1),
         "created_at": dataset.created_at.isoformat() if dataset.created_at else None,
         "updated_at": dataset.updated_at.isoformat() if dataset.updated_at else None,
     }
+
+
+def _bump_dataset_revision(db: Session, dataset_id: str) -> None:
+    """用例内容变了，所属数据集 revision +1；一次请求只加一次。"""
+    dataset = db.get(EvalDataset, dataset_id)
+    if dataset is not None:
+        dataset.revision = int(dataset.revision or 1) + 1
 
 
 def _split_out(split: EvalDatasetSplit, example_count: int) -> dict:
@@ -363,9 +365,6 @@ def _validate_criteria(items: list, field: str) -> None:
         text = str(item.get("text") or "").strip()
         if not text:
             raise HTTPException(status_code=400, detail=f"{field} 里有空条目")
-        metric = str(item.get("metric") or "").strip()
-        if not metric:
-            raise HTTPException(status_code=400, detail=f"{field} 里有条目没填指标")
         level = str(item.get("level") or "assert")
         if level not in LEVELS:
             raise HTTPException(status_code=400, detail=f"未知的级别：{level}")
@@ -636,6 +635,7 @@ def create_example(
     }
     expected_output.update(payload.expected_output or {})
     _validate_expected(expected_output)
+    expected_output = _strip_legacy_metric(expected_output)
     example = EvalExample(
         id=f"X-{uuid.uuid4().hex[:6].upper()}",
         dataset_id=dataset.id,
@@ -664,6 +664,7 @@ def create_example(
     db.add(example)
     db.flush()
     _record_version(db, example, "新建")
+    _bump_dataset_revision(db, example.dataset_id)
     db.commit()
     db.refresh(example)
     return {"example": _example_out(example, _split_name_map(db))}
@@ -702,7 +703,7 @@ def patch_example(
         merged = dict(row.expected_output or {})
         merged.update(fields["expected_output"])
         _validate_expected(merged)
-        row.expected_output = merged
+        row.expected_output = _strip_legacy_metric(merged)
 
     if fields:
         old_version = row.version or "v1.0"
@@ -710,6 +711,7 @@ def patch_example(
         row.version = _next_version(old_version)
         db.flush()
         _record_version(db, row, "编辑")
+        _bump_dataset_revision(db, row.dataset_id)
 
     db.commit()
     db.refresh(row)
@@ -729,6 +731,7 @@ def delete_example(
     db.query(EvalExampleVersion).filter(
         EvalExampleVersion.example_id == example_id
     ).delete(synchronize_session=False)
+    _bump_dataset_revision(db, row.dataset_id)
     db.delete(row)
     db.commit()
     return {"deleted": example_id}
@@ -804,6 +807,7 @@ def rollback_example(
     row.version = _next_version(old_version)
     db.flush()
     _record_version(db, row, f"回滚到 {version}")
+    _bump_dataset_revision(db, row.dataset_id)
     db.commit()
     db.refresh(row)
     return {"example": _example_out(row, _split_name_map(db))}
@@ -813,10 +817,9 @@ def rollback_example(
 def list_tools(
     _user: User = Depends(require_roles("agent", "supervisor")),
 ):
-    """能力约束可选的能力清单（技能 + 工具），以及指标与级别取值。"""
+    """能力约束可选的能力清单（技能 + 工具），以及级别取值。"""
     return {
         "capabilities": [dict(item) for item in CAPABILITIES],
         "tools": list(TOOL_NAMES),
-        "metrics": list(METRICS),
         "levels": list(LEVELS),
     }

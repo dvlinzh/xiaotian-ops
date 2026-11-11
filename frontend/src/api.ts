@@ -13,21 +13,36 @@ import type {
   DemoScenario,
   DemoState,
   DemoStepResult,
-  EvalAllRunsResponse,
-  EvalCaseLatestResponse,
-  EvalCaseRunsResponse,
+  EvalCaseRunHistoryResponse,
   EvalDataset,
   EvalDatasetListResponse,
+  EvalEvaluator,
+  EvalEvaluatorIn,
+  EvalEvaluatorListResponse,
+  EvalEvaluatorPreviewIn,
+  EvalEvaluatorPreviewResponse,
   EvalExample,
   EvalExampleCreate,
   EvalExampleListResponse,
   EvalExamplePatch,
   EvalExampleVersionListResponse,
-  EvalRunPayload,
-  EvalRunResult,
+  EvalFeedbackListResponse,
+  EvalLatestRunsResponse,
+  EvalRun,
+  EvalRunCompareResponse,
+  EvalRunConfig,
+  EvalRunHistoryResponse,
+  EvalRunRepetition,
+  EvalRunRequest,
+  EvalRunSubmitResponse,
+  EvalRunTraceResponse,
   EvalSplit,
   EvalSplitListResponse,
   EvalToolsResponse,
+  LLMNodeConfig,
+  LLMNodeConfigIn,
+  LLMNodePrompt,
+  LLMNodePromptListResponse,
   EvidenceUploadResult,
   Message,
   ModelSettings,
@@ -156,29 +171,70 @@ export const api = {
     return request(`/chat/${encodeURIComponent(sessionId)}/debug?limit=${limit}`);
   },
 
-  /** 评测集：真实跑一条用例（临时会话跑 agent + 裁判模型判分，执行完自动清理会话） */
-  runEvalCase(payload: EvalRunPayload): Promise<EvalRunResult> {
+  /** 评测集：异步跑一条用例（用例 × 配置 × N 轮），立即返回 run_id，前端轮询 */
+  submitEvalRun(payload: EvalRunRequest): Promise<EvalRunSubmitResponse> {
     return request("/eval/run-case", {
       method: "POST",
       body: JSON.stringify(payload),
     });
   },
 
-  /** 某道用例的单条测试历史（只含单条测试，不含批次跑批） */
-  getEvalCaseRuns(caseId: string, limit = 20): Promise<EvalCaseRunsResponse> {
+  /** 单次测试的配置默认值：当前生效模型/温度/提示词版本 + 该用例可选评估器 */
+  getEvalRunConfig(caseId: string): Promise<EvalRunConfig> {
+    return request(`/eval/run-config?case_id=${encodeURIComponent(caseId)}`);
+  },
+
+  /** 某次运行的当前状态、进度与多轮汇总（轮询用） */
+  getEvalRun(runId: number): Promise<{ run: EvalRun }> {
+    return request(`/eval/runs/${runId}`);
+  },
+
+  /** 某次运行的逐轮明细（含每轮各评估器反馈） */
+  getEvalRunRepetitions(runId: number): Promise<{ repetitions: EvalRunRepetition[] }> {
+    return request(`/eval/runs/${runId}/repetitions`);
+  },
+
+  /** 某轮的完整 trace（节点、工具、模型调用、token、事件） */
+  getEvalRunTrace(runId: number, repetition: number): Promise<EvalRunTraceResponse> {
+    return request(`/eval/runs/${runId}/trace/${repetition}`);
+  },
+
+  /** 把某次运行标为该用例的基线 */
+  setEvalRunBaseline(runId: number): Promise<{ run: EvalRun }> {
+    return request(`/eval/runs/${runId}/baseline`, { method: "POST" });
+  },
+
+  /** 两次运行的 diff（逐轮结论、逐条判据、回复文本、耗时 token） */
+  compareEvalRuns(base: number, target: number): Promise<EvalRunCompareResponse> {
+    return request(`/eval/runs/compare?base=${base}&target=${target}`);
+  },
+
+  /** 按轮重判：只换判据，不重跑 agent；新增一批反馈，不覆盖历史 */
+  rescoreRepetition(
+    repetitionId: number,
+    evaluatorIds: string[],
+  ): Promise<{ repetition: EvalRunRepetition }> {
+    return request(`/eval/repetitions/${repetitionId}/rescore`, {
+      method: "POST",
+      body: JSON.stringify({ evaluator_ids: evaluatorIds }),
+    });
+  },
+
+  /** 某道用例的运行历史（v1 多轮模型） */
+  getEvalCaseRunHistory(caseId: string, limit = 20): Promise<EvalCaseRunHistoryResponse> {
     return request(
       `/eval/cases/${encodeURIComponent(caseId)}/runs?limit=${limit}`,
     );
   },
 
-  /** 评测集总览：每道题最近一次单条测试结果（没测过的不返回） */
-  getEvalCaseLatest(): Promise<EvalCaseLatestResponse> {
-    return request("/eval/cases/latest");
+  /** 跨用例的最近运行记录（v1 多轮模型） */
+  getEvalRunHistory(limit = 50): Promise<EvalRunHistoryResponse> {
+    return request(`/eval/runs?limit=${limit}`);
   },
 
-  /** 最近的单条测试记录（跨用例，只含单条测试） */
-  getEvalRecentRuns(limit = 50): Promise<EvalAllRunsResponse> {
-    return request(`/eval/runs?limit=${limit}`);
+  /** 每道用例最近一次运行（v1 多轮模型，用于总览） */
+  getEvalLatestRuns(): Promise<EvalLatestRunsResponse> {
+    return request("/eval/cases/latest");
   },
 
   /** 评测集 · Dataset 列表 */
@@ -259,9 +315,83 @@ export const api = {
     );
   },
 
-  /** 评测集 · 能力约束可选的工具、指标、级别 */
+  /** 评测集 · 能力约束可选的工具、级别 */
   getEvalTools(): Promise<EvalToolsResponse> {
     return request("/eval/tools");
+  },
+
+  /** 评估器列表（含 11 条内置规则清单与维度清单，供编辑页选择） */
+  getEvalEvaluators(): Promise<EvalEvaluatorListResponse> {
+    return request("/eval/evaluators");
+  },
+
+  getEvalEvaluator(evaluatorId: string): Promise<{ evaluator: EvalEvaluator }> {
+    return request(`/eval/evaluators/${encodeURIComponent(evaluatorId)}`);
+  },
+
+  createEvalEvaluator(payload: EvalEvaluatorIn): Promise<{ evaluator: EvalEvaluator }> {
+    return request("/eval/evaluators", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  updateEvalEvaluator(
+    evaluatorId: string,
+    patch: Partial<EvalEvaluatorIn>,
+  ): Promise<{ evaluator: EvalEvaluator }> {
+    return request(`/eval/evaluators/${encodeURIComponent(evaluatorId)}`, {
+      method: "PATCH",
+      body: JSON.stringify(patch),
+    });
+  },
+
+  deleteEvalEvaluator(evaluatorId: string): Promise<{ deleted: string }> {
+    return request(`/eval/evaluators/${encodeURIComponent(evaluatorId)}`, {
+      method: "DELETE",
+    });
+  },
+
+  /** 挂载到分组（Split）；已挂的传 split_ids 全量即可 */
+  attachEvaluator(
+    evaluatorId: string,
+    splitIds: string[],
+  ): Promise<{ evaluator: EvalEvaluator }> {
+    return request(`/eval/evaluators/${encodeURIComponent(evaluatorId)}/attach`, {
+      method: "POST",
+      body: JSON.stringify({ split_ids: splitIds }),
+    });
+  },
+
+  detachEvaluator(
+    evaluatorId: string,
+    splitId: string,
+  ): Promise<{ evaluator: EvalEvaluator }> {
+    return request(
+      `/eval/evaluators/${encodeURIComponent(evaluatorId)}/attach/${encodeURIComponent(splitId)}`,
+      { method: "DELETE" },
+    );
+  },
+
+  /** 预览：用一条示例试跑该评估器，返回逐条结论，不落库 */
+  previewEvaluator(
+    evaluatorId: string,
+    payload: EvalEvaluatorPreviewIn,
+  ): Promise<EvalEvaluatorPreviewResponse> {
+    return request(`/eval/evaluators/${encodeURIComponent(evaluatorId)}/preview`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  /** 该评估器最近判过的轮次与结论 */
+  getEvaluatorFeedbacks(
+    evaluatorId: string,
+    limit = 20,
+  ): Promise<EvalFeedbackListResponse> {
+    return request(
+      `/eval/evaluators/${encodeURIComponent(evaluatorId)}/feedbacks?limit=${limit}`,
+    );
   },
 
   conversations(scope: "mine" | "all" = "mine", status?: string): Promise<ConversationListItem[]> {
@@ -420,6 +550,49 @@ export const api = {
       method: "PUT",
       body: JSON.stringify(payload),
     });
+  },
+
+  /** 按节点 LLM 参数：生效值 + 出厂默认（仅主管） */
+  getLlmNodeConfigs(): Promise<LLMNodeConfig[]> {
+    return request("/settings/llm-nodes");
+  },
+
+  /** 保存单个节点的参数覆盖（仅主管） */
+  saveLlmNodeConfig(
+    nodeId: string,
+    payload: LLMNodeConfigIn,
+  ): Promise<LLMNodeConfig> {
+    return request(`/settings/llm-nodes/${encodeURIComponent(nodeId)}`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  /** 某节点的提示词版本列表 */
+  getLlmNodePrompts(nodeId: string): Promise<LLMNodePromptListResponse> {
+    return request(`/settings/llm-nodes/${encodeURIComponent(nodeId)}/prompts`);
+  },
+
+  /** 新建提示词版本（仅主管） */
+  createLlmNodePrompt(
+    nodeId: string,
+    payload: { version: string; body: string },
+  ): Promise<{ prompt: LLMNodePrompt }> {
+    return request(`/settings/llm-nodes/${encodeURIComponent(nodeId)}/prompts`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  /** 把某个版本设为该节点当前生效版本（仅主管） */
+  activateLlmNodePrompt(
+    nodeId: string,
+    version: string,
+  ): Promise<{ prompt: LLMNodePrompt }> {
+    return request(
+      `/settings/llm-nodes/${encodeURIComponent(nodeId)}/prompts/${encodeURIComponent(version)}/activate`,
+      { method: "POST" },
+    );
   },
 
   demoScenarios(): Promise<{ scenarios: DemoScenario[] }> {

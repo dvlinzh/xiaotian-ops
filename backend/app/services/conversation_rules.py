@@ -21,7 +21,7 @@ from ..config import settings
 from ..models import AppSetting, ChatSession, ConversationMessage, Ticket, User
 from . import conversations as conversation_service
 from .settings import set_setting
-from .tickets import OPEN_STATUSES
+from .tickets import OPEN_STATUSES, not_eval_session
 
 RULES_KEY = "conversation_rules"
 SWEEP_INTERVAL_SECONDS = 60
@@ -595,7 +595,11 @@ def sweep(
     """
     now = now or datetime.utcnow()
     cfg = cfg or thresholds(db)
-    query = db.query(ChatSession).filter(ChatSession.handling_mode != "closed")
+    query = db.query(ChatSession).filter(
+        ChatSession.handling_mode != "closed",
+        # 评测会话不参与 R1–R7 扫描，避免规则改写评测状态。
+        not_eval_session(ChatSession.session_id),
+    )
     if session_ids is not None:
         query = query.filter(ChatSession.session_id.in_(session_ids))
     sessions = query.all()

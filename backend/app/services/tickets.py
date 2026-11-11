@@ -4,7 +4,7 @@ import math
 from datetime import datetime, timedelta
 
 from fastapi import HTTPException
-from sqlalchemy import func
+from sqlalchemy import func, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -22,6 +22,21 @@ from ..models import (
 from .rules import RefundQuote
 
 OPEN_STATUSES = ("new", "in_review", "evidence_needed", "escalated", "refund_pending")
+
+# 评测会话用 EVAL- 前缀，是评测机内部数据，不进工作台任何列表、计数、派单与扫描。
+# 全仓库只在这里定义前缀；各处一律靠 is_eval_session / not_eval_session 过滤，
+# 不能靠 handling_mode=closed（评测会话关闭后 counts 仍会算进去）。
+EVAL_SESSION_PREFIX = "EVAL-"
+
+
+def is_eval_session(session_id: str | None) -> bool:
+    return bool(session_id) and session_id.startswith(EVAL_SESSION_PREFIX)
+
+
+def not_eval_session(column):
+    """SQL 过滤条件：session_id 为空（非会话工单）或不是评测会话。"""
+    return or_(column.is_(None), ~column.startswith(EVAL_SESSION_PREFIX))
+
 
 # docs/ticket-schema.md：材料状态与关闭原因的统一枚举（任务 2.8）。
 EVIDENCE_STATUSES = (
@@ -124,7 +139,11 @@ def add_event(
 def _open_count(db: Session, agent_id: int) -> int:
     return (
         db.query(func.count(Ticket.id))
-        .filter(Ticket.assignee_id == agent_id, Ticket.status.in_(OPEN_STATUSES))
+        .filter(
+            Ticket.assignee_id == agent_id,
+            Ticket.status.in_(OPEN_STATUSES),
+            not_eval_session(Ticket.session_id),
+        )
         .scalar()
         or 0
     )
@@ -164,7 +183,11 @@ def assign_unassigned_tickets(db: Session) -> int:
     """有客服上线后，把无人值班期间积压的 new 工单按创建时间从旧到新分配出去。"""
     pending = (
         db.query(Ticket)
-        .filter(Ticket.status == "new", Ticket.assignee_id.is_(None))
+        .filter(
+            Ticket.status == "new",
+            Ticket.assignee_id.is_(None),
+            not_eval_session(Ticket.session_id),
+        )
         .order_by(Ticket.created_at.asc(), Ticket.id.asc())
         .all()
     )
@@ -714,7 +737,7 @@ def transition_ticket(
 
 
 def list_tickets(db: Session, status: str | None = None) -> list[Ticket]:
-    query = db.query(Ticket)
+    query = db.query(Ticket).filter(not_eval_session(Ticket.session_id))
     if status:
         query = query.filter(Ticket.status == status)
     return query.order_by(Ticket.created_at.asc()).all()

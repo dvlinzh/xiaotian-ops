@@ -13,10 +13,10 @@
 - `context.md`：核心术语表（中文 / English / 一句话定义）
 - `DESIGN.md`：前端设计指导
 - `docs/design-intent.md`：产品目标与能力矩阵（阶段范围不改变目标）
-- `docs/observe.md`：Observe 模块说明（线上会话回溯 + 人工标注）
-- `docs/eval-scoring-standard.md`：评测判分标准（规则断言 + LLM 裁判）
+- `docs/observe.md`：Observe 模块说明（线上会话回溯 + 人工标注；评测会话 `EVAL-` 不进入）
+- `docs/eval-scoring-standard.md`：评测判分标准（v1.3 · 2026-11-11，规则断言 + LLM 裁判）
 - `docs/demo-script-3min.md`：3 分钟演示脚本（四个演示场景）
-- `docs/后台信息架构-v2.md`：管理后台实现现状（v2.1 · 2026-11-10）；`docs/后台信息架构-v1.md` 是 v1 蓝图留档，不再修改
+- `docs/后台信息架构-v2.md`：管理后台实现现状（v2.2 · 2026-11-11）；`docs/后台信息架构-v1.md` 是 v1 蓝图留档，不再修改
 - `docs/后台配置清单-草案.md`：后台配置项全表
 - `docs/refund-chain-design.md`：退款链路的完整设计文档
 - `docs/runtime-execution-steps.md`：运行时执行步骤（新主链分步整理）
@@ -36,8 +36,8 @@
 - 前端：React + Vite + TypeScript；后端：FastAPI + uvicorn + SQLAlchemy + SQLite。
 - Agent：LangGraph + DeepSeek（OpenAI 兼容，设置页可配）；单一主链 `safety → route → think ⇄ act → verify → respond`（另有追问与 `handoff` 出口），LLM 节点为 `safety` / `route` / `think` / `respond`；任务本与事实本（事实按 `key` 覆盖、覆盖历史进 `agent_events`）落 SQLite；当前实现 order_query、refund_apply、presale_recommend 三个 SOP；改期按「退旧买新」引导（不建改期工单），投诉等其余办理转人工；政策文本在 `refund_rules`，随工单快照，v1 不接向量检索。
 - 鉴权：JWT，角色 customer / agent / supervisor；测试：pytest、前端 `npm run build` 与 TypeScript 检查。
-- 管理后台：`frontend/src/admin/`，顶栏分总览 / 客服作业 / 评测体系 / 配置 / 系统。Observe 模块（`/api/observe`）读 `chat_sessions` + `agent_traces` 做线上会话回溯与人工标注；评测数据集与单条用例跑批在 `/api/eval`；发布快照与回滚在 `/api/admin/releases`。
-- 评测：已迁回产品后台「评测体系」组（Dataset / Experiment / Evaluator / Observe），接口前缀 `/api/eval`；兄弟仓库 `../ttzmchatbot-eval` 是上一代形态。评分项目前只登记定义，判分仍用后端写死的裁判提示词，尚未支持多评估器、多 judge 的多维批判。
+- 管理后台：`frontend/src/admin/`，顶栏分总览 / 客服作业 / 评测体系 / 配置 / 系统。Observe 模块（`/api/observe`）读 `chat_sessions` + `agent_traces` 做线上会话回溯与人工标注；评测数据、评估器与单条测试在 `/api/eval`（评测会话用 `EVAL-` 前缀，靠前缀全链路过滤，不靠 `closed`）；提示词版本与节点参数在 `/api/settings/llm-nodes`（运行配置页）；发布快照与回滚在 `/api/admin/releases`。
+- 评测：已迁回产品后台「评测体系」组（Dataset / Experiment / Evaluator / Observe / 运行配置），接口前缀 `/api/eval`；兄弟仓库 `../ttzmchatbot-eval` 是上一代形态。评估器已落库（模型裁判 6 张 + 规则裁判 11 条内置白名单）、挂到 Split，统计按 `feedback_key` 聚合；单条测试 = 用例 × 配置 × N 轮异步运行，判定四态（通过 / 不通过 / 不确定 / 错误）、没有分数，测试层只给多轮汇总；判据删除 `metric` 归类字段；提示词按节点版本落库、agent 读库优先回落代码常量；写操作限 supervisor，跑测试允许 agent + supervisor。口径见 `docs/eval-scoring-standard.md` v1.3。
 
 ## 常用命令
 
