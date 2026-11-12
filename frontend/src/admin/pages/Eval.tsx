@@ -2,7 +2,7 @@
 //
 // 对齐 LangSmith：配置与「跑什么」定在页面上（发起区常驻），结果与对比在下面。
 // 一次实验 = 一份配置 × 一个数据集全量跑一遍；配置与评估器在发起时快照进实验。
-import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { api } from "../../api";
 import type {
@@ -53,6 +53,9 @@ export default function Eval() {
     rows: EvalExperiment[];
   }>({ loading: true, error: "", rows: [] });
   const [datasetFilter, setDatasetFilter] = useState(searchParams.get("dataset") ?? "");
+  /** 正在跟踪的这次实验：页头下方给出进度条 */
+  const [activeId, setActiveId] = useState<number | null>(null);
+  const runbarRef = useRef<HTMLDivElement | null>(null);
   const [expandedId, setExpandedId] = useState<number | null>(null);
   const [detail, setDetail] = useState<{
     loading: boolean;
@@ -192,6 +195,12 @@ export default function Eval() {
   const datasetName = (id: string) =>
     datasets.find((item) => item.id === id)?.name ?? "—";
 
+  /** 正在跟踪的这次实验（列表里的最新状态，进度条靠轮询刷新）。 */
+  const activeRun = useMemo(
+    () => experiments.rows.find((item) => item.id === activeId) ?? null,
+    [experiments.rows, activeId],
+  );
+
   /** 与基线比：通过率差多少个百分点。 */
   const baselineDelta = (experiment: EvalExperiment) => {
     if (!experiment.baseline_experiment_id) return null;
@@ -248,11 +257,63 @@ export default function Eval() {
         </div>
       </header>
 
+      {activeRun ? (
+        <div className="evx-runbar" ref={runbarRef}>
+          <span className={`evx-runbar__dot evx-runbar__dot--${activeRun.status}`} />
+          <strong className="evx-nowrap">{activeRun.name}</strong>
+          <span className="evx-runbar__text">
+            {activeRun.status === "running"
+              ? `运行中 ${activeRun.done_cases}/${activeRun.case_count}${
+                  activeRun.progress.current_case
+                    ? ` · 正在跑「${activeRun.progress.current_case}」`
+                    : ""
+                }`
+              : activeRun.status === "failed"
+                ? `失败${activeRun.progress.error ? `：${activeRun.progress.error}` : ""}`
+                : `已完成 ${activeRun.done_cases}/${activeRun.case_count}${
+                    activeRun.summary?.pass_rate == null
+                      ? ""
+                      : ` · 通过率 ${Math.round(activeRun.summary.pass_rate * 100)}%`
+                  }`}
+          </span>
+          <span className="evx-progress">
+            <span
+              className="evx-progress__fill"
+              style={{
+                width: `${
+                  activeRun.case_count
+                    ? Math.round((activeRun.done_cases / activeRun.case_count) * 100)
+                    : 0
+                }%`,
+              }}
+            />
+          </span>
+          <span className="evc-muted evx-nowrap">
+            {activeRun.done_cases}/{activeRun.case_count}
+          </span>
+          <button
+            type="button"
+            className="evc-linkbtn"
+            onClick={() => setActiveId(null)}
+            title="不再跟踪这次实验"
+          >
+            不跟踪
+          </button>
+        </div>
+      ) : null}
+
       <EvalExperimentForm
         datasets={datasets}
         experiments={experiments.rows}
         defaultDatasetId={datasetFilter || undefined}
-        onStarted={() => void loadExperiments()}
+        onStarted={(experimentId) => {
+          setActiveId(experimentId);
+          void loadExperiments();
+          window.setTimeout(
+            () => runbarRef.current?.scrollIntoView({ behavior: "smooth", block: "center" }),
+            120,
+          );
+        }}
       />
 
       <section className="evs-detail">

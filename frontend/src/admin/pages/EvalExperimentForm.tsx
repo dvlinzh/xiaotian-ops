@@ -342,6 +342,7 @@ export default function EvalExperimentForm({
           {busy === "run" ? "开跑中…" : "开始实验"}
         </button>
       </div>
+      {error ? <p className="evc-error evx-start__error">{error}</p> : null}
 
       <div className="evx-start__body">
         <div className="evx-start__block">
@@ -638,8 +639,6 @@ export default function EvalExperimentForm({
             ) : null}
           </div>
         </div>
-
-        {error ? <p className="evc-error">{error}</p> : null}
       </div>
     </section>
   );
