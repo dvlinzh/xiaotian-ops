@@ -1,0 +1,174 @@
+/* Experiment 页：实验列表、结果表（用例 × 反馈键）、基线对比、新建实验面板。
+ *
+ * 设计语言（与后台其他页一致）：
+ *   圆角  外层大卡 12px · 块与行 8px · 徽章与按钮 6px
+ *   边框  统一 1px solid var(--line)；只有浮层带阴影
+ *   文字  标题 13px / 正文 12.5px / 辅助 11px
+ */
+
+.evx-page {
+  --evx-ok: #067647;
+  --evx-danger: #b42318;
+  --evx-warn: #b54708;
+}
+
+/* ---------- 实验列表 ---------- */
+
+.evx-table {
+  width: 100%;
+}
+
+.evx-table td {
+  vertical-align: middle;
+}
+
+.evx-config {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-width: 260px;
+}
+
+.evx-config .evc-muted {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 结论与变化徽标 */
+.evx-verdict {
+  display: inline-block;
+  padding: 0 7px;
+  border-radius: 5px;
+  font-size: 11px;
+  line-height: 18px;
+  white-space: nowrap;
+}
+
+.evx-verdict--ok {
+  background: rgba(6, 118, 71, 0.09);
+  color: var(--evx-ok);
+}
+
+.evx-verdict--bad {
+  background: rgba(180, 35, 24, 0.08);
+  color: var(--evx-danger);
+}
+
+.evx-verdict--warn {
+  background: rgba(181, 71, 8, 0.09);
+  color: var(--evx-warn);
+}
+
+.evx-verdict--none {
+  background: rgba(30, 42, 51, 0.05);
+  color: var(--ink-3);
+}
+
+.evx-delta {
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.evx-delta--ok {
+  color: var(--evx-ok);
+}
+
+.evx-delta--bad {
+  color: var(--evx-danger);
+}
+
+.evx-delta--warn {
+  color: var(--ink-3);
+}
+
+.evx-search {
+  width: 140px;
+}
+
+/* ---------- 结果表与对比 ---------- */
+
+.evx-result {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px 0 4px;
+}
+
+.evx-compare {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 16px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+
+/* ---------- Studio 发起区（常驻在页面顶部） ---------- */
+
+.evx-start {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #fff;
+}
+
+.evx-start__head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+}
+
+.evx-start__body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.evx-start__block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.evx-start__blockhead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* ---------- 新建实验面板 ---------- */
+
+.evx-nodes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: 12px;
+}
+
+.evx-node {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.evx-node__head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.evx-node__name {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+}

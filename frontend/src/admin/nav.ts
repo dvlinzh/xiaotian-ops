@@ -35,9 +35,8 @@ export const ADMIN_NAV_GROUPS: AdminNavGroup[] = [
     label: "评测体系",
     items: [
       { label: "Dataset", to: "/admin/evalset", match: ["/admin/evalset"] },
-      { label: "Experiment", to: "/admin/eval", match: ["/admin/eval"] },
+      { label: "Studio", to: "/admin/eval", match: ["/admin/eval"] },
       { label: "Evaluator", to: "/admin/evaluators", match: ["/admin/evaluators"] },
-      { label: "运行配置", to: "/admin/run-config" },
       { label: "Observe", to: "/admin/ops", match: ["/admin/ops"] },
     ],
   },
@@ -52,10 +51,7 @@ export const ADMIN_NAV_GROUPS: AdminNavGroup[] = [
   {
     key: "system",
     label: "系统",
-    items: [
-      { label: "操作审计", to: "/admin/audit", match: ["/admin/audit"] },
-      { label: "版本与发布", to: "/admin/release", match: ["/admin/release"] },
-    ],
+    items: [{ label: "操作审计", to: "/admin/audit", match: ["/admin/audit"] }],
   },
 ];
 

@@ -577,6 +577,18 @@ export interface EvalFeedbackListResponse {
   feedbacks: EvalFeedback[];
 }
 
+/** 人工纠错入参：纠正结论（三态）+ 一句理由 */
+export interface EvalFeedbackCorrectIn {
+  value: "通过" | "不通过" | "不确定";
+  explanation: string;
+}
+
+/** 人工纠错结果：新增的 human 反馈 + 用例参考示例总数 */
+export interface EvalFeedbackCorrectResponse {
+  feedback: EvalFeedback;
+  few_shot_count: number;
+}
+
 export interface EvalRuleKey {
   key: string;
   name: string;
@@ -600,6 +612,8 @@ export interface EvalEvaluator {
   judge_max_tokens: number;
   few_shot: Record<string, unknown>[];
   code_key: string;
+  /** 挂载数据集（多对多）：跑某数据集的用例时默认带上挂载的评估器 */
+  dataset_ids: string[];
   version: number;
   enabled: boolean;
   creator: string;
@@ -628,6 +642,7 @@ export interface EvalEvaluatorIn {
   judge_max_tokens?: number;
   few_shot?: Record<string, unknown>[];
   code_key?: string;
+  dataset_ids?: string[];
   enabled?: boolean;
   creator?: string;
 }
@@ -768,6 +783,8 @@ export interface EvalRunRepetition {
   verdict: EvalFeedbackValue | "";
   critical_hit: boolean;
   reply: string;
+  /** 运行时输入快照：上下文历史 + 本轮输入，页面按对话渲染 */
+  input?: EvalExampleInput;
   route: string | null;
   mode: string | null;
   nodes: EvalRunNode[];
@@ -1205,9 +1222,9 @@ export interface ReleaseRollbackResult {
 }
 
 /* 评测集 · Dataset / Split / Example（对齐 LangSmith 术语）
-   后端 /api/eval/datasets、/api/eval/splits、/api/eval/examples，字段名照后端契约。 */
+   后端 /api/eval/datasets、/api/eval/examples，字段名照后端契约。 */
 
-/** Dataset：唯一一份用例的集合 */
+/** Dataset：一场景一集（LangSmith 语义），用例住一个集（家）+ 标签 */
 export interface EvalDataset {
   id: string;
   name: string;
@@ -1215,7 +1232,6 @@ export interface EvalDataset {
   /** 用例内容每改一次 +1，运行记录带 revision */
   revision?: number;
   example_count: number;
-  split_count: number;
   created_at: string;
   updated_at: string;
 }
@@ -1224,20 +1240,103 @@ export interface EvalDatasetListResponse {
   datasets: EvalDataset[];
 }
 
-/** Split（分组）：数据集内部的命名子集，一条用例可同时属于多个 */
-export interface EvalSplit {
-  id: string;
-  dataset_id: string;
-  name: string;
-  description: string;
-  order: number;
-  example_count: number;
-  created_at: string | null;
+/** 批跑实验（LangSmith experiment）：一份配置 × 一个数据集全量跑一遍；批跑起名 = 版本名 */
+
+/** 这次批跑用的配置：列表页一眼看出跑的是哪一版 */
+export interface EvalExperimentConfig {
+  model: string;
+  temperature: number | null;
+  prompt_versions: Record<string, string>;
+  node_configs: Record<string, EvalConfigNodeVars>;
+  evaluator_ids: string[];
+  evaluator_names: string[];
+  evaluator_keys: string[];
+  evaluator_source: string;
+  snapshot_id: number | null;
 }
 
-export interface EvalSplitListResponse {
-  splits: EvalSplit[];
-  examples: EvalExample[];
+/** 一个反馈键在某条用例上的结论：各轮一致给结论，不一致给「不稳定」 */
+export interface EvalExperimentKeyVerdict {
+  value: string;
+  rounds: string[];
+}
+
+/** 结果表的一行 = 一条用例 */
+export interface EvalExperimentRow {
+  case_id: string;
+  case_name: string;
+  run_id: number;
+  status: string;
+  rounds: number;
+  repetitions: number;
+  verdict: string;
+  pass_rate: number | null;
+  summary: EvalRunSummary | null;
+  key_verdicts: Record<string, EvalExperimentKeyVerdict>;
+}
+
+/** 按反馈键聚合：各状态的轮次数与通过率（只统计计分轮次） */
+export interface EvalExperimentKeyStats {
+  通过: number;
+  不通过: number;
+  不确定: number;
+  错误: number;
+  scored: number;
+  pass_rate: number | null;
+}
+
+export interface EvalExperiment {
+  id: number;
+  name: string;
+  dataset_id: string;
+  repetitions: number;
+  baseline_experiment_id: number | null;
+  status: string;
+  progress: { done_cases?: number; total?: number; current_case?: string; error?: string };
+  case_count: number;
+  done_cases: number;
+  created_at: string | null;
+  finished_at: string | null;
+  /** 池化多轮汇总（全成员运行的轮次合并，口径同单条运行） */
+  summary: EvalRunSummary | null;
+  /** 这次批跑用的配置与评估器 */
+  config: EvalExperimentConfig;
+  /** 按反馈键聚合的通过率（详情接口给，列表接口不给） */
+  key_stats?: Record<string, EvalExperimentKeyStats>;
+}
+
+export interface EvalExperimentDetail {
+  experiment: EvalExperiment;
+  members: EvalRun[];
+  /** 结果表：每条用例一行，含各反馈键的结论 */
+  rows: EvalExperimentRow[];
+}
+
+export interface EvalExperimentCompareRow {
+  case_id: string;
+  case_name: string;
+  base_verdict: string;
+  new_verdict: string;
+  /** 变好 / 变差 / 没变 / 新增 / 缺失 / 错误 */
+  delta: string;
+  base_run_id: number | null;
+  new_run_id: number | null;
+  /** 逐反馈键的变化：一个键变好不抵消另一个键变差 */
+  key_deltas: Record<string, string>;
+}
+
+export interface EvalExperimentCompare {
+  base: { id: number; name: string };
+  target: { id: number; name: string };
+  rows: EvalExperimentCompareRow[];
+  summary: Record<string, number>;
+  /** 逐反馈键的变化计数 */
+  key_deltas: Record<string, Record<string, number>>;
+  /** 两边按反馈键聚合的通过率 */
+  key_stats: {
+    base: Record<string, EvalExperimentKeyStats>;
+    target: Record<string, EvalExperimentKeyStats>;
+  };
 }
 
 /** 一条期望：文本 + 两个标签（评估器判据带 class/note） */
@@ -1276,11 +1375,18 @@ export interface EvalExpectedOutput {
   reference: string;
 }
 
+/** 参考示例（few-shot）：一条判例，verdict 与裁判输出契约同词表 */
+export interface EvalFewShot {
+  input: string;
+  output: string;
+  verdict: "pass" | "fail" | "unsure";
+  reason: string;
+}
+
 /** 新建用例的入参：字段与后端 EvalExampleCreate 一致 */
 export interface EvalExampleCreate {
   name: string;
   goal?: string;
-  split_ids?: string[];
   message: string;
   history?: { role: string; text: string }[];
   difficulty?: string;
@@ -1288,24 +1394,25 @@ export interface EvalExampleCreate {
   source?: string;
   /** 来源会话：Observe 存为用例时带上，可回溯 */
   source_session_id?: string;
-  /** 归属数据集；不传则后端取最早那一份 */
-  dataset_id?: string;
+  /** 家（一例一集）：必填 */
+  dataset_id: string;
   tags?: string[];
   creator?: string;
   /** 期望：新建时一起写入 */
   expected_output?: Partial<EvalExpectedOutput>;
+  /** 参考示例：新建时一起写入 */
+  few_shot?: EvalFewShot[];
 }
 
 /** Example：一条可编辑、可运行的评测样例 */
 export interface EvalExample {
   id: string;
+  /** 家（一例一集） */
   dataset_id: string;
+  /** 家的名字，展示用 */
+  dataset_name: string;
   name: string;
   goal: string;
-  /** 归属分组（多对多） */
-  split_ids: string[];
-  /** 归属分组名，展开显示用 */
-  split_names: string[];
   difficulty: string;
   risk: string;
   source: string;
@@ -1319,6 +1426,8 @@ export interface EvalExample {
   prev_version: string;
   input: EvalExampleInput;
   expected_output: EvalExpectedOutput;
+  /** 参考示例：人工纠错自动攒，运行时进裁判提示词 */
+  few_shot: EvalFewShot[];
 }
 
 export interface EvalExampleListResponse {
@@ -1411,7 +1520,7 @@ export type EvalExamplePatch = Partial<
     EvalExample,
     | "name"
     | "goal"
-    | "split_ids"
+    | "dataset_id"
     | "difficulty"
     | "risk"
     | "source"
@@ -1422,4 +1531,5 @@ export type EvalExamplePatch = Partial<
 > & {
   input?: EvalExampleInput;
   expected_output?: EvalExpectedOutput;
+  few_shot?: EvalFewShot[];
 };

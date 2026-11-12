@@ -89,6 +89,15 @@ class RescoreRequest(BaseModel):
     evaluator_ids: list[str] = Field(default_factory=list)
 
 
+class CorrectRequest(BaseModel):
+    value: str = Field(min_length=1, max_length=20)
+    explanation: str = Field(min_length=1, max_length=2000)
+
+
+# 纠错结论 → 裁判输出契约的 verdict 词表。
+CORRECT_VERDICTS = {"通过": "pass", "不通过": "fail", "不确定": "unsure"}
+
+
 # ---------------------------------------------------------------------------
 # 评估器解析与快照
 # ---------------------------------------------------------------------------
@@ -130,14 +139,27 @@ def _library_evaluator_rows(db: Session) -> list[EvalEvaluator]:
     )
 
 
+def _default_evaluator_rows(db: Session, dataset_id: str | None) -> list[EvalEvaluator]:
+    """默认判定组：用例的家（数据集）上挂载（且启用）的评估器；没挂的回落全部启用的。
+
+    LangSmith 绑定语义：挂载是「默认带上」不是禁令，显式指定评估器时不受挂载限制。
+    """
+    enabled = [row for row in _library_evaluator_rows(db) if row.enabled]
+    if dataset_id:
+        mounted = [row for row in enabled if dataset_id in set(row.dataset_ids or [])]
+        if mounted:
+            return mounted
+    return enabled
+
+
 def _resolve_evaluators(
-    db: Session, requested_ids: list[str]
+    db: Session, requested_ids: list[str], dataset_id: str | None = None
 ) -> tuple[list[dict], str]:
-    """选评估器：显式 id 优先；否则库里 enabled 的评估器；库空才用内置默认。
+    """选评估器：显式 id 优先；否则用例的家（数据集）挂载的启用评估器；库空才用内置默认。
 
     显式 id 支持库里真实 id（ev-xxx）与内置默认伪 id（default:<key>），可混传。
     没传时库里一个评估器都没有（新库/未 seed 的测试库）才回退 17 条内置默认；
-    source 取 "explicit"（显式）或 "default"（库里默认勾选 / 内置默认）。
+    source 取 "explicit"（显式）或 "default"（挂载默认 / 库里默认勾选 / 内置默认）。
     """
     if requested_ids:
         rows = (
@@ -181,7 +203,7 @@ def _resolve_evaluators(
     rows = _library_evaluator_rows(db)
     if rows:
         return [
-            _snapshot_from_model(row) for row in rows if row.enabled
+            _snapshot_from_model(row) for row in _default_evaluator_rows(db, dataset_id)
         ], "default"
     return _default_snapshots(), "default"
 
@@ -402,15 +424,20 @@ def _validate_snapshot_nodes(nodes: dict[str, EvalNodeVarsIn]) -> dict[str, dict
     return cleaned
 
 
-def _resolve_run_node_configs(
-    db: Session, payload: EvalRunRequest, global_model: str
+def _resolve_node_configs(
+    db: Session,
+    node_configs: dict[str, EvalNodeVarsIn],
+    snapshot_id: int | None,
+    repetitions: int | None,
+    global_model: str,
 ) -> tuple[dict[str, dict], int | None, int]:
-    """合并「快照 + 请求显式 node_configs」；返回 (节点变量, 快照 id, 轮次)。
+    """合并「快照 + 显式 node_configs」；返回 (节点变量, 快照 id, 轮次)。
 
-    快照给底、请求显式字段覆盖；没有快照时只带显式给出的节点，其余沿用当前值。
+    快照给底、显式字段覆盖；没有快照时只带显式给出的节点，其余沿用当前值。
+    单条测试与批跑共用这条口径。
     """
     explicit: dict[str, dict] = {}
-    for node_id, item in payload.node_configs.items():
+    for node_id, item in node_configs.items():
         if node_id not in llm_config.NODE_IDS:
             raise HTTPException(status_code=400, detail=f"未知节点：{node_id}")
         values = item.model_dump(exclude_none=True)
@@ -419,23 +446,35 @@ def _resolve_run_node_configs(
             explicit[node_id] = values
 
     snapshot_row: LLMRunConfigSnapshot | None = None
-    if payload.snapshot_id is not None:
-        snapshot_row = db.get(LLMRunConfigSnapshot, payload.snapshot_id)
+    if snapshot_id is not None:
+        snapshot_row = db.get(LLMRunConfigSnapshot, snapshot_id)
         if snapshot_row is None:
             raise HTTPException(status_code=404, detail="配置快照不存在")
 
     if snapshot_row is not None:
         snapshot_nodes = _snapshot_nodes(db, snapshot_row.payload, global_model)
-        node_configs = {
+        merged = {
             node_id: {**snapshot_nodes[node_id], **explicit.get(node_id, {})}
             for node_id in llm_config.NODE_IDS
         }
         snapshot_repetitions = _snapshot_repetitions(snapshot_row.payload)
     else:
-        node_configs = dict(explicit)
+        merged = dict(explicit)
         snapshot_repetitions = 1
-    repetitions = payload.repetitions or snapshot_repetitions
-    return node_configs, payload.snapshot_id, repetitions
+    return merged, snapshot_id, repetitions or snapshot_repetitions
+
+
+def _resolve_run_node_configs(
+    db: Session, payload: EvalRunRequest, global_model: str
+) -> tuple[dict[str, dict], int | None, int]:
+    """单条测试用：请求体 → (节点变量, 快照 id, 轮次)。"""
+    return _resolve_node_configs(
+        db,
+        payload.node_configs,
+        payload.snapshot_id,
+        payload.repetitions,
+        global_model,
+    )
 
 
 def _effective_node_configs(
@@ -496,6 +535,7 @@ def _feedback_out(row: EvalFeedback) -> dict:
 
 
 def _repetition_out(rep: EvalRunRepetition, feedbacks: list[EvalFeedback]) -> dict:
+    judge_input = rep.judge_input or {}
     return {
         "id": rep.id,
         "run_id": rep.run_id,
@@ -504,6 +544,11 @@ def _repetition_out(rep: EvalRunRepetition, feedbacks: list[EvalFeedback]) -> di
         "verdict": rep.verdict or "",
         "critical_hit": bool(rep.critical_hit),
         "reply": rep.reply or "",
+        # 运行时输入快照（judge_input），页面按对话渲染上下文 + 本轮输入
+        "input": {
+            "message": judge_input.get("message") or "",
+            "history": judge_input.get("history") or [],
+        },
         "route": rep.route,
         "mode": rep.mode,
         "nodes": list(rep.nodes or []),
@@ -736,6 +781,7 @@ def _execute_round(
     reply = str(result.get("reply") or "")
 
     expected = example.expected_output or {}
+    few_shot = list(example.few_shot or [])
     ctx = {
         "reply": reply,
         "message": message,
@@ -745,6 +791,7 @@ def _execute_round(
             if isinstance(turn, dict)
         ],
         "expected": expected,
+        "few_shot": few_shot,
         "tool_events": tool_events,
         "nodes": nodes,
         "model_calls": model_calls,
@@ -817,6 +864,7 @@ def _execute_round(
             "message": message,
             "history": ctx["history"],
             "expected": expected,
+            "few_shot": few_shot,
             "reply": reply,
             "tool_events": tool_events,
             "nodes": nodes,
@@ -983,7 +1031,9 @@ def run_case(
         if baseline is None or baseline.case_id != payload.case_id:
             raise HTTPException(status_code=400, detail="基线运行不存在或不属于该用例")
 
-    snapshots, source = _resolve_evaluators(db, payload.evaluator_ids)
+    snapshots, source = _resolve_evaluators(
+        db, payload.evaluator_ids, str(example.dataset_id or "") if example is not None else None
+    )
     node_configs, snapshot_id, repetitions = _resolve_run_node_configs(
         db, payload, cfg["model"]
     )
@@ -1056,18 +1106,26 @@ def run_case(
 @router.get("/run-config")
 def get_run_config(
     case_id: str | None = None,
+    dataset_id: str | None = None,
     db: Session = Depends(get_db),
     _user: User = Depends(require_roles("agent", "supervisor")),
 ):
-    """单次测试配置层的默认值：当前生效模型/温度/提示词版本 + 可选评估器 + 逐节点配置。"""
+    """单次测试配置层的默认值：当前生效模型/温度/提示词版本 + 可选评估器 + 逐节点配置。
+
+    传 case_id 或 dataset_id 都行：评估器默认勾选按它挂载的判定组走。
+    """
     cfg = get_model_config(db)
     versions = _current_prompt_versions(db, {})
-    # 评估器不由用例决定：默认勾选库里 enabled 的；库空时是 17 条内置默认。
+    # 默认勾选与 run-case 同口径：用例（或数据集）挂载的启用评估器并集；库空时是 17 条内置默认。
+    example = db.get(EvalExample, case_id) if case_id else None
+    case_dataset_id = (
+        str(example.dataset_id or "") if example is not None else (dataset_id or None)
+    )
     evaluator_ids: list[str] = []
     options: list[dict] = []
     rows = _library_evaluator_rows(db)
     if rows:
-        evaluator_ids = [row.id for row in rows if row.enabled]
+        evaluator_ids = [row.id for row in _default_evaluator_rows(db, case_dataset_id)]
         options = [
             {
                 "id": row.id,
@@ -1399,11 +1457,17 @@ def rescore_repetition(
         snapshots = all_snapshots
 
     judge_input = rep.judge_input or {}
+    # few-shot 用当前用例的（纠错会持续攒），老运行没有快照时回落 judge_input。
+    rescore_example = db.get(EvalExample, run.case_id) if run.case_id else None
+    few_shot = list(rescore_example.few_shot or []) if rescore_example is not None else []
+    if not few_shot:
+        few_shot = list(judge_input.get("few_shot") or [])
     ctx = {
         "reply": str(judge_input.get("reply") or rep.reply or ""),
         "message": str(judge_input.get("message") or ""),
         "history": judge_input.get("history") or [],
         "expected": judge_input.get("expected") or {},
+        "few_shot": few_shot,
         "tool_events": judge_input.get("tool_events") or rep.tool_events or [],
         "nodes": judge_input.get("nodes") or rep.nodes or [],
         "model_calls": judge_input.get("model_calls") or rep.model_calls or [],
@@ -1472,6 +1536,77 @@ def rescore_repetition(
         .all()
     )
     return {"repetition": _repetition_out(rep, rows)}
+
+
+@router.post("/feedbacks/{feedback_id}/correct")
+def correct_feedback(
+    feedback_id: int,
+    payload: CorrectRequest,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_roles("agent", "supervisor")),
+):
+    """人工纠错：新增一条 human 反馈（新批次），并把这条判例攒进所属用例的参考示例。"""
+    original = db.get(EvalFeedback, feedback_id)
+    if original is None:
+        raise HTTPException(status_code=404, detail="反馈不存在")
+    value = payload.value.strip()
+    if value not in CORRECT_VERDICTS:
+        raise HTTPException(status_code=400, detail="纠正结论只能是 通过 / 不通过 / 不确定")
+    explanation = payload.explanation.strip()
+    if not explanation:
+        raise HTTPException(status_code=400, detail="请写一句纠正理由")
+
+    rep = db.get(EvalRunRepetition, original.repetition_id)
+    run = db.get(EvalCaseRun, original.run_id)
+    example = db.get(EvalExample, run.case_id) if run is not None else None
+
+    # ① 纠正结论落一条 human 反馈：新批次、指回原条，历史不覆盖。
+    new_batch = int(original.batch or 1) + 1
+    row = EvalFeedback(
+        repetition_id=original.repetition_id,
+        run_id=original.run_id,
+        feedback_key=original.feedback_key,
+        evaluator_id=original.evaluator_id,
+        dimension=original.dimension,
+        value=value,
+        comment=explanation,
+        checks=[],
+        critical_hit=False,
+        source="human",
+        reviewer=(user.name or user.email or ""),
+        criteria_version=original.criteria_version,
+        batch=new_batch,
+        rescore_of=original.id,
+    )
+    db.add(row)
+
+    # ② 自动攒进所属用例的参考示例，后续判分会照它校准。
+    judge_input = (rep.judge_input or {}) if rep is not None else {}
+    input_text = str(judge_input.get("message") or "").strip()
+    if not input_text and example is not None:
+        input_text = str((example.input_payload or {}).get("message") or "").strip()
+    output_text = str(judge_input.get("reply") or "").strip()
+    if not output_text and rep is not None:
+        output_text = str(rep.reply or "").strip()
+    if example is not None:
+        example.few_shot = list(example.few_shot or []) + [
+            {
+                "input": input_text,
+                "output": output_text,
+                "verdict": CORRECT_VERDICTS[value],
+                "reason": explanation,
+            }
+        ]
+    # 顺手推进轮次的批次游标，避免下次重判复用同一批次号。
+    if rep is not None:
+        rep.latest_feedback_batch = max(int(rep.latest_feedback_batch or 1), new_batch)
+
+    db.commit()
+    db.refresh(row)
+    return {
+        "feedback": _feedback_out(row),
+        "few_shot_count": len(example.few_shot or []) if example is not None else 0,
+    }
 
 
 @router.get("/runs")
