@@ -1,9 +1,10 @@
-// 评测体系 · Dataset 页：三级页签 Datasets / Examples / Runs，对应数据集 → 用例 → 单次运行记录。
+// 评测体系 · Dataset 页：文件夹平铺（一级）→ 数据集详情（二级）→ 用例子页（三级），
+// 左上角面包屑逐级返回；另一条页签 Runs 管单次运行记录。
 //
 // 术语对齐 LangSmith：Dataset = 一场景一集，Example 住一个集（家）+ 标签，
-// 评估器挂载到数据集（默认判定组）；批跑实验（整集跑一遍）在 Experiment 页。
+// 评估器挂载到数据集（默认判定组）；批跑实验（整集跑一遍）在 Experiment 页发起。
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { useSearchParams } from "react-router-dom";
 import { api } from "../../api";
 import type {
   EvalDataset,
@@ -13,14 +14,16 @@ import type {
   EvalToolsResponse,
 } from "../../types";
 import ExampleCard, { baselineFromRuns } from "./ExampleCard";
-import EvalDatasetCard from "./EvalDatasetCard";
+import EvalDatasetModal from "./EvalDatasetModal";
 import EvalDatasets from "./EvalDatasets";
 import RunDetail from "./RunDetail";
 import ExampleForm, { emptyExampleForm, toExamplePayload } from "./ExampleForm";
 import type { ExampleFormValue } from "./ExampleForm";
 import "./evalset.css";
 
-type Tab = "datasets" | "examples" | "runs";
+type Tab = "dataset" | "runs";
+/** Dataset 页两层：文件夹平铺（卡片就地展开）→ 用例子页 */
+type DsView = "grid" | "examples";
 
 export const fmtTime = (iso: string | null) => (iso ? iso.replace("T", " ").slice(0, 16) : "—");
 
@@ -56,11 +59,12 @@ const flagText = (value: unknown) =>
   value === true || value === 1 ? "是" : value === false || value === 0 ? "否" : "—";
 
 export default function EvalSet() {
-  const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   /** Observe 那边存完用例会跳到 ?example=<用例 id> */
   const urlExample = searchParams.get("example") ?? "";
-  const [tab, setTab] = useState<Tab>("datasets");
+  const [tab, setTab] = useState<Tab>("dataset");
+  /** Dataset 页内部三层：文件夹平铺 → 数据集详情 → 用例子页 */
+  const [view, setView] = useState<DsView>("grid");
   const [datasets, setDatasets] = useState<EvalDataset[]>([]);
   const [examples, setExamples] = useState<EvalExample[]>([]);
   const [tools, setTools] = useState<EvalToolsResponse>({
@@ -69,8 +73,10 @@ export default function EvalSet() {
     levels: [],
   });
   const [latest, setLatest] = useState<Record<string, EvalLatestRun>>({});
-  /** 左栏选中的数据集（家）：右侧 Examples / Evaluators 都跟着它走 */
+  /** 当前打开的数据集（家）：用例层跟着它走 */
   const [activeDatasetId, setActiveDatasetId] = useState("");
+  /** 弹窗打开的数据集 id；空串表示没开窗 */
+  const [modalDatasetId, setModalDatasetId] = useState("");
   const [keyword, setKeyword] = useState("");
   const [riskFilter, setRiskFilter] = useState("全部");
   const [selectedId, setSelectedId] = useState("");
@@ -129,30 +135,39 @@ export default function EvalSet() {
       .catch(() => undefined);
   }, [loadDatasets]);
 
+  /** 用例列表按需拉：只有进到用例层才读，不用例的层级不占请求。 */
   useEffect(() => {
+    if (view !== "examples" || tab !== "dataset") return;
     void loadExamples();
-  }, [loadExamples]);
+  }, [view, tab, loadExamples]);
 
-  // 左栏选中态自愈：默认选第一个数据集；删掉的正在选中就回到第一个。
+  // 当前数据集自愈：删掉的正好是打开的那个，关窗、回到平铺
   useEffect(() => {
     if (!datasets.length) {
       if (activeDatasetId) setActiveDatasetId("");
+      if (modalDatasetId) setModalDatasetId("");
+      if (view !== "grid") setView("grid");
       return;
     }
     if (!datasets.some((item) => item.id === activeDatasetId)) {
       setActiveDatasetId(datasets[0].id);
+      if (view !== "grid") setView("grid");
     }
-  }, [datasets, activeDatasetId]);
+    if (modalDatasetId && !datasets.some((item) => item.id === modalDatasetId)) {
+      setModalDatasetId("");
+    }
+  }, [datasets, activeDatasetId, modalDatasetId, view]);
 
-  // 从 Observe 跳过来：切到 Examples，找到这条的家并选中它
+  // 从 Observe 跳过来：找到这条用例的家，进到它的用例层并选中它
   useEffect(() => {
     if (!urlExample) return;
-    setTab("examples");
     api
       .getEvalExamples()
       .then((resp) => {
         const hit = (resp.examples ?? []).find((item) => item.id === urlExample);
         if (hit) setActiveDatasetId(hit.dataset_id);
+        setTab("dataset");
+        setView("examples");
         setPendingSelectId(urlExample);
       })
       .catch(() => setPendingSelectId(urlExample));
@@ -213,6 +228,8 @@ export default function EvalSet() {
   };
 
   const activeDataset = datasets.find((item) => item.id === activeDatasetId) ?? null;
+  /** 浮窗打开的那个数据集 */
+  const modalDataset = datasets.find((item) => item.id === modalDatasetId) ?? null;
 
   const filtered = useMemo(() => {
     const needle = keyword.trim().toLowerCase();
@@ -272,7 +289,7 @@ export default function EvalSet() {
       setForm(emptyExampleForm());
       setCreating(false);
       setPendingSelectId(resp.example.id);
-      // 新用例有自己的家：把左栏切到它的家，它才看得见
+      // 新用例有自己的家：把当前数据集切到它的家，它才看得见
       setActiveDatasetId(resp.example.dataset_id);
       void loadExamples(resp.example.dataset_id);
       void loadDatasets();
@@ -319,11 +336,46 @@ export default function EvalSet() {
 
   const selected = filtered.find((item) => item.id === selectedId);
 
+  /** 面包屑：Dataset / 数据集名 / Examples，逐级可点回去。 */
+  const crumbs = (
+    <nav className="evs-crumbs" aria-label="面包屑">
+      <button
+        type="button"
+        className={view === "grid" ? "is-current" : ""}
+        onClick={() => setView("grid")}
+      >
+        Dataset
+      </button>
+      {view === "examples" && activeDataset ? (
+        <>
+          <span className="evs-crumbs__sep" aria-hidden="true">
+            /
+          </span>
+          <span className="evs-crumbs__current">{activeDataset.name}</span>
+          <span className="evs-crumbs__sep" aria-hidden="true">
+            /
+          </span>
+          <span className="evs-crumbs__current">Examples</span>
+        </>
+      ) : null}
+    </nav>
+  );
+
+  /** 进用例层：新建表单里的家锁定成当前数据集，不用再选。 */
+  const openCreateExample = () => {
+    setForm({ ...emptyExampleForm(), datasetId: activeDatasetId });
+    setFormError("");
+    setCreating(true);
+  };
+
   return (
     <div className="adm-page evs-page">
       <header className="adm-page-head">
         <div>
-          <h1 className="adm-page-title">Dataset</h1>
+          {tab === "dataset" ? crumbs : null}
+          <h1 className="adm-page-title">
+            {tab === "runs" ? "Runs" : view === "grid" ? "Dataset" : activeDataset?.name ?? "Dataset"}
+          </h1>
           <p className="adm-page-sub">
             一个场景一个数据集；一条 Example 住一个集，横切考题用标签。
           </p>
@@ -332,11 +384,8 @@ export default function EvalSet() {
 
       <div className="evs-tabbar">
         <nav className="evs-tabs">
-          <button type="button" className={tab === "datasets" ? "is-active" : ""} onClick={() => setTab("datasets")}>
-            Datasets
-          </button>
-          <button type="button" className={tab === "examples" ? "is-active" : ""} onClick={() => setTab("examples")}>
-            Examples
+          <button type="button" className={tab === "dataset" ? "is-active" : ""} onClick={() => setTab("dataset")}>
+            Dataset
           </button>
           <button type="button" className={tab === "runs" ? "is-active" : ""} onClick={() => setTab("runs")}>
             Runs
@@ -346,39 +395,31 @@ export default function EvalSet() {
 
       {load.error ? <p className="evc-error">读取失败：{load.error}</p> : null}
 
-      {tab === "datasets" ? (
-        <div className="evs-split">
-          <EvalDatasets
-            datasets={datasets}
-            selectedId={activeDatasetId}
-            onSelect={(item) => {
-              setActiveDatasetId(item.id);
-              setSelectedId("");
-              setCreating(false);
-            }}
-            onChanged={() => void loadDatasets()}
-          />
-          <div className="evs-right">
-            {activeDataset ? (
-              <EvalDatasetCard
-                key={activeDataset.id}
-                dataset={activeDataset}
-                examples={examples.filter((item) => item.dataset_id === activeDataset.id)}
-                loadingExamples={load.loading}
-                onOpenExample={(id) => {
-                  setCreating(false);
-                  setTab("examples");
-                  setPendingSelectId(id);
-                }}
-                onChanged={() => void loadDatasets()}
-                onExperimentStarted={() => navigate("/admin/eval")}
-              />
-            ) : null}
-          </div>
-        </div>
+      {tab === "dataset" && view === "grid" ? (
+        <EvalDatasets
+          datasets={datasets}
+          onOpen={(item) => setModalDatasetId(item.id)}
+          onChanged={() => void loadDatasets()}
+        />
       ) : null}
 
-      {tab === "examples" ? (
+      {tab === "dataset" && modalDataset ? (
+        <EvalDatasetModal
+          key={modalDataset.id}
+          dataset={modalDataset}
+          onClose={() => setModalDatasetId("")}
+          onOpenExamples={() => {
+            setActiveDatasetId(modalDataset.id);
+            setSelectedId("");
+            setCreating(false);
+            setModalDatasetId("");
+            setView("examples");
+          }}
+          onChanged={() => void loadDatasets()}
+        />
+      ) : null}
+
+      {tab === "dataset" && view === "examples" ? (
         <div className="evs-split">
           <aside className="evs-rail">
             <div className="evs-rail__tools">
@@ -438,11 +479,7 @@ export default function EvalSet() {
               <button
                 type="button"
                 className="adm-btn adm-btn--primary"
-                onClick={() => {
-                  setForm(emptyExampleForm());
-                  setFormError("");
-                  setCreating(true);
-                }}
+                onClick={openCreateExample}
               >
                 ＋ 新建
               </button>
@@ -463,6 +500,7 @@ export default function EvalSet() {
                   onChange={setForm}
                   datasets={datasets}
                   capabilities={tools.capabilities}
+                  omit={["datasetId"]}
                 />
                 <div className="evc-block__foot">{formActions}</div>
               </article>
