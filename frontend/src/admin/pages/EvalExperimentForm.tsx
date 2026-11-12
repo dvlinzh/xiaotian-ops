@@ -95,6 +95,8 @@ export default function EvalExperimentForm({
   const [config, setConfig] = useState<EvalRunConfig | null>(null);
   const [drafts, setDrafts] = useState<Record<string, NodeDraft>>({});
   const [evaluatorIds, setEvaluatorIds] = useState<string[]>([]);
+  /** 评估器清单默认收起：一行摘要 + 展开，别把整页撑高。 */
+  const [evalsOpen, setEvalsOpen] = useState(false);
   const [configSource, setConfigSource] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -124,12 +126,9 @@ export default function EvalExperimentForm({
   }, [datasetId, datasets, nameTouched]);
 
   const nodes = config?.nodes ?? [];
-  const ruleEvaluators = (config?.evaluator_options ?? []).filter(
-    (item) => item.type === "code",
-  );
-  const modelEvaluators = (config?.evaluator_options ?? []).filter(
-    (item) => item.type !== "code",
-  );
+  const evaluatorOptions = config?.evaluator_options ?? [];
+  const ruleEvaluators = evaluatorOptions.filter((item) => item.type === "code");
+  const modelEvaluators = evaluatorOptions.filter((item) => item.type !== "code");
   const baselineOptions = useMemo(
     () => experiments.filter((item) => item.dataset_id === datasetId && item.status === "done"),
     [experiments, datasetId],
@@ -245,15 +244,16 @@ export default function EvalExperimentForm({
     }
   };
 
-  const renderEvaluatorCard = (item: { id: string; name: string; feedback_key: string }) => {
+  const renderEvaluatorChip = (item: { id: string; name: string; feedback_key: string }) => {
     const on = evaluatorIds.includes(item.id);
     return (
-      <label className={`evc-evalcard${on ? " is-on" : ""}`} key={item.id}>
+      <label
+        className={`evx-evalchip${on ? " is-on" : ""}`}
+        key={item.id}
+        title={item.feedback_key}
+      >
         <input type="checkbox" checked={on} onChange={() => toggleEvaluator(item.id)} />
-        <span className="evc-evalcard__name">{item.name}</span>
-        <span className="evc-evalcard__meta">
-          <span className="evc-evalcard__key">{item.feedback_key}</span>
-        </span>
+        <span>{item.name}</span>
       </label>
     );
   };
@@ -449,68 +449,58 @@ export default function EvalExperimentForm({
         <div className="evx-start__block">
           <div className="evx-start__blockhead">
             <span className="evc-wz__label">评估器</span>
-            <span className="evc-chip">已选 {evaluatorIds.length}</span>
-            <span className="evc-spacer" />
-            <span className="evc-muted">
-              来源：{config?.evaluator_source === "explicit" ? "手动指定" : "数据集挂载"}
+            <span className="evc-chip">
+              已选 {evaluatorIds.length}/{evaluatorOptions.length}
             </span>
+            <span className="evc-muted">
+              规则 {ruleEvaluators.length} · 模型 {modelEvaluators.length} ·{" "}
+              {config?.evaluator_source === "explicit" ? "手动指定" : "数据集挂载"}
+            </span>
+            <span className="evc-spacer" />
+            <button
+              type="button"
+              className="evc-linkbtn"
+              onClick={() => setSectionEvaluators(evaluatorOptions.map((item) => item.id), true)}
+            >
+              全选
+            </button>
+            <button
+              type="button"
+              className="evc-linkbtn"
+              onClick={() => setSectionEvaluators(evaluatorOptions.map((item) => item.id), false)}
+            >
+              清空
+            </button>
+            <button
+              type="button"
+              className="evc-linkbtn"
+              onClick={() => setEvalsOpen((prev) => !prev)}
+            >
+              {evalsOpen ? "收起" : "展开"}
+            </button>
           </div>
-          {ruleEvaluators.length > 0 ? (
-            <>
-              <div className="evx-start__blockhead">
-                <span className="evc-muted">规则评分器</span>
-                <span className="evc-spacer" />
-                <button
-                  type="button"
-                  className="evc-linkbtn"
-                  onClick={() => setSectionEvaluators(ruleEvaluators.map((item) => item.id), true)}
-                >
-                  全选
-                </button>
-                <button
-                  type="button"
-                  className="evc-linkbtn"
-                  onClick={() =>
-                    setSectionEvaluators(ruleEvaluators.map((item) => item.id), false)
-                  }
-                >
-                  清空
-                </button>
-              </div>
-              <div className="evc-evalcards">
-                {ruleEvaluators.map((item) => renderEvaluatorCard(item))}
-              </div>
-            </>
-          ) : null}
-          {modelEvaluators.length > 0 ? (
-            <>
-              <div className="evx-start__blockhead">
-                <span className="evc-muted">模型评分器</span>
-                <span className="evc-spacer" />
-                <button
-                  type="button"
-                  className="evc-linkbtn"
-                  onClick={() => setSectionEvaluators(modelEvaluators.map((item) => item.id), true)}
-                >
-                  全选
-                </button>
-                <button
-                  type="button"
-                  className="evc-linkbtn"
-                  onClick={() =>
-                    setSectionEvaluators(modelEvaluators.map((item) => item.id), false)
-                  }
-                >
-                  清空
-                </button>
-              </div>
-              <div className="evc-evalcards">
-                {modelEvaluators.map((item) => renderEvaluatorCard(item))}
-              </div>
-            </>
-          ) : null}
-          {ruleEvaluators.length === 0 && modelEvaluators.length === 0 ? (
-            <p className="evc-muted">还没有评估器，先去 Evaluator 页建。</p>
+          {evalsOpen ? (
+            <div className="evx-evals">
+              {ruleEvaluators.length > 0 ? (
+                <div className="evx-evals__group">
+                  <span className="evx-evals__label">规则评分器</span>
+                  <div className="evx-evals__items">
+                    {ruleEvaluators.map((item) => renderEvaluatorChip(item))}
+                  </div>
+                </div>
+              ) : null}
+              {modelEvaluators.length > 0 ? (
+                <div className="evx-evals__group">
+                  <span className="evx-evals__label">模型评分器</span>
+                  <div className="evx-evals__items">
+                    {modelEvaluators.map((item) => renderEvaluatorChip(item))}
+                  </div>
+                </div>
+              ) : null}
+              {evaluatorOptions.length === 0 ? (
+                <p className="evc-muted">还没有评估器，先去 Evaluator 页建。</p>
+              ) : null}
+            </div>
           ) : null}
         </div>
 
