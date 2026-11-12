@@ -9,6 +9,7 @@ import type {
   EvalDataset,
   EvalExperiment,
   EvalNodeModelOption,
+  EvalNodePromptVersion,
   EvalRunConfig,
   EvalRunConfigNode,
 } from "../../types";
@@ -72,6 +73,23 @@ const initDrafts = (nodes: EvalRunConfigNode[]) => {
   return drafts;
 };
 
+const initPrompts = (nodes: EvalRunConfigNode[]) => {
+  const prompts: Record<string, EvalNodePromptVersion[]> = {};
+  nodes.forEach((node) => {
+    prompts[node.node_id] = [...node.prompts];
+  });
+  return prompts;
+};
+
+/** 新提示词版本号：取该节点现有版本号最大值 +1，如 think-v7 */
+const nextPromptVersion = (nodeId: string, prompts: EvalNodePromptVersion[]) => {
+  const numbers = prompts
+    .map((prompt) => Number((prompt.version.match(/(\d+)\s*$/) ?? [])[1] ?? ""))
+    .filter((value) => Number.isFinite(value));
+  const next = numbers.length > 0 ? Math.max(...numbers) + 1 : 1;
+  return `${nodeId}-v${next}`;
+};
+
 /** 版本名默认给一个带数据集与时间的，人可以直接改。 */
 const defaultName = (datasetName: string) => {
   const now = new Date();
@@ -94,11 +112,14 @@ export default function EvalExperimentForm({
   const [baselineId, setBaselineId] = useState<number | null>(null);
   const [config, setConfig] = useState<EvalRunConfig | null>(null);
   const [drafts, setDrafts] = useState<Record<string, NodeDraft>>({});
+  const [localPrompts, setLocalPrompts] = useState<Record<string, EvalNodePromptVersion[]>>({});
   const [evaluatorIds, setEvaluatorIds] = useState<string[]>([]);
-  /** 评估器清单默认收起：一行摘要 + 展开，别把整页撑高。 */
-  const [evalsOpen, setEvalsOpen] = useState(false);
+  /** 左边选中的节点：右边显示它的详细配置 */
+  const [activeNode, setActiveNode] = useState("");
+  const [promptDraft, setPromptDraft] = useState("");
+  const [promptDirty, setPromptDirty] = useState(false);
   const [configSource, setConfigSource] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
 
   /** 换数据集 → 重新取配置默认值：评估器默认勾该数据集挂载的判定组。 */
@@ -107,8 +128,11 @@ export default function EvalExperimentForm({
       const resp = await api.getEvalRunConfig(undefined, targetDatasetId || undefined);
       setConfig(resp);
       setDrafts(initDrafts(resp.nodes ?? []));
+      setLocalPrompts(initPrompts(resp.nodes ?? []));
       setEvaluatorIds([...(resp.evaluator_ids ?? [])]);
       setConfigSource("");
+      setPromptDirty(false);
+      setPromptDraft("");
     } catch (err) {
       setError(err instanceof Error ? err.message : "读取配置失败");
     }
@@ -133,6 +157,17 @@ export default function EvalExperimentForm({
     () => experiments.filter((item) => item.dataset_id === datasetId && item.status === "done"),
     [experiments, datasetId],
   );
+
+  /** 右边详情面板显示的节点：默认第一个 */
+  const activeNodeId = activeNode || nodes[0]?.node_id || "";
+  const activeNodeCfg = nodes.find((node) => node.node_id === activeNodeId) ?? null;
+  const activePrompts = activeNodeCfg
+    ? localPrompts[activeNodeCfg.node_id] ?? activeNodeCfg.prompts
+    : [];
+  const activeVersion = activeNodeCfg ? drafts[activeNodeCfg.node_id]?.promptVersion ?? "" : "";
+  const activeBody =
+    activePrompts.find((item) => item.version === activeVersion)?.body ?? "";
+  const promptText = promptDirty ? promptDraft : activeBody;
 
   const updateDraft = (nodeId: string, patch: Partial<NodeDraft>) =>
     setDrafts((prev) =>
@@ -220,10 +255,45 @@ export default function EvalExperimentForm({
     return result;
   };
 
+  /** 改提示词：正文改完存成新版本并选中。 */
+  const savePrompt = async (node: EvalRunConfigNode, body: string) => {
+    const trimmed = body.trim();
+    if (!trimmed || busy === "prompt") return;
+    setBusy("prompt");
+    setError("");
+    try {
+      const prompts = localPrompts[node.node_id] ?? [];
+      const version = nextPromptVersion(node.node_id, prompts);
+      const resp = await api.createLlmNodePrompt(node.node_id, { version, body: trimmed });
+      const created: EvalNodePromptVersion = {
+        version: resp.prompt?.version || version,
+        body: resp.prompt?.body || trimmed,
+        is_current: Boolean(resp.prompt?.is_current),
+        source: "库里版本",
+        created_by: resp.prompt?.created_by || "",
+        created_at: resp.prompt?.created_at ?? null,
+      };
+      setLocalPrompts((prev) => ({
+        ...prev,
+        [node.node_id]: [
+          ...(prev[node.node_id] ?? []).filter((item) => item.version !== created.version),
+          created,
+        ],
+      }));
+      updateDraft(node.node_id, { promptVersion: created.version });
+      setPromptDirty(false);
+      setPromptDraft("");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "保存提示词版本失败");
+    } finally {
+      setBusy("");
+    }
+  };
+
   const submit = async () => {
     const trimmed = name.trim();
     if (!trimmed || !datasetId || busy) return;
-    setBusy(true);
+    setBusy("run");
     setError("");
     try {
       const resp = await api.createEvalExperiment({
@@ -240,20 +310,17 @@ export default function EvalExperimentForm({
     } catch (err) {
       setError(err instanceof Error ? err.message : "开跑失败");
     } finally {
-      setBusy(false);
+      setBusy("");
     }
   };
 
-  const renderEvaluatorChip = (item: { id: string; name: string; feedback_key: string }) => {
+  const renderEvaluator = (item: { id: string; name: string; feedback_key: string }) => {
     const on = evaluatorIds.includes(item.id);
     return (
-      <label
-        className={`evx-evalchip${on ? " is-on" : ""}`}
-        key={item.id}
-        title={item.feedback_key}
-      >
+      <label className="evx-evalitem" key={item.id}>
         <input type="checkbox" checked={on} onChange={() => toggleEvaluator(item.id)} />
-        <span>{item.name}</span>
+        <span className="evx-evalitem__name">{item.name}</span>
+        <span className="evx-evalitem__key">{item.feedback_key}</span>
       </label>
     );
   };
@@ -270,70 +337,75 @@ export default function EvalExperimentForm({
           type="button"
           className="adm-btn adm-btn--sm adm-btn--primary"
           onClick={() => void submit()}
-          disabled={busy || !name.trim() || !datasetId || datasets.length === 0}
+          disabled={busy !== "" || !name.trim() || !datasetId || datasets.length === 0}
         >
-          {busy ? "开跑中…" : "开始实验"}
+          {busy === "run" ? "开跑中…" : "开始实验"}
         </button>
       </div>
 
       <div className="evx-start__body">
-        <div className="evc-wz__inputs">
-          <label className="evc-pick">
-            <span>数据集</span>
-            <select
-              className="adm-input"
-              value={datasetId}
-              onChange={(event) => setDatasetId(event.target.value)}
-            >
-              {datasets.length === 0 ? <option value="">还没有数据集</option> : null}
-              {datasets.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.name}（{item.example_count} 条）
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="evc-pick">
-            <span>版本名</span>
-            <input
-              className="adm-input"
-              value={name}
-              placeholder="版本名，如「退款提示词 v2」"
-              onChange={(event) => {
-                setNameTouched(true);
-                setName(event.target.value);
-              }}
-            />
-          </label>
-          <label className="evc-pick">
-            <span>轮次</span>
-            <select
-              className="adm-input"
-              value={repetitions}
-              onChange={(event) => setRepetitions(Number(event.target.value) || 1)}
-            >
-              {Array.from({ length: 10 }, (_, index) => index + 1).map((count) => (
-                <option key={count} value={count}>
-                  每条 {count} 轮
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="evc-pick">
-            <span>基线</span>
-            <select
-              className="adm-input"
-              value={baselineId ?? ""}
-              onChange={(event) => setBaselineId(Number(event.target.value) || null)}
-            >
-              <option value="">不对比</option>
-              {baselineOptions.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.name}
-                </option>
-              ))}
-            </select>
-          </label>
+        <div className="evx-start__block">
+          <div className="evx-start__blockhead">
+            <span className="evc-wz__label">跑什么</span>
+          </div>
+          <div className="evc-wz__inputs">
+            <label className="evc-pick">
+              <span>数据集</span>
+              <select
+                className="adm-input"
+                value={datasetId}
+                onChange={(event) => setDatasetId(event.target.value)}
+              >
+                {datasets.length === 0 ? <option value="">还没有数据集</option> : null}
+                {datasets.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.name}（{item.example_count} 条）
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="evc-pick">
+              <span>版本名</span>
+              <input
+                className="adm-input"
+                value={name}
+                placeholder="版本名，如「退款提示词 v2」"
+                onChange={(event) => {
+                  setNameTouched(true);
+                  setName(event.target.value);
+                }}
+              />
+            </label>
+            <label className="evc-pick">
+              <span>轮次</span>
+              <select
+                className="adm-input"
+                value={repetitions}
+                onChange={(event) => setRepetitions(Number(event.target.value) || 1)}
+              >
+                {Array.from({ length: 10 }, (_, index) => index + 1).map((count) => (
+                  <option key={count} value={count}>
+                    每条 {count} 轮
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="evc-pick">
+              <span>基线</span>
+              <select
+                className="adm-input"
+                value={baselineId ?? ""}
+                onChange={(event) => setBaselineId(Number(event.target.value) || null)}
+              >
+                <option value="">不对比</option>
+                {baselineOptions.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
         </div>
 
         <div className="evx-start__block">
@@ -361,87 +433,165 @@ export default function EvalExperimentForm({
           {nodes.length === 0 ? (
             <p className="evc-muted">读取配置中…</p>
           ) : (
-            <div className="evx-nodes">
-              {nodes.map((node) => {
-                const draft = drafts[node.node_id];
-                if (!draft) return null;
-                return (
-                  <div className="evx-node" key={node.node_id}>
-                    <div className="evx-node__head">
-                      <span className="evx-node__name">{node.name}</span>
-                      <span className="evc-mono evc-muted">{node.node_id}</span>
-                    </div>
-                    <div className="evc-wz__inputs">
-                      <label className="evc-pick">
-                        <span>配置</span>
-                        <select
-                          className="adm-input"
-                          value={draft.optionValue}
-                          disabled={node.model_options.length === 0}
-                          onChange={(event) => chooseModelOption(node, event.target.value)}
-                        >
-                          {node.model_options.length === 0 ? (
-                            <option value="">暂无可选配置</option>
-                          ) : null}
-                          {node.model_options.map((option) => (
-                            <option key={option.value} value={option.value}>
-                              {option.label}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                      <label className="evc-pick">
-                        <span>模型</span>
-                        <input
-                          className="adm-input"
-                          readOnly
-                          value={
-                            node.model_options.find((item) => item.value === draft.optionValue)
-                              ?.model ||
-                            node.current.model ||
-                            "—"
-                          }
-                        />
-                      </label>
-                      <label className="evc-pick">
-                        <span>温度</span>
-                        <input
-                          className="adm-input"
-                          type="number"
-                          min="0"
-                          max="2"
-                          step="0.1"
-                          value={draft.temperature}
-                          onChange={(event) =>
-                            updateDraft(node.node_id, { temperature: event.target.value })
-                          }
-                        />
-                      </label>
-                      <label className="evc-pick">
-                        <span>提示词版本</span>
-                        <select
-                          className="adm-input"
-                          value={draft.promptVersion}
-                          disabled={node.prompts.length === 0}
-                          onChange={(event) =>
-                            updateDraft(node.node_id, { promptVersion: event.target.value })
-                          }
-                        >
-                          {node.prompts.length === 0 ? (
-                            <option value="">暂无可选提示词</option>
-                          ) : null}
-                          {node.prompts.map((prompt) => (
-                            <option key={prompt.version} value={prompt.version}>
-                              {prompt.version}
-                              {prompt.is_current ? " · 当前生效" : ""}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
+            <div className="evx-config">
+              {/* 左：4 个节点 */}
+              <div className="evx-node-list">
+                {nodes.map((node) => {
+                  const on = node.node_id === activeNodeId;
+                  const version = drafts[node.node_id]?.promptVersion ?? "";
+                  return (
+                    <button
+                      type="button"
+                      key={node.node_id}
+                      className={`evx-node-item${on ? " is-on" : ""}`}
+                      onClick={() => {
+                        setActiveNode(node.node_id);
+                        setPromptDirty(false);
+                        setPromptDraft("");
+                      }}
+                    >
+                      <span className="evx-node-item__name">{node.name}</span>
+                      <span className="evx-node-item__meta">
+                        {version || node.node_id}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* 右：选中节点的详细配置 */}
+              {activeNodeCfg ? (
+                <div className="evx-node-detail">
+                  <div className="evx-node-detail__head">
+                    <span className="evx-node-detail__title">{activeNodeCfg.name}</span>
+                    <span className="evc-mono evc-muted">{activeNodeCfg.node_id}</span>
+                    <span className="evc-spacer" />
+                    <span className="evc-muted">
+                      {selectedVars(activeNodeCfg).model || "—"} · 温度{" "}
+                      {selectedVars(activeNodeCfg).temperature}
+                    </span>
+                  </div>
+                  <div className="evc-wz__inputs">
+                    <label className="evc-pick">
+                      <span>配置</span>
+                      <select
+                        className="adm-input"
+                        value={drafts[activeNodeCfg.node_id]?.optionValue ?? ""}
+                        disabled={activeNodeCfg.model_options.length === 0}
+                        onChange={(event) =>
+                          chooseModelOption(activeNodeCfg, event.target.value)
+                        }
+                      >
+                        {activeNodeCfg.model_options.length === 0 ? (
+                          <option value="">暂无可选配置</option>
+                        ) : null}
+                        {activeNodeCfg.model_options.map((item) => (
+                          <option key={item.value} value={item.value}>
+                            {item.label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="evc-pick">
+                      <span>温度</span>
+                      <input
+                        className="adm-input"
+                        type="number"
+                        min="0"
+                        max="2"
+                        step="0.1"
+                        value={drafts[activeNodeCfg.node_id]?.temperature ?? ""}
+                        onChange={(event) =>
+                          updateDraft(activeNodeCfg.node_id, { temperature: event.target.value })
+                        }
+                      />
+                    </label>
+                    <label className="evc-pick">
+                      <span>max_tokens</span>
+                      <input
+                        className="adm-input"
+                        type="number"
+                        min="64"
+                        step="64"
+                        value={drafts[activeNodeCfg.node_id]?.max_tokens ?? ""}
+                        onChange={(event) =>
+                          updateDraft(activeNodeCfg.node_id, { max_tokens: event.target.value })
+                        }
+                      />
+                    </label>
+                    <label className="evc-pick">
+                      <span>超时（秒）</span>
+                      <input
+                        className="adm-input"
+                        type="number"
+                        min="5"
+                        step="5"
+                        value={drafts[activeNodeCfg.node_id]?.timeout_s ?? ""}
+                        onChange={(event) =>
+                          updateDraft(activeNodeCfg.node_id, { timeout_s: event.target.value })
+                        }
+                      />
+                    </label>
+                  </div>
+                  <label className="evc-pick">
+                    <span>提示词版本</span>
+                    <select
+                      className="adm-input"
+                      value={activeVersion}
+                      disabled={activePrompts.length === 0}
+                      onChange={(event) => {
+                        updateDraft(activeNodeCfg.node_id, { promptVersion: event.target.value });
+                        setPromptDirty(false);
+                        setPromptDraft("");
+                      }}
+                    >
+                      {activePrompts.length === 0 ? (
+                        <option value="">暂无可选提示词</option>
+                      ) : null}
+                      {activePrompts.map((prompt) => (
+                        <option key={prompt.version} value={prompt.version}>
+                          {prompt.version}
+                          {prompt.is_current ? " · 当前生效" : ""}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <div className="evx-node-detail__prompt">
+                    <textarea
+                      className="adm-input"
+                      spellCheck={false}
+                      value={promptText}
+                      placeholder="改完存成新版本，本次实验就用新版本"
+                      onChange={(event) => {
+                        setPromptDraft(event.target.value);
+                        setPromptDirty(true);
+                      }}
+                    />
+                    <div className="evx-node__ops">
+                      <button
+                        type="button"
+                        className="adm-btn adm-btn--sm adm-btn--primary"
+                        disabled={busy !== "" || !promptDirty || !promptText.trim()}
+                        onClick={() => void savePrompt(activeNodeCfg, promptText)}
+                      >
+                        {busy === "prompt" ? "保存中…" : "保存为新版本"}
+                      </button>
+                      <button
+                        type="button"
+                        className="adm-btn adm-btn--sm adm-btn--ghost"
+                        disabled={!promptDirty}
+                        onClick={() => {
+                          setPromptDirty(false);
+                          setPromptDraft("");
+                        }}
+                      >
+                        还原
+                      </button>
+                      {promptDirty ? <span className="evc-chip evc-chip--warn">未保存</span> : null}
                     </div>
                   </div>
-                );
-              })}
+                </div>
+              ) : null}
             </div>
           )}
         </div>
@@ -449,11 +599,9 @@ export default function EvalExperimentForm({
         <div className="evx-start__block">
           <div className="evx-start__blockhead">
             <span className="evc-wz__label">评估器</span>
-            <span className="evc-chip">
-              已选 {evaluatorIds.length}/{evaluatorOptions.length}
-            </span>
             <span className="evc-muted">
-              规则 {ruleEvaluators.length} · 模型 {modelEvaluators.length} ·{" "}
+              已选 {evaluatorIds.length}/{evaluatorOptions.length} · 规则{" "}
+              {ruleEvaluators.length} · 模型 {modelEvaluators.length} ·{" "}
               {config?.evaluator_source === "explicit" ? "手动指定" : "数据集挂载"}
             </span>
             <span className="evc-spacer" />
@@ -471,37 +619,24 @@ export default function EvalExperimentForm({
             >
               清空
             </button>
-            <button
-              type="button"
-              className="evc-linkbtn"
-              onClick={() => setEvalsOpen((prev) => !prev)}
-            >
-              {evalsOpen ? "收起" : "展开"}
-            </button>
           </div>
-          {evalsOpen ? (
-            <div className="evx-evals">
-              {ruleEvaluators.length > 0 ? (
-                <div className="evx-evals__group">
-                  <span className="evx-evals__label">规则评分器</span>
-                  <div className="evx-evals__items">
-                    {ruleEvaluators.map((item) => renderEvaluatorChip(item))}
-                  </div>
-                </div>
-              ) : null}
-              {modelEvaluators.length > 0 ? (
-                <div className="evx-evals__group">
-                  <span className="evx-evals__label">模型评分器</span>
-                  <div className="evx-evals__items">
-                    {modelEvaluators.map((item) => renderEvaluatorChip(item))}
-                  </div>
-                </div>
-              ) : null}
-              {evaluatorOptions.length === 0 ? (
-                <p className="evc-muted">还没有评估器，先去 Evaluator 页建。</p>
-              ) : null}
-            </div>
-          ) : null}
+          <div className="evx-evals">
+            {ruleEvaluators.length > 0 ? (
+              <>
+                <div className="evx-evals__group">规则评分器 · {ruleEvaluators.length}</div>
+                {ruleEvaluators.map((item) => renderEvaluator(item))}
+              </>
+            ) : null}
+            {modelEvaluators.length > 0 ? (
+              <>
+                <div className="evx-evals__group">模型评分器 · {modelEvaluators.length}</div>
+                {modelEvaluators.map((item) => renderEvaluator(item))}
+              </>
+            ) : null}
+            {evaluatorOptions.length === 0 ? (
+              <p className="evc-muted">还没有评估器，先去 Evaluator 页建。</p>
+            ) : null}
+          </div>
         </div>
 
         {error ? <p className="evc-error">{error}</p> : null}

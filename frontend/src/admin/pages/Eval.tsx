@@ -14,7 +14,7 @@ import type {
 } from "../../types";
 import EvalExperimentForm from "./EvalExperimentForm";
 import RunDetail from "./RunDetail";
-import { deltaTone, fmtTime, passRateText } from "./EvalSet";
+import { deltaTone, passRateText } from "./EvalSet";
 import "./evalstudio.css";
 
 /** 四态与「不稳定」的语义色：通过绿、不确定与不稳定蓝、其余红；没有结论走中性。 */
@@ -32,6 +32,17 @@ const promptSummary = (versions: Record<string, string>) =>
     .filter(([, version]) => version)
     .map(([node, version]) => version)
     .join(" · ");
+
+/** 本地时间：库里存的是 naive UTC，不带 Z 会被当本地时间，这里补上再转。 */
+const fmtLocal = (iso: string | null) => {
+  if (!iso) return "—";
+  const date = new Date(/[Zz]|[+-]\d{2}:\d{2}$/.test(iso) ? iso : `${iso}Z`);
+  if (Number.isNaN(date.getTime())) return "—";
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(
+    date.getMinutes(),
+  )}`;
+};
 
 export default function Eval() {
   const [searchParams] = useSearchParams();
@@ -246,9 +257,12 @@ export default function Eval() {
 
       <section className="evs-detail">
         <div className="evs-runs__bar">
-          <strong>实验结果</strong>
+          <strong className="evx-nowrap">实验结果</strong>
+          <span className="evc-muted">
+            {experiments.rows.length} 次 · {running ? "有批跑在跑" : "都已跑完"}
+          </span>
           <select
-            className="adm-input"
+            className="adm-input evx-filter"
             value={datasetFilter}
             aria-label="按数据集筛选"
             onChange={(event) => setDatasetFilter(event.target.value)}
@@ -261,7 +275,6 @@ export default function Eval() {
             ))}
           </select>
           <span className="evc-spacer" />
-          {running ? <span className="evc-chip evc-chip--warn">有批跑在跑</span> : null}
           <button type="button" className="evc-linkbtn" onClick={() => void loadExperiments()}>
             刷新
           </button>
@@ -273,17 +286,17 @@ export default function Eval() {
             <table className="adm-table evx-table">
               <thead>
                 <tr>
-                  <th aria-label="展开" />
-                  <th>版本名</th>
-                  <th>数据集</th>
-                  <th>配置</th>
-                  <th>评估器</th>
-                  <th>轮次</th>
-                  <th>状态 / 进度</th>
-                  <th>通过率</th>
-                  <th>与基线</th>
-                  <th>时间</th>
-                  <th aria-label="操作" />
+                  <th className="evx-col evx-col--caret" aria-label="展开" />
+                  <th className="evx-col evx-col--name">版本名</th>
+                  <th className="evx-col evx-col--dataset">数据集</th>
+                  <th className="evx-col evx-col--config">配置</th>
+                  <th className="evx-col evx-col--evals">评估器</th>
+                  <th className="evx-col evx-col--rounds">轮次</th>
+                  <th className="evx-col evx-col--status">状态 / 进度</th>
+                  <th className="evx-col evx-col--rate">通过率</th>
+                  <th className="evx-col evx-col--baseline">与基线</th>
+                  <th className="evx-col evx-col--time">时间</th>
+                  <th className="evx-col evx-col--ops" aria-label="操作" />
                 </tr>
               </thead>
               <tbody>
@@ -292,6 +305,9 @@ export default function Eval() {
                   const config = experiment.config;
                   const delta = baselineDelta(experiment);
                   const evaluatorText = (config?.evaluator_names ?? []).join("、");
+                  const configText = [config?.model || "—", promptSummary(config?.prompt_versions)]
+                    .filter(Boolean)
+                    .join(" · ");
                   return (
                     <Fragment key={experiment.id}>
                       <tr
@@ -301,21 +317,20 @@ export default function Eval() {
                         <td className="evs-runs__caret">
                           <span className="evc-rcard__caret">{open ? "▾" : "▸"}</span>
                         </td>
-                        <td>
-                          {experiment.name}
+                        <td title={experiment.name}>
+                          <span className="evx-ellipsis">{experiment.name}</span>
                           {experiment.baseline_experiment_id ? (
                             <span className="evc-chip evc-chip--ghost">基线</span>
                           ) : null}
                         </td>
-                        <td>{datasetName(experiment.dataset_id)}</td>
-                        <td className="evx-config">
-                          <span className="evc-mono">{config?.model || "—"}</span>
-                          <span className="evc-muted">{promptSummary(config?.prompt_versions)}</span>
+                        <td title={datasetName(experiment.dataset_id)}>
+                          <span className="evx-ellipsis">{datasetName(experiment.dataset_id)}</span>
+                        </td>
+                        <td title={configText}>
+                          <span className="evx-ellipsis evc-mono">{configText}</span>
                         </td>
                         <td title={evaluatorText}>
-                          {config?.evaluator_names?.length
-                            ? `${config.evaluator_names.length} 个 · ${evaluatorText}`
-                            : "—"}
+                          {config?.evaluator_names?.length ? `${config.evaluator_names.length} 个` : "—"}
                         </td>
                         <td>{experiment.repetitions}</td>
                         <td>
@@ -345,8 +360,10 @@ export default function Eval() {
                             "—"
                           )}
                         </td>
-                        <td>{fmtTime(experiment.created_at)}</td>
-                        <td>
+                        <td title={fmtLocal(experiment.created_at)}>
+                          <span className="evx-nowrap">{fmtLocal(experiment.created_at)}</span>
+                        </td>
+                        <td className="evx-ops">
                           <button
                             type="button"
                             className="evc-linkbtn"
@@ -403,15 +420,15 @@ export default function Eval() {
                                 </div>
                                 {keyColumns.length > 0 ? (
                                   <div className="adm-table-wrap">
-                                    <table className="adm-table evx-table">
+                                    <table className="adm-table evx-matrix">
                                       <thead>
                                         <tr>
-                                          <th>用例</th>
+                                          <th className="evx-col evx-col--case">用例</th>
                                           {keyColumns.map((key) => (
                                             <th key={key}>{key}</th>
                                           ))}
-                                          <th>轮次</th>
-                                          <th>结论</th>
+                                          <th className="evx-col evx-col--rounds">轮次</th>
+                                          <th className="evx-col evx-col--rate">结论</th>
                                           <th aria-label="明细" />
                                         </tr>
                                       </thead>
@@ -563,10 +580,10 @@ export default function Eval() {
                   </div>
                 ) : null}
                 <div className="adm-table-wrap">
-                  <table className="adm-table evx-table">
+                  <table className="adm-table evx-matrix">
                     <thead>
                       <tr>
-                        <th>用例</th>
+                        <th className="evx-col evx-col--case">用例</th>
                         <th>基线结论</th>
                         <th>新结论</th>
                         <th>变化</th>
