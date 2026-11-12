@@ -1241,6 +1241,50 @@ export interface EvalDatasetListResponse {
 }
 
 /** 批跑实验（LangSmith experiment）：一份配置 × 一个数据集全量跑一遍；批跑起名 = 版本名 */
+
+/** 这次批跑用的配置：列表页一眼看出跑的是哪一版 */
+export interface EvalExperimentConfig {
+  model: string;
+  temperature: number | null;
+  prompt_versions: Record<string, string>;
+  node_configs: Record<string, EvalConfigNodeVars>;
+  evaluator_ids: string[];
+  evaluator_names: string[];
+  evaluator_keys: string[];
+  evaluator_source: string;
+  snapshot_id: number | null;
+}
+
+/** 一个反馈键在某条用例上的结论：各轮一致给结论，不一致给「不稳定」 */
+export interface EvalExperimentKeyVerdict {
+  value: string;
+  rounds: string[];
+}
+
+/** 结果表的一行 = 一条用例 */
+export interface EvalExperimentRow {
+  case_id: string;
+  case_name: string;
+  run_id: number;
+  status: string;
+  rounds: number;
+  repetitions: number;
+  verdict: string;
+  pass_rate: number | null;
+  summary: EvalRunSummary | null;
+  key_verdicts: Record<string, EvalExperimentKeyVerdict>;
+}
+
+/** 按反馈键聚合：各状态的轮次数与通过率（只统计计分轮次） */
+export interface EvalExperimentKeyStats {
+  通过: number;
+  不通过: number;
+  不确定: number;
+  错误: number;
+  scored: number;
+  pass_rate: number | null;
+}
+
 export interface EvalExperiment {
   id: number;
   name: string;
@@ -1255,11 +1299,17 @@ export interface EvalExperiment {
   finished_at: string | null;
   /** 池化多轮汇总（全成员运行的轮次合并，口径同单条运行） */
   summary: EvalRunSummary | null;
+  /** 这次批跑用的配置与评估器 */
+  config: EvalExperimentConfig;
+  /** 按反馈键聚合的通过率（详情接口给，列表接口不给） */
+  key_stats?: Record<string, EvalExperimentKeyStats>;
 }
 
 export interface EvalExperimentDetail {
   experiment: EvalExperiment;
   members: EvalRun[];
+  /** 结果表：每条用例一行，含各反馈键的结论 */
+  rows: EvalExperimentRow[];
 }
 
 export interface EvalExperimentCompareRow {
@@ -1271,6 +1321,8 @@ export interface EvalExperimentCompareRow {
   delta: string;
   base_run_id: number | null;
   new_run_id: number | null;
+  /** 逐反馈键的变化：一个键变好不抵消另一个键变差 */
+  key_deltas: Record<string, string>;
 }
 
 export interface EvalExperimentCompare {
@@ -1278,6 +1330,13 @@ export interface EvalExperimentCompare {
   target: { id: number; name: string };
   rows: EvalExperimentCompareRow[];
   summary: Record<string, number>;
+  /** 逐反馈键的变化计数 */
+  key_deltas: Record<string, Record<string, number>>;
+  /** 两边按反馈键聚合的通过率 */
+  key_stats: {
+    base: Record<string, EvalExperimentKeyStats>;
+    target: Record<string, EvalExperimentKeyStats>;
+  };
 }
 
 /** 一条期望：文本 + 两个标签（评估器判据带 class/note） */

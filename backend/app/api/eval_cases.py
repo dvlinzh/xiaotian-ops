@@ -424,15 +424,20 @@ def _validate_snapshot_nodes(nodes: dict[str, EvalNodeVarsIn]) -> dict[str, dict
     return cleaned
 
 
-def _resolve_run_node_configs(
-    db: Session, payload: EvalRunRequest, global_model: str
+def _resolve_node_configs(
+    db: Session,
+    node_configs: dict[str, EvalNodeVarsIn],
+    snapshot_id: int | None,
+    repetitions: int | None,
+    global_model: str,
 ) -> tuple[dict[str, dict], int | None, int]:
-    """合并「快照 + 请求显式 node_configs」；返回 (节点变量, 快照 id, 轮次)。
+    """合并「快照 + 显式 node_configs」；返回 (节点变量, 快照 id, 轮次)。
 
-    快照给底、请求显式字段覆盖；没有快照时只带显式给出的节点，其余沿用当前值。
+    快照给底、显式字段覆盖；没有快照时只带显式给出的节点，其余沿用当前值。
+    单条测试与批跑共用这条口径。
     """
     explicit: dict[str, dict] = {}
-    for node_id, item in payload.node_configs.items():
+    for node_id, item in node_configs.items():
         if node_id not in llm_config.NODE_IDS:
             raise HTTPException(status_code=400, detail=f"未知节点：{node_id}")
         values = item.model_dump(exclude_none=True)
@@ -441,23 +446,35 @@ def _resolve_run_node_configs(
             explicit[node_id] = values
 
     snapshot_row: LLMRunConfigSnapshot | None = None
-    if payload.snapshot_id is not None:
-        snapshot_row = db.get(LLMRunConfigSnapshot, payload.snapshot_id)
+    if snapshot_id is not None:
+        snapshot_row = db.get(LLMRunConfigSnapshot, snapshot_id)
         if snapshot_row is None:
             raise HTTPException(status_code=404, detail="配置快照不存在")
 
     if snapshot_row is not None:
         snapshot_nodes = _snapshot_nodes(db, snapshot_row.payload, global_model)
-        node_configs = {
+        merged = {
             node_id: {**snapshot_nodes[node_id], **explicit.get(node_id, {})}
             for node_id in llm_config.NODE_IDS
         }
         snapshot_repetitions = _snapshot_repetitions(snapshot_row.payload)
     else:
-        node_configs = dict(explicit)
+        merged = dict(explicit)
         snapshot_repetitions = 1
-    repetitions = payload.repetitions or snapshot_repetitions
-    return node_configs, payload.snapshot_id, repetitions
+    return merged, snapshot_id, repetitions or snapshot_repetitions
+
+
+def _resolve_run_node_configs(
+    db: Session, payload: EvalRunRequest, global_model: str
+) -> tuple[dict[str, dict], int | None, int]:
+    """单条测试用：请求体 → (节点变量, 快照 id, 轮次)。"""
+    return _resolve_node_configs(
+        db,
+        payload.node_configs,
+        payload.snapshot_id,
+        payload.repetitions,
+        global_model,
+    )
 
 
 def _effective_node_configs(
@@ -1089,15 +1106,21 @@ def run_case(
 @router.get("/run-config")
 def get_run_config(
     case_id: str | None = None,
+    dataset_id: str | None = None,
     db: Session = Depends(get_db),
     _user: User = Depends(require_roles("agent", "supervisor")),
 ):
-    """单次测试配置层的默认值：当前生效模型/温度/提示词版本 + 可选评估器 + 逐节点配置。"""
+    """单次测试配置层的默认值：当前生效模型/温度/提示词版本 + 可选评估器 + 逐节点配置。
+
+    传 case_id 或 dataset_id 都行：评估器默认勾选按它挂载的判定组走。
+    """
     cfg = get_model_config(db)
     versions = _current_prompt_versions(db, {})
-    # 默认勾选与 run-case 同口径：用例 split 挂载的启用评估器并集；库空时是 17 条内置默认。
+    # 默认勾选与 run-case 同口径：用例（或数据集）挂载的启用评估器并集；库空时是 17 条内置默认。
     example = db.get(EvalExample, case_id) if case_id else None
-    case_dataset_id = str(example.dataset_id or "") if example is not None else None
+    case_dataset_id = (
+        str(example.dataset_id or "") if example is not None else (dataset_id or None)
+    )
     evaluator_ids: list[str] = []
     options: list[dict] = []
     rows = _library_evaluator_rows(db)

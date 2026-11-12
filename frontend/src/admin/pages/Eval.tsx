@@ -1,13 +1,37 @@
-// 评测体系 · Experiment：批跑实验 = 一份配置 × 一个数据集全量跑一遍，成员是单条运行。
+// 评测体系 · Experiment：批跑实验 = 一份配置 × 一个数据集全量跑一遍。
 //
-// 列表可展开看成员单条运行、与同数据集的批跑做基线对比、删除（连成员一起删）；
-// 在 Dataset 页数据集卡上点「跑批测」发起，批跑起名 = 版本名。
-import { Fragment, useCallback, useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+// 页面对齐 LangSmith 的实验页：上面是实验列表（配置、评估器、进度、通过率、与基线的差），
+// 展开看「用例 × 反馈键」的结果表，点行看单条运行明细；对比面板并排两次批跑，
+// 逐用例与逐反馈键给红绿变化。
+import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "../../api";
-import type { EvalDataset, EvalExperiment, EvalExperimentCompare, EvalRun } from "../../types";
+import type {
+  EvalDataset,
+  EvalExperiment,
+  EvalExperimentCompare,
+  EvalExperimentDetail,
+  EvalRun,
+} from "../../types";
+import EvalExperimentForm from "./EvalExperimentForm";
+import RunDetail from "./RunDetail";
 import { deltaTone, fmtTime, passRateText } from "./EvalSet";
-import "./evalset.css";
+import "./evalstudio.css";
+
+/** 四态与「不稳定」的语义色：通过绿、不确定与不稳定蓝、其余红；没有结论走中性。 */
+const verdictTone = (value: string) =>
+  value === "通过"
+    ? "ok"
+    : value === "不通过" || value === "错误"
+      ? "bad"
+      : value === "不确定" || value === "不稳定"
+        ? "warn"
+        : "none";
+
+const promptSummary = (versions: Record<string, string>) =>
+  Object.entries(versions ?? {})
+    .filter(([, version]) => version)
+    .map(([node, version]) => version)
+    .join(" · ");
 
 export default function Eval() {
   const [datasets, setDatasets] = useState<EvalDataset[]>([]);
@@ -16,19 +40,28 @@ export default function Eval() {
     error: string;
     rows: EvalExperiment[];
   }>({ loading: true, error: "", rows: [] });
-  const [experimentMembers, setExperimentMembers] = useState<Record<number, EvalRun[]>>({});
-  const [compareFor, setCompareFor] = useState<number | null>(null);
-  const [compareBaseline, setCompareBaseline] = useState<number | null>(null);
+  const [datasetFilter, setDatasetFilter] = useState("");
+  const [formOpen, setFormOpen] = useState(false);
+  const [expandedId, setExpandedId] = useState<number | null>(null);
+  const [detail, setDetail] = useState<{
+    loading: boolean;
+    error: string;
+    data: EvalExperimentDetail | null;
+  }>({ loading: false, error: "", data: null });
+  const [detailRunId, setDetailRunId] = useState<number | null>(null);
+  const [verdictFilter, setVerdictFilter] = useState("全部");
+  const [keyword, setKeyword] = useState("");
   const [compare, setCompare] = useState<{
+    forId: number | null;
+    baselineId: number | null;
     loading: boolean;
     error: string;
     data: EvalExperimentCompare | null;
-  }>({ loading: false, error: "", data: null });
+  }>({ forId: null, baselineId: null, loading: false, error: "", data: null });
 
   const loadExperiments = useCallback(async () => {
-    setExperiments((prev) => ({ ...prev, loading: true, error: "" }));
     try {
-      const resp = await api.getEvalExperiments();
+      const resp = await api.getEvalExperiments(datasetFilter || undefined);
       setExperiments({ loading: false, error: "", rows: resp.experiments ?? [] });
     } catch (err) {
       setExperiments({
@@ -37,7 +70,7 @@ export default function Eval() {
         rows: [],
       });
     }
-  }, []);
+  }, [datasetFilter]);
 
   useEffect(() => {
     void loadExperiments();
@@ -47,57 +80,89 @@ export default function Eval() {
       .catch(() => undefined);
   }, [loadExperiments]);
 
-  /** 展开实验看成员单条运行（懒加载，再点收起）。 */
-  const expandExperiment = async (experiment: EvalExperiment) => {
-    if (experimentMembers[experiment.id]) {
-      setExperimentMembers((prev) => {
-        const next = { ...prev };
-        delete next[experiment.id];
-        return next;
-      });
+  // 有批跑在跑就轮询：进度条要自己走，不靠人点刷新。
+  const running = experiments.rows.some((item) => item.status === "running");
+  useEffect(() => {
+    if (!running) return;
+    const timer = window.setInterval(() => void loadExperiments(), 3000);
+    return () => window.clearInterval(timer);
+  }, [running, loadExperiments]);
+
+  const openDetail = async (experiment: EvalExperiment) => {
+    if (expandedId === experiment.id) {
+      setExpandedId(null);
       return;
     }
+    setExpandedId(experiment.id);
+    setDetail({ loading: true, error: "", data: null });
+    setDetailRunId(null);
+    setVerdictFilter("全部");
+    setKeyword("");
     try {
       const resp = await api.getEvalExperiment(experiment.id);
-      setExperimentMembers((prev) => ({ ...prev, [experiment.id]: resp.members ?? [] }));
+      setDetail({ loading: false, error: "", data: resp });
     } catch (err) {
-      setExperiments((prev) => ({
-        ...prev,
-        error: err instanceof Error ? err.message : "读取成员失败",
-      }));
+      setDetail({
+        loading: false,
+        error: err instanceof Error ? err.message : "读取结果失败",
+        data: null,
+      });
     }
   };
 
   const openCompare = (experiment: EvalExperiment) => {
-    setCompareFor(experiment.id);
-    setCompareBaseline(null);
-    setCompare({ loading: false, error: "", data: null });
+    setCompare({
+      forId: experiment.id,
+      baselineId: experiment.baseline_experiment_id,
+      loading: false,
+      error: "",
+      data: null,
+    });
   };
 
+  const setCompareBaseline = (baselineId: number | null) =>
+    setCompare((prev) => ({ ...prev, baselineId }));
+
   useEffect(() => {
-    if (!compareFor || !compareBaseline) return;
+    if (!compare.forId || !compare.baselineId) return;
     setCompare((prev) => ({ ...prev, loading: true, error: "" }));
     api
-      .compareEvalExperiments(compareFor, compareBaseline)
-      .then((data) => setCompare({ loading: false, error: "", data }))
+      .compareEvalExperiments(compare.forId, compare.baselineId)
+      .then((data) => setCompare((prev) => ({ ...prev, loading: false, error: "", data })))
       .catch((err) =>
-        setCompare({
+        setCompare((prev) => ({
+          ...prev,
           loading: false,
           error: err instanceof Error ? err.message : "对比失败",
           data: null,
-        }),
+        })),
       );
-  }, [compareFor, compareBaseline]);
+  }, [compare.forId, compare.baselineId]);
+
+  const rememberBaseline = async () => {
+    if (!compare.forId) return;
+    try {
+      await api.setEvalExperimentBaseline(compare.forId, compare.baselineId);
+      await loadExperiments();
+    } catch (err) {
+      setCompare((prev) => ({
+        ...prev,
+        error: err instanceof Error ? err.message : "记住基线失败",
+      }));
+    }
+  };
 
   const removeExperiment = async (experiment: EvalExperiment) => {
-    if (!window.confirm(`删掉批跑「${experiment.name}」？\n成员单条运行与判定记录一起删。`)) {
+    if (
+      !window.confirm(`删掉批跑「${experiment.name}」？\n成员单条运行与判定记录一起删。`)
+    ) {
       return;
     }
     try {
       await api.deleteEvalExperiment(experiment.id);
-      setExperimentMembers({});
-      setCompareFor((prev) => (prev === experiment.id ? null : prev));
-      void loadExperiments();
+      if (expandedId === experiment.id) setExpandedId(null);
+      setCompare((prev) => ({ ...prev, forId: null, data: null }));
+      await loadExperiments();
     } catch (err) {
       setExperiments((prev) => ({
         ...prev,
@@ -106,24 +171,93 @@ export default function Eval() {
     }
   };
 
+  const datasetName = (id: string) =>
+    datasets.find((item) => item.id === id)?.name ?? "—";
+
+  /** 与基线比：通过率差多少个百分点。 */
+  const baselineDelta = (experiment: EvalExperiment) => {
+    if (!experiment.baseline_experiment_id) return null;
+    const base = experiments.rows.find(
+      (item) => item.id === experiment.baseline_experiment_id,
+    );
+    const rate = experiment.summary?.pass_rate;
+    const baseRate = base?.summary?.pass_rate;
+    if (rate == null || baseRate == null) return null;
+    return { base, delta: rate - baseRate };
+  };
+
+  // 结果表：列 = 每个反馈键，行 = 每条用例。
+  const keyColumns = useMemo(() => {
+    const keys = new Set<string>();
+    (detail.data?.rows ?? []).forEach((row) =>
+      Object.keys(row.key_verdicts ?? {}).forEach((key) => keys.add(key)),
+    );
+    return Array.from(keys).sort();
+  }, [detail.data]);
+
+  const visibleRows = useMemo(() => {
+    const rows = detail.data?.rows ?? [];
+    return rows.filter((row) => {
+      if (verdictFilter !== "全部") {
+        const hit =
+          (row.verdict && row.verdict === verdictFilter) ||
+          keyColumns.some(
+            (key) => row.key_verdicts?.[key]?.value === verdictFilter,
+          );
+        if (!hit) return false;
+      }
+      if (keyword.trim()) {
+        const text = `${row.case_id} ${row.case_name}`.toLowerCase();
+        if (!text.includes(keyword.trim().toLowerCase())) return false;
+      }
+      return true;
+    });
+  }, [detail.data, verdictFilter, keyword, keyColumns]);
+
+  const memberRun = (runId: number): EvalRun | undefined =>
+    (detail.data?.members ?? []).find((member) => member.id === runId);
+
+  const compareBase = compare.data?.base;
+  const compareTarget = compare.data?.target;
+  const compareData = compare.data;
+
   return (
-    <div className="adm-page evs-page">
+    <div className="adm-page evs-page evx-page">
       <header className="adm-page-head">
         <div>
           <h1 className="adm-page-title">Experiment</h1>
           <p className="adm-page-sub">一份配置 × 一个数据集全量跑一遍；批跑起名 = 版本名。</p>
         </div>
         <div className="adm-page-actions">
-          <Link className="adm-btn adm-btn--sm adm-btn--ghost" to="/admin/evalset">
-            去 Dataset 跑批测
-          </Link>
+          <button
+            type="button"
+            className="adm-btn adm-btn--sm adm-btn--primary"
+            onClick={() => setFormOpen(true)}
+            disabled={datasets.length === 0}
+          >
+            新建实验
+          </button>
         </div>
       </header>
 
       <section className="evs-detail">
         <div className="evs-runs__bar">
           <strong>批跑实验</strong>
+          <select
+            className="adm-input"
+            value={datasetFilter}
+            aria-label="按数据集筛选"
+            onChange={(event) => setDatasetFilter(event.target.value)}
+          >
+            <option value="">全部数据集</option>
+            {datasets.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.name}
+              </option>
+            ))}
+          </select>
           <span className="evc-spacer" />
+          {running ? <span className="evc-chip evc-chip--warn">有批跑在跑</span> : null}
           <button type="button" className="evc-linkbtn" onClick={() => void loadExperiments()}>
             刷新
           </button>
@@ -132,35 +266,54 @@ export default function Eval() {
         {experiments.loading ? <p className="evc-muted">读取中…</p> : null}
         {experiments.rows.length > 0 ? (
           <div className="adm-table-wrap">
-            <table className="adm-table">
+            <table className="adm-table evx-table">
               <thead>
                 <tr>
                   <th aria-label="展开" />
                   <th>版本名</th>
                   <th>数据集</th>
-                  <th>时间</th>
+                  <th>配置</th>
+                  <th>评估器</th>
+                  <th>轮次</th>
                   <th>状态 / 进度</th>
-                  <th>汇总</th>
+                  <th>通过率</th>
+                  <th>与基线</th>
+                  <th>时间</th>
                   <th aria-label="操作" />
                 </tr>
               </thead>
               <tbody>
                 {experiments.rows.map((experiment) => {
-                  const open = experiment.id in experimentMembers;
-                  const datasetName =
-                    datasets.find((item) => item.id === experiment.dataset_id)?.name ?? "—";
+                  const open = expandedId === experiment.id;
+                  const config = experiment.config;
+                  const delta = baselineDelta(experiment);
+                  const evaluatorText = (config?.evaluator_names ?? []).join("、");
                   return (
                     <Fragment key={experiment.id}>
                       <tr
                         className={`evs-runs__row${open ? " is-open" : ""}`}
-                        onClick={() => void expandExperiment(experiment)}
+                        onClick={() => void openDetail(experiment)}
                       >
                         <td className="evs-runs__caret">
                           <span className="evc-rcard__caret">{open ? "▾" : "▸"}</span>
                         </td>
-                        <td>{experiment.name}</td>
-                        <td>{datasetName}</td>
-                        <td>{fmtTime(experiment.created_at)}</td>
+                        <td>
+                          {experiment.name}
+                          {experiment.baseline_experiment_id ? (
+                            <span className="evc-chip evc-chip--ghost">基线</span>
+                          ) : null}
+                        </td>
+                        <td>{datasetName(experiment.dataset_id)}</td>
+                        <td className="evx-config">
+                          <span className="evc-mono">{config?.model || "—"}</span>
+                          <span className="evc-muted">{promptSummary(config?.prompt_versions)}</span>
+                        </td>
+                        <td title={evaluatorText}>
+                          {config?.evaluator_names?.length
+                            ? `${config.evaluator_names.length} 个 · ${evaluatorText}`
+                            : "—"}
+                        </td>
+                        <td>{experiment.repetitions}</td>
                         <td>
                           {experiment.status === "running"
                             ? `运行中 · ${experiment.done_cases}/${experiment.case_count}${
@@ -173,6 +326,22 @@ export default function Eval() {
                               : `${experiment.done_cases}/${experiment.case_count} 完成`}
                         </td>
                         <td>{passRateText(experiment.summary)}</td>
+                        <td>
+                          {delta ? (
+                            <span
+                              className={`evx-delta evx-delta--${delta.delta > 0 ? "ok" : delta.delta < 0 ? "bad" : "warn"}`}
+                              title={`基线：${delta.base?.name ?? ""}`}
+                            >
+                              {delta.delta > 0 ? "+" : ""}
+                              {Math.round(delta.delta * 100)}%
+                            </span>
+                          ) : experiment.baseline_experiment_id ? (
+                            <span className="evc-muted">基线 #{experiment.baseline_experiment_id}</span>
+                          ) : (
+                            "—"
+                          )}
+                        </td>
+                        <td>{fmtTime(experiment.created_at)}</td>
                         <td>
                           <button
                             type="button"
@@ -198,24 +367,116 @@ export default function Eval() {
                       </tr>
                       {open ? (
                         <tr className="evs-runs__detail">
-                          <td colSpan={7}>
-                            {(experimentMembers[experiment.id] ?? []).map((member) => (
-                              <div className="evs-mountrow" key={member.id}>
-                                <span className="evc-mono">{member.case_id}</span>
-                                <span className="evs-mountrow__name">{member.case_name}</span>
-                                <span className="evc-muted">
-                                  {member.status === "running"
-                                    ? "运行中"
-                                    : member.status === "failed"
-                                      ? `失败${member.error ? `：${member.error}` : ""}`
-                                      : "完成"}
-                                </span>
-                                <span>{member.summary ? passRateText(member.summary) : "—"}</span>
-                                <span className="evc-muted">
-                                  {member.done_rounds}/{member.repetitions} 轮
-                                </span>
+                          <td colSpan={11}>
+                            {detail.loading ? <p className="evc-muted">读取结果中…</p> : null}
+                            {detail.error ? <p className="evc-error">{detail.error}</p> : null}
+                            {detail.data ? (
+                              <div className="evx-result">
+                                <div className="evs-runs__bar">
+                                  <strong>结果</strong>
+                                  <span className="evc-muted">
+                                    {detail.data.rows.length} 条用例 · {keyColumns.length} 个反馈键
+                                  </span>
+                                  <span className="evc-spacer" />
+                                  <input
+                                    className="adm-input evx-search"
+                                    value={keyword}
+                                    placeholder="搜用例"
+                                    onChange={(event) => setKeyword(event.target.value)}
+                                  />
+                                  <select
+                                    className="adm-input"
+                                    value={verdictFilter}
+                                    aria-label="按结论筛选"
+                                    onChange={(event) => setVerdictFilter(event.target.value)}
+                                  >
+                                    {["全部", "通过", "不通过", "不确定", "错误"].map((item) => (
+                                      <option key={item} value={item}>
+                                        {item}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </div>
+                                {keyColumns.length > 0 ? (
+                                  <div className="adm-table-wrap">
+                                    <table className="adm-table evx-table">
+                                      <thead>
+                                        <tr>
+                                          <th>用例</th>
+                                          {keyColumns.map((key) => (
+                                            <th key={key}>{key}</th>
+                                          ))}
+                                          <th>轮次</th>
+                                          <th>结论</th>
+                                          <th aria-label="明细" />
+                                        </tr>
+                                      </thead>
+                                      <tbody>
+                                        {visibleRows.map((row) => {
+                                          const run = memberRun(row.run_id);
+                                          const openRun = detailRunId === row.run_id;
+                                          return (
+                                            <Fragment key={row.case_id}>
+                                              <tr
+                                                className={`evs-runs__row${openRun ? " is-open" : ""}`}
+                                                onClick={() =>
+                                                  setDetailRunId(openRun ? null : row.run_id)
+                                                }
+                                              >
+                                                <td>
+                                                  <span className="evc-mono">{row.case_id}</span>
+                                                  <span className="evc-run__name"> {row.case_name}</span>
+                                                </td>
+                                                {keyColumns.map((key) => {
+                                                  const item = row.key_verdicts?.[key];
+                                                  const value = item?.value ?? "—";
+                                                  return (
+                                                    <td key={key}>
+                                                      <span
+                                                        className={`evx-verdict evx-verdict--${verdictTone(value)}`}
+                                                        title={item?.rounds?.join(" / ")}
+                                                      >
+                                                        {value}
+                                                      </span>
+                                                    </td>
+                                                  );
+                                                })}
+                                                <td>
+                                                  {row.rounds}/{row.repetitions}
+                                                </td>
+                                                <td>
+                                                  {row.summary
+                                                    ? passRateText(row.summary)
+                                                    : row.verdict || "—"}
+                                                </td>
+                                                <td>
+                                                  <span className="evc-rcard__caret">
+                                                    {openRun ? "▾" : "▸"}
+                                                  </span>
+                                                </td>
+                                              </tr>
+                                              {openRun && run ? (
+                                                <tr className="evs-runs__detail">
+                                                  <td colSpan={keyColumns.length + 4}>
+                                                    <RunDetail
+                                                      run={run}
+                                                      baselineId={null}
+                                                      onRunChanged={() => undefined}
+                                                    />
+                                                  </td>
+                                                </tr>
+                                              ) : null}
+                                            </Fragment>
+                                          );
+                                        })}
+                                      </tbody>
+                                    </table>
+                                  </div>
+                                ) : (
+                                  <p className="evc-muted">这次批跑还没有判定结果。</p>
+                                )}
                               </div>
-                            ))}
+                            ) : null}
                           </td>
                         </tr>
                       ) : null}
@@ -227,16 +488,19 @@ export default function Eval() {
           </div>
         ) : null}
         {!experiments.loading && experiments.rows.length === 0 && !experiments.error ? (
-          <p className="evc-muted">还没有批跑。在数据集卡上点「跑批测」。</p>
+          <p className="evc-muted">还没有批跑。点「新建实验」跑一次。</p>
         ) : null}
 
-        {compareFor ? (
-          <div className="evs-compare">
+        {compare.forId ? (
+          <div className="evx-compare">
             <div className="evs-runs__bar">
               <strong>基线对比</strong>
+              <span className="evc-muted">
+                {compareTarget?.name ?? ""} ← {compareBase?.name ?? ""}
+              </span>
               <select
                 className="adm-input"
-                value={compareBaseline ? String(compareBaseline) : ""}
+                value={compare.baselineId ? String(compare.baselineId) : ""}
                 aria-label="选基线实验"
                 onChange={(event) => setCompareBaseline(Number(event.target.value) || null)}
               >
@@ -244,9 +508,10 @@ export default function Eval() {
                 {experiments.rows
                   .filter(
                     (item) =>
-                      item.id !== compareFor &&
+                      item.id !== compare.forId &&
                       item.dataset_id ===
-                        (experiments.rows.find((row) => row.id === compareFor)?.dataset_id ?? ""),
+                        (experiments.rows.find((row) => row.id === compare.forId)?.dataset_id ??
+                          ""),
                   )
                   .map((item) => (
                     <option key={item.id} value={item.id}>
@@ -254,34 +519,60 @@ export default function Eval() {
                     </option>
                   ))}
               </select>
+              <button
+                type="button"
+                className="evc-linkbtn"
+                disabled={!compare.baselineId}
+                onClick={() => void rememberBaseline()}
+              >
+                记住为基线
+              </button>
               <span className="evc-spacer" />
-              <button type="button" className="evc-linkbtn" onClick={() => setCompareFor(null)}>
+              <button
+                type="button"
+                className="evc-linkbtn"
+                onClick={() =>
+                  setCompare({ forId: null, baselineId: null, loading: false, error: "", data: null })
+                }
+              >
                 收起
               </button>
             </div>
             {compare.error ? <p className="evc-error">{compare.error}</p> : null}
             {compare.loading ? <p className="evc-muted">对比中…</p> : null}
-            {compare.data ? (
+            {compareData ? (
               <>
                 <div className="evs-mountrow">
-                  {Object.entries(compare.data.summary).map(([key, count]) => (
-                    <span key={key} className={`evl-verdict evl-verdict--${deltaTone(key)}`}>
+                  {Object.entries(compareData.summary).map(([key, count]) => (
+                    <span key={key} className={`evx-verdict evx-verdict--${deltaTone(key)}`}>
                       {key} {count}
                     </span>
                   ))}
                 </div>
+                {Object.keys(compareData.key_deltas ?? {}).length > 0 ? (
+                  <div className="evs-mountrow">
+                    {Object.entries(compareData.key_deltas).map(([key, counts]) => (
+                      <span key={key} className="evc-chip" title="按反馈键的变化计数">
+                        {key} 变好 {counts["变好"] ?? 0} · 变差 {counts["变差"] ?? 0}
+                      </span>
+                    ))}
+                  </div>
+                ) : null}
                 <div className="adm-table-wrap">
-                  <table className="adm-table">
+                  <table className="adm-table evx-table">
                     <thead>
                       <tr>
                         <th>用例</th>
                         <th>基线结论</th>
                         <th>新结论</th>
                         <th>变化</th>
+                        {Object.keys(compareData.key_deltas ?? {}).map((key) => (
+                          <th key={key}>{key}</th>
+                        ))}
                       </tr>
                     </thead>
                     <tbody>
-                      {compare.data.rows.map((row) => (
+                      {compareData.rows.map((row) => (
                         <tr key={row.case_id}>
                           <td>
                             <span className="evc-mono">{row.case_id}</span>
@@ -290,10 +581,21 @@ export default function Eval() {
                           <td>{row.base_verdict}</td>
                           <td>{row.new_verdict}</td>
                           <td>
-                            <span className={`evl-verdict evl-verdict--${deltaTone(row.delta)}`}>
+                            <span className={`evx-verdict evx-verdict--${deltaTone(row.delta)}`}>
                               {row.delta}
                             </span>
                           </td>
+                          {Object.keys(compareData.key_deltas ?? {}).map((key) => (
+                            <td key={key}>
+                              <span
+                                className={`evx-verdict evx-verdict--${deltaTone(
+                                  row.key_deltas?.[key] ?? "",
+                                )}`}
+                              >
+                                {row.key_deltas?.[key] ?? "—"}
+                              </span>
+                            </td>
+                          ))}
                         </tr>
                       ))}
                     </tbody>
@@ -304,6 +606,19 @@ export default function Eval() {
           </div>
         ) : null}
       </section>
+
+      {formOpen ? (
+        <EvalExperimentForm
+          datasets={datasets}
+          experiments={experiments.rows}
+          defaultDatasetId={datasetFilter || undefined}
+          onClose={() => setFormOpen(false)}
+          onStarted={() => {
+            setFormOpen(false);
+            void loadExperiments();
+          }}
+        />
+      ) : null}
     </div>
   );
 }

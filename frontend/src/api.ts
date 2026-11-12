@@ -185,8 +185,12 @@ export const api = {
   },
 
   /** 单次测试的配置默认值：当前生效模型/温度/提示词版本 + 该用例可选评估器 + 逐节点配置 */
-  getEvalRunConfig(caseId: string): Promise<EvalRunConfig> {
-    return request(`/eval/run-config?case_id=${encodeURIComponent(caseId)}`);
+  getEvalRunConfig(caseId?: string, datasetId?: string): Promise<EvalRunConfig> {
+    const query = new URLSearchParams();
+    if (caseId) query.set("case_id", caseId);
+    if (datasetId) query.set("dataset_id", datasetId);
+    const suffix = query.toString();
+    return request(`/eval/run-config${suffix ? `?${suffix}` : ""}`);
   },
 
   /** 已有运行配置快照（4 个节点的全部变量存成一份） */
@@ -286,6 +290,14 @@ export const api = {
     dataset_id: string;
     repetitions?: number;
     baseline_experiment_id?: number | null;
+    /** 本次用的评估器；不传 = 数据集挂载的默认判定组 */
+    evaluator_ids?: string[];
+    /** 本次用的配置：逐节点变量 */
+    node_configs?: Record<string, EvalConfigNodeVars>;
+    snapshot_id?: number | null;
+    prompt_versions?: Record<string, string>;
+    model?: string;
+    temperature?: number | null;
   }): Promise<{ experiment_id: number; status: string }> {
     return request("/eval/experiments", {
       method: "POST",
@@ -299,17 +311,39 @@ export const api = {
     return request(`/eval/experiments${query}`);
   },
 
-  /** 实验 · 详情（状态、进度、汇总与成员单条运行） */
+  /** 实验 · 详情（状态、进度、汇总、成员单条运行与「用例 × 反馈键」结论矩阵） */
   getEvalExperiment(experimentId: number): Promise<EvalExperimentDetail> {
     return request(`/eval/experiments/${experimentId}`);
   },
 
-  /** 实验 · 基线对比（逐条 diff） */
+  /** 实验 · 基线对比（逐条 diff + 逐反馈键 diff） */
   compareEvalExperiments(
     experimentId: number,
     baselineId: number,
   ): Promise<EvalExperimentCompare> {
     return request(`/eval/experiments/${experimentId}/compare?baseline=${baselineId}`);
+  },
+
+  /** 实验 · 记住对比对象（基线）；传 null 取消 */
+  setEvalExperimentBaseline(
+    experimentId: number,
+    baselineExperimentId: number | null,
+  ): Promise<{ experiment_id: number; baseline_experiment_id: number | null }> {
+    return request(`/eval/experiments/${experimentId}/baseline`, {
+      method: "POST",
+      body: JSON.stringify({ baseline_experiment_id: baselineExperimentId }),
+    });
+  },
+
+  /** 实验 · 改版本名 */
+  renameEvalExperiment(
+    experimentId: number,
+    name: string,
+  ): Promise<{ experiment_id: number; name: string }> {
+    return request(`/eval/experiments/${experimentId}`, {
+      method: "PATCH",
+      body: JSON.stringify({ name }),
+    });
   },
 
   /** 实验 · 删除（连同成员运行一起删） */

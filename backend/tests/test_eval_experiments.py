@@ -302,3 +302,155 @@ def test_delete_experiment_cascades(client, auth, db):
     assert db.query(EvalRunRepetition).count() == 0
     assert db.query(EvalCaseRun).count() == 0
     assert db.query(EvalExperiment).count() == 0
+
+
+# ---------------------------------------------------------------------------
+# 批跑用的配置与评估器（LangSmith：experiment = 一次配置 × 一个数据集）
+# ---------------------------------------------------------------------------
+
+
+def test_experiment_snapshots_requested_config_and_evaluators(
+    client, auth, db, base, monkeypatch
+):
+    """发起时定的配置与评估器进快照：成员运行用的是同一份，之后改配置也不影响它。"""
+    dataset = base
+    evaluator = _add_code_evaluator(db, dataset)
+    db.commit()
+    _patch_model_config(monkeypatch)
+    _fake_agent(monkeypatch)
+
+    response = client.post(
+        "/api/eval/experiments",
+        json={
+            "name": "退款提示词 v2",
+            "dataset_id": dataset.id,
+            "repetitions": 1,
+            "evaluator_ids": [evaluator.id],
+            "node_configs": {
+                "respond": {
+                    "model": "fake-model",
+                    "temperature": 0.3,
+                    "max_tokens": 512,
+                    "timeout_s": 30,
+                    "prompt_version": "respond-v9",
+                }
+            },
+        },
+        headers=auth,
+    )
+    assert response.status_code == 202, response.text
+    experiment_id = response.json()["experiment_id"]
+
+    detail = client.get(f"/api/eval/experiments/{experiment_id}", headers=auth).json()
+    config = detail["experiment"]["config"]
+    assert config["model"] == "fake-model"
+    assert config["prompt_versions"]["respond"] == "respond-v9"
+    assert config["node_configs"]["respond"]["temperature"] == 0.3
+    assert config["evaluator_ids"] == [evaluator.id]
+    assert config["evaluator_source"] == "explicit"
+
+    member = detail["members"][0]
+    assert member["config_snapshot"]["prompt_versions"]["respond"] == "respond-v9"
+    assert member["config_snapshot"]["node_configs"]["respond"]["temperature"] == 0.3
+
+
+def _add_feedback(db, experiment, case_id, feedback_key, value, repetition=1):
+    run = (
+        db.query(EvalCaseRun)
+        .filter(
+            EvalCaseRun.experiment_id == experiment.id,
+            EvalCaseRun.case_id == case_id,
+        )
+        .one()
+    )
+    rep = (
+        db.query(EvalRunRepetition)
+        .filter(EvalRunRepetition.run_id == run.id, EvalRunRepetition.repetition == repetition)
+        .one()
+    )
+    db.add(
+        EvalFeedback(
+            run_id=run.id,
+            repetition_id=rep.id,
+            feedback_key=feedback_key,
+            value=value,
+            source="evaluator",
+            batch=1,
+        )
+    )
+    db.flush()
+
+
+def test_experiment_detail_returns_key_matrix(client, auth, db, base):
+    """结果页的一行 = 一条用例 × 每个反馈键的结论；实验层再按键聚合通过率。"""
+    experiment = _seed_experiment(
+        db, "v1", "S-REFUND", [("R-001", "通过"), ("R-002", "不通过")]
+    )
+    _add_feedback(db, experiment, "R-001", "eval_rule", "通过")
+    _add_feedback(db, experiment, "R-001", "eval_fact", "不通过")
+    _add_feedback(db, experiment, "R-002", "eval_rule", "通过")
+    db.commit()
+
+    detail = client.get(f"/api/eval/experiments/{experiment.id}", headers=auth).json()
+    rows = {row["case_id"]: row for row in detail["rows"]}
+    assert rows["R-001"]["key_verdicts"]["eval_rule"]["value"] == "通过"
+    assert rows["R-001"]["key_verdicts"]["eval_fact"]["value"] == "不通过"
+    assert rows["R-001"]["key_verdicts"]["eval_rule"]["rounds"] == ["通过"]
+    stats = detail["experiment"]["key_stats"]
+    assert stats["eval_rule"]["通过"] == 2
+    assert stats["eval_fact"]["不通过"] == 1
+    assert stats["eval_rule"]["pass_rate"] == 1.0
+    assert stats["eval_fact"]["pass_rate"] == 0.0
+
+
+def test_compare_reports_key_deltas(client, auth, db, base):
+    """逐反馈键各比各的：一个键变好不影响另一个键。"""
+    base_exp = _seed_experiment(db, "v1", "S-REFUND", [("R-001", "通过")])
+    target_exp = _seed_experiment(db, "v2", "S-REFUND", [("R-001", "通过")])
+    _add_feedback(db, base_exp, "R-001", "eval_fact", "不通过")
+    _add_feedback(db, base_exp, "R-001", "eval_rule", "通过")
+    _add_feedback(db, target_exp, "R-001", "eval_fact", "通过")
+    _add_feedback(db, target_exp, "R-001", "eval_rule", "不通过")
+    db.commit()
+
+    data = client.get(
+        f"/api/eval/experiments/{target_exp.id}/compare?baseline={base_exp.id}",
+        headers=auth,
+    ).json()
+    row = data["rows"][0]
+    assert row["key_deltas"]["eval_fact"] == "变好"
+    assert row["key_deltas"]["eval_rule"] == "变差"
+    assert data["key_deltas"]["eval_fact"]["变好"] == 1
+    assert data["key_deltas"]["eval_rule"]["变差"] == 1
+    assert data["key_stats"]["base"]["eval_fact"]["通过"] == 0
+    assert data["key_stats"]["target"]["eval_fact"]["通过"] == 1
+
+
+def test_set_experiment_baseline(client, auth, db, base):
+    """记住对比对象：列表页据此显示与基线的差；不能跨数据集或自己对自己。"""
+    one = _seed_experiment(db, "v1", "S-REFUND", [("R-001", "通过")])
+    two = _seed_experiment(db, "v2", "S-REFUND", [("R-001", "通过")])
+    other = _seed_experiment(db, "v3", "S-PRESALE", [("P-001", "通过")])
+    db.commit()
+
+    ok = client.post(
+        f"/api/eval/experiments/{two.id}/baseline",
+        json={"baseline_experiment_id": one.id},
+        headers=auth,
+    )
+    assert ok.status_code == 200, ok.text
+    assert ok.json()["baseline_experiment_id"] == one.id
+
+    itself = client.post(
+        f"/api/eval/experiments/{two.id}/baseline",
+        json={"baseline_experiment_id": two.id},
+        headers=auth,
+    )
+    assert itself.status_code == 400
+
+    cross = client.post(
+        f"/api/eval/experiments/{two.id}/baseline",
+        json={"baseline_experiment_id": other.id},
+        headers=auth,
+    )
+    assert cross.status_code == 400
