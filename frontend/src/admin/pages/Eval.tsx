@@ -1,8 +1,7 @@
-// 评测体系 · Experiment：批跑实验 = 一份配置 × 一个数据集全量跑一遍。
+// 评测体系 · Studio：选数据集、选配置，开一次实验；下面看这次跑的逐条结论。
 //
-// 页面对齐 LangSmith 的实验页：上面是实验列表（配置、评估器、进度、通过率、与基线的差），
-// 展开看「用例 × 反馈键」的结果表，点行看单条运行明细；对比面板并排两次批跑，
-// 逐用例与逐反馈键给红绿变化。
+// 对齐 LangSmith：配置与「跑什么」定在页面上（发起区常驻），结果与对比在下面。
+// 一次实验 = 一份配置 × 一个数据集全量跑一遍；配置与评估器在发起时快照进实验。
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { api } from "../../api";
@@ -43,8 +42,6 @@ export default function Eval() {
     rows: EvalExperiment[];
   }>({ loading: true, error: "", rows: [] });
   const [datasetFilter, setDatasetFilter] = useState(searchParams.get("dataset") ?? "");
-  // ?new=1 直接打开「新建实验」，方便从 Dataset 页深链过来。
-  const [formOpen, setFormOpen] = useState(searchParams.get("new") === "1");
   const [expandedId, setExpandedId] = useState<number | null>(null);
   const [detail, setDetail] = useState<{
     loading: boolean;
@@ -235,24 +232,21 @@ export default function Eval() {
     <div className="adm-page evs-page evx-page">
       <header className="adm-page-head">
         <div>
-          <h1 className="adm-page-title">Experiment</h1>
-          <p className="adm-page-sub">一份配置 × 一个数据集全量跑一遍；批跑起名 = 版本名。</p>
-        </div>
-        <div className="adm-page-actions">
-          <button
-            type="button"
-            className="adm-btn adm-btn--sm adm-btn--primary"
-            onClick={() => setFormOpen(true)}
-            disabled={datasets.length === 0}
-          >
-            新建实验
-          </button>
+          <h1 className="adm-page-title">Studio</h1>
+          <p className="adm-page-sub">选数据集、选配置，开一次实验。</p>
         </div>
       </header>
 
+      <EvalExperimentForm
+        datasets={datasets}
+        experiments={experiments.rows}
+        defaultDatasetId={datasetFilter || undefined}
+        onStarted={() => void loadExperiments()}
+      />
+
       <section className="evs-detail">
         <div className="evs-runs__bar">
-          <strong>批跑实验</strong>
+          <strong>实验结果</strong>
           <select
             className="adm-input"
             value={datasetFilter}
@@ -498,7 +492,7 @@ export default function Eval() {
           </div>
         ) : null}
         {!experiments.loading && experiments.rows.length === 0 && !experiments.error ? (
-          <p className="evc-muted">还没有批跑。点「新建实验」跑一次。</p>
+          <p className="evc-muted">还没有实验。上面选好数据集与配置，点「开始实验」。</p>
         ) : null}
 
         {compare.forId ? (
@@ -616,19 +610,6 @@ export default function Eval() {
           </div>
         ) : null}
       </section>
-
-      {formOpen ? (
-        <EvalExperimentForm
-          datasets={datasets}
-          experiments={experiments.rows}
-          defaultDatasetId={datasetFilter || undefined}
-          onClose={() => setFormOpen(false)}
-          onStarted={() => {
-            setFormOpen(false);
-            void loadExperiments();
-          }}
-        />
-      ) : null}
     </div>
   );
 }

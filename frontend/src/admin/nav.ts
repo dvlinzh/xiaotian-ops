@@ -35,7 +35,7 @@ export const ADMIN_NAV_GROUPS: AdminNavGroup[] = [
     label: "评测体系",
     items: [
       { label: "Dataset", to: "/admin/evalset", match: ["/admin/evalset"] },
-      { label: "Experiment", to: "/admin/eval", match: ["/admin/eval"] },
+      { label: "Studio", to: "/admin/eval", match: ["/admin/eval"] },
       { label: "Evaluator", to: "/admin/evaluators", match: ["/admin/evaluators"] },
       { label: "Observe", to: "/admin/ops", match: ["/admin/ops"] },
     ],

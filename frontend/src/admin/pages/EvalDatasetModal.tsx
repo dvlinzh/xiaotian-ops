@@ -2,6 +2,7 @@
 // 内容 = 这个集的原信息：多少条 example、改名/说明、删除、挂了哪些评估器（勾选即挂载、取消即摘掉）。
 // 挂载的评估器是这个数据集的默认判定组；挂载是默认不是禁令，测试向导里想用谁勾谁。
 import { useCallback, useEffect, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { api } from "../../api";
 import type { EvalDataset, EvalEvaluator } from "../../types";
 
@@ -13,6 +14,7 @@ type Props = {
 };
 
 export default function EvalDatasetModal({ dataset, onClose, onOpenExamples, onChanged }: Props) {
+  const navigate = useNavigate();
   const [evaluators, setEvaluators] = useState<EvalEvaluator[]>([]);
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState("");
@@ -126,6 +128,18 @@ export default function EvalDatasetModal({ dataset, onClose, onOpenExamples, onC
             </button>
             <button type="button" className="evc-linkbtn" disabled={busy} onClick={() => void remove()}>
               删除
+            </button>
+            <span className="evc-spacer" />
+            {/* 跑批统一去 Studio：数据集这边只管「这条数据值得测」 */}
+            <button
+              type="button"
+              className="adm-btn adm-btn--sm adm-btn--ghost"
+              onClick={() => {
+                onClose();
+                navigate(`/admin/eval?dataset=${encodeURIComponent(dataset.id)}`);
+              }}
+            >
+              去 Studio 跑批测
             </button>
           </section>
 
