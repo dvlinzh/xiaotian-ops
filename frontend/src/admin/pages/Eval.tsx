@@ -4,6 +4,7 @@
 // 展开看「用例 × 反馈键」的结果表，点行看单条运行明细；对比面板并排两次批跑，
 // 逐用例与逐反馈键给红绿变化。
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { api } from "../../api";
 import type {
   EvalDataset,
@@ -34,14 +35,16 @@ const promptSummary = (versions: Record<string, string>) =>
     .join(" · ");
 
 export default function Eval() {
+  const [searchParams] = useSearchParams();
   const [datasets, setDatasets] = useState<EvalDataset[]>([]);
   const [experiments, setExperiments] = useState<{
     loading: boolean;
     error: string;
     rows: EvalExperiment[];
   }>({ loading: true, error: "", rows: [] });
-  const [datasetFilter, setDatasetFilter] = useState("");
-  const [formOpen, setFormOpen] = useState(false);
+  const [datasetFilter, setDatasetFilter] = useState(searchParams.get("dataset") ?? "");
+  // ?new=1 直接打开「新建实验」，方便从 Dataset 页深链过来。
+  const [formOpen, setFormOpen] = useState(searchParams.get("new") === "1");
   const [expandedId, setExpandedId] = useState<number | null>(null);
   const [detail, setDetail] = useState<{
     loading: boolean;
@@ -87,7 +90,6 @@ export default function Eval() {
     const timer = window.setInterval(() => void loadExperiments(), 3000);
     return () => window.clearInterval(timer);
   }, [running, loadExperiments]);
-
   const openDetail = async (experiment: EvalExperiment) => {
     if (expandedId === experiment.id) {
       setExpandedId(null);
@@ -109,6 +111,14 @@ export default function Eval() {
       });
     }
   };
+
+  // ?exp=<id> 直接展开某次批跑的结果表，方便从别处深链过来。
+  useEffect(() => {
+    const id = Number(searchParams.get("exp") ?? "");
+    if (!id || expandedId === id) return;
+    const target = experiments.rows.find((item) => item.id === id);
+    if (target) void openDetail(target);
+  }, [experiments.rows, expandedId, searchParams]);
 
   const openCompare = (experiment: EvalExperiment) => {
     setCompare({
