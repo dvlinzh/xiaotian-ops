@@ -585,7 +585,6 @@ export default function EvalRunWizard({
         <input type="checkbox" checked={on} onChange={() => toggleEvaluator(item.id)} />
         <span className="evc-evalcard__name">{item.name}</span>
         <span className="evc-evalcard__meta">
-          <span>{item.dimension || "—"}</span>
           <span className="evc-evalcard__key">{item.feedback_key}</span>
         </span>
       </label>

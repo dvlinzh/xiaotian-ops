@@ -71,6 +71,131 @@
   box-shadow: 0 1px 2px rgba(30, 42, 51, 0.08);
 }
 
+/* ---------- 数据集管理（左栏）与右区 ---------- */
+.evs-rail__li {
+  display: flex;
+  align-items: center;
+}
+.evs-rail__li .evs-rail__item {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.evs-rail__ops {
+  display: none;
+  gap: 2px;
+  padding-right: 8px;
+}
+.evs-rail__li:hover .evs-rail__ops {
+  display: flex;
+}
+.evs-rail__ops button {
+  border: 0;
+  background: transparent;
+  color: var(--ink-3);
+  cursor: pointer;
+  font-size: 13px;
+  padding: 2px 4px;
+}
+.evs-rail__ops button:hover {
+  color: var(--ink);
+}
+.evs-dsedit {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--line);
+}
+.evs-dsedit__ops {
+  display: flex;
+  gap: 6px;
+}
+.evs-right {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.evs-mounts {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+.evs-mounts__toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+.evs-mounts__toggle:hover {
+  color: var(--accent-deep);
+}
+.evs-mounts__caret {
+  font-size: 10px;
+  color: var(--ink-3);
+}
+.evs-mountlist {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.evs-mountrow {
+  display: flex;
+  /* label 元素在全局 styles.css 里是 column，这里必须显式改回一行 */
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--evs-r-ctl);
+  font-size: 12px;
+  color: var(--ink-2);
+  background: #fff;
+  cursor: pointer;
+}
+/* 全局 input 是 width:100% + 大内边距，勾选框要显式收回 */
+.evs-mountrow input {
+  flex: none;
+  width: auto;
+  margin: 0;
+}
+.evs-mountrow:hover {
+  border-color: rgba(59, 110, 168, 0.35);
+}
+.evs-mountrow.is-on {
+  border-color: rgba(59, 110, 168, 0.4);
+  background: rgba(59, 110, 168, 0.06);
+}
+.evs-mountrow.is-on .evs-mountrow__name {
+  color: var(--accent-deep);
+}
+.evs-mountrow__name {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+/* 数据集详情卡里的用例清单：整行可点，复用左栏行式排版 */
+.evs-exlist {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
 .evs-tabbar__spacer {
   flex: 1;
 }
@@ -282,6 +407,21 @@
   gap: 14px;
 }
 
+/* 数据集详情卡：压成两行，横向用满 */
+.evc-card--ds {
+  padding: 10px 14px;
+  gap: 8px;
+}
+.evs-dscard__desc {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+
 .evc-card--open {
   gap: 14px;
 }
@@ -369,7 +509,7 @@
   align-items: center;
   height: 20px;
   padding: 0 7px;
-  font-size: 11px;
+  font-size: 11.5px;
   color: var(--ink-2);
   background: rgba(30, 42, 51, 0.05);
   border: 1px solid var(--line);
@@ -473,6 +613,55 @@
   font-size: 12.5px;
   line-height: 1.65;
   color: var(--ink-2);
+}
+
+/* ---------- 参考示例（few-shot）：一行四栏 + 行操作 ---------- */
+
+.evc-fs {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.evc-fs__row {
+  display: grid;
+  grid-template-columns: 1fr 1fr 110px 1fr auto;
+  gap: 8px;
+  align-items: center;
+}
+
+.evc-fs__ops {
+  display: flex;
+  gap: 4px;
+}
+
+.evc-fs__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.evc-fs__list li {
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--ink-2);
+}
+
+.evc-fs__list li b {
+  flex: none;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.evc-fs__list li span {
+  min-width: 0;
+  word-break: break-word;
 }
 
 /* ---------- 元信息 ---------- */
@@ -629,8 +818,8 @@
 /* 关键项 */
 .evc-flag {
   flex: none;
-  font-size: 10.5px;
-  line-height: 1;
+  font-size: 11.5px;
+  line-height: 1.2;
   color: var(--warn);
   border: 1px solid rgba(180, 130, 20, 0.35);
   background: rgba(180, 130, 20, 0.1);
@@ -1334,8 +1523,8 @@
 .evc-rcard {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 12px 14px;
+  gap: 12px;
+  padding: 16px;
   border: 1px solid var(--line);
   border-radius: var(--evs-r-block);
   background: #fbfcfd;
@@ -1362,77 +1551,19 @@
 }
 
 .evc-rcard__caret {
-  font-size: 10px;
+  font-size: 11px;
   color: var(--ink-3);
 }
 
-.evc-rcard__peek {
-  flex: 1 1 200px;
-  min-width: 0;
-  font-size: 12px;
-  line-height: 1.5;
-  color: var(--ink-2);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.evc-rcard:not(.is-open) .evc-rcard__peek {
-  color: var(--ink-3);
-}
-
-/* 收起时的一行判决概览 */
-.evc-rcard__verdicts {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  flex-wrap: wrap;
-  min-width: 0;
-}
-
-.evc-vdot {
-  font-size: 10.5px;
-  line-height: 1.6;
-  padding: 1px 6px;
-  border-radius: 4px;
-  border: 1px solid var(--line);
-  background: rgba(30, 42, 51, 0.04);
-  color: var(--ink-3);
-  white-space: nowrap;
-}
-
-.evc-vdot[data-tone="ok"] {
-  color: var(--accent-deep);
-  background: rgba(59, 110, 168, 0.08);
-  border-color: rgba(59, 110, 168, 0.2);
-}
-
-.evc-vdot[data-tone="bad"] {
-  color: var(--danger);
-  background: rgba(196, 62, 62, 0.07);
-  border-color: rgba(196, 62, 62, 0.22);
-}
-
-.evc-vdot[data-tone="warn"] {
-  color: var(--warn);
-  background: rgba(196, 145, 62, 0.08);
-  border-color: rgba(196, 145, 62, 0.22);
-}
-
+/* 左：原始对话 / trace / 基础数据；右：裁判判决，中缝发丝线分隔 */
 .evc-rcard__body {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 16px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 24px;
   align-items: start;
 }
 
-@media (max-width: 1180px) {
-  .evc-rcard__body {
-    grid-template-columns: 1fr;
-  }
-}
-
-.evc-rcard__out,
+.evc-rcard__top,
 .evc-rcard__judges {
   display: flex;
   flex-direction: column;
@@ -1440,14 +1571,34 @@
   min-width: 0;
 }
 
-.evc-rcard__out > .evc-linkbtn {
-  align-self: flex-start;
+.evc-rcard__judges {
+  border-left: 1px solid var(--line);
+  padding-left: 20px;
+}
+
+@media (max-width: 1180px) {
+  .evc-rcard__body {
+    grid-template-columns: 1fr;
+  }
+
+  .evc-rcard__judges {
+    border-left: 0;
+    padding-left: 0;
+    border-top: 1px solid var(--line);
+    padding-top: 16px;
+  }
 }
 
 .evc-rcard__label,
 .evc-rcard__labelrow {
-  font-size: 11px;
+  font-size: 11.5px;
   color: var(--ink-3);
+}
+
+.evc-rcard__label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-2);
 }
 
 .evc-rcard__labelrow {
@@ -1457,17 +1608,30 @@
   flex-wrap: wrap;
 }
 
-.evc-reply {
-  margin: 0;
-  padding: 10px 12px;
-  border: 1px solid var(--line);
-  border-radius: var(--evs-r-ctl);
-  background: #fff;
-  font-size: 12.5px;
-  line-height: 1.7;
-  color: var(--ink);
+/* 与上一个模块多隔一点 */
+.evc-rcard__labelrow--section {
+  margin-top: 8px;
+}
+
+/* 一轮对话：每句一个气泡，顾客在左、客服在右 */
+.evc-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.evc-dialog .msg {
+  max-width: min(76%, 920px);
   white-space: pre-wrap;
   word-break: break-word;
+}
+
+.evc-dialog .msg__meta {
+  display: block;
+  margin-top: 4px;
+  font-size: 11.5px;
+  color: var(--ink-3);
 }
 
 /* 判分批次 */
@@ -1499,21 +1663,81 @@
   color: var(--accent-deep);
 }
 
-/* 各评估器判决：通过的默认折叠 */
+/* 裁判评判：单列行式，问题行暖底在前、通过行绿底在后，行内展开判据 */
 .evc-fbs {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
 }
 
 .evc-fb {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 8px 10px;
-  border: 1px solid var(--line);
   border-radius: var(--evs-r-ctl);
-  background: #fff;
+}
+
+/* 四态语义色：通过绿、不通过橙、不确定蓝、错误红；底色够浓，一眼分清 */
+.evc-fb.is-pass {
+  background: #eef8f1;
+}
+
+.evc-fb.is-fail {
+  background: #fff2e3;
+}
+
+.evc-fb.is-unsure {
+  background: #e9f0fe;
+}
+
+.evc-fb.is-error {
+  background: #fdeceb;
+}
+
+.evc-fb.is-muted {
+  background: rgba(30, 42, 51, 0.04);
+}
+
+/* 状态做成彩色胶囊，该盯哪条一眼可辨 */
+.evc-report .adm-state {
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-weight: 600;
+}
+
+.adm-state.adm-state--pass {
+  color: #157347;
+  background: #d6efdf;
+}
+
+.adm-state.adm-state--fail {
+  color: #c2410c;
+  background: #ffe1bd;
+}
+
+.adm-state.adm-state--unsure {
+  color: #1d4ed8;
+  background: #d6e2fc;
+}
+
+.adm-state.adm-state--error {
+  color: #b42318;
+  background: #fbd7d4;
+}
+
+.adm-state.adm-state--pass .adm-state__dot {
+  background: #157347;
+}
+
+.adm-state.adm-state--fail .adm-state__dot {
+  background: #c2410c;
+}
+
+.adm-state.adm-state--unsure .adm-state__dot {
+  background: #1d4ed8;
+}
+
+.adm-state.adm-state--error .adm-state__dot {
+  background: #b42318;
 }
 
 .evc-fb__head {
@@ -1522,11 +1746,12 @@
   flex-wrap: wrap;
   gap: 8px;
   width: 100%;
-  padding: 0;
+  padding: 8px 12px;
   font: inherit;
   text-align: left;
   background: none;
   border: 0;
+  border-radius: var(--evs-r-ctl);
   cursor: pointer;
 }
 
@@ -1541,16 +1766,16 @@
 }
 
 .evc-fb__type {
-  font-size: 10.5px;
+  font-size: 11.5px;
   color: var(--ink-3);
   border: 1px solid var(--line);
   border-radius: 4px;
   padding: 1px 5px;
-  line-height: 1;
+  line-height: 1.2;
 }
 
 .evc-fb__peek {
-  flex: 1 1 160px;
+  flex: 1 1 220px;
   min-width: 0;
   font-size: 11.5px;
   line-height: 1.5;
@@ -1562,7 +1787,7 @@
 
 .evc-fb__toggle {
   flex: none;
-  font-size: 11px;
+  font-size: 11.5px;
   color: var(--ink-3);
   white-space: nowrap;
 }
@@ -1570,79 +1795,121 @@
 .evc-fb__body {
   display: flex;
   flex-direction: column;
+  align-items: flex-start;
   gap: 8px;
-  padding-top: 8px;
+  padding: 8px 12px 10px;
   border-top: 1px solid var(--line);
+}
+
+.evc-fb__body > .evc-crits,
+.evc-fb__body > .evc-fb__comment,
+.evc-fb__body > .evc-muted {
+  align-self: stretch;
+}
+
+/* 判决行底部：反馈键 · 批次，纠错按钮跟在后面、悬停才出 */
+.evc-fb__foot {
+  align-self: stretch;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.evc-fb__foot .evc-fb__correct {
+  opacity: 0;
+}
+
+.evc-fb__foot:hover .evc-fb__correct,
+.evc-fb__foot:focus-within .evc-fb__correct {
+  opacity: 1;
+}
+
+/* 纠错小表单：结论 + 理由 + 提交/取消 */
+.evc-correct {
+  align-self: stretch;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.evc-correct .adm-input {
+  flex: 1 1 150px;
+  min-width: 0;
+}
+
+.evc-flash {
+  align-self: stretch;
+  margin: 0;
+  font-size: 12px;
+  color: #15803d;
 }
 
 .evc-fb__comment {
   margin: 0;
-  font-size: 12px;
+  font-size: 12.5px;
   line-height: 1.65;
   color: var(--ink-2);
 }
 
-.evc-checks {
+.evc-crits {
   list-style: none;
   margin: 0;
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
 }
 
-.evc-check {
+.evc-crit {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 7px 9px;
-  border-radius: var(--evs-r-ctl);
-  background: rgba(30, 42, 51, 0.028);
+  gap: 3px;
 }
 
-.evc-check__row {
+.evc-crit__row {
   display: flex;
   align-items: baseline;
   flex-wrap: wrap;
   gap: 4px 8px;
-  font-size: 11.5px;
 }
 
-.evc-check__result {
+.evc-crit__result {
   flex: none;
+  font-size: 12px;
   font-weight: 600;
   color: var(--ink-2);
 }
 
-.evc-check__result[data-tone="ok"] {
-  color: var(--accent-deep);
+.evc-crit__result[data-tone="ok"] {
+  color: #157347;
 }
 
-.evc-check__result[data-tone="bad"] {
-  color: var(--danger);
+.evc-crit__result[data-tone="bad"] {
+  color: #c2410c;
 }
 
-.evc-check__result[data-tone="warn"] {
-  color: var(--warn);
+.evc-crit__result[data-tone="warn"] {
+  color: #1d4ed8;
 }
 
-.evc-check__text {
+.evc-crit__text {
   flex: 1;
-  min-width: 200px;
-  font-size: 12px;
-  line-height: 1.55;
+  min-width: 240px;
+  font-size: 12.5px;
+  line-height: 1.6;
   color: var(--ink);
 }
 
-.evc-check__tags {
+.evc-crit__tags {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   flex: none;
 }
 
 .evc-tag {
-  font-size: 10.5px;
+  font-size: 11.5px;
   color: var(--ink-3);
   white-space: nowrap;
 }
@@ -1653,7 +1920,7 @@
 
 .evc-code {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 10.5px;
+  font-size: 11.5px;
   color: var(--ink-2);
   background: rgba(30, 42, 51, 0.05);
   border-radius: 4px;
@@ -1661,145 +1928,100 @@
   white-space: nowrap;
 }
 
-.evc-check__note {
+.evc-crit__note {
   font-size: 11.5px;
-  line-height: 1.55;
+  line-height: 1.6;
   color: var(--ink-2);
 }
 
-.evc-check__evidence {
-  font-size: 11px;
-  line-height: 1.55;
+.evc-crit__evidence {
+  font-size: 11.5px;
+  line-height: 1.6;
   color: var(--ink-3);
   word-break: break-word;
 }
 
-/* 基础数据 */
-.evc-basedata {
+/* 运行信息：一条紧凑指标带 */
+.evc-metrics {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 14px 24px;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 8px 20px;
+  padding: 10px 12px;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: var(--evs-r-ctl);
 }
 
-@media (max-width: 1100px) {
-  .evc-basedata {
-    grid-template-columns: 1fr;
-  }
+.evc-metrics__cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.evc-metrics__k {
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+
+.evc-metrics__v {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  word-break: break-word;
+}
+
+/* 提示词正文：展开占整行，给足阅读宽度 */
+.evc-promptbox {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: var(--evs-r-ctl);
+}
+
+.evc-prompt {
+  margin: 0;
+  max-height: 320px;
+  overflow: auto;
+  font-size: 12.5px;
+  line-height: 1.75;
+  color: var(--ink-2);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* 基础数据：每项一张小卡，自适应排布，窄容器自动减列 */
+.evc-basedata {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 8px;
 }
 
 .evc-basedata__item {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 2px;
   min-width: 0;
-}
-
-.evc-basedata__item--wide {
-  grid-column: 1 / -1;
+  padding: 10px 12px;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: var(--evs-r-ctl);
 }
 
 .evc-basedata__k {
-  font-size: 11px;
+  font-size: 11.5px;
   color: var(--ink-3);
 }
 
 .evc-basedata__v {
-  font-size: 12px;
+  font-size: 12.5px;
   line-height: 1.6;
   color: var(--ink);
   word-break: break-word;
-}
-
-.evc-toollist {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.evc-tool {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  font-size: 11.5px;
-}
-
-.evc-tool__no {
-  flex: none;
-  width: 16px;
-  color: var(--ink-4);
-  font-variant-numeric: tabular-nums;
-}
-
-.evc-tool__name {
-  flex: none;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  color: var(--ink);
-}
-
-.evc-tool__args {
-  color: var(--ink-3);
-  word-break: break-all;
-}
-
-/* 每轮 trace */
-.evc-trace {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 12px 14px;
-  border: 1px dashed var(--line);
-  border-radius: var(--evs-r-ctl);
-  background: #fff;
-}
-
-.evc-trace__grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 14px 24px;
-}
-
-@media (max-width: 1100px) {
-  .evc-trace__grid {
-    grid-template-columns: 1fr;
-  }
-}
-
-.evc-trace__label {
-  margin: 0 0 4px;
-  font-size: 11px;
-  color: var(--ink-3);
-}
-
-.evc-trace__list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  max-height: 240px;
-  overflow: auto;
-}
-
-.evc-trace__row {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  font-size: 11.5px;
-  color: var(--ink-2);
-}
-
-.evc-trace__type {
-  flex: none;
-  min-width: 88px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  color: var(--accent-deep);
-}
-
-.evc-trace__at {
-  margin-left: auto;
-  color: var(--ink-4);
-  white-space: nowrap;
 }
 
 /* 重判 */
@@ -1873,6 +2095,13 @@
   background: rgba(30, 42, 51, 0.028);
 }
 
+.evc-compare__side {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+
 .evc-compare__replies {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1888,7 +2117,7 @@
 .evc-compare__reply {
   padding: 8px 10px;
   border-radius: var(--evs-r-ctl);
-  font-size: 12px;
+  font-size: 12.5px;
   line-height: 1.65;
   color: var(--ink-2);
   white-space: pre-wrap;
@@ -1987,10 +2216,67 @@
   color: var(--ink-3);
 }
 
-.evc-runrow > .evc-chip,
-.evc-runrow__act {
-  margin-right: 10px;
+/* 运行历史头部的折叠开关：外观跟标签一致 */
+.evc-runhist__toggle {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+}
+
+/* 行内操作：悬停才出现，不占固定位置 */
+.evc-runrow__ops {
+  display: flex;
+  align-items: center;
+  gap: 4px;
   flex: none;
+  margin-right: 10px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s ease;
+}
+
+.evc-runrow:hover .evc-runrow__ops,
+.evc-runrow:focus-within .evc-runrow__ops {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.evc-runrow__del {
+  color: var(--danger);
+}
+
+/* Runs 页：行点击展开明细 */
+.evs-runs__bar {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.evs-runs__row {
+  cursor: pointer;
+}
+
+.evs-runs__row:hover {
+  background: rgba(59, 110, 168, 0.04);
+}
+
+.evs-runs__row.is-open {
+  background: rgba(59, 110, 168, 0.06);
+}
+
+.evs-runs__caret {
+  width: 22px;
+  color: var(--ink-3);
+}
+
+.evs-runs__detail > td {
+  padding: 4px 12px 16px;
+  background: rgba(59, 110, 168, 0.03);
 }
 
 /* 配置层 */

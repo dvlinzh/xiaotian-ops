@@ -1,0 +1,33 @@
+/* 判分标准页：只读四块内容，块间 ≥16px。 */
+.scd-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.scd-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.scd-chip {
+  padding: 3px 10px;
+  border: 1px solid var(--evl-line);
+  border-radius: 6px;
+  font-size: 12px;
+  color: var(--evl-ink-2);
+  background: var(--evl-line-soft);
+}
+
+.scd-link {
+  border: 0;
+  padding: 0;
+  background: none;
+  font: inherit;
+  font-size: 12.5px;
+  color: var(--evl-accent-deep);
+  cursor: pointer;
+}
+.scd-link:hover {
+  text-decoration: underline;
+}

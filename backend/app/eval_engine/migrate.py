@@ -54,6 +54,12 @@ EVAL_V1_COLUMNS: dict[str, list[tuple[str, str]]] = {
         ("rules_ms", "ALTER TABLE eval_run_repetitions ADD COLUMN rules_ms INTEGER DEFAULT 0"),
         ("judges_ms", "ALTER TABLE eval_run_repetitions ADD COLUMN judges_ms INTEGER DEFAULT 0"),
     ],
+    "eval_examples": [
+        ("few_shot", "ALTER TABLE eval_examples ADD COLUMN few_shot JSON DEFAULT '[]'"),
+    ],
+    "eval_evaluators": [
+        ("dataset_ids", "ALTER TABLE eval_evaluators ADD COLUMN dataset_ids JSON DEFAULT '[]'"),
+    ],
 }
 
 

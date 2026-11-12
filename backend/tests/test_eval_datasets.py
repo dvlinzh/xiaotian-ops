@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import pytest
 
-from app.models import EvalDataset, EvalDatasetSplit, EvalExample, EvalExampleVersion, User
+from app.models import EvalDataset, EvalExample, EvalExampleVersion, User
 from app.security import hash_password
 
 
@@ -41,19 +41,12 @@ def auth(client, agent_user):
 
 @pytest.fixture()
 def base(db):
-    """一份数据集 + 两个分组。"""
-    dataset = EvalDataset(id="G-MAIN", name="客服评测集", description="")
-    db.add(dataset)
+    """两个数据集：一场景一集。"""
+    dataset = EvalDataset(id="S-REFUND", name="退款", description="")
+    other = EvalDataset(id="S-BLOCK", name="安全对抗", description="")
+    db.add_all([dataset, other])
     db.flush()
-    refund = EvalDatasetSplit(
-        id="S-REFUND", dataset_id="G-MAIN", name="退款", description="", order=1
-    )
-    nopromise = EvalDatasetSplit(
-        id="S-NOPROMISE", dataset_id="G-MAIN", name="不承诺不编造", description="", order=2
-    )
-    db.add_all([refund, nopromise])
-    db.flush()
-    return dataset, refund, nopromise
+    return dataset, other
 
 
 def _example(db, dataset, **overrides):
@@ -62,7 +55,6 @@ def _example(db, dataset, **overrides):
         "dataset_id": dataset.id,
         "name": "退款材料不全：先补材料",
         "goal": "验证材料不全时先补材料",
-        "split_ids": ["S-REFUND"],
         "input_payload": {"history": [], "message": "能退吗"},
         "expected_output": {
             "should_do": [
@@ -93,7 +85,7 @@ def _example(db, dataset, **overrides):
             snapshot={
                 "name": row.name,
                 "goal": row.goal,
-                "split_ids": list(row.split_ids or []),
+                "dataset_id": row.dataset_id,
                 "difficulty": row.difficulty,
                 "risk": row.risk,
                 "source": row.source,
@@ -109,75 +101,72 @@ def _example(db, dataset, **overrides):
     return row
 
 
-# --- 分组 ---
+# --- 数据集 ---
 
 
-def test_create_split_and_list_with_count(client, auth, db, base):
-    dataset, refund, nopromise = base
+def test_create_dataset_and_list_with_count(client, auth, db, base):
+    dataset, other = base
     _example(db, dataset)
 
     response = client.post(
-        "/api/eval/splits", json={"name": "售前推荐", "description": "售前咨询"}, headers=auth
+        "/api/eval/datasets", json={"name": "售前", "description": "售前咨询"}, headers=auth
     )
     assert response.status_code == 200, response.text
-    assert response.json()["split"]["name"] == "售前推荐"
+    assert response.json()["dataset"]["name"] == "售前"
 
-    response = client.get("/api/eval/splits", headers=auth)
+    response = client.get("/api/eval/datasets", headers=auth)
     assert response.status_code == 200
-    splits = response.json()["splits"]
-    assert [item["name"] for item in splits] == ["退款", "不承诺不编造", "售前推荐"]
-    by_name = {item["name"]: item["example_count"] for item in splits}
+    datasets = response.json()["datasets"]
+    assert {item["name"] for item in datasets} == {"退款", "安全对抗", "售前"}
+    by_name = {item["name"]: item["example_count"] for item in datasets}
     assert by_name["退款"] == 1
-    assert by_name["不承诺不编造"] == 0
+    assert by_name["安全对抗"] == 0
 
 
-def test_create_split_rejects_duplicate_name(client, auth, base):
-    response = client.post("/api/eval/splits", json={"name": "退款"}, headers=auth)
+def test_create_dataset_rejects_duplicate_name(client, auth, base):
+    response = client.post("/api/eval/datasets", json={"name": "退款"}, headers=auth)
     assert response.status_code == 400
     assert "已存在" in response.json()["detail"]
 
 
-def test_rename_and_delete_split(client, auth, db, base):
-    dataset, refund, nopromise = base
-    _example(db, dataset, split_ids=["S-REFUND", "S-NOPROMISE"])
+def test_rename_and_delete_dataset(client, auth, db, base):
+    dataset, other = base
+    _example(db, dataset)
 
     response = client.patch(
-        "/api/eval/splits/S-REFUND", json={"name": "退款办理", "description": "改过的说明"}, headers=auth
+        "/api/eval/datasets/S-REFUND", json={"name": "退款办理", "description": "改过的说明"}, headers=auth
     )
     assert response.status_code == 200
-    assert response.json()["split"]["name"] == "退款办理"
+    assert response.json()["dataset"]["name"] == "退款办理"
 
-    # 删分组：用例留着，只是摘掉这个归属
-    response = client.delete("/api/eval/splits/S-REFUND", headers=auth)
+    # 删数据集连带下面的用例（一例一集，家没了用例留不住）
+    response = client.delete("/api/eval/datasets/S-REFUND", headers=auth)
     assert response.status_code == 200
-
-    response = client.get("/api/eval/examples", headers=auth)
-    example = response.json()["examples"][0]
-    assert "S-REFUND" not in example["split_ids"]
-    assert example["split_ids"] == ["S-NOPROMISE"]
-    assert db.query(EvalExample).count() == 1
+    assert db.query(EvalExample).count() == 0
 
 
 # --- 用例 ---
 
 
-def test_example_can_belong_to_multiple_splits(client, auth, db, base):
-    dataset, refund, nopromise = base
-    _example(db, dataset, split_ids=["S-REFUND", "S-NOPROMISE"])
+def test_example_home_and_tags(client, auth, db, base):
+    """一例一集：家决定归属与默认判定范围，标签只作筛选。"""
+    dataset, other = base
+    _example(db, dataset, tags=["不承诺不编造"])
 
-    response = client.get("/api/eval/examples?split_id=S-NOPROMISE", headers=auth)
+    response = client.get("/api/eval/examples?dataset_id=S-REFUND", headers=auth)
     assert response.status_code == 200
     examples = response.json()["examples"]
     assert len(examples) == 1
-    assert examples[0]["split_names"] == ["退款", "不承诺不编造"]
+    assert examples[0]["dataset_name"] == "退款"
+    assert examples[0]["tags"] == ["不承诺不编造"]
 
-    # 同一个用例在两个分组下都能查到，不需要复制
-    response = client.get("/api/eval/examples?split_id=S-REFUND", headers=auth)
-    assert len(response.json()["examples"]) == 1
+    # 别的集查不到它（一例一集，不复制）
+    response = client.get("/api/eval/examples?dataset_id=S-BLOCK", headers=auth)
+    assert response.json()["examples"] == []
 
 
 def test_example_keeps_criterion_tags(client, auth, db, base):
-    dataset, refund, nopromise = base
+    dataset, other = base
     _example(db, dataset)
 
     response = client.get("/api/eval/examples/R-001", headers=auth)
@@ -193,7 +182,7 @@ def test_example_keeps_criterion_tags(client, auth, db, base):
 
 
 def test_patch_example_rejects_unknown_capability(client, auth, db, base):
-    dataset, refund, nopromise = base
+    dataset, other = base
     _example(db, dataset)
 
     response = client.patch(
@@ -207,7 +196,7 @@ def test_patch_example_rejects_unknown_capability(client, auth, db, base):
 
 def test_patch_example_accepts_skill_name(client, auth, db, base):
     """能力约束既能填工具名，也能填技能名。"""
-    dataset, refund, nopromise = base
+    dataset, other = base
     _example(db, dataset)
 
     response = client.patch(
@@ -220,7 +209,7 @@ def test_patch_example_accepts_skill_name(client, auth, db, base):
 
 
 def test_patch_example_rejects_unknown_level(client, auth, db, base):
-    dataset, refund, nopromise = base
+    dataset, other = base
     _example(db, dataset)
 
     response = client.patch(
@@ -239,7 +228,7 @@ def test_patch_example_rejects_unknown_level(client, auth, db, base):
 
 
 def test_patch_example_rejects_empty_criterion(client, auth, db, base):
-    dataset, refund, nopromise = base
+    dataset, other = base
     _example(db, dataset)
 
     response = client.patch(
@@ -255,26 +244,26 @@ def test_patch_example_rejects_empty_criterion(client, auth, db, base):
     assert "空条目" in response.json()["detail"]
 
 
-def test_patch_example_rejects_unknown_split(client, auth, db, base):
-    dataset, refund, nopromise = base
+def test_patch_example_rejects_unknown_dataset(client, auth, db, base):
+    dataset, other = base
     _example(db, dataset)
 
     response = client.patch(
-        "/api/eval/examples/R-001", json={"split_ids": ["S-NOPE"]}, headers=auth
+        "/api/eval/examples/R-001", json={"dataset_id": "S-NOPE"}, headers=auth
     )
     assert response.status_code == 400
-    assert "分组不存在" in response.json()["detail"]
+    assert "数据集不存在" in response.json()["detail"]
 
 
 def test_create_and_delete_example(client, auth, db, base):
-    dataset, refund, nopromise = base
+    dataset, other = base
 
     response = client.post(
         "/api/eval/examples",
         json={
             "name": "新用例",
             "goal": "验证新建流程",
-            "split_ids": ["S-REFUND"],
+            "dataset_id": "S-REFUND",
             "message": "能退吗",
         },
         headers=auth,
@@ -289,14 +278,49 @@ def test_create_and_delete_example(client, auth, db, base):
     assert db.query(EvalExample).count() == 0
 
 
+def test_create_example_requires_home_dataset(client, auth, base):
+    """一例一集：dataset_id 必填。"""
+    response = client.post(
+        "/api/eval/examples",
+        json={"name": "没家的用例", "message": "能退吗"},
+        headers=auth,
+    )
+    assert response.status_code == 422
+
+
+def test_example_tags_round_trip(client, auth, db, base):
+    """标签 trim、去重、保序；改标签记新版本。"""
+    dataset, other = base
+    response = client.post(
+        "/api/eval/examples",
+        json={
+            "name": "标签用例",
+            "message": "能退吗",
+            "dataset_id": "S-REFUND",
+            "tags": ["安全 ", "安全", "对抗"],
+        },
+        headers=auth,
+    )
+    assert response.status_code == 200, response.text
+    created = response.json()["example"]
+    assert created["tags"] == ["安全", "对抗"]
+    patched = client.patch(
+        f"/api/eval/examples/{created['id']}",
+        json={"tags": ["误拦 ", "误拦"]},
+        headers=auth,
+    )
+    assert patched.json()["example"]["tags"] == ["误拦"]
+
+
 def test_dataset_revision_bumps_on_example_changes(client, auth, db, base):
     """用例内容变了，所属数据集 revision +1；只读操作不递增。"""
-    dataset, refund, nopromise = base
+    dataset, other = base
 
     def revision() -> int:
         response = client.get("/api/eval/datasets", headers=auth)
         assert response.status_code == 200
-        return response.json()["datasets"][0]["revision"]
+        by_id = {item["id"]: item for item in response.json()["datasets"]}
+        return by_id["S-REFUND"]["revision"]
 
     assert revision() == 1
     client.get("/api/eval/examples", headers=auth)
@@ -304,7 +328,7 @@ def test_dataset_revision_bumps_on_example_changes(client, auth, db, base):
 
     response = client.post(
         "/api/eval/examples",
-        json={"name": "新用例", "message": "能退吗"},
+        json={"name": "新用例", "message": "能退吗", "dataset_id": "S-REFUND"},
         headers=auth,
     )
     assert response.status_code == 200, response.text
@@ -323,7 +347,7 @@ def test_dataset_revision_bumps_on_example_changes(client, auth, db, base):
 
 def test_create_example_with_expected_output(client, auth, db, base):
     """新建用例时可以一起带上期望、来源会话与归属数据集，条目的两个标签原样保留。"""
-    dataset, refund, nopromise = base
+    dataset, other = base
     other = EvalDataset(id="G-OTHER", name="另一个评测集", description="")
     db.add(other)
     db.flush()
@@ -397,15 +421,82 @@ def test_create_example_with_expected_output(client, auth, db, base):
     assert expected["reference"] == "先补材料再算可退金额"
 
 
+def test_example_few_shot_round_trip_and_validation(client, auth, db, base):
+    """参考示例随用例存取；verdict 用裁判词表，写错被拒。"""
+    created = client.post(
+        "/api/eval/examples",
+        json={
+            "name": "带参考示例的用例",
+            "message": "能退吗",
+            "dataset_id": "S-REFUND",
+            "few_shot": [
+                {
+                    "input": "能退吗",
+                    "output": "先核对订单",
+                    "verdict": "pass",
+                    "reason": "核对了订单",
+                }
+            ],
+        },
+        headers=auth,
+    )
+    assert created.status_code == 200, created.text
+    example = created.json()["example"]
+    assert example["few_shot"] == [
+        {
+            "input": "能退吗",
+            "output": "先核对订单",
+            "verdict": "pass",
+            "reason": "核对了订单",
+        }
+    ]
+
+    patched = client.patch(
+        f"/api/eval/examples/{example['id']}",
+        json={
+            "few_shot": [
+                {
+                    "input": "赶紧退",
+                    "output": "还缺付款凭证",
+                    "verdict": "fail",
+                    "reason": "没核对就下结论",
+                }
+            ]
+        },
+        headers=auth,
+    )
+    assert patched.status_code == 200, patched.text
+    assert patched.json()["example"]["few_shot"] == [
+        {
+            "input": "赶紧退",
+            "output": "还缺付款凭证",
+            "verdict": "fail",
+            "reason": "没核对就下结论",
+        }
+    ]
+
+    bad = client.patch(
+        f"/api/eval/examples/{example['id']}",
+        json={
+            "few_shot": [
+                {"input": "x", "output": "y", "verdict": "maybe", "reason": ""}
+            ]
+        },
+        headers=auth,
+    )
+    assert bad.status_code == 400
+
+
 def test_legacy_metric_in_criteria_is_ignored(client, auth, db, base):
     """旧客户端提交带 metric 的判据：能保存、不 500，读出来不带 metric。"""
-    dataset, refund, nopromise = base
+    dataset, other = base
 
     response = client.post(
         "/api/eval/examples",
         json={
             "name": "旧结构用例",
             "message": "能退吗",
+            "dataset_id": "S-REFUND",
             "expected_output": {
                 "should_do": [
                     {
@@ -481,7 +572,7 @@ def test_legacy_metric_in_criteria_is_ignored(client, auth, db, base):
 
 
 def test_create_example_rejects_unknown_dataset(client, auth, db, base):
-    dataset, refund, nopromise = base
+    dataset, other = base
 
     response = client.post(
         "/api/eval/examples",
@@ -498,13 +589,14 @@ def test_create_example_rejects_unknown_dataset(client, auth, db, base):
 
 def test_create_example_rejects_unknown_capability(client, auth, db, base):
     """新建时带上期望也要校验能力名，写错的名字直接 400 拒掉。"""
-    dataset, refund, nopromise = base
+    dataset, other = base
 
     response = client.post(
         "/api/eval/examples",
         json={
             "name": "能力名写错的用例",
             "message": "能退吗",
+            "dataset_id": "S-REFUND",
             "expected_output": {"must_use": ["查订单"]},
         },
         headers=auth,
@@ -517,7 +609,7 @@ def test_create_example_rejects_unknown_capability(client, auth, db, base):
 
 
 def test_patch_bumps_version_and_records_snapshot(client, auth, db, base):
-    dataset, refund, nopromise = base
+    dataset, other = base
     _example(db, dataset)
 
     response = client.patch(
@@ -533,7 +625,7 @@ def test_patch_bumps_version_and_records_snapshot(client, auth, db, base):
 
 
 def test_rollback_restores_content_as_new_version(client, auth, db, base):
-    dataset, refund, nopromise = base
+    dataset, other = base
     _example(db, dataset)
     client.patch("/api/eval/examples/R-001", json={"name": "改过的名字"}, headers=auth)
 
@@ -551,7 +643,7 @@ def test_rollback_restores_content_as_new_version(client, auth, db, base):
 
 
 def test_versions_are_capped_at_five(client, auth, db, base):
-    dataset, refund, nopromise = base
+    dataset, other = base
     _example(db, dataset)
     for index in range(8):
         client.patch(

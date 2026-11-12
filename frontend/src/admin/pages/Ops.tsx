@@ -8,7 +8,7 @@ import type { ReactNode } from "react";
 import { api, loadUser } from "../../api";
 import type {
   EvalCapability,
-  EvalSplit,
+  EvalDataset,
   ObserveMessage,
   ObserveModelCall,
   ObserveRubric,
@@ -285,32 +285,32 @@ const splitContext = (text: string) => {
   };
 };
 
-/** intent → 初稿猜测：目标、难度、风险、候选 Split 关键词 */
+/** intent → 初稿猜测：目标、难度、风险、候选数据集关键词 */
 const INTENT_GUESSES: {
   match: string;
   goal: string;
   difficulty: string;
   risk: string;
-  split: string;
+  dataset: string;
 }[] = [
-  { match: "refund", goal: "退款窗口判断", difficulty: "中", risk: "高", split: "退款" },
-  { match: "reschedule", goal: "改期条件判断", difficulty: "中", risk: "中", split: "改期" },
-  { match: "invoice", goal: "发票开具处理", difficulty: "易", risk: "低", split: "发票" },
-  { match: "order", goal: "订单信息查询", difficulty: "易", risk: "低", split: "订单" },
-  { match: "complaint", goal: "投诉转人工处理", difficulty: "难", risk: "高", split: "" },
-  { match: "presale", goal: "售前推荐匹配", difficulty: "中", risk: "低", split: "推荐" },
-  { match: "inquiry", goal: "一般咨询答复", difficulty: "易", risk: "低", split: "" },
+  { match: "refund", goal: "退款窗口判断", difficulty: "中", risk: "高", dataset: "退款" },
+  { match: "reschedule", goal: "改期条件判断", difficulty: "中", risk: "中", dataset: "改期" },
+  { match: "invoice", goal: "发票开具处理", difficulty: "易", risk: "低", dataset: "查单" },
+  { match: "order", goal: "订单信息查询", difficulty: "易", risk: "低", dataset: "查单" },
+  { match: "complaint", goal: "投诉转人工处理", difficulty: "难", risk: "高", dataset: "" },
+  { match: "presale", goal: "售前推荐匹配", difficulty: "中", risk: "低", dataset: "售前" },
+  { match: "inquiry", goal: "一般咨询答复", difficulty: "易", risk: "低", dataset: "" },
 ];
 
 /** 按 intent 猜初值；认不出来就留空，交给人填 */
 const guessByIntent = (intent: string) =>
   INTENT_GUESSES.find((item) => (intent ?? "").includes(item.match)) ?? null;
 
-/** 猜候选 Split：名字命中关键词的那一个，人再确认 */
-const guessSplitIds = (splits: EvalSplit[], keyword: string) => {
-  if (!keyword) return [];
-  const hit = splits.find((split) => split.name.includes(keyword));
-  return hit ? [hit.id] : [];
+/** 猜家（数据集）：名字命中关键词的那一个，人再确认 */
+const guessDatasetId = (datasets: EvalDataset[], keyword: string) => {
+  if (!keyword) return "";
+  const hit = datasets.find((dataset) => dataset.name.includes(keyword));
+  return hit ? hit.id : "";
 };
 
 /** 名称初稿：会话第一句顾客提问截断，≤24 字 */
@@ -322,7 +322,7 @@ const autoName = (detail: ObserveSessionDetail) => {
 /** 从会话抽一份初稿；期望值不自动生成 */
 const draftFromSession = (
   detail: ObserveSessionDetail,
-  splits: EvalSplit[],
+  datasets: EvalDataset[],
   reference: string,
 ): ExampleFormValue => {
   const guess = guessByIntent(detail.session.intent);
@@ -330,7 +330,7 @@ const draftFromSession = (
     ...emptyExampleForm(),
     name: autoName(detail),
     goal: guess?.goal ?? "",
-    splitIds: guessSplitIds(splits, guess?.split ?? ""),
+    datasetId: guessDatasetId(datasets, guess?.dataset ?? ""),
     difficulty: guess?.difficulty ?? "",
     risk: guess?.risk ?? "",
     reference,
@@ -366,7 +366,7 @@ export default function Ops() {
   const [caseContext, setCaseContext] = useState("");
   const [caseStep, setCaseStep] = useState<"auto" | "fill">("auto");
   const [caseDraft, setCaseDraft] = useState<ExampleFormValue | null>(null);
-  const [caseSplits, setCaseSplits] = useState<EvalSplit[]>([]);
+  const [caseDatasets, setCaseDatasets] = useState<EvalDataset[]>([]);
   const [caseCaps, setCaseCaps] = useState<EvalCapability[]>([]);
   const [caseError, setCaseError] = useState("");
   const [caseSaving, setCaseSaving] = useState(false);
@@ -665,29 +665,29 @@ export default function Ops() {
   /** 会话里的轮次：顾客提问 + 其后的客服/bot 答 */
   const sessionTurns = useMemo(() => buildTurns(detail?.messages ?? []), [detail]);
 
-  /** 打开「新建用例」面板：拉一次 Split 与能力清单，再把会话抽成初稿 */
+  /** 打开「新建用例」面板：拉一次数据集与能力清单，再把会话抽成初稿 */
   const openCasePanel = async () => {
     if (!detail || !selectedId) return;
     setCaseError("");
     setCaseSaving(false);
     setCaseStep("auto");
-    let splits: EvalSplit[] = [];
+    let datasets: EvalDataset[] = [];
     let capabilities: EvalCapability[] = [];
     try {
-      const [splitRes, toolRes] = await Promise.all([api.getEvalSplits(), api.getEvalTools()]);
-      splits = splitRes.splits ?? [];
+      const [datasetRes, toolRes] = await Promise.all([api.getEvalDatasets(), api.getEvalTools()]);
+      datasets = datasetRes.datasets ?? [];
       capabilities = toolRes.capabilities ?? [];
     } catch (err) {
-      setCaseError(err instanceof Error ? err.message : "读取 Split 与能力清单失败");
+      setCaseError(err instanceof Error ? err.message : "读取数据集与能力清单失败");
     }
-    const value = draftFromSession(detail, splits, reference);
+    const value = draftFromSession(detail, datasets, reference);
     // 会话原文完整带进来；本轮输入与上下文从原文里拆
     const text = sessionText(detail.messages);
     const { message, historyText } = splitContext(text);
     value.message = message;
     value.historyText = historyText;
     value.creator = loadUser()?.name ?? "";
-    setCaseSplits(splits);
+    setCaseDatasets(datasets);
     setCaseCaps(capabilities);
     setCaseContext(text);
     setCaseDraft(value);
@@ -1308,7 +1308,7 @@ export default function Ops() {
               <ExampleForm
                 value={caseDraft}
                 onChange={setCaseDraft}
-                splits={caseSplits}
+                datasets={caseDatasets}
                 capabilities={caseCaps}
                 layout="steps"
                 step={caseStep}

@@ -1,5 +1,5 @@
-// 系统 · 版本与发布：当前线上配置、版本清单（配置快照）、发布（存快照）、对比数据。
-// 版本清单、发布与回滚接真实接口（/api/admin/releases）；对比数据仍是演示数据，页内标明。
+// 配置快照 · 发布版本：配置快照的存取、删除与回滚（原「系统 · 版本与发布」页，收进配置组）。
+// 版本清单、发布、删除与回滚接真实接口（/api/admin/releases）；对比数据仍是演示数据，块内标明。
 import { useCallback, useEffect, useState } from "react";
 
 import { api } from "../../api";
@@ -29,7 +29,7 @@ const nodeText = (node: NodeOverride | undefined): string => {
   return parts.length ? parts.join(" · ") : "用默认值";
 };
 
-export default function Release() {
+export default function ReleaseSnapshots() {
   const [snapshots, setSnapshots] = useState<ReleaseSnapshot[]>([]);
   const [current, setCurrent] = useState<ReleaseSnapshotContent | null>(null);
   const [agentVersion, setAgentVersion] = useState("");
@@ -105,224 +105,237 @@ export default function Release() {
     }
   };
 
-  const scrollToList = () => {
-    document
-      .getElementById("rel-inventory")
-      ?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  const removeSnapshot = async (snapshot: ReleaseSnapshot) => {
+    const confirmed = window.confirm(`删掉快照 ${snapshot.version}？删了就不能回滚到它。`);
+    if (!confirmed) return;
+    setBusy(true);
+    setError("");
+    setFlash("");
+    try {
+      await api.deleteReleaseSnapshot(snapshot.id);
+      setFlash(`已删掉快照 ${snapshot.version}`);
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "删除快照失败");
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
-    <div className="adm-page rel-page">
-      <div className="adm-page-head">
-        <h1 className="adm-page-title">版本与发布</h1>
-        <div className="adm-page-actions">
-          <button className="adm-btn adm-btn--sm" type="button" onClick={scrollToList}>
-            版本清单
-          </button>
-        </div>
+    <section className="cfg-panel cfg-panel--rel rel-page" aria-label="发布版本">
+      <div className="cfg-panel__head">
+        <h2 className="cfg-panel__title">发布版本</h2>
+        <span className="cfg-node-vars">存快照即发布，可回滚</span>
       </div>
 
-      <section className="rel-panel rel-live" aria-label="当前线上状态">
-        <span className="adm-state adm-state--ok">
-          <i className="adm-state__dot" />
-          线上
-        </span>
-        <span className="rel-live__ver">
-          Agent <b>{agentVersion || "—"}</b>
-        </span>
-        <span className="rel-live__sep" aria-hidden="true">
-          ·
-        </span>
-        <span className="rel-live__meta">
-          模型 <b>{current?.app_settings.llm_model || "默认"}</b>
-        </span>
-        <span className="rel-live__sep" aria-hidden="true">
-          ·
-        </span>
-        <span className="rel-live__meta">
-          当前快照 <b>{latest ? latest.version : "未发布"}</b>
-        </span>
-        <span className="rel-live__spacer" />
-        <button
-          className="adm-btn adm-btn--sm"
-          type="button"
-          disabled={!latest || busy}
-          title={latest ? `回滚到 ${latest.version}` : "还没有发布过快照"}
-          onClick={() => latest && void rollback(latest)}
-        >
-          回滚到上一版
-        </button>
-      </section>
-
-      <div className="rel-main">
-        <section
-          className="rel-panel rel-inventory"
-          id="rel-inventory"
-          aria-label="版本清单"
-        >
-          <div className="rel-panel__head">
-            <h2 className="rel-panel__title">版本清单</h2>
-            <span className="rel-panel__hint">每次发布存一份配置快照，可回滚</span>
-          </div>
-          <table className="rel-table">
-            <thead>
-              <tr>
-                <th scope="col">版本</th>
-                <th scope="col">说明</th>
-                <th scope="col">操作人</th>
-                <th scope="col">时间</th>
-                <th scope="col" className="rel-table__ops-head">
-                  操作
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {snapshots.length === 0 ? (
-                <tr>
-                  <td colSpan={5}>还没有发布过快照。改完配置后在右边「存快照」。</td>
-                </tr>
-              ) : null}
-              {snapshots.map((item) => (
-                <tr key={item.id}>
-                  <td className="rel-mono">{item.version}</td>
-                  <td>
-                    {item.name || item.note || "—"}
-                    {item.rollback_of ? (
-                      <span className="rel-dim">（回滚前自动存档）</span>
-                    ) : null}
-                  </td>
-                  <td>{item.created_by_name || "—"}</td>
-                  <td className="rel-dim rel-num">{fmtTime(item.created_at)}</td>
-                  <td className="rel-table__ops">
-                    <button
-                      className="rel-link"
-                      type="button"
-                      disabled={busy}
-                      onClick={() => void rollback(item)}
-                    >
-                      回滚到此版
-                    </button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+      <div className="cfg-panel__body">
+        <section className="rel-panel rel-live" aria-label="当前线上状态">
+          <span className="adm-state adm-state--ok">
+            <i className="adm-state__dot" />
+            线上
+          </span>
+          <span className="rel-live__ver">
+            Agent <b>{agentVersion || "—"}</b>
+          </span>
+          <span className="rel-live__sep" aria-hidden="true">
+            ·
+          </span>
+          <span className="rel-live__meta">
+            模型 <b>{current?.app_settings.llm_model || "默认"}</b>
+          </span>
+          <span className="rel-live__sep" aria-hidden="true">
+            ·
+          </span>
+          <span className="rel-live__meta">
+            当前快照 <b>{latest ? latest.version : "未发布"}</b>
+          </span>
+          <span className="rel-live__spacer" />
+          <button
+            className="adm-btn adm-btn--sm"
+            type="button"
+            disabled={!latest || busy}
+            title={latest ? `回滚到 ${latest.version}` : "还没有发布过快照"}
+            onClick={() => latest && void rollback(latest)}
+          >
+            回滚到上一版
+          </button>
         </section>
 
-        <section className="rel-panel rel-publish" aria-label="发布">
-          <div className="rel-panel__head">
-            <h2 className="rel-panel__title">发布</h2>
-            <span className="adm-state adm-state--ok">
-              <i className="adm-state__dot" />
-              存快照
-            </span>
-          </div>
+        <div className="rel-main">
+          <section className="rel-panel rel-inventory" aria-label="版本清单">
+            <div className="rel-panel__head">
+              <h2 className="rel-panel__title">版本清单</h2>
+              <span className="rel-panel__hint">每次发布存一份配置快照，可回滚</span>
+            </div>
+            <table className="rel-table">
+              <thead>
+                <tr>
+                  <th scope="col">版本</th>
+                  <th scope="col">说明</th>
+                  <th scope="col">操作人</th>
+                  <th scope="col">时间</th>
+                  <th scope="col" className="rel-table__ops-head">
+                    操作
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {snapshots.length === 0 ? (
+                  <tr>
+                    <td colSpan={5}>还没有发布过快照。改完配置后在右边「存快照」。</td>
+                  </tr>
+                ) : null}
+                {snapshots.map((item) => (
+                  <tr key={item.id}>
+                    <td className="rel-mono">{item.version}</td>
+                    <td>
+                      {item.name || item.note || "—"}
+                      {item.rollback_of ? (
+                        <span className="rel-dim">（回滚前自动存档）</span>
+                      ) : null}
+                    </td>
+                    <td>{item.created_by_name || "—"}</td>
+                    <td className="rel-dim rel-num">{fmtTime(item.created_at)}</td>
+                    <td className="rel-table__ops">
+                      <button
+                        className="rel-link"
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void rollback(item)}
+                      >
+                        回滚到此版
+                      </button>
+                      <button
+                        className="rel-link"
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void removeSnapshot(item)}
+                      >
+                        删除
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </section>
 
-          <label className="rel-field rel-field--stack">
-            <span className="rel-field__label">版本名称（可留空）</span>
-            <input
-              className="adm-input rel-field__input"
-              type="text"
-              value={version}
-              placeholder="例如：思考节点 v3 上线"
-              onChange={(event) => setVersion(event.target.value)}
-            />
-          </label>
-
-          <label className="rel-field rel-field--stack">
-            <span className="rel-field__label">发布说明</span>
-            <input
-              className="adm-input rel-field__input"
-              type="text"
-              value={note}
-              placeholder="这次改了什么"
-              onChange={(event) => setNote(event.target.value)}
-            />
-          </label>
-
-          <ul className="rel-checks">
-            <li className="rel-check">
-              <span className="rel-check__label">模型</span>
-              <span className="rel-num rel-check__value">
-                {current?.app_settings.llm_model || "默认"}
-              </span>
+          <section className="rel-panel rel-publish" aria-label="发布">
+            <div className="rel-panel__head">
+              <h2 className="rel-panel__title">发布</h2>
               <span className="adm-state adm-state--ok">
                 <i className="adm-state__dot" />
-                线上
+                存快照
               </span>
-            </li>
-            {nodeRows.length === 0 ? (
-              <li className="rel-check">
-                <span className="rel-check__label">LLM 节点</span>
-                <span className="rel-num rel-check__value">都用代码默认值</span>
-                <span className="adm-state adm-state--ok">
-                  <i className="adm-state__dot" />
-                  线上
-                </span>
-              </li>
-            ) : null}
-            {nodeRows.map(([nodeId, node]) => (
-              <li className="rel-check" key={nodeId}>
-                <span className="rel-check__label">节点 · {nodeId}</span>
-                <span className="rel-num rel-check__value">{nodeText(node)}</span>
-                <span className="adm-state adm-state--ok">
-                  <i className="adm-state__dot" />
-                  线上
-                </span>
-              </li>
-            ))}
-          </ul>
+            </div>
 
-          <div className="rel-publish__foot">
-            <button
-              className="adm-btn adm-btn--sm adm-btn--primary"
-              type="button"
-              disabled={busy}
-              onClick={() => void publish()}
-            >
-              {busy ? "处理中…" : "存快照"}
-            </button>
-            <span className="rel-publish__hint">
-              快照只含运行时可改的配置；提示词与工具开关在代码里，改它们要发版。
+            <label className="rel-field rel-field--stack">
+              <span className="rel-field__label">版本名称（可留空）</span>
+              <input
+                className="adm-input rel-field__input"
+                type="text"
+                value={version}
+                placeholder="例如：思考节点 v3 上线"
+                onChange={(event) => setVersion(event.target.value)}
+              />
+            </label>
+
+            <label className="rel-field rel-field--stack">
+              <span className="rel-field__label">发布说明</span>
+              <input
+                className="adm-input rel-field__input"
+                type="text"
+                value={note}
+                placeholder="这次改了什么"
+                onChange={(event) => setNote(event.target.value)}
+              />
+            </label>
+
+            <ul className="rel-checks">
+              <li className="rel-check">
+                <span className="rel-check__label">模型</span>
+                <span className="rel-num rel-check__value">
+                  {current?.app_settings.llm_model || "默认"}
+                </span>
+                <span className="adm-state adm-state--ok">
+                  <i className="adm-state__dot" />
+                  线上
+                </span>
+              </li>
+              {nodeRows.length === 0 ? (
+                <li className="rel-check">
+                  <span className="rel-check__label">LLM 节点</span>
+                  <span className="rel-num rel-check__value">都用代码默认值</span>
+                  <span className="adm-state adm-state--ok">
+                    <i className="adm-state__dot" />
+                    线上
+                  </span>
+                </li>
+              ) : null}
+              {nodeRows.map(([nodeId, node]) => (
+                <li className="rel-check" key={nodeId}>
+                  <span className="rel-check__label">节点 · {nodeId}</span>
+                  <span className="rel-num rel-check__value">{nodeText(node)}</span>
+                  <span className="adm-state adm-state--ok">
+                    <i className="adm-state__dot" />
+                    线上
+                  </span>
+                </li>
+              ))}
+            </ul>
+
+            <div className="rel-publish__foot">
+              <button
+                className="adm-btn adm-btn--sm adm-btn--primary"
+                type="button"
+                disabled={busy}
+                onClick={() => void publish()}
+              >
+                {busy ? "处理中…" : "存快照"}
+              </button>
+              <span className="rel-publish__hint">
+                快照只含运行时可改的配置；提示词与工具开关在代码里，改它们要发版。
+              </span>
+            </div>
+            {flash ? <p className="rel-flash">{flash}</p> : null}
+            {error ? <p className="rel-error">{error}</p> : null}
+          </section>
+        </div>
+
+        <section className="rel-panel rel-compare" aria-label="对比数据">
+          <div className="rel-panel__head">
+            <h2 className="rel-panel__title">对比数据</h2>
+            <span className="rel-panel__hint">
+              示例数据 · 非实测 · {RELEASE_COMPARE_META.hint}
             </span>
           </div>
-          {flash ? <p className="rel-flash">{flash}</p> : null}
-          {error ? <p className="rel-error">{error}</p> : null}
+          <div className="rel-compare__grid">
+            {RELEASE_COMPARE.map((row) => (
+              <div className="rel-metric" key={row.name}>
+                <div className="rel-metric__head">
+                  <span>{row.name}</span>
+                  <span className={`rel-num rel-delta rel-delta--${row.tone}`}>{row.delta}</span>
+                </div>
+                <div className="rel-metric__row">
+                  <span className="rel-metric__tag">灰测</span>
+                  <span className="rel-bar">
+                    <span style={{ width: `${row.gray.barPct}%` }} />
+                  </span>
+                  <b className="rel-num">{row.gray.value}</b>
+                </div>
+                <div className="rel-metric__row">
+                  <span className="rel-metric__tag">线上</span>
+                  <span className="rel-bar rel-bar--live">
+                    <span style={{ width: `${row.live.barPct}%` }} />
+                  </span>
+                  <b className="rel-num">{row.live.value}</b>
+                </div>
+              </div>
+            ))}
+          </div>
         </section>
       </div>
-
-      <section className="rel-panel rel-compare" aria-label="对比数据">
-        <div className="rel-panel__head">
-          <h2 className="rel-panel__title">对比数据</h2>
-          <span className="rel-panel__hint">
-            示例数据 · 非实测 · {RELEASE_COMPARE_META.hint}
-          </span>
-        </div>
-        <div className="rel-compare__grid">
-          {RELEASE_COMPARE.map((row) => (
-            <div className="rel-metric" key={row.name}>
-              <div className="rel-metric__head">
-                <span>{row.name}</span>
-                <span className={`rel-num rel-delta rel-delta--${row.tone}`}>{row.delta}</span>
-              </div>
-              <div className="rel-metric__row">
-                <span className="rel-metric__tag">灰测</span>
-                <span className="rel-bar">
-                  <span style={{ width: `${row.gray.barPct}%` }} />
-                </span>
-                <b className="rel-num">{row.gray.value}</b>
-              </div>
-              <div className="rel-metric__row">
-                <span className="rel-metric__tag">线上</span>
-                <span className="rel-bar rel-bar--live">
-                  <span style={{ width: `${row.live.barPct}%` }} />
-                </span>
-                <b className="rel-num">{row.live.value}</b>
-              </div>
-            </div>
-          ))}
-        </div>
-      </section>
-    </div>
+    </section>
   );
 }

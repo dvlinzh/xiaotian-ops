@@ -1,29 +1,28 @@
-// 评测体系 · Dataset 页：一份数据集 + 若干分组 + 若干用例。
+// 评测体系 · Dataset 页：三级页签 Datasets / Examples / Runs，对应数据集 → 用例 → 单次运行记录。
 //
-// 术语对齐 LangSmith：Dataset 是一份用例，Split 是内部的命名子集，
-// Example 是一条用例（输入 + 期望 + 元信息）。
-//
-// 版式：左列表 + 右详情。左栏是紧凑列表（用例 / 分组），右栏是选中对象的完整内容。
-// 窄栏阅读更舒服，也避免一条用例铺满整个屏宽。
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+// 术语对齐 LangSmith：Dataset = 一场景一集，Example 住一个集（家）+ 标签，
+// 评估器挂载到数据集（默认判定组）；批跑实验（整集跑一遍）在 Experiment 页。
+import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { api } from "../../api";
 import type {
+  EvalDataset,
   EvalExample,
   EvalLatestRun,
   EvalRun,
-  EvalSplit,
   EvalToolsResponse,
 } from "../../types";
-import ExampleCard from "./ExampleCard";
-import EvalSplits from "./EvalSplits";
+import ExampleCard, { baselineFromRuns } from "./ExampleCard";
+import EvalDatasetCard from "./EvalDatasetCard";
+import EvalDatasets from "./EvalDatasets";
+import RunDetail from "./RunDetail";
 import ExampleForm, { emptyExampleForm, toExamplePayload } from "./ExampleForm";
 import type { ExampleFormValue } from "./ExampleForm";
 import "./evalset.css";
 
-type Tab = "examples" | "splits" | "runs";
+type Tab = "datasets" | "examples" | "runs";
 
-const fmtTime = (iso: string | null) => (iso ? iso.replace("T", " ").slice(0, 16) : "—");
+export const fmtTime = (iso: string | null) => (iso ? iso.replace("T", " ").slice(0, 16) : "—");
 
 const STAGE_LABELS: Record<string, string> = {
   agent: "跑 Agent",
@@ -42,8 +41,12 @@ const runStatusText = (run: EvalRun) => {
 const runStatusTone = (run: EvalRun) =>
   run.status === "failed" ? "bad" : run.status === "running" ? "run" : "ok";
 
+/** diff 变化徽标配色：变好绿、变差/错误红、其余中性。 */
+export const deltaTone = (delta: string) =>
+  delta === "变好" ? "ok" : delta === "变差" || delta === "错误" ? "bad" : "warn";
+
 /** 通过率：后端给 0–1 小数，分母为 0 时给 null。 */
-const passRateText = (summary: EvalRun["summary"]) =>
+export const passRateText = (summary: EvalRun["summary"]) =>
   summary?.pass_rate == null
     ? "—"
     : `${Math.round(summary.pass_rate * 100)}%（${summary.passed}/${summary.scored_rounds}）`;
@@ -53,11 +56,12 @@ const flagText = (value: unknown) =>
   value === true || value === 1 ? "是" : value === false || value === 0 ? "否" : "—";
 
 export default function EvalSet() {
+  const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   /** Observe 那边存完用例会跳到 ?example=<用例 id> */
   const urlExample = searchParams.get("example") ?? "";
-  const [tab, setTab] = useState<Tab>("examples");
-  const [splits, setSplits] = useState<EvalSplit[]>([]);
+  const [tab, setTab] = useState<Tab>("datasets");
+  const [datasets, setDatasets] = useState<EvalDataset[]>([]);
   const [examples, setExamples] = useState<EvalExample[]>([]);
   const [tools, setTools] = useState<EvalToolsResponse>({
     capabilities: [],
@@ -65,7 +69,8 @@ export default function EvalSet() {
     levels: [],
   });
   const [latest, setLatest] = useState<Record<string, EvalLatestRun>>({});
-  const [activeSplit, setActiveSplit] = useState("");
+  /** 左栏选中的数据集（家）：右侧 Examples / Evaluators 都跟着它走 */
+  const [activeDatasetId, setActiveDatasetId] = useState("");
   const [keyword, setKeyword] = useState("");
   const [riskFilter, setRiskFilter] = useState("全部");
   const [selectedId, setSelectedId] = useState("");
@@ -76,35 +81,35 @@ export default function EvalSet() {
   const [form, setForm] = useState<ExampleFormValue>(emptyExampleForm());
   const [formError, setFormError] = useState("");
   const [saving, setSaving] = useState(false);
-  /** 全量用例：Splits 页的候选清单要它，不受左栏筛选影响 */
-  const [allExamples, setAllExamples] = useState<EvalExample[]>([]);
   const [load, setLoad] = useState({ loading: true, error: "" });
   const [runs, setRuns] = useState<{ loading: boolean; error: string; rows: EvalRun[] }>({
     loading: true,
     error: "",
     rows: [],
   });
+  /** Runs 页展开看明细的运行 */
+  const [expandedRunId, setExpandedRunId] = useState<number | null>(null);
+  /** 从用例卡跳过来要展开的运行 */
+  const [pendingRunId, setPendingRunId] = useState<number | null>(null);
 
-  const loadSplits = useCallback(async () => {
+  const loadDatasets = useCallback(async () => {
     try {
-      const resp = await api.getEvalSplits();
-      setSplits(resp.splits ?? []);
+      const resp = await api.getEvalDatasets();
+      setDatasets(resp.datasets ?? []);
     } catch (err) {
       setLoad((prev) => ({
         ...prev,
-        error: err instanceof Error ? err.message : "读取 Splits 失败",
+        error: err instanceof Error ? err.message : "读取数据集失败",
       }));
     }
   }, []);
 
-  /** 读用例列表；splitId 传空串表示不要筛选。 */
-  const loadExamples = useCallback(async (splitId?: string) => {
-    const target = splitId === undefined ? activeSplit : splitId;
+  /** 读用例列表；datasetId 传空串表示不按家筛（深链找人时用全量）。 */
+  const loadExamples = useCallback(async (datasetId?: string) => {
+    const target = datasetId === undefined ? activeDatasetId : datasetId;
     setLoad((prev) => ({ ...prev, loading: true, error: "" }));
     try {
-      const resp = target
-        ? await api.getEvalExamplesBySplit(target)
-        : await api.getEvalExamples();
+      const resp = await api.getEvalExamples(target || undefined);
       setExamples(resp.examples ?? []);
       setLoad({ loading: false, error: "" });
     } catch (err) {
@@ -114,41 +119,43 @@ export default function EvalSet() {
         error: err instanceof Error ? err.message : "读取 Examples 失败",
       });
     }
-  }, [activeSplit]);
-
-  /** 全量用例：Splits 页的候选清单要它，不受左栏筛选影响。 */
-  const loadAllExamples = useCallback(async () => {
-    try {
-      const resp = await api.getEvalExamples();
-      setAllExamples(resp.examples ?? []);
-    } catch {
-      setAllExamples([]);
-    }
-  }, []);
+  }, [activeDatasetId]);
 
   useEffect(() => {
-    void loadSplits();
+    void loadDatasets();
     api
       .getEvalTools()
       .then((resp) => setTools(resp))
       .catch(() => undefined);
-  }, [loadSplits]);
+  }, [loadDatasets]);
 
   useEffect(() => {
     void loadExamples();
   }, [loadExamples]);
 
+  // 左栏选中态自愈：默认选第一个数据集；删掉的正在选中就回到第一个。
   useEffect(() => {
-    if (tab !== "splits") return;
-    void loadAllExamples();
-  }, [tab, loadAllExamples]);
+    if (!datasets.length) {
+      if (activeDatasetId) setActiveDatasetId("");
+      return;
+    }
+    if (!datasets.some((item) => item.id === activeDatasetId)) {
+      setActiveDatasetId(datasets[0].id);
+    }
+  }, [datasets, activeDatasetId]);
 
-  // 从 Observe 跳过来：切到 Examples 页签，清掉 Split 筛选（否则会把这条藏掉），选中它
+  // 从 Observe 跳过来：切到 Examples，找到这条的家并选中它
   useEffect(() => {
     if (!urlExample) return;
     setTab("examples");
-    setActiveSplit("");
-    setPendingSelectId(urlExample);
+    api
+      .getEvalExamples()
+      .then((resp) => {
+        const hit = (resp.examples ?? []).find((item) => item.id === urlExample);
+        if (hit) setActiveDatasetId(hit.dataset_id);
+        setPendingSelectId(urlExample);
+      })
+      .catch(() => setPendingSelectId(urlExample));
   }, [urlExample]);
 
   useEffect(() => {
@@ -160,20 +167,52 @@ export default function EvalSet() {
       .catch(() => undefined);
   }, []);
 
+  const loadRuns = useCallback(async () => {
+    setRuns((prev) => ({ ...prev, loading: true, error: "" }));
+    try {
+      const resp = await api.getEvalRunHistory(100);
+      setRuns({ loading: false, error: "", rows: resp.runs ?? [] });
+    } catch (err) {
+      setRuns({
+        loading: false,
+        error: err instanceof Error ? err.message : "读取 Runs 失败",
+        rows: [],
+      });
+    }
+  }, []);
+
   useEffect(() => {
     if (tab !== "runs") return;
-    setRuns((prev) => ({ ...prev, loading: true, error: "" }));
-    api
-      .getEvalRunHistory(100)
-      .then((resp) => setRuns({ loading: false, error: "", rows: resp.runs ?? [] }))
-      .catch((err: unknown) =>
-        setRuns({
-          loading: false,
-          error: err instanceof Error ? err.message : "读取 Runs 失败",
-          rows: [],
-        }),
+    void loadRuns();
+  }, [tab, loadRuns]);
+
+  /** 从用例卡跳过来：列表加载出来后展开那条 */
+  useEffect(() => {
+    if (pendingRunId == null || runs.loading) return;
+    if (runs.rows.some((run) => run.id === pendingRunId)) setExpandedRunId(pendingRunId);
+    setPendingRunId(null);
+  }, [pendingRunId, runs]);
+
+  const onRunChanged = useCallback((next: EvalRun) => {
+    setRuns((prev) =>
+      prev ? { ...prev, rows: prev.rows.map((run) => (run.id === next.id ? next : run)) } : prev,
+    );
+  }, []);
+
+  const removeRun = async (runId: number) => {
+    if (!window.confirm(`删掉运行 #${runId}？轮次与判定记录会一起删。`)) return;
+    try {
+      await api.deleteEvalRun(runId);
+      setExpandedRunId((prev) => (prev === runId ? null : prev));
+      void loadRuns();
+    } catch (err) {
+      setRuns((prev) =>
+        prev ? { ...prev, error: err instanceof Error ? err.message : "删除失败" } : prev,
       );
-  }, [tab]);
+    }
+  };
+
+  const activeDataset = datasets.find((item) => item.id === activeDatasetId) ?? null;
 
   const filtered = useMemo(() => {
     const needle = keyword.trim().toLowerCase();
@@ -211,10 +250,9 @@ export default function EvalSet() {
   const onExampleChanged = useCallback(
     (updated: EvalExample) => {
       setExamples((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
-      setAllExamples((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
-      void loadSplits();
+      void loadDatasets();
     },
-    [loadSplits],
+    [loadDatasets],
   );
 
   /** 新建用例：保存后刷新左栏并选中新的一条。 */
@@ -234,27 +272,25 @@ export default function EvalSet() {
       setForm(emptyExampleForm());
       setCreating(false);
       setPendingSelectId(resp.example.id);
-      // 新用例默认不属于任何 Split，筛选开着会把它藏掉：清掉筛选再刷新
-      setActiveSplit("");
-      void loadExamples("");
-      void loadSplits();
-      void loadAllExamples();
+      // 新用例有自己的家：把左栏切到它的家，它才看得见
+      setActiveDatasetId(resp.example.dataset_id);
+      void loadExamples(resp.example.dataset_id);
+      void loadDatasets();
     } catch (err) {
       setFormError(err instanceof Error ? err.message : "新建失败，请重试");
     } finally {
       setSaving(false);
     }
-  }, [form, loadExamples, loadSplits, loadAllExamples]);
+  }, [form, loadExamples, loadDatasets]);
 
   /** 删掉一条用例：从列表里剔掉并清掉选中态。 */
   const onExampleDeleted = useCallback(
     (id: string) => {
       setExamples((prev) => prev.filter((item) => item.id !== id));
-      setAllExamples((prev) => prev.filter((item) => item.id !== id));
       setSelectedId("");
-      void loadSplits();
+      void loadDatasets();
     },
-    [loadSplits],
+    [loadDatasets],
   );
 
   /** 新建表单上的两个动作：头尾各放一份，表单长，两头都能点到。 */
@@ -289,18 +325,18 @@ export default function EvalSet() {
         <div>
           <h1 className="adm-page-title">Dataset</h1>
           <p className="adm-page-sub">
-            一份用例数据集，用 Split 划分；一条 Example 可同时属于多个 Split。
+            一个场景一个数据集；一条 Example 住一个集，横切考题用标签。
           </p>
         </div>
       </header>
 
       <div className="evs-tabbar">
         <nav className="evs-tabs">
+          <button type="button" className={tab === "datasets" ? "is-active" : ""} onClick={() => setTab("datasets")}>
+            Datasets
+          </button>
           <button type="button" className={tab === "examples" ? "is-active" : ""} onClick={() => setTab("examples")}>
             Examples
-          </button>
-          <button type="button" className={tab === "splits" ? "is-active" : ""} onClick={() => setTab("splits")}>
-            Splits
           </button>
           <button type="button" className={tab === "runs" ? "is-active" : ""} onClick={() => setTab("runs")}>
             Runs
@@ -309,6 +345,38 @@ export default function EvalSet() {
       </div>
 
       {load.error ? <p className="evc-error">读取失败：{load.error}</p> : null}
+
+      {tab === "datasets" ? (
+        <div className="evs-split">
+          <EvalDatasets
+            datasets={datasets}
+            selectedId={activeDatasetId}
+            onSelect={(item) => {
+              setActiveDatasetId(item.id);
+              setSelectedId("");
+              setCreating(false);
+            }}
+            onChanged={() => void loadDatasets()}
+          />
+          <div className="evs-right">
+            {activeDataset ? (
+              <EvalDatasetCard
+                key={activeDataset.id}
+                dataset={activeDataset}
+                examples={examples.filter((item) => item.dataset_id === activeDataset.id)}
+                loadingExamples={load.loading}
+                onOpenExample={(id) => {
+                  setCreating(false);
+                  setTab("examples");
+                  setPendingSelectId(id);
+                }}
+                onChanged={() => void loadDatasets()}
+                onExperimentStarted={() => navigate("/admin/eval")}
+              />
+            ) : null}
+          </div>
+        </div>
+      ) : null}
 
       {tab === "examples" ? (
         <div className="evs-split">
@@ -325,19 +393,6 @@ export default function EvalSet() {
               <div className="evs-rail__filters">
                 <select
                   className="adm-input"
-                  value={activeSplit}
-                  onChange={(event) => setActiveSplit(event.target.value)}
-                  aria-label="按 Split 筛选"
-                >
-                  <option value="">全部 Split</option>
-                  {splits.map((split) => (
-                    <option key={split.id} value={split.id}>
-                      {split.name}（{split.example_count}）
-                    </option>
-                  ))}
-                </select>
-                <select
-                  className="adm-input"
                   value={riskFilter}
                   onChange={(event) => setRiskFilter(event.target.value)}
                   aria-label="按风险筛选"
@@ -348,7 +403,9 @@ export default function EvalSet() {
                   <option value="低">低风险</option>
                 </select>
               </div>
-              <span className="evc-muted">共 {filtered.length} 条 Examples</span>
+              <span className="evc-muted">
+                {activeDataset ? `「${activeDataset.name}」 · ` : ""}共 {filtered.length} 条 Examples
+              </span>
             </div>
             <ul className="evs-rail__list">
               {filtered.map((item) => {
@@ -364,7 +421,7 @@ export default function EvalSet() {
                       <span className="evs-rail__id">{item.id}</span>
                       <span className="evs-rail__name">{item.name}</span>
                       <span className="evs-rail__meta">
-                        {item.split_names.join(" / ") || "无 Split"}
+                        {item.dataset_name || "无数据集"}
                       </span>
                     </button>
                   </li>
@@ -404,7 +461,7 @@ export default function EvalSet() {
                 <ExampleForm
                   value={form}
                   onChange={setForm}
-                  splits={splits}
+                  datasets={datasets}
                   capabilities={tools.capabilities}
                 />
                 <div className="evc-block__foot">{formActions}</div>
@@ -414,10 +471,14 @@ export default function EvalSet() {
                 key={selected.id}
                 example={selected}
                 capabilities={tools.capabilities}
-                splits={splits}
+                datasets={datasets}
                 latestRun={latest[selected.id]}
                 onChanged={onExampleChanged}
                 onDeleted={onExampleDeleted}
+                onOpenRun={(runId) => {
+                  setTab("runs");
+                  setPendingRunId(runId);
+                }}
               />
             ) : (
               <p className="evc-muted">左边选一条 Example。</p>
@@ -426,24 +487,19 @@ export default function EvalSet() {
         </div>
       ) : null}
 
-      {tab === "splits" ? (
-        <EvalSplits
-          splits={splits}
-          examples={allExamples}
-          capabilities={tools.capabilities}
-          onChanged={() => {
-            void loadSplits();
-            void loadExamples();
-            void loadAllExamples();
-          }}
-        />
-      ) : null}
-
       {tab === "runs" ? (
+        <>
         <section className="evs-detail">
-          <p className="evc-muted">
-            一次运行 = 用例 × 配置 × N 轮，判定粒度是轮次；逐轮明细在用例卡片的 Run 区。
-          </p>
+          <div className="evs-runs__bar">
+            <strong>单次运行记录</strong>
+            <p className="evc-muted">
+              一次运行 = 用例 × 配置 × N 轮，判定粒度是轮次。
+            </p>
+            <span className="evc-spacer" />
+            <button type="button" className="evc-linkbtn" onClick={() => void loadRuns()}>
+              刷新
+            </button>
+          </div>
           {runs.error ? <p className="evc-error">{runs.error}</p> : null}
           {runs.loading ? <p className="evc-muted">读取中…</p> : null}
           {runs.rows.length > 0 ? (
@@ -451,6 +507,7 @@ export default function EvalSet() {
               <table className="adm-table">
                 <thead>
                   <tr>
+                    <th aria-label="展开" />
                     <th>用例</th>
                     <th>时间</th>
                     <th>状态</th>
@@ -462,40 +519,75 @@ export default function EvalSet() {
                     <th>不确定 / 错误</th>
                     <th>红线</th>
                     <th>模型</th>
+                    <th aria-label="操作" />
                   </tr>
                 </thead>
                 <tbody>
                   {runs.rows.map((run) => {
                     const summary = run.summary;
+                    const open = expandedRunId === run.id;
                     return (
-                      <tr key={run.id}>
-                        <td>
-                          <span className="evc-mono">{run.case_id}</span>
-                          <span className="evc-run__name"> {run.case_name}</span>
-                        </td>
-                        <td>{fmtTime(run.ran_at)}</td>
-                        <td>
-                          <span className={`adm-state adm-state--${runStatusTone(run)}`}>
-                            <i className="adm-state__dot" />
-                            {runStatusText(run)}
-                          </span>
-                          {run.status === "failed" && run.error ? (
-                            <span className="evc-error"> {run.error}</span>
-                          ) : null}
-                        </td>
-                        <td>
-                          {run.done_rounds}/{run.repetitions}
-                        </td>
-                        <td>{passRateText(summary)}</td>
-                        <td>{flagText(summary?.pass_at_k)}</td>
-                        <td>{flagText(summary?.pass_pow_k)}</td>
-                        <td>{summary?.stability ?? "—"}</td>
-                        <td>
-                          {summary ? `${summary.unsure} / ${summary.errors}` : "—"}
-                        </td>
-                        <td>{summary ? `${summary.critical_hits} 次` : "—"}</td>
-                        <td className="evc-mono">{run.config_snapshot.model || "—"}</td>
-                      </tr>
+                      <Fragment key={run.id}>
+                        <tr
+                          className={`evs-runs__row${open ? " is-open" : ""}`}
+                          onClick={() => setExpandedRunId(open ? null : run.id)}
+                        >
+                          <td className="evs-runs__caret">
+                            <span className="evc-rcard__caret">{open ? "▾" : "▸"}</span>
+                          </td>
+                          <td>
+                            <span className="evc-mono">{run.case_id}</span>
+                            <span className="evc-run__name"> {run.case_name}</span>
+                          </td>
+                          <td>{fmtTime(run.ran_at)}</td>
+                          <td>
+                            <span className={`adm-state adm-state--${runStatusTone(run)}`}>
+                              <i className="adm-state__dot" />
+                              {runStatusText(run)}
+                            </span>
+                            {run.status === "failed" && run.error ? (
+                              <span className="evc-error"> {run.error}</span>
+                            ) : null}
+                          </td>
+                          <td>
+                            {run.done_rounds}/{run.repetitions}
+                          </td>
+                          <td>{passRateText(summary)}</td>
+                          <td>{flagText(summary?.pass_at_k)}</td>
+                          <td>{flagText(summary?.pass_pow_k)}</td>
+                          <td>{summary?.stability ?? "—"}</td>
+                          <td>
+                            {summary ? `${summary.unsure} / ${summary.errors}` : "—"}
+                          </td>
+                          <td>{summary ? `${summary.critical_hits} 次` : "—"}</td>
+                          <td className="evc-mono">{run.config_snapshot.model || "—"}</td>
+                          <td>
+                            <button
+                              type="button"
+                              className="evc-linkbtn evc-runrow__del"
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                void removeRun(run.id);
+                              }}
+                            >
+                              删除
+                            </button>
+                          </td>
+                        </tr>
+                        {open ? (
+                          <tr className="evs-runs__detail">
+                            <td colSpan={13}>
+                              <RunDetail
+                                run={run}
+                                baselineId={baselineFromRuns(
+                                  runs.rows.filter((item) => item.case_id === run.case_id),
+                                )}
+                                onRunChanged={onRunChanged}
+                              />
+                            </td>
+                          </tr>
+                        ) : null}
+                      </Fragment>
                     );
                   })}
                 </tbody>
@@ -506,6 +598,7 @@ export default function EvalSet() {
             <p className="evc-muted">还没有运行记录。在用例详情里点「单次测试」跑一次。</p>
           ) : null}
         </section>
+        </>
       ) : null}
     </div>
   );

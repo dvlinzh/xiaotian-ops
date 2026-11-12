@@ -17,7 +17,6 @@ from .models import (
     ChatSession,
     ConversationMessage,
     EvalDataset,
-    EvalDatasetSplit,
     EvalEvaluator,
     EvalExample,
     EvalExampleVersion,
@@ -148,15 +147,13 @@ EVAL_SEED_FILE = Path(__file__).with_name("seed_eval_data.json")
 
 
 def _seed_eval_data(db: Session) -> tuple[int, int]:
-    """写入评测数据集、分组与用例；库里已有数据集就不重复写。返回（数据集数, 用例数）。"""
+    """写入评测数据集与用例（一场景一集 + 标签）；库里已有数据集就不重复写。返回（数据集数, 用例数）。"""
     if db.query(EvalDataset).count():
         return 0, 0
     data = json.loads(EVAL_SEED_FILE.read_text(encoding="utf-8"))
     datasets = data.get("datasets") or []
-    splits = data.get("splits") or []
     examples = data.get("examples") or []
 
-    default_dataset_id = ""
     for dataset in datasets:
         db.add(
             EvalDataset(
@@ -165,29 +162,15 @@ def _seed_eval_data(db: Session) -> tuple[int, int]:
                 description=str(dataset.get("description") or ""),
             )
         )
-        default_dataset_id = str(dataset["id"])
-    db.flush()
-
-    for split in splits:
-        db.add(
-            EvalDatasetSplit(
-                id=str(split["id"]),
-                dataset_id=str(split.get("dataset_id") or default_dataset_id),
-                name=str(split.get("name") or ""),
-                description=str(split.get("description") or ""),
-                order=int(split.get("order") or 0),
-            )
-        )
     db.flush()
 
     for example in examples:
         example_id = str(example["id"])
         row = EvalExample(
             id=example_id,
-            dataset_id=default_dataset_id,
+            dataset_id=str(example.get("dataset_id") or ""),
             name=str(example.get("name") or ""),
             goal=str(example.get("goal") or ""),
-            split_ids=list(example.get("split_ids") or []),
             difficulty=str(example.get("difficulty") or ""),
             risk=str(example.get("risk") or ""),
             source=str(example.get("source") or ""),
@@ -211,7 +194,7 @@ def _seed_eval_data(db: Session) -> tuple[int, int]:
                 snapshot={
                     "name": row.name,
                     "goal": row.goal,
-                    "split_ids": list(row.split_ids or []),
+                    "dataset_id": row.dataset_id,
                     "difficulty": row.difficulty,
                     "risk": row.risk,
                     "source": row.source,
@@ -249,6 +232,7 @@ def _seed_evaluators(db: Session) -> int:
                 judge_max_tokens=int(item.get("judge_max_tokens") or 0),
                 few_shot=list(item.get("few_shot") or []),
                 code_key=str(item.get("code_key") or ""),
+                dataset_ids=list(item.get("dataset_ids") or []),
                 version=int(item.get("version") or 1),
                 enabled=bool(item.get("enabled", True)),
                 creator="系统内置",

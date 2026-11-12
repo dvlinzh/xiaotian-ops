@@ -16,6 +16,7 @@ from .api import (
     eval_cases,
     eval_datasets,
     eval_evaluators,
+    eval_experiments,
     observe,
     products,
     releases,
@@ -86,6 +87,7 @@ app.include_router(conversation_rules.router)
 app.include_router(eval_cases.router)
 app.include_router(eval_datasets.router)
 app.include_router(eval_evaluators.router)
+app.include_router(eval_experiments.router)
 app.include_router(observe.router)
 app.include_router(tickets.router)
 app.include_router(products.router)

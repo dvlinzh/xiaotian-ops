@@ -183,6 +183,7 @@ def test_release_endpoints_require_supervisor(client, db, seeded):
     assert (
         client.post("/api/admin/releases/1/rollback").status_code == 401
     ), "未登录不能回滚"
+    assert client.delete("/api/admin/releases/1").status_code == 401, "未登录不能删快照"
 
     supervisor = _auth(client, "supervisor@test.local")
     snapshot = _create_snapshot(client, supervisor, name="发布 F")
@@ -204,6 +205,10 @@ def test_release_endpoints_require_supervisor(client, db, seeded):
         client.post(f"/api/admin/releases/{snapshot['id']}/rollback", headers=agent).status_code
         == 403
     ), "客服不能回滚"
+    assert (
+        client.delete(f"/api/admin/releases/{snapshot['id']}", headers=agent).status_code
+        == 403
+    ), "客服不能删快照"
 
 
 def test_missing_snapshot_returns_404(client, seeded):
@@ -218,6 +223,9 @@ def test_missing_snapshot_returns_404(client, seeded):
     assert rollback.status_code == 404, "回滚不存在的快照应返回 404"
     assert "快照不存在" in rollback.json()["detail"], "404 的提示应说明快照不存在"
 
+    delete = client.delete("/api/admin/releases/9999", headers=headers)
+    assert delete.status_code == 404, "删除不存在的快照应返回 404"
+
 
 def test_version_number_keeps_growing_after_deletion(client, db, seeded):
     """版本号按已有最大版本号递增：删掉中间的快照后也不会重号。"""
@@ -226,11 +234,31 @@ def test_version_number_keeps_growing_after_deletion(client, db, seeded):
     second = _create_snapshot(client, headers, name="第二版")
     assert (first["version"], second["version"]) == ("v1", "v2"), "版本号应依次递增"
 
-    db.delete(db.get(ReleaseSnapshot, first["id"]))
-    db.commit()
+    deleted = client.delete(f"/api/admin/releases/{first['id']}", headers=headers)
+    assert deleted.status_code == 200, deleted.text
+    assert deleted.json()["deleted"] == 1, "删除应回报删除条数"
 
     third = _create_snapshot(client, headers, name="第三版")
     assert third["version"] == "v3", f"删过快照后版本号不能重号，实际 {third['version']}"
+
+
+def test_delete_snapshot_clears_rollback_refs(client, db, seeded):
+    """删掉被自动存档指向的快照后，存档不再指向它。"""
+    headers = _auth(client, "supervisor@test.local")
+    first = _create_snapshot(client, headers, name="回滚目标")
+    _create_snapshot(client, headers, name="要回滚的")
+    client.post(f"/api/admin/releases/{first['id']}/rollback", headers=headers)
+
+    db.expire_all()
+    archived = db.query(ReleaseSnapshot).filter(ReleaseSnapshot.rollback_of.isnot(None)).all()
+    assert archived, "回滚应留下带 rollback_of 的自动存档"
+    target_id = archived[0].rollback_of
+
+    client.delete(f"/api/admin/releases/{target_id}", headers=headers)
+
+    db.expire_all()
+    refs = db.query(ReleaseSnapshot).filter(ReleaseSnapshot.rollback_of == target_id).count()
+    assert refs == 0, "删掉快照后，其他快照不应再指向它"
 
 
 def test_legacy_node_rows_stay_out_of_snapshot(client, db, seeded):

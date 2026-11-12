@@ -1,5 +1,5 @@
-// 配置拆两页：LLM 节点（safety/route/think/respond）与资源与工具（Tools/Skills/知识库/连接器），
-// 两页各带一条分段条，互不混在一起。
+// 配置拆两页：LLM 节点（safety/route/think/respond 四节点 + 配置快照）与资源与工具
+// （Tools/Skills/知识库/连接器），两页各带一条分段条，互不混在一起。
 
 export type AdminSub = {
   key: string;
@@ -22,6 +22,7 @@ export const ADMIN_SUBS: AdminSub[] = [
       { key: "route", label: "route 分流", path: "/admin/config/llm/route" },
       { key: "think", label: "think 思考", path: "/admin/config/llm/think" },
       { key: "respond", label: "respond 回复", path: "/admin/config/llm/respond" },
+      { key: "snapshots", label: "配置快照", path: "/admin/config/llm/snapshots" },
     ],
   },
   {
@@ -47,17 +48,5 @@ export const ADMIN_SUBS: AdminSub[] = [
     label: "评测集",
     path: "/admin/evalset",
     routes: ["/admin/evalset"],
-  },
-  {
-    key: "run-config",
-    label: "运行配置",
-    path: "/admin/run-config",
-    routes: ["/admin/run-config"],
-  },
-  {
-    key: "release",
-    label: "版本与发布",
-    path: "/admin/release",
-    routes: ["/admin/release"],
   },
 ];

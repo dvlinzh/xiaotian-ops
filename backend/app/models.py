@@ -519,7 +519,7 @@ class ReleaseSnapshot(Base):
 
 
 class EvalDataset(Base):
-    """评测数据集：LangSmith 式容器，一组样例归在一个集下。"""
+    """评测数据集：LangSmith 式容器，一场景一集，一组用例归在一个集下。"""
 
     __tablename__ = "eval_datasets"
 
@@ -532,30 +532,16 @@ class EvalDataset(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
 
 
-class EvalDatasetSplit(Base):
-    """数据集内部的命名子集（LangSmith 的 Split）：一条用例可同时属于多个。"""
-
-    __tablename__ = "eval_dataset_splits"
-
-    id: Mapped[str] = mapped_column(String(64), primary_key=True)
-    dataset_id: Mapped[str] = mapped_column(String(64), index=True)
-    name: Mapped[str] = mapped_column(String(120))
-    description: Mapped[str] = mapped_column(Text, default="")
-    order: Mapped[int] = mapped_column(Integer, default=0)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
-
-
 class EvalExample(Base):
     """评测样例：一条用例的输入与期望；改一次就留一版版本号。"""
 
     __tablename__ = "eval_examples"
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    # 家（一例一集）：LangSmith 一场景一集，用例住一个数据集；横切考题用 tags。
     dataset_id: Mapped[str] = mapped_column(String(64), index=True)
     name: Mapped[str] = mapped_column(String(200))
     goal: Mapped[str] = mapped_column(Text, default="")
-    # 归属分组（Split）多对多：一条用例可同时属于多个分组，如既属于「退款」也属于「不承诺不编造」。
-    split_ids: Mapped[list] = mapped_column(JSON, default=list)
     difficulty: Mapped[str] = mapped_column(String(20), default="")
     risk: Mapped[str] = mapped_column(String(20), default="")
     source: Mapped[str] = mapped_column(String(40), default="")
@@ -569,6 +555,8 @@ class EvalExample(Base):
     prev_version: Mapped[str] = mapped_column(String(120), default="")
     input_payload: Mapped[dict] = mapped_column(JSON, default=dict)
     expected_output: Mapped[dict] = mapped_column(JSON, default=dict)
+    # 参考示例（few-shot）：[{input, output, verdict, reason}]，人工纠错自动攒，运行时进裁判提示词。
+    few_shot: Mapped[list] = mapped_column(JSON, default=list)
 
 
 class EvalExampleVersion(Base):
@@ -653,6 +641,28 @@ class EvalCaseRun(Base):
     progress: Mapped[dict] = mapped_column(JSON, default=dict)
 
 
+class EvalExperiment(Base):
+    """批跑实验（LangSmith experiment）：一份配置 × 一个数据集全量跑一遍。
+
+    批跑起名 = 版本名；成员运行挂在 eval_case_runs.experiment_id 上。
+    """
+
+    __tablename__ = "eval_experiments"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    # 版本名（如「退款提示词 v2」），人起的，必填。
+    name: Mapped[str] = mapped_column(String(120))
+    dataset_id: Mapped[str] = mapped_column(String(64), index=True)
+    repetitions: Mapped[int] = mapped_column(Integer, default=1)
+    config_snapshot: Mapped[dict] = mapped_column(JSON, default=dict)
+    baseline_experiment_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # running | done | failed；进度 {done_cases, total, current_case}
+    status: Mapped[str] = mapped_column(String(20), default="running")
+    progress: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
 class LLMRunConfigSnapshot(Base):
     """运行配置快照：一次存 4 个节点的全部变量（模型参数 + 提示词版本）。
 
@@ -693,6 +703,8 @@ class EvalEvaluator(Base):
     few_shot: Mapped[list] = mapped_column(JSON, default=list)
     # code 类型的规则键：11 条内置规则之一。
     code_key: Mapped[str] = mapped_column(String(60), default="")
+    # 挂载数据集多对多：跑某数据集的用例时默认带上挂载的评估器（LangSmith 绑定语义）。
+    dataset_ids: Mapped[list] = mapped_column(JSON, default=list)
     version: Mapped[int] = mapped_column(Integer, default=1)
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     creator: Mapped[str] = mapped_column(String(60), default="")

@@ -3,7 +3,7 @@
 // 差别只在调用方：Examples 页是空白表单；Observe 那边先把会话抽成初稿。
 // layout="all"（默认）一屏显示全部字段；layout="steps" 分两步：
 // step="auto" 是自动带入的字段，step="fill" 是要人写的期望。
-import type { EvalCapability, EvalExampleCreate, EvalSplit } from "../../types";
+import type { EvalCapability, EvalDataset, EvalExampleCreate } from "../../types";
 import "./exampleform.css";
 
 /** 三组期望：每组一行一条文本 */
@@ -17,7 +17,8 @@ export type ExampleCriteria = {
 export type ExampleFormValue = {
   name: string;
   goal: string;
-  splitIds: string[];
+  /** 家（一例一集） */
+  datasetId: string;
   message: string;
   /** 上下文历史，纯文本：每行一轮，「顾客：」「客服：」开头 */
   historyText: string;
@@ -43,7 +44,7 @@ export type FieldMarks = Partial<Record<keyof ExampleFormValue | keyof ExampleCr
 export const emptyExampleForm = (): ExampleFormValue => ({
   name: "",
   goal: "",
-  splitIds: [],
+  datasetId: "",
   message: "",
   historyText: "",
   difficulty: "",
@@ -84,7 +85,7 @@ export function toExamplePayload(
   return {
     name: value.name.trim(),
     goal: value.goal.trim(),
-    split_ids: value.splitIds,
+    dataset_id: value.datasetId,
     message: value.message.trim(),
     history: parseHistoryText(value.historyText),
     difficulty: value.difficulty.trim(),
@@ -117,7 +118,7 @@ const CRITERIA_GROUPS: { key: keyof ExampleCriteria; title: string; hint: string
 const AUTO_FIELDS = new Set<string>([
   "name",
   "goal",
-  "splitIds",
+  "datasetId",
   "message",
   "historyText",
   "difficulty",
@@ -138,7 +139,7 @@ const FILL_FIELDS = new Set<string>([
 type Props = {
   value: ExampleFormValue;
   onChange: (next: ExampleFormValue) => void;
-  splits: EvalSplit[];
+  datasets: EvalDataset[];
   capabilities: EvalCapability[];
   /** 初稿来源标注；不传就不显示 */
   marks?: FieldMarks;
@@ -153,7 +154,7 @@ type Props = {
 export default function ExampleForm({
   value,
   onChange,
-  splits,
+  datasets,
   capabilities,
   marks,
   layout = "all",
@@ -222,36 +223,25 @@ export default function ExampleForm({
         </div>
       ) : null}
 
-      {show("splitIds") ? (
-        <div className="exf-field">
+      {show("datasetId") ? (
+        <label className="exf-field">
           <span className="exf-field__label">
-            归属 Split {mark("splitIds")}
-            {hint("可多选")}
+            归属数据集 {mark("datasetId")}
+            {hint("家：一例一集")}
           </span>
-          <div className="exf-chips">
-            {splits.map((split) => {
-              const on = value.splitIds.includes(split.id);
-              return (
-                <button
-                  type="button"
-                  key={split.id}
-                  className={`exf-chip${on ? " is-on" : ""}`}
-                  onClick={() =>
-                    set(
-                      "splitIds",
-                      on
-                        ? value.splitIds.filter((id) => id !== split.id)
-                        : [...value.splitIds, split.id],
-                    )
-                  }
-                >
-                  {split.name}
-                </button>
-              );
-            })}
-            {splits.length === 0 ? <span className="exf-muted">还没有 Split。</span> : null}
-          </div>
-        </div>
+          <select
+            className="adm-input"
+            value={value.datasetId}
+            onChange={(event) => set("datasetId", event.target.value)}
+          >
+            <option value="">选一个数据集</option>
+            {datasets.map((dataset) => (
+              <option key={dataset.id} value={dataset.id}>
+                {dataset.name}
+              </option>
+            ))}
+          </select>
+        </label>
       ) : null}
 
       {show("message") ? (

@@ -18,6 +18,9 @@ import type {
   EvalConfigSnapshot,
   EvalDataset,
   EvalDatasetListResponse,
+  EvalExperiment,
+  EvalExperimentCompare,
+  EvalExperimentDetail,
   EvalEvaluator,
   EvalEvaluatorIn,
   EvalEvaluatorListResponse,
@@ -28,6 +31,8 @@ import type {
   EvalExampleListResponse,
   EvalExamplePatch,
   EvalExampleVersionListResponse,
+  EvalFeedbackCorrectIn,
+  EvalFeedbackCorrectResponse,
   EvalFeedbackListResponse,
   EvalLatestRunsResponse,
   EvalRun,
@@ -38,8 +43,6 @@ import type {
   EvalRunRequest,
   EvalRunSubmitResponse,
   EvalRunTraceResponse,
-  EvalSplit,
-  EvalSplitListResponse,
   EvalToolsResponse,
   LLMNodeConfig,
   LLMNodeConfigIn,
@@ -249,6 +252,17 @@ export const api = {
     });
   },
 
+  /** 人工纠错：落一条 human 反馈（新批次），并把判例攒进用例参考示例 */
+  correctEvalFeedback(
+    feedbackId: number,
+    payload: EvalFeedbackCorrectIn,
+  ): Promise<EvalFeedbackCorrectResponse> {
+    return request(`/eval/feedbacks/${feedbackId}/correct`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+
   /** 某道用例的运行历史（v1 多轮模型） */
   getEvalCaseRunHistory(caseId: string, limit = 20): Promise<EvalCaseRunHistoryResponse> {
     return request(
@@ -266,24 +280,76 @@ export const api = {
     return request("/eval/cases/latest");
   },
 
-  /** 评测集 · Dataset 列表 */
+  /** 实验 · 批跑：一份配置 × 一个数据集全量跑一遍（批跑起名 = 版本名） */
+  createEvalExperiment(payload: {
+    name: string;
+    dataset_id: string;
+    repetitions?: number;
+    baseline_experiment_id?: number | null;
+  }): Promise<{ experiment_id: number; status: string }> {
+    return request("/eval/experiments", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  /** 实验 · 列表（新在前） */
+  getEvalExperiments(datasetId?: string): Promise<{ experiments: EvalExperiment[] }> {
+    const query = datasetId ? `?dataset_id=${encodeURIComponent(datasetId)}` : "";
+    return request(`/eval/experiments${query}`);
+  },
+
+  /** 实验 · 详情（状态、进度、汇总与成员单条运行） */
+  getEvalExperiment(experimentId: number): Promise<EvalExperimentDetail> {
+    return request(`/eval/experiments/${experimentId}`);
+  },
+
+  /** 实验 · 基线对比（逐条 diff） */
+  compareEvalExperiments(
+    experimentId: number,
+    baselineId: number,
+  ): Promise<EvalExperimentCompare> {
+    return request(`/eval/experiments/${experimentId}/compare?baseline=${baselineId}`);
+  },
+
+  /** 实验 · 删除（连同成员运行一起删） */
+  deleteEvalExperiment(experimentId: number): Promise<{ deleted: number }> {
+    return request(`/eval/experiments/${experimentId}`, { method: "DELETE" });
+  },
+
+  /** 数据集 · 列表（一场景一集） */
   getEvalDatasets(): Promise<EvalDatasetListResponse> {
     return request("/eval/datasets");
   },
 
-  /** 评测集 · 分组（Split）列表，带每个分下的用例数 */
-  getEvalSplits(): Promise<EvalSplitListResponse> {
-    return request("/eval/splits");
+  /** 数据集 · 新建 */
+  createEvalDataset(payload: { name: string; description?: string }): Promise<{ dataset: EvalDataset }> {
+    return request("/eval/datasets", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
   },
 
-  /** 评测集 · 某分组下的用例 */
-  getEvalExamplesBySplit(splitId: string): Promise<EvalExampleListResponse> {
-    return request(`/eval/examples?split_id=${encodeURIComponent(splitId)}`);
+  /** 数据集 · 改名 / 改说明 */
+  updateEvalDataset(
+    datasetId: string,
+    patch: { name: string; description?: string },
+  ): Promise<{ dataset: EvalDataset }> {
+    return request(`/eval/datasets/${encodeURIComponent(datasetId)}`, {
+      method: "PATCH",
+      body: JSON.stringify(patch),
+    });
   },
 
-  /** 评测集 · 全部用例 */
-  getEvalExamples(): Promise<EvalExampleListResponse> {
-    return request("/eval/examples");
+  /** 数据集 · 删除（连带下面的用例） */
+  deleteEvalDataset(datasetId: string): Promise<{ deleted: string }> {
+    return request(`/eval/datasets/${encodeURIComponent(datasetId)}`, { method: "DELETE" });
+  },
+
+  /** 评测集 · 用例；传 datasetId 只看某个数据集的（=家） */
+  getEvalExamples(datasetId?: string): Promise<EvalExampleListResponse> {
+    const query = datasetId ? `?dataset_id=${encodeURIComponent(datasetId)}` : "";
+    return request(`/eval/examples${query}`);
   },
 
   /** 评测集 · 改一条用例：后端自动递增 version，返回改后的用例 */
@@ -305,30 +371,6 @@ export const api = {
   /** 评测集 · 删一条用例 */
   deleteEvalExample(exampleId: string): Promise<{ deleted: string }> {
     return request(`/eval/examples/${encodeURIComponent(exampleId)}`, { method: "DELETE" });
-  },
-
-  /** 评测集 · 新建分组 */
-  createEvalSplit(payload: { name: string; description?: string }): Promise<{ split: EvalSplit }> {
-    return request("/eval/splits", {
-      method: "POST",
-      body: JSON.stringify(payload),
-    });
-  },
-
-  /** 评测集 · 改分组（改名、改说明、改排序） */
-  updateEvalSplit(
-    splitId: string,
-    patch: { name?: string; description?: string; order?: number },
-  ): Promise<{ split: EvalSplit }> {
-    return request(`/eval/splits/${encodeURIComponent(splitId)}`, {
-      method: "PATCH",
-      body: JSON.stringify(patch),
-    });
-  },
-
-  /** 评测集 · 删分组（用例本身留着，只是摘掉这个归属） */
-  deleteEvalSplit(splitId: string): Promise<{ deleted: string }> {
-    return request(`/eval/splits/${encodeURIComponent(splitId)}`, { method: "DELETE" });
   },
 
   /** 评测集 · 某条用例的历史版本 */
@@ -743,6 +785,11 @@ export const api = {
   /** 版本与发布：回滚——按快照还原配置（回滚前自动存一份，可再回滚） */
   rollbackReleaseSnapshot(id: number): Promise<{ rollback: ReleaseRollbackResult }> {
     return request(`/admin/releases/${id}/rollback`, { method: "POST" });
+  },
+
+  /** 版本与发布：删一份快照（删了就不能回滚到它） */
+  deleteReleaseSnapshot(id: number): Promise<{ deleted: number }> {
+    return request(`/admin/releases/${id}`, { method: "DELETE" });
   },
 
   /** 健康检查：顺带带回 Agent 版本号 */
