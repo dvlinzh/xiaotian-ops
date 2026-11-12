@@ -16,23 +16,72 @@
 
 .evx-table {
   width: 100%;
+  table-layout: fixed;
 }
 
-.evx-table td {
+.evx-table td,
+.evx-table th {
   vertical-align: middle;
 }
 
-.evx-config {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  max-width: 260px;
-}
+/* 列宽固定：长文本截断，不换行、不挤邻居；宽度之和按最窄容器算，别让表格横向溢出 */
+.evx-col--caret { width: 24px; }
+.evx-col--name { width: 176px; }
+.evx-col--dataset { width: 104px; }
+.evx-col--config { width: 186px; }
+.evx-col--evals { width: 60px; }
+.evx-col--rounds { width: 46px; }
+.evx-col--status { width: 148px; }
+.evx-col--rate { width: 92px; }
+.evx-col--baseline { width: 78px; }
+.evx-col--time { width: 96px; }
+.evx-col--ops { width: 76px; }
+.evx-col--case { width: 220px; }
 
-.evx-config .evc-muted {
+.evx-table td {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.evx-ellipsis {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+}
+
+.evx-nowrap {
+  white-space: nowrap;
+}
+
+.evx-ops {
+  white-space: nowrap;
+}
+
+.evx-ops .evc-linkbtn + .evc-linkbtn {
+  margin-left: 8px;
+}
+
+.evx-filter {
+  width: auto;
+  max-width: 180px;
+}
+
+/* 结果矩阵：列数随反馈键变化，自动布局 */
+.evx-matrix {
+  width: 100%;
+}
+
+.evx-matrix th,
+.evx-matrix td {
+  white-space: nowrap;
+}
+
+.evx-matrix .evc-mono {
+  margin-right: 6px;
 }
 
 /* 结论与变化徽标 */
@@ -144,80 +193,159 @@
   gap: 8px;
 }
 
-/* 评估器清单：默认收起，展开时也压成一行行小标签 */
+/* 评估器清单：默认收起；展开时是设置项式的两列清单，不是标签堆 */
 .evx-evals {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 0 20px;
 }
 
 .evx-evals__group {
+  grid-column: 1 / -1;
   display: flex;
   align-items: baseline;
-  gap: 10px;
-}
-
-.evx-evals__label {
-  flex: none;
+  gap: 6px;
+  padding: 8px 0 2px;
   font-size: 11px;
   color: var(--ink-3);
 }
 
-.evx-evals__items {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.evx-evalchip {
-  display: inline-flex;
+.evx-evalitem {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr) auto;
   align-items: center;
-  gap: 5px;
-  padding: 1px 9px;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  font-size: 11.5px;
-  line-height: 19px;
+  gap: 8px;
+  padding: 3px 6px;
+  border-radius: 6px;
+  font-size: 12.5px;
   color: var(--ink-2);
   cursor: pointer;
 }
 
-.evx-evalchip.is-on {
-  border-color: rgba(59, 110, 168, 0.4);
+.evx-evalitem:hover {
   background: rgba(59, 110, 168, 0.06);
-  color: var(--ink);
 }
 
-.evx-evalchip input {
+.evx-evalitem input {
   width: auto;
   margin: 0;
 }
 
-/* ---------- 新建实验面板 ---------- */
-
-.evx-nodes {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
-  gap: 12px;
+.evx-evalitem__name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink);
 }
 
-.evx-node {
+.evx-evalitem__key {
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10.5px;
+  color: var(--ink-4);
+}
+
+/* ---------- 配置：左边节点列表 + 右边详情面板 ---------- */
+
+.evx-config {
+  display: grid;
+  grid-template-columns: 190px minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+
+@media (max-width: 1100px) {
+  .evx-config {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.evx-node-list {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 4px;
+}
+
+.evx-node-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+  text-align: left;
+  cursor: pointer;
+}
+
+.evx-node-item:hover {
+  border-color: rgba(59, 110, 168, 0.35);
+}
+
+.evx-node-item.is-on {
+  border-color: rgba(59, 110, 168, 0.45);
+  background: rgba(59, 110, 168, 0.07);
+}
+
+.evx-node-item__name {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.evx-node-item__meta {
+  font-size: 11px;
+  color: var(--ink-3);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.evx-node-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
   padding: 12px;
   border: 1px solid var(--line);
   border-radius: 8px;
 }
 
-.evx-node__head {
+.evx-node-detail__head {
   display: flex;
   align-items: baseline;
   gap: 8px;
 }
 
-.evx-node__name {
-  font-size: 12.5px;
+.evx-node-detail__title {
+  font-size: 13px;
   font-weight: 600;
   color: var(--ink);
 }
+
+.evx-node-detail__prompt {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.evx-node-detail__prompt textarea {
+  width: 100%;
+  min-height: 190px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 1.75;
+  color: var(--ink);
+  resize: vertical;
+}
+
+.evx-node__ops {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
