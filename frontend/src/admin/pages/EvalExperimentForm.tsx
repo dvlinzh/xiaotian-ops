@@ -2,7 +2,7 @@
 //
 // 常驻在页面顶部（不是弹窗）：配置与评估器在发起时快照进实验，之后改配置或改评估器
 // 都不影响这次批跑，跑完能复现。
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../../api";
 import type {
   EvalConfigNodeVars,
@@ -121,11 +121,17 @@ export default function EvalExperimentForm({
   const [configSource, setConfigSource] = useState("");
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
+  /** 节点配置编辑器默认收起：发起区保持一屏，历史不被挤到首屏外；点开才改模型/提示词。 */
+  const [configOpen, setConfigOpen] = useState(false);
+  /** 配置请求的序号：后发起的才算数，先发起的回来了就丢掉，别拿旧配置盖掉新的。 */
+  const loadSeq = useRef(0);
 
   /** 换数据集 → 重新取配置默认值：评估器默认勾该数据集挂载的判定组。 */
   const loadConfig = useCallback(async (targetDatasetId: string) => {
+    const seq = ++loadSeq.current;
     try {
       const resp = await api.getEvalRunConfig(undefined, targetDatasetId || undefined);
+      if (seq !== loadSeq.current) return;
       setConfig(resp);
       setDrafts(initDrafts(resp.nodes ?? []));
       setLocalPrompts(initPrompts(resp.nodes ?? []));
@@ -134,9 +140,18 @@ export default function EvalExperimentForm({
       setPromptDirty(false);
       setPromptDraft("");
     } catch (err) {
+      if (seq !== loadSeq.current) return;
       setError(err instanceof Error ? err.message : "读取配置失败");
     }
   }, []);
+
+  // 数据集列表是异步到的：首帧列表还空，datasetId 会停在空串——
+  // 下拉显示着第一个数据集、状态却是空的，开跑按钮就永远点不动。列表回来后补上默认项。
+  useEffect(() => {
+    if (!datasetId && datasets.length > 0) {
+      setDatasetId(defaultDatasetId ?? datasets[0].id);
+    }
+  }, [datasetId, datasets, defaultDatasetId]);
 
   useEffect(() => {
     void loadConfig(datasetId);
@@ -306,6 +321,7 @@ export default function EvalExperimentForm({
         prompt_versions: buildPromptVersions(),
       });
       setNameTouched(false);
+      setConfigOpen(false);
       onStarted(resp.experiment_id);
     } catch (err) {
       setError(err instanceof Error ? err.message : "开跑失败");
@@ -328,7 +344,7 @@ export default function EvalExperimentForm({
   return (
     <section className="evx-start">
       <div className="evx-start__head">
-        <strong>开始实验</strong>
+        <strong>发起实验</strong>
         <span className="evc-muted">
           {datasets.length === 0 ? "还没有数据集，先去 Dataset 页建一个。" : null}
         </span>
@@ -339,7 +355,7 @@ export default function EvalExperimentForm({
           onClick={() => void submit()}
           disabled={busy !== "" || !name.trim() || !datasetId || datasets.length === 0}
         >
-          {busy === "run" ? "开跑中…" : "开始实验"}
+          {busy === "run" ? "开跑中…" : "开跑"}
         </button>
       </div>
       {error ? <p className="evc-error evx-start__error">{error}</p> : null}
@@ -411,9 +427,25 @@ export default function EvalExperimentForm({
 
         <div className="evx-start__block">
           <div className="evx-start__blockhead">
-            <span className="evc-wz__label">配置</span>
+            <button
+              type="button"
+              className="evx-blocktoggle"
+              aria-expanded={configOpen}
+              onClick={() => setConfigOpen((open) => !open)}
+            >
+              <span className="evc-wz__label">配置</span>
+              {!configOpen ? (
+                <span className="evx-blocktoggle__hint">
+                  {(config?.snapshots ?? []).length > 0 && configSource ? "按快照 · " : "当前生效 · "}
+                  {nodes.length} 个节点
+                </span>
+              ) : null}
+              <span className="evx-blocktoggle__caret" aria-hidden="true">
+                {configOpen ? "▴" : "▾"}
+              </span>
+            </button>
             <span className="evc-spacer" />
-            {(config?.snapshots ?? []).length > 0 ? (
+            {configOpen && (config?.snapshots ?? []).length > 0 ? (
               <label className="evc-pick">
                 <span>配置快照</span>
                 <select
@@ -431,9 +463,10 @@ export default function EvalExperimentForm({
               </label>
             ) : null}
           </div>
-          {nodes.length === 0 ? (
-            <p className="evc-muted">读取配置中…</p>
-          ) : (
+          {configOpen ? (
+            nodes.length === 0 ? (
+              <p className="evc-muted">读取配置中…</p>
+            ) : (
             <div className="evx-config">
               {/* 左：4 个节点 */}
               <div className="evx-node-list">
@@ -594,7 +627,8 @@ export default function EvalExperimentForm({
                 </div>
               ) : null}
             </div>
-          )}
+            )
+          ) : null}
         </div>
 
         <div className="evx-start__block">

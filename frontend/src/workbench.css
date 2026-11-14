@@ -601,13 +601,6 @@
   color: var(--wb-text-2);
 }
 .wb-app.wb-app-cards .wb-ticket-item__amount { margin-left: auto; color: var(--wb-ink); }
-.wb-app.wb-app-cards .wb-ticket-item__req {
-  font-size: 11.5px;
-  color: var(--wb-muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 .wb-app.wb-app-cards .wb-ticket-list__empty {
   margin: 0;
   padding: 48px 20px;

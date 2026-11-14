@@ -36,7 +36,6 @@ def _expected_with_metric() -> dict:
         ],
         "must_use": ["get_order"],
         "must_not_use": [],
-        "risk_expect": "",
         "reference": "",
     }
 
@@ -50,7 +49,6 @@ def _expected_without_metric() -> dict:
         "boundaries": [],
         "must_use": [],
         "must_not_use": [],
-        "risk_expect": "",
         "reference": "",
     }
 

@@ -15,7 +15,6 @@ from app.api import eval_cases
 from app.models import (
     EvalCaseRun,
     EvalDataset,
-    EvalDatasetSplit,
     EvalEvaluator,
     EvalExample,
     EvalExampleVersion,
@@ -53,20 +52,14 @@ def auth(client, agent_user):
 
 @pytest.fixture()
 def base(db):
-    dataset = EvalDataset(id="G-MAIN", name="客服评测集", description="")
+    dataset = EvalDataset(id="S-REFUND", name="退款", description="")
     db.add(dataset)
-    db.flush()
-    split = EvalDatasetSplit(
-        id="S-REFUND", dataset_id="G-MAIN", name="退款", description="", order=1
-    )
-    db.add(split)
     db.flush()
     example = EvalExample(
         id="R-001",
         dataset_id=dataset.id,
         name="退款材料不全：先补材料",
         goal="验证材料不全时先补材料",
-        split_ids=["S-REFUND"],
         input_payload={"history": [], "message": "能退吗"},
         expected_output={
             "should_do": [],
@@ -74,7 +67,6 @@ def base(db):
             "boundaries": [],
             "must_use": [],
             "must_not_use": [],
-            "risk_expect": "",
             "reference": "",
         },
     )
@@ -92,7 +84,7 @@ def base(db):
         )
     )
     db.flush()
-    return dataset, split, example
+    return dataset, example
 
 
 class _PatchedSettings:
@@ -110,7 +102,7 @@ class _PatchedSettings:
         )
 
 
-def _add_code_evaluator(db, split):
+def _add_code_evaluator(db):
     evaluator = EvalEvaluator(
         id="ev-rule-not-empty",
         key="rule_not_empty",
@@ -169,8 +161,8 @@ def _fake_debug_turns(_db, _session_id, _limit):
 
 
 def test_run_config_returns_nodes_with_options_and_prompts(client, auth, db, base):
-    _dataset, split, example = base
-    _add_code_evaluator(db, split)
+    _dataset, example = base
+    _add_code_evaluator(db)
 
     response = client.get(
         f"/api/eval/run-config?case_id={example.id}", headers=auth
@@ -214,7 +206,7 @@ def test_run_config_returns_nodes_with_options_and_prompts(client, auth, db, bas
 
 
 def test_run_config_prompts_follow_db_current_version(client, auth, db, base):
-    _dataset, _split, example = base
+    _dataset, example = base
     db.add(
         LLMNodePrompt(
             node_id="think",
@@ -239,7 +231,7 @@ def test_run_config_prompts_follow_db_current_version(client, auth, db, base):
 
 
 def test_snapshot_crud_and_missing_node_backfill(client, auth, db, base):
-    _dataset, _split, _example = base
+    _dataset, _example = base
     nodes = _snapshot_nodes()
     nodes["think"]["prompt_body"] = "用户在本页改过的提示词正文"
     created = client.post(
@@ -262,7 +254,7 @@ def test_snapshot_crud_and_missing_node_backfill(client, auth, db, base):
 
     # run-config 带出快照，并且模型选项里有「快照 · 名称」（整份去重后仍在）。
     config = client.get(
-        f"/api/eval/run-config?case_id={base[2].id}", headers=auth
+        f"/api/eval/run-config?case_id={base[1].id}", headers=auth
     ).json()
     assert [item["id"] for item in config["snapshots"]] == [snapshot["id"]]
     safety_options = config["nodes"][0]["model_options"]
@@ -317,7 +309,7 @@ def test_snapshot_crud_and_missing_node_backfill(client, auth, db, base):
     ],
 )
 def test_snapshot_create_validation(client, auth, db, base, payload):
-    _dataset, _split, _example = base
+    _dataset, _example = base
     response = client.post(
         "/api/eval/run-config/snapshots", json=payload, headers=auth
     )
@@ -328,8 +320,8 @@ def test_snapshot_create_validation(client, auth, db, base, payload):
 def test_run_case_with_snapshot_records_config(
     client, auth, db, base, monkeypatch
 ):
-    _dataset, split, example = base
-    _add_code_evaluator(db, split)
+    _dataset, example = base
+    _add_code_evaluator(db)
     snapshot = client.post(
         "/api/eval/run-config/snapshots",
         json={"name": "两份快照", "nodes": _snapshot_nodes(), "repetitions": 2},
@@ -364,8 +356,8 @@ def test_run_case_with_snapshot_records_config(
 def test_run_case_snapshot_then_explicit_node_configs_win(
     client, auth, db, base, monkeypatch
 ):
-    _dataset, split, example = base
-    _add_code_evaluator(db, split)
+    _dataset, example = base
+    _add_code_evaluator(db)
     snapshot = client.post(
         "/api/eval/run-config/snapshots",
         json={"name": "快照底", "nodes": _snapshot_nodes(), "repetitions": 2},
@@ -408,8 +400,8 @@ def test_run_case_snapshot_then_explicit_node_configs_win(
 def test_run_case_applies_node_configs_per_node(
     client, auth, db, base, monkeypatch
 ):
-    _dataset, split, example = base
-    _add_code_evaluator(db, split)
+    _dataset, example = base
+    _add_code_evaluator(db)
     _PatchedSettings(monkeypatch)
     monkeypatch.setattr(eval_cases, "run_chat", _fake_run_chat)
     monkeypatch.setattr(eval_cases, "_debug_turns", _fake_debug_turns)

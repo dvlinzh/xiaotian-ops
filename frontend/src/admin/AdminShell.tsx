@@ -75,17 +75,26 @@ const ICONS: Record<string, ReactNode> = {
       <path d="m9 10 2 2 4-4" />
     </>
   ),
-  runconfig: (
+  ticket: (
     <>
-      <path d="M4 7h9M17 7h3M4 17h3M11 17h9" />
-      <circle cx="15" cy="7" r="2" />
-      <circle cx="9" cy="17" r="2" />
+      <path d="M2 9a3 3 0 0 1 0 6v2a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-2a3 3 0 0 1 0-6V7a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2Z" />
+      <path d="M13 5v2M13 11v2M13 17v2" />
     </>
   ),
-  release: (
+  sessions: (
     <>
-      <path d="M5 15c-1 1-1 4-1 4s3 0 4-1M14 4c3 0 6 3 6 6-3 5-8 8-8 8l-4-4s3-5 6-10Z" />
-      <circle cx="15" cy="9" r="1.5" />
+      <path d="M4 6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-8l-4 4v-4H6a2 2 0 0 1-2-2Z" />
+      <path d="M8 9h8M8 12.5h5" />
+    </>
+  ),
+  tools: (
+    <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z" />
+  ),
+  audit: (
+    <>
+      <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+      <path d="M3 3v5h5" />
+      <path d="M12 7v5l4 2" />
     </>
   ),
 };
@@ -97,12 +106,17 @@ const NAV_ICON: Record<string, string> = {
   "/admin/orders": "orders",
   "/admin/permissions": "permissions",
   "/admin/ops": "ops",
+  "/admin/observe": "ops",
+  "/admin/review": "eval",
+  "/admin/config/signal-rules": "config",
   "/admin/config/llm/safety": "config",
   "/admin/eval": "eval",
   "/admin/evalset": "evalset",
   "/admin/evaluators": "evaluator",
-  "/admin/run-config": "runconfig",
-  "/admin/release": "release",
+  "/admin/tickets": "ticket",
+  "/admin/sessions": "sessions",
+  "/admin/config/resources/tools": "tools",
+  "/admin/audit": "audit",
 };
 
 function pathMatch(pathname: string, prefix: string) {

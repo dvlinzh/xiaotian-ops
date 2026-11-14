@@ -279,6 +279,12 @@
   box-shadow: 0 1px 3px rgba(30, 42, 51, 0.18);
   transition: left 0.18s ease;
 }.admin-shell .switch.is-on{ background: var(--accent); }.admin-shell .switch.is-on::after{ left: 21px; }
+/* 紧凑版：窄栏里的列表行用 */
+.admin-shell .switch--sm{ width: 32px; height: 18px; padding: 0; }.admin-shell .switch--sm::after{ width: 12px; height: 12px; top: 3px; left: 3px; }.admin-shell .switch--sm.is-on::after{ left: 17px; }
+/* 淡色版：一列开关时别让实心蓝铺满整栏 */
+.admin-shell .switch--soft.is-on{ background: rgba(59, 110, 168, 0.2); }.admin-shell .switch--soft.is-on::after{ background: var(--accent); }
+.admin-shell .switch:focus-visible{ outline: 2px solid var(--accent); outline-offset: 2px; }
+.admin-shell .switch:disabled{ opacity: 0.55; cursor: default; }
 
 /* ---------- 列表 ---------- */
 .admin-shell .list, .admin-shell .adm-list{ display: flex; flex-direction: column; }.admin-shell .list__row, .admin-shell .adm-list__row{

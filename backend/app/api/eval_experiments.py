@@ -12,6 +12,8 @@
 from __future__ import annotations
 
 import logging
+import threading
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -44,6 +46,7 @@ from .eval_cases import (
     _resolve_node_configs,
     _run_out,
     _summarize,
+    eval_max_concurrency,
 )
 
 logger = logging.getLogger(__name__)
@@ -171,9 +174,10 @@ def _delta_by_verdict(base_value: str, new_value: str) -> str:
 
 
 def _execute_experiment(experiment_id: int, engine: Engine) -> None:
-    """后台任务：逐用例建成员运行并调用单条运行内核；失败一条继续。"""
+    """后台任务：建好成员运行后按并发上限并行跑；失败一条继续。"""
     factory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
     db = factory()
+    run_ids: list[int] = []
     try:
         experiment = db.get(EvalExperiment, experiment_id)
         if experiment is None:
@@ -214,15 +218,8 @@ def _execute_experiment(experiment_id: int, engine: Engine) -> None:
             "node_overrides": node_overrides,
         }
         dataset = db.get(EvalDataset, experiment.dataset_id)
-        total = len(examples)
-        for index, example in enumerate(examples, 1):
-            experiment = db.get(EvalExperiment, experiment_id)
-            experiment.progress = {
-                "done_cases": index - 1,
-                "total": total,
-                "current_case": example.name,
-            }
-            db.commit()
+        # 先把每条用例的成员运行建出来，再交给线程池按并发上限并行跑
+        for example in examples:
             run = EvalCaseRun(
                 case_id=example.id,
                 case_name=example.name,
@@ -251,26 +248,17 @@ def _execute_experiment(experiment_id: int, engine: Engine) -> None:
                 },
             )
             db.add(run)
-            db.commit()
-            run_id = run.id
-            try:
-                # 单条运行内核自建会话、自拿串行锁；这里只做批调度。
-                _execute_run(run_id, options, engine)
-            except Exception as exc:  # noqa: BLE001 - 单条失败标 failed，整批继续
-                logger.exception("experiment %s case %s failed", experiment_id, example.id)
-                failed = db.get(EvalCaseRun, run_id)
-                if failed is not None and failed.status != "failed":
-                    failed.status = "failed"
-                    failed.stage = "done"
-                    failed.reason = f"{type(exc).__name__}: {exc}"
-                    db.commit()
-            experiment = db.get(EvalExperiment, experiment_id)
-            experiment.progress = {
-                "done_cases": index,
-                "total": total,
-                "current_case": example.name,
-            }
-            db.commit()
+            db.flush()
+            run_ids.append(run.id)
+        db.commit()
+        workers = max(1, min(eval_max_concurrency(), len(run_ids)))
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            futures = [
+                pool.submit(_run_experiment_case, experiment_id, run_id, options, engine)
+                for run_id in run_ids
+            ]
+            for future in as_completed(futures):
+                future.result()
         experiment = db.get(EvalExperiment, experiment_id)
         experiment.status = "done"
         experiment.finished_at = utcnow()
@@ -289,6 +277,56 @@ def _execute_experiment(experiment_id: int, engine: Engine) -> None:
             db.commit()
     finally:
         db.close()
+
+
+# 并行收尾时多条线程都会刷新同一条实验的进度：进程内加锁，按库里的实际完成数覆盖写。
+_PROGRESS_LOCK = threading.Lock()
+
+
+def _run_experiment_case(experiment_id: int, run_id: int, options: dict, engine: Engine) -> None:
+    """线程池里跑一条成员运行；异常标 failed，不拖垮整批。"""
+    try:
+        _execute_run(run_id, options, engine)
+    except Exception as exc:  # noqa: BLE001 - 单条失败标 failed，整批继续
+        logger.exception("experiment %s case run %s failed", experiment_id, run_id)
+        factory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+        db = factory()
+        try:
+            failed = db.get(EvalCaseRun, run_id)
+            if failed is not None and failed.status != "failed":
+                failed.status = "failed"
+                failed.stage = "done"
+                failed.reason = f"{type(exc).__name__}: {exc}"
+                db.commit()
+        finally:
+            db.close()
+    _refresh_experiment_progress(experiment_id, engine)
+
+
+def _refresh_experiment_progress(experiment_id: int, engine: Engine) -> None:
+    """按成员运行的实际状态刷新实验进度；并行下谁跑完谁触发，避免互相覆盖。"""
+    factory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    with _PROGRESS_LOCK:
+        db = factory()
+        try:
+            experiment = db.get(EvalExperiment, experiment_id)
+            if experiment is None:
+                return
+            members = (
+                db.query(EvalCaseRun)
+                .filter(EvalCaseRun.experiment_id == experiment_id)
+                .all()
+            )
+            done = sum(1 for item in members if item.status in ("done", "failed"))
+            running = next((item for item in members if item.status == "running"), None)
+            experiment.progress = {
+                "done_cases": done,
+                "total": len(members),
+                "current_case": running.case_name if running else "",
+            }
+            db.commit()
+        finally:
+            db.close()
 
 
 # ---------------------------------------------------------------------------
@@ -362,10 +400,15 @@ def _rows_out(
     members: list[tuple[EvalCaseRun, list[EvalRunRepetition]]],
     verdicts: dict[int, dict[str, dict]],
 ) -> list[dict]:
-    """结果表的一行 = 一条用例：结论 + 每个反馈键的结论。"""
+    """结果表的一行 = 一条用例：结论 + 每个反馈键的结论 + 这一轮的输入输出与运行数据。"""
     rows: list[dict] = []
     for run, reps in members:
         summary = _summarize(reps) if run.status == "done" else None
+        # 输入输出与运行数据取最后一轮：多轮时看最后一次跑出来的样子。
+        last = reps[-1] if reps else None
+        judge_input = (last.judge_input if last else None) or {}
+        nodes = list(last.nodes or []) if last else []
+        tools = list(last.tool_events or []) if last else []
         rows.append(
             {
                 "case_id": run.case_id,
@@ -378,6 +421,17 @@ def _rows_out(
                 "pass_rate": summary.get("pass_rate") if summary else None,
                 "summary": summary,
                 "key_verdicts": verdicts.get(run.id, {}),
+                "input": judge_input.get("message") or "",
+                "reply": (last.reply or "") if last else "",
+                "trace": [
+                    {"name": node.get("name") or "", "ms": node.get("ms") or 0}
+                    for node in nodes
+                ],
+                "tools": [item.get("tool") or "" for item in tools],
+                "agent_ms": (last.agent_ms or 0) if last else 0,
+                "judge_ms": (last.judge_ms or 0) if last else 0,
+                "prompt_tokens": (last.prompt_tokens or 0) if last else 0,
+                "completion_tokens": (last.completion_tokens or 0) if last else 0,
             }
         )
     return rows

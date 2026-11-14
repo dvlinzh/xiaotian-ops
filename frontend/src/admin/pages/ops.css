@@ -1,5 +1,4 @@
 /* Observe · 会话审阅工作台：左队列（可折叠）/ 中会话原文（气泡）/ 右评分标注。
-   低饱和配色、1px #e4e7ec 边线、8px 圆角、无阴影；正文 13px / 行高 1.68 / 元信息 11px 灰字。 */
 
 /* ---------- 三栏工作台：整页限宽居中，队列/阅读/评分三栏 ---------- */
 body .admin-shell.admin-pro .admin-main:has(.ops-page) {
@@ -7,16 +6,16 @@ body .admin-shell.admin-pro .admin-main:has(.ops-page) {
 }
 
 .admin-shell.admin-pro .ops-page {
-  --ops-bg: #fbfcfd;
-  --ops-ink: #1e2733;
-  --ops-ink-2: #4a5566;
-  --ops-ink-3: #7b8595;
-  --ops-ink-4: #9aa3b0;
-  --ops-line: #e4e7ec;
-  --ops-line-soft: #eef1f4;
+  --ops-bg: #f8f9fb;
+  --ops-ink: var(--ink);
+  --ops-ink-2: var(--ink-2);
+  --ops-ink-3: var(--ink-3);
+  --ops-ink-4: var(--ink-4);
+  --ops-line: var(--line);
+  --ops-line-soft: var(--line-soft);
   --ops-user-bg: #f1f3f5;
   --ops-user-line: #e5e9ed;
-  --ops-bot-line: #e4e7ec;
+  --ops-bot-line: var(--line);
   --ops-agent-bg: #f0ecfa;
   --ops-agent-line: #e2dbf5;
   --ops-tool-bg: #eaf2ee;
@@ -55,8 +54,8 @@ body .admin-shell.admin-pro .admin-main:has(.ops-page) {
   color: var(--ops-ink);
 }
 .admin-shell.admin-pro .ops-page .ops-head__meta {
-  font-size: 11px;
-  color: var(--ops-ink-4);
+  font-size: 11.5px;
+  color: var(--ops-ink-3);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -68,7 +67,7 @@ body .admin-shell.admin-pro .admin-main:has(.ops-page) {
   min-width: 0;
   min-height: 0;
   border: 1px solid var(--ops-line);
-  border-radius: 10px;
+  border-radius: 8px;
   background: #fff;
   overflow: hidden;
 }
@@ -113,13 +112,13 @@ body .admin-shell.admin-pro .admin-main:has(.ops-page) {
   color: var(--ops-ink-2);
 }
 .admin-shell.admin-pro .ops-page .ops-btn--primary {
-  background: #3b6ea5;
-  border-color: #35648f;
+  background: var(--accent);
+  border-color: var(--accent);
   color: #fff;
 }
 .admin-shell.admin-pro .ops-page .ops-btn--primary:hover:not(:disabled) {
-  background: #35648f;
-  border-color: #2f5a80;
+  background: var(--accent-deep);
+  border-color: var(--accent-deep);
 }
 .admin-shell.admin-pro .ops-page .ops-btn--ok {
   background: #f3f8f5;
@@ -153,14 +152,14 @@ body .admin-shell.admin-pro .admin-main:has(.ops-page) {
   padding: 0;
   border: 0;
   background: none;
-  color: #5b7fa6;
-  font-size: 11px;
+  color: var(--accent-deep);
+  font-size: 11.5px;
   line-height: inherit;
   cursor: pointer;
   white-space: nowrap;
 }
 .admin-shell.admin-pro .ops-page .ops-linkbtn:hover {
-  color: #3b6ea5;
+  color: var(--accent);
   text-decoration: underline;
   text-underline-offset: 2px;
 }
@@ -200,8 +199,8 @@ body .admin-shell.admin-pro .admin-main:has(.ops-page) {
   background: #fafbfc;
 }
 .admin-shell.admin-pro .ops-page .ops-queue__stat.is-on {
-  background: #f2f6fa;
-  box-shadow: inset 0 -2px 0 #b6cade;
+  background: var(--accent-soft);
+  box-shadow: inset 0 -2px 0 color-mix(in srgb, var(--accent) 45%, #fff);
 }
 .admin-shell.admin-pro .ops-page .ops-queue__stat b {
   display: block;
@@ -212,7 +211,7 @@ body .admin-shell.admin-pro .admin-main:has(.ops-page) {
   font-variant-numeric: tabular-nums;
 }
 .admin-shell.admin-pro .ops-page .ops-queue__stat span {
-  font-size: 11px;
+  font-size: 11.5px;
   color: var(--ops-ink-3);
 }
 .admin-shell.admin-pro .ops-page .ops-queue__filters {
@@ -259,8 +258,8 @@ body .admin-shell.admin-pro .admin-main:has(.ops-page) {
   background: #fafbfc;
 }
 .admin-shell.admin-pro .ops-page .ops-qitem.is-active {
-  background: #f3f6fa;
-  box-shadow: inset 2px 0 0 #b6cade;
+  background: var(--accent-soft);
+  box-shadow: inset 2px 0 0 var(--accent);
 }
 .admin-shell.admin-pro .ops-page .ops-qitem__top {
   display: flex;
@@ -269,9 +268,9 @@ body .admin-shell.admin-pro .admin-main:has(.ops-page) {
   min-width: 0;
 }
 .admin-shell.admin-pro .ops-page .ops-qitem__no {
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 600;
-  color: var(--ops-ink-2);
+  color: var(--ops-ink);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   overflow: hidden;
@@ -282,29 +281,22 @@ body .admin-shell.admin-pro .admin-main:has(.ops-page) {
   margin-top: 3px;
   font-size: 12px;
   line-height: 1.5;
-  color: var(--ops-ink);
+  color: var(--ops-ink-2);
   overflow: hidden;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
-}
-.admin-shell.admin-pro .ops-page .ops-qitem__meta {
-  display: block;
-  margin-top: 3px;
-  font-size: 11px;
-  color: var(--ops-ink-4);
-  font-variant-numeric: tabular-nums;
 }
 /* 三态标记 + 转人工 */
 .admin-shell.admin-pro .ops-page .ops-tag {
   flex: none;
   padding: 0 5px;
   border: 1px solid var(--ops-line);
-  border-radius: 3px;
+  border-radius: 4px;
   background: var(--ops-line-soft);
   color: var(--ops-ink-3);
-  font-size: 10px;
-  line-height: 1.7;
+  font-size: 11.5px;
+  line-height: 1.6;
   white-space: nowrap;
 }
 .admin-shell.admin-pro .ops-page .ops-tag--handoff {
@@ -321,6 +313,172 @@ body .admin-shell.admin-pro .admin-main:has(.ops-page) {
   background: #faecec;
   border-color: #eccfcf;
   color: #a34a45;
+}
+
+/* ---------- 观察页 / 评审台：信号标签、来源标签、信号统计卡 ---------- */
+.admin-shell.admin-pro .ops-page .ops-tag--signal {
+  background: #eaf2ee;
+  border-color: #cfe2d7;
+  color: #3f7154;
+}
+.admin-shell.admin-pro .ops-page .ops-tag--source {
+  background: #eef1f6;
+  border-color: #d9e0ea;
+  color: #55617a;
+}
+.admin-shell.admin-pro .ops-page .ops-qitem__signals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 5px;
+}
+.admin-shell.admin-pro .ops-page .ops-qitem--review {
+  cursor: pointer;
+}
+.admin-shell.admin-pro .ops-page .ops-qitem--review:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+/* ---------- 观察页：左大列表 + 折叠手柄 + 右观察窗 ---------- */
+.admin-shell.admin-pro .ops-page--observe {
+  grid-template-columns: 400px 22px minmax(0, 1fr);
+}
+.admin-shell.admin-pro .ops-page--observe .ops-queue {
+  padding-top: 4px;
+}
+.admin-shell.admin-pro .ops-page--observe .ops-qitem {
+  padding: 10px 16px;
+}
+
+/* ---------- 配置 · 信号规则页：单栏，复用 ops 组件样式 ---------- */
+.admin-shell.admin-pro .ops-page.sigrules-page {
+  display: block;
+  height: auto;
+  padding-bottom: 32px;
+}
+.admin-shell.admin-pro .ops-page .ops-head .ops-btn {
+  margin-left: auto;
+}
+.admin-shell.admin-pro .ops-page .sigrules__list {
+  display: grid;
+  gap: 12px;
+  margin-top: 12px;
+}
+.admin-shell.admin-pro .ops-page .sigrule {
+  padding: 14px 16px;
+  border: 1px solid var(--ops-line);
+  border-radius: 10px;
+  background: #fff;
+}
+.admin-shell.admin-pro .ops-page .sigrule__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.admin-shell.admin-pro .ops-page .sigrule__key {
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--ops-ink);
+}
+.admin-shell.admin-pro .ops-page .sigrule__name {
+  font-size: 12.5px;
+  color: var(--ops-ink-2);
+}
+.admin-shell.admin-pro .ops-page .sigrule__head .ops-btn {
+  margin-left: auto;
+}
+.admin-shell.admin-pro .ops-page .sigrule__stats {
+  margin: 6px 0 0;
+  font-size: 11.5px;
+  color: var(--ops-ink-3);
+  font-variant-numeric: tabular-nums;
+}
+.admin-shell.admin-pro .ops-page .sigrule__params {
+  margin-top: 10px;
+  max-width: 420px;
+}
+.admin-shell.admin-pro .ops-page .sigrule__params .ops-btn {
+  margin-top: 8px;
+}
+.admin-shell.admin-pro .ops-page .ops-btn--sm {
+  padding: 3px 10px;
+  font-size: 12px;
+}
+
+/* ---------- 观察页：列表工具（搜索 / 日期）、翻页脚条、观察窗折叠 ---------- */
+.admin-shell.admin-pro .ops-page .ops-list__tools {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--ops-line-soft);
+}
+.admin-shell.admin-pro .ops-page .ops-list__foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--ops-line-soft);
+}
+.admin-shell.admin-pro .ops-page .ops-list__count {
+  margin-right: auto;
+  font-size: 11.5px;
+  color: var(--ops-ink-3);
+  font-variant-numeric: tabular-nums;
+}
+.admin-shell.admin-pro .ops-page .ops-list__page {
+  font-size: 11.5px;
+  color: var(--ops-ink-3);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.admin-shell.admin-pro .ops-page--observe.is-window-closed {
+  grid-template-columns: minmax(0, 1fr) 36px;
+}
+.admin-shell.admin-pro .ops-page .ops-window-handle {
+  padding: 0;
+  border: 0;
+  border-left: 1px solid var(--ops-line-soft);
+  border-right: 1px solid var(--ops-line-soft);
+  background: #fbfcfd;
+  color: var(--ops-ink-3);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+.admin-shell.admin-pro .ops-page .ops-window-handle:hover {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.admin-shell.admin-pro .ops-page .ops-rail {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.admin-shell.admin-pro .ops-page .ops-rail__btn {
+  padding: 6px 5px;
+  border: 1px solid var(--ops-line);
+  border-radius: 6px;
+  background: #fff;
+  color: var(--ops-ink-3);
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+}
+.admin-shell.admin-pro .ops-page .ops-rail__btn:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.admin-shell.admin-pro .ops-page .ops-btn--icon {
+  width: 32px;
+  padding: 4px 0;
+  text-align: center;
+}
+.admin-shell.admin-pro .ops-page .ops-list__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
 /* ---------- 中栏：会话原文 ---------- */
@@ -342,8 +500,8 @@ body .admin-shell.admin-pro .admin-main:has(.ops-page) {
   font-variant-numeric: tabular-nums;
 }
 .admin-shell.admin-pro .ops-page .ops-main__count {
-  font-size: 11px;
-  color: var(--ops-ink-4);
+  font-size: 11.5px;
+  color: var(--ops-ink-3);
   font-variant-numeric: tabular-nums;
 }
 .admin-shell.admin-pro .ops-page .ops-main__actions {
@@ -416,8 +574,8 @@ body .admin-shell.admin-pro .admin-main:has(.ops-page) {
   border-bottom-left-radius: 4px;
 }
 .admin-shell.admin-pro .ops-page .ops-bubble__time {
-  font-size: 10.5px;
-  color: var(--ops-ink-4);
+  font-size: 11.5px;
+  color: var(--ops-ink-3);
   font-variant-numeric: tabular-nums;
 }
 
@@ -464,8 +622,8 @@ body .admin-shell.admin-pro .admin-main:has(.ops-page) {
 }
 .admin-shell.admin-pro .ops-page .ops-fold__role {
   flex: none;
-  font-size: 10px;
-  color: var(--ops-ink-4);
+  font-size: 11.5px;
+  color: var(--ops-ink-3);
   letter-spacing: 0.02em;
 }
 .admin-shell.admin-pro .ops-page .ops-fold--tool .ops-fold__role {
@@ -483,7 +641,7 @@ body .admin-shell.admin-pro .admin-main:has(.ops-page) {
 .admin-shell.admin-pro .ops-page .ops-fold__hint {
   flex: 1 1 auto;
   min-width: 0;
-  font-size: 11px;
+  font-size: 11.5px;
   color: var(--ops-ink-3);
   white-space: nowrap;
   overflow: hidden;
@@ -514,7 +672,7 @@ body .admin-shell.admin-pro .admin-main:has(.ops-page) {
   margin-top: 9px;
   padding-top: 7px;
   border-top: 1px solid var(--ops-line-soft);
-  font-size: 11px;
+  font-size: 11.5px;
   color: var(--ops-ink-3);
   font-variant-numeric: tabular-nums;
 }
@@ -526,7 +684,7 @@ body .admin-shell.admin-pro .admin-main:has(.ops-page) {
   gap: 3px;
 }
 .admin-shell.admin-pro .ops-page .ops-kv__k {
-  font-size: 11px;
+  font-size: 11.5px;
   color: var(--ops-ink-4);
 }
 .admin-shell.admin-pro .ops-page .ops-kv__row {
@@ -575,7 +733,7 @@ body .admin-shell.admin-pro .admin-main:has(.ops-page) {
   display: block;
   height: 100%;
   border-radius: 3px;
-  background: #a9c2dd;
+  background: color-mix(in srgb, var(--accent) 40%, #fff);
 }
 .admin-shell.admin-pro .ops-page .ops-node__ms {
   text-align: right;
@@ -625,7 +783,7 @@ body .admin-shell.admin-pro .admin-main:has(.ops-page) {
 .admin-shell.admin-pro .ops-page .ops-tgroup__sum {
   flex: 1 1 auto;
   min-width: 0;
-  font-size: 10.5px;
+  font-size: 11.5px;
   color: var(--ops-ink-4);
   text-align: right;
   white-space: nowrap;
@@ -641,7 +799,7 @@ body .admin-shell.admin-pro .admin-main:has(.ops-page) {
 }
 .admin-shell.admin-pro .ops-page .ops-snapgroup__title {
   margin-bottom: 3px;
-  font-size: 11px;
+  font-size: 11.5px;
   color: var(--ops-ink-4);
 }
 .admin-shell.admin-pro .ops-page .ops-snap__row {
@@ -673,7 +831,7 @@ body .admin-shell.admin-pro .admin-main:has(.ops-page) {
   background: #f7f9fb;
   color: #37414f;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 11px;
+  font-size: 11.5px;
   line-height: 1.5;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -707,7 +865,7 @@ body .admin-shell.admin-pro .admin-main:has(.ops-page) {
 }
 .admin-shell.admin-pro .ops-page .ops-call__ms,
 .admin-shell.admin-pro .ops-page .ops-call__tokens {
-  font-size: 11px;
+  font-size: 11.5px;
   color: var(--ops-ink-3);
   font-variant-numeric: tabular-nums;
 }
@@ -720,8 +878,8 @@ body .admin-shell.admin-pro .admin-main:has(.ops-page) {
 }
 .admin-shell.admin-pro .ops-page .ops-call__slotlabel {
   margin: 7px 0 2px;
-  font-size: 10.5px;
-  color: var(--ops-ink-4);
+  font-size: 11.5px;
+  color: var(--ops-ink-3);
 }
 .admin-shell.admin-pro .ops-page .ops-call__text {
   margin: 0;
@@ -733,7 +891,7 @@ body .admin-shell.admin-pro .admin-main:has(.ops-page) {
   background: #fbfcfd;
   color: #37414f;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 11px;
+  font-size: 11.5px;
   line-height: 1.55;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -757,8 +915,8 @@ body .admin-shell.admin-pro .admin-main:has(.ops-page) {
   gap: 8px;
 }
 .admin-shell.admin-pro .ops-page .ops-event__type {
-  font-size: 11px;
-  color: #5b7fa6;
+  font-size: 11.5px;
+  color: var(--accent-deep);
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 .admin-shell.admin-pro .ops-page .ops-event__sum {
@@ -769,11 +927,11 @@ body .admin-shell.admin-pro .admin-main:has(.ops-page) {
   margin-top: 4px;
 }
 
-/* 中栏底部元信息（跟着正文列收窄） */
+/* 中栏底部元信息：独立小框，和上方对话正文区分开（跟着正文列收窄） */
 .admin-shell.admin-pro .ops-page .ops-main__foot {
+  flex: none;
   padding: 10px 20px;
-  border-top: 1px solid var(--ops-line);
-  background: #fff;
+  background: transparent;
 }
 .admin-shell.admin-pro .ops-page .ops-main__footinner {
   display: flex;
@@ -782,7 +940,11 @@ body .admin-shell.admin-pro .admin-main:has(.ops-page) {
   width: 560px;
   max-width: 100%;
   margin: 0 auto;
-  font-size: 11px;
+  padding: 7px 12px;
+  border: 1px solid var(--ops-line);
+  border-radius: 8px;
+  background: #fff;
+  font-size: 11.5px;
   color: var(--ops-ink-3);
   font-variant-numeric: tabular-nums;
 }
@@ -808,9 +970,9 @@ body .admin-shell.admin-pro .admin-main:has(.ops-page) {
 }
 .admin-shell.admin-pro .ops-page .ops-shortcut {
   margin: 8px 0 0;
-  font-size: 10.5px;
+  font-size: 11.5px;
   line-height: 1.5;
-  color: #b3bac3;
+  color: var(--ops-ink-3);
   text-align: center;
   letter-spacing: 0.02em;
 }
@@ -855,7 +1017,7 @@ body .admin-shell.admin-pro .admin-main:has(.ops-page) {
 }
 .admin-shell.admin-pro .ops-page .ops-rubric__key {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 11px;
+  font-size: 11.5px;
   color: var(--ops-ink-3);
 }
 .admin-shell.admin-pro .ops-page .ops-rubric__name {
@@ -868,7 +1030,7 @@ body .admin-shell.admin-pro .admin-main:has(.ops-page) {
 }
 .admin-shell.admin-pro .ops-page .ops-rubric__desc {
   margin: 4px 0 7px;
-  font-size: 11px;
+  font-size: 11.5px;
   line-height: 1.6;
   color: var(--ops-ink-3);
 }
@@ -880,12 +1042,13 @@ body .admin-shell.admin-pro .admin-main:has(.ops-page) {
 .admin-shell.admin-pro .ops-page .ops-opt {
   padding: 3px 9px;
   border: 1px solid var(--ops-line);
-  border-radius: 5px;
+  border-radius: 6px;
   background: #fff;
   color: var(--ops-ink-2);
   font-size: 11.5px;
   line-height: 1.6;
   cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease;
 }
 .admin-shell.admin-pro .ops-page .ops-opt:hover {
   background: var(--ops-line-soft);
@@ -920,7 +1083,7 @@ body .admin-shell.admin-pro .admin-main:has(.ops-page) {
 }
 .admin-shell.admin-pro .ops-page .ops-textarea:focus {
   outline: none;
-  border-color: #b9cbe0;
+  border-color: var(--accent);
 }
 .admin-shell.admin-pro .ops-page .ops-review__foot {
   margin-top: auto;
@@ -930,7 +1093,7 @@ body .admin-shell.admin-pro .admin-main:has(.ops-page) {
 }
 .admin-shell.admin-pro .ops-page .ops-hint {
   margin: 0 0 7px;
-  font-size: 11px;
+  font-size: 11.5px;
   line-height: 1.5;
   color: var(--ops-ink-4);
 }
@@ -968,7 +1131,7 @@ body .admin-shell.admin-pro .admin-main:has(.ops-page) {
   width: 420px;
   max-width: calc(100% - 32px);
   border: 1px solid var(--ops-line);
-  border-radius: 10px;
+  border-radius: 8px;
   background: #fff;
 }
 .admin-shell.admin-pro .ops-page .ops-modal__head {
@@ -1003,13 +1166,13 @@ body .admin-shell.admin-pro .admin-main:has(.ops-page) {
 }
 .admin-shell.admin-pro .ops-page .ops-field__label {
   display: block;
-  font-size: 11px;
+  font-size: 11.5px;
   color: var(--ops-ink-3);
 }
 .admin-shell.admin-pro .ops-page .ops-field__hint {
   display: block;
   margin-top: 4px;
-  font-size: 10.5px;
+  font-size: 11.5px;
   line-height: 1.5;
   color: var(--ops-ink-4);
 }
@@ -1026,7 +1189,7 @@ body .admin-shell.admin-pro .admin-main:has(.ops-page) {
 }
 .admin-shell.admin-pro .ops-page .ops-input:focus {
   outline: none;
-  border-color: #b9cbe0;
+  border-color: var(--accent);
 }
 .admin-shell.admin-pro .ops-page .ops-input:disabled {
   background: var(--ops-line-soft);

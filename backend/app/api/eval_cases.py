@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import threading
 import time
 import uuid
@@ -49,8 +50,19 @@ from .chat import _debug_turns
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/eval", tags=["eval"])
 
-# 一次只跑一条用例的轮次：SQLite 单写者，串行避免并发写锁与大模型调用互相拖垮。
-_RUN_LOCK = threading.Lock()
+# 跑批并行度：全局同时最多多少条用例在跑（批跑线程池与单条测试共用这道闸门）。
+# SQLite 开了 WAL + busy_timeout 后短写会自动排队，模型调用才是大头，可以放心并行。
+# 上限用环境变量 EVAL_MAX_CONCURRENCY 调（1–8，默认 4），按模型服务商的并发限额定。
+def eval_max_concurrency() -> int:
+    raw = os.getenv("EVAL_MAX_CONCURRENCY", "4")
+    try:
+        value = int(raw)
+    except ValueError:
+        return 4
+    return max(1, min(8, value))
+
+
+_RUN_GATE = threading.BoundedSemaphore(eval_max_concurrency())
 MAX_REPETITIONS = 10
 
 
@@ -73,7 +85,6 @@ class EvalRunRequest(BaseModel):
     prompt_versions: dict[str, str] = Field(default_factory=dict)
     model: str = Field(default="", max_length=100)
     temperature: float | None = None
-    baseline_run_id: int | None = None
     # 逐节点运行变量；给了 snapshot_id 时请求里显式给的字段优先于快照。
     node_configs: dict[str, EvalNodeVarsIn] = Field(default_factory=dict)
     snapshot_id: int | None = None
@@ -609,8 +620,6 @@ def _run_out(run: EvalCaseRun, repetitions: list[EvalRunRepetition]) -> dict:
         },
         "criteria_version": run.criteria_version or "",
         "dataset_revision": run.dataset_revision or 0,
-        "baseline_of": run.baseline_of,
-        "compared_to_run_id": run.compared_to_run_id,
         "latest_batch": latest_batch,
         "progress": run.progress or {},
         "summary": _summarize(repetitions) if run.status == "done" else None,
@@ -907,9 +916,9 @@ def _execute_round(
 
 
 def _execute_run(run_id: int, options: dict, engine: Engine) -> None:
-    """后台任务：自建数据库会话，逐轮串行执行，状态 running → done | failed。"""
+    """后台任务：自建数据库会话，轮内串行；全局受并发闸门限制，状态 running → done | failed。"""
     factory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
-    with _RUN_LOCK:
+    with _RUN_GATE:
         db = factory()
         try:
             run = db.get(EvalCaseRun, run_id)
@@ -1026,10 +1035,6 @@ def run_case(
             status_code=503,
             detail="模型未配置：请先在「配置 · LLM」里填写 API Key",
         )
-    if payload.baseline_run_id is not None:
-        baseline = db.get(EvalCaseRun, payload.baseline_run_id)
-        if baseline is None or baseline.case_id != payload.case_id:
-            raise HTTPException(status_code=400, detail="基线运行不存在或不属于该用例")
 
     snapshots, source = _resolve_evaluators(
         db, payload.evaluator_ids, str(example.dataset_id or "") if example is not None else None
@@ -1081,7 +1086,6 @@ def run_case(
         },
         dataset_revision=(dataset.revision or 1) if dataset else 1,
         criteria_version=CRITERIA_VERSION,
-        compared_to_run_id=payload.baseline_run_id,
         progress={
             "round": 0,
             "evaluators_done": 0,
@@ -1247,78 +1251,6 @@ def delete_run_config_snapshot(
     return {"deleted": 1}
 
 
-@router.get("/runs/compare")
-def compare_runs(
-    base: int,
-    target: int,
-    db: Session = Depends(get_db),
-    _user: User = Depends(require_roles("agent", "supervisor")),
-):
-    """两次运行的 diff：逐轮结论、逐条判据、回复文本、耗时 token。"""
-    base_run = db.get(EvalCaseRun, base)
-    target_run = db.get(EvalCaseRun, target)
-    if base_run is None or target_run is None:
-        raise HTTPException(status_code=404, detail="运行记录不存在")
-    grouped = _repetitions_by_run(db, [base, target])
-    base_reps = grouped.get(base, [])
-    target_reps = grouped.get(target, [])
-    base_map = {rep.repetition: rep for rep in base_reps}
-    target_map = {rep.repetition: rep for rep in target_reps}
-    rounds: list[dict] = []
-    for index in sorted(set(base_map) | set(target_map)):
-        base_rep = base_map.get(index)
-        target_rep = target_map.get(index)
-        base_checks = {
-            (str(item.get("feedback_key") or ""), str(item.get("criterion") or "")): item.get("result")
-            for item in ((base_rep.checks or []) if base_rep else [])
-            if isinstance(item, dict)
-        }
-        target_checks = {
-            (str(item.get("feedback_key") or ""), str(item.get("criterion") or "")): item.get("result")
-            for item in ((target_rep.checks or []) if target_rep else [])
-            if isinstance(item, dict)
-        }
-        check_rows = [
-            {
-                "feedback_key": key[0],
-                "criterion": key[1],
-                "base_result": base_checks.get(key),
-                "target_result": target_checks.get(key),
-            }
-            for key in sorted(set(base_checks) | set(target_checks))
-        ]
-        rounds.append(
-            {
-                "repetition": index,
-                "base_verdict": base_rep.verdict if base_rep else None,
-                "target_verdict": target_rep.verdict if target_rep else None,
-                "base_reply": base_rep.reply if base_rep else "",
-                "target_reply": target_rep.reply if target_rep else "",
-                "base_elapsed_ms": (base_rep.agent_ms if base_rep else 0),
-                "target_elapsed_ms": (target_rep.agent_ms if target_rep else 0),
-                "base_critical_hit": bool(base_rep.critical_hit) if base_rep else False,
-                "target_critical_hit": bool(target_rep.critical_hit) if target_rep else False,
-                "checks": check_rows,
-            }
-        )
-    return {
-        "base_run_id": base,
-        "target_run_id": target,
-        "rounds": rounds,
-        "summary": {"base": _summarize(base_reps), "target": _summarize(target_reps)},
-        "tokens": {
-            "base": {
-                "prompt": sum(rep.prompt_tokens for rep in base_reps),
-                "completion": sum(rep.completion_tokens for rep in base_reps),
-            },
-            "target": {
-                "prompt": sum(rep.prompt_tokens for rep in target_reps),
-                "completion": sum(rep.completion_tokens for rep in target_reps),
-            },
-        },
-    }
-
-
 @router.get("/runs/{run_id}")
 def get_run(
     run_id: int,
@@ -1382,27 +1314,6 @@ def get_run_trace(
         "events": turn.get("events") or [],
         "usages": turn.get("usages") or [],
     }
-
-
-@router.post("/runs/{run_id}/baseline")
-def mark_baseline(
-    run_id: int,
-    db: Session = Depends(get_db),
-    _user: User = Depends(require_roles("agent", "supervisor")),
-):
-    """把某次运行标为该用例的基线（同用例只留一个基线）。"""
-    run = db.get(EvalCaseRun, run_id)
-    if run is None:
-        raise HTTPException(status_code=404, detail="运行记录不存在")
-    db.query(EvalCaseRun).filter(
-        EvalCaseRun.case_id == run.case_id,
-        EvalCaseRun.id != run.id,
-        EvalCaseRun.baseline_of.isnot(None),
-    ).update({"baseline_of": None}, synchronize_session=False)
-    run.baseline_of = run.id
-    db.commit()
-    repetitions = _repetitions_by_run(db, [run_id]).get(run_id, [])
-    return {"run": _run_out(run, repetitions)}
 
 
 @router.delete("/runs/{run_id}")

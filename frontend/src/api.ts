@@ -36,13 +36,13 @@ import type {
   EvalFeedbackListResponse,
   EvalLatestRunsResponse,
   EvalRun,
-  EvalRunCompareResponse,
   EvalRunConfig,
   EvalRunHistoryResponse,
   EvalRunRepetition,
   EvalRunRequest,
   EvalRunSubmitResponse,
   EvalRunTraceResponse,
+  EvalRecycleBinResponse,
   EvalToolsResponse,
   LLMNodeConfig,
   LLMNodeConfigIn,
@@ -53,10 +53,13 @@ import type {
   ModelSettings,
   ModelSettingsIn,
   ObserveAnnotation,
+  ObserveQueueResponse,
   ObserveRubric,
   ObserveRubricOption,
   ObserveSessionDetail,
   ObserveSessionsResponse,
+  SignalRule,
+  SignalStat,
   ProductDetail,
   ReleaseRollbackResult,
   ReleaseSnapshot,
@@ -230,19 +233,9 @@ export const api = {
     return request(`/eval/runs/${runId}/trace/${repetition}`);
   },
 
-  /** 把某次运行标为该用例的基线 */
-  setEvalRunBaseline(runId: number): Promise<{ run: EvalRun }> {
-    return request(`/eval/runs/${runId}/baseline`, { method: "POST" });
-  },
-
   /** 删一次运行：连同轮次与判定记录一起删 */
   deleteEvalRun(runId: number): Promise<{ deleted: number }> {
     return request(`/eval/runs/${runId}`, { method: "DELETE" });
-  },
-
-  /** 两次运行的 diff（逐轮结论、逐条判据、回复文本、耗时 token） */
-  compareEvalRuns(base: number, target: number): Promise<EvalRunCompareResponse> {
-    return request(`/eval/runs/compare?base=${base}&target=${target}`);
   },
 
   /** 按轮重判：只换判据，不重跑 agent；新增一批反馈，不覆盖历史 */
@@ -375,9 +368,24 @@ export const api = {
     });
   },
 
-  /** 数据集 · 删除（连带下面的用例） */
-  deleteEvalDataset(datasetId: string): Promise<{ deleted: string }> {
+  /** 数据集 · 删除（进回收站，保留 7 天，到期自动彻底删除） */
+  deleteEvalDataset(datasetId: string): Promise<{ deleted: string; purge_at?: string | null }> {
     return request(`/eval/datasets/${encodeURIComponent(datasetId)}`, { method: "DELETE" });
+  },
+
+  /** 数据集 · 回收站列表 */
+  getEvalRecycleBin(): Promise<EvalRecycleBinResponse> {
+    return request("/eval/datasets/recycle-bin");
+  },
+
+  /** 数据集 · 从回收站恢复 */
+  restoreEvalDataset(datasetId: string): Promise<{ restored: string }> {
+    return request(`/eval/datasets/${encodeURIComponent(datasetId)}/restore`, { method: "POST" });
+  },
+
+  /** 数据集 · 彻底删除（回收站里二次确认后调用） */
+  purgeEvalDataset(datasetId: string): Promise<{ purged: string }> {
+    return request(`/eval/datasets/${encodeURIComponent(datasetId)}/purge`, { method: "DELETE" });
   },
 
   /** 评测集 · 用例；传 datasetId 只看某个数据集的（=家） */
@@ -708,10 +716,11 @@ export const api = {
     );
   },
 
-  /** Observe：线上会话队列（含待标注 / 已标注 / 有问题统计） */
-  getObserveSessions(status = "", limit = 50): Promise<ObserveSessionsResponse> {
+  /** Observe：线上会话队列（含待标注 / 已标注 / 有问题统计；signal 可按信号筛选，none = 无信号） */
+  getObserveSessions(status = "", limit = 50, signal = ""): Promise<ObserveSessionsResponse> {
     const params = new URLSearchParams({ limit: String(limit) });
     if (status) params.set("status", status);
+    if (signal) params.set("signal", signal);
     return request(`/observe/sessions?${params.toString()}`);
   },
 
@@ -767,6 +776,57 @@ export const api = {
       method: "PATCH",
       body: JSON.stringify(payload),
     });
+  },
+
+  /** 评审队列：按状态 / 来源 / 信号筛选；counts 是全量计数 */
+  getObserveQueue(status = "", source = "", signal = ""): Promise<ObserveQueueResponse> {
+    const params = new URLSearchParams();
+    if (status) params.set("status", status);
+    if (source) params.set("source", source);
+    if (signal) params.set("signal", signal);
+    return request(`/observe/queue?${params.toString()}`);
+  },
+
+  /** 评审队列：手动入队；已在队列时不重复创建 */
+  enqueueObserveReview(sessionId: string): Promise<{ review: unknown; created: boolean }> {
+    return request(`/observe/queue/${encodeURIComponent(sessionId)}`, { method: "POST" });
+  },
+
+  /** 评审队列：状态流转（complete / dismiss / restore） */
+  patchObserveQueueItem(
+    sessionId: string,
+    payload: { action: "complete" | "dismiss" | "restore"; dismiss_reason?: string; dismiss_note?: string },
+  ): Promise<{ review: unknown }> {
+    return request(`/observe/queue/${encodeURIComponent(sessionId)}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  /** 信号统计：各信号命中 / 入队 / 误报 */
+  getSignalStats(): Promise<{ signals: SignalStat[] }> {
+    return request("/observe/signals/stats");
+  },
+
+  /** 信号规则列表（表为空时后端自动补默认六条） */
+  getSignalRules(): Promise<{ rules: SignalRule[] }> {
+    return request("/observe/signals/rules");
+  },
+
+  /** 改信号规则（启停 / 参数 / 词表），仅主管 */
+  updateSignalRule(
+    key: string,
+    payload: { name_zh?: string; description?: string; enabled?: boolean; params?: Record<string, unknown> },
+  ): Promise<{ rule: SignalRule }> {
+    return request(`/observe/signals/rules/${encodeURIComponent(key)}`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  /** 存量会话一次性补算信号（仅主管） */
+  backfillSignals(): Promise<{ processed: number }> {
+    return request("/observe/signals/backfill", { method: "POST" });
   },
 
   /** 会话生命周期规则：阈值清单（仅主管） */

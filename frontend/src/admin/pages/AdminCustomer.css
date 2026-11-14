@@ -24,7 +24,8 @@
 /* ---------- 两栏工作区：左会话、右 trace（流程 + 事件） ---------- */
 
 .admin-shell .sfp-page {
-  padding: 18px 24px 28px;
+  /* 左右留白由后台外壳统一给（15%），这里只留上下呼吸 */
+  padding: 18px 0 28px;
 }
 .admin-shell .sfp-head {
   display: flex;
@@ -38,7 +39,8 @@
   min-width: 0;
   min-height: 0;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  /* 右栏（执行流程+事件）节点多，比会话栏略宽 */
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
   gap: 12px;
   padding: 0;
 }
@@ -75,7 +77,8 @@
 }
 
 .admin-shell .sfp-panel.sfp-events {
-  flex: 1 1 auto;
+  /* 高度跟内容走（列表超长时内部滚动），不再强行撑满整列 */
+  flex: 0 1 auto;
   min-height: 0;
   display: flex;
   flex-direction: column;
@@ -124,7 +127,7 @@
   background: var(--accent-soft);
   color: var(--accent-deep);
   font-family: inherit;
-  font-size: 11px;
+  font-size: 11.5px;
   line-height: 1;
   white-space: nowrap;
   cursor: pointer;
@@ -145,7 +148,7 @@
 .admin-shell .sfp-flow__arrow {
   flex: none;
   align-self: center;
-  font-size: 11px;
+  font-size: 11.5px;
   line-height: 1;
   color: var(--ink-4);
 }
@@ -154,7 +157,7 @@
   flex: none;
   align-self: center;
   padding: 0 2px;
-  font-size: 11px;
+  font-size: 11.5px;
   color: var(--ink-3);
   white-space: nowrap;
 }
@@ -206,7 +209,7 @@
 .admin-shell .sfp-node__name em {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-style: normal;
-  font-size: 10px;
+  font-size: 11.5px;
   font-weight: 400;
   color: var(--ink-4);
 }
@@ -227,20 +230,6 @@
   background: var(--accent-deep);
 }
 
-.admin-shell .sfp-node__meta {
-  padding-left: 10px;
-  font-size: 11px;
-  line-height: 1.35;
-  color: var(--ink-3);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.admin-shell .sfp-node.is-ran .sfp-node__meta {
-  color: var(--accent-deep);
-}
-
 .admin-shell .sfp-node--branch {
   flex-direction: row;
   align-items: center;
@@ -251,13 +240,6 @@
   flex: none;
   flex-wrap: nowrap;
   white-space: nowrap;
-}
-
-.admin-shell .sfp-node--branch .sfp-node__meta {
-  flex: 1 1 auto;
-  min-width: 0;
-  padding-left: 0;
-  text-align: right;
 }
 
 /* 窄屏（侧栏展开的常见笔记本宽度）下节点变窄：收起英文节点标识，保持单行 */
@@ -272,6 +254,7 @@
 .admin-shell .sfp-events__list {
   flex: 1 1 auto;
   min-height: 0;
+  max-height: 420px;
   overflow-y: auto;
   margin: 0 -14px;
 }
@@ -296,7 +279,7 @@
 
 .admin-shell .sfp-ev__time {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 10.5px;
+  font-size: 11.5px;
   line-height: 1.7;
   color: var(--ink-4);
   white-space: nowrap;
@@ -324,7 +307,7 @@
   border-radius: 4px;
   background: var(--line-soft);
   color: var(--ink-3);
-  font-size: 10.5px;
+  font-size: 11.5px;
   line-height: 16px;
   white-space: nowrap;
 }
@@ -346,7 +329,7 @@
   border-radius: 6px;
   background: #f9fafb;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 11px;
+  font-size: 11.5px;
   line-height: 1.5;
   color: var(--ink-2);
   white-space: pre-wrap;
@@ -422,7 +405,7 @@
 
 .admin-shell .sfp-menu__title {
   padding: 4px 8px 6px;
-  font-size: 11px;
+  font-size: 11.5px;
   color: var(--ink-3);
 }
 
@@ -452,7 +435,7 @@
 
 .admin-shell .sfp-menu__item em {
   font-style: normal;
-  font-size: 11px;
+  font-size: 11.5px;
   line-height: 1.4;
   color: var(--ink-3);
 }

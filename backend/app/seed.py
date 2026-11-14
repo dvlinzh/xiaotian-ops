@@ -17,7 +17,6 @@ from .models import (
     ChatSession,
     ConversationMessage,
     EvalDataset,
-    EvalDatasetSplit,
     EvalEvaluator,
     EvalExample,
     EvalExampleVersion,
@@ -33,6 +32,7 @@ from .models import (
 from .security import hash_password
 from .services.conversations import progress_summary_for, sync_ticket_assignee
 from .services.rules import quote_refund
+from .services.signals import backfill_signals, ensure_default_signal_rules
 from .services.tickets import create_ticket, transition_ticket
 
 PASSWORD = "demo1234"
@@ -148,15 +148,13 @@ EVAL_SEED_FILE = Path(__file__).with_name("seed_eval_data.json")
 
 
 def _seed_eval_data(db: Session) -> tuple[int, int]:
-    """写入评测数据集、分组与用例；库里已有数据集就不重复写。返回（数据集数, 用例数）。"""
+    """写入评测数据集与用例（一场景一集 + 标签）；库里已有数据集就不重复写。返回（数据集数, 用例数）。"""
     if db.query(EvalDataset).count():
         return 0, 0
     data = json.loads(EVAL_SEED_FILE.read_text(encoding="utf-8"))
     datasets = data.get("datasets") or []
-    splits = data.get("splits") or []
     examples = data.get("examples") or []
 
-    default_dataset_id = ""
     for dataset in datasets:
         db.add(
             EvalDataset(
@@ -165,29 +163,15 @@ def _seed_eval_data(db: Session) -> tuple[int, int]:
                 description=str(dataset.get("description") or ""),
             )
         )
-        default_dataset_id = str(dataset["id"])
-    db.flush()
-
-    for split in splits:
-        db.add(
-            EvalDatasetSplit(
-                id=str(split["id"]),
-                dataset_id=str(split.get("dataset_id") or default_dataset_id),
-                name=str(split.get("name") or ""),
-                description=str(split.get("description") or ""),
-                order=int(split.get("order") or 0),
-            )
-        )
     db.flush()
 
     for example in examples:
         example_id = str(example["id"])
         row = EvalExample(
             id=example_id,
-            dataset_id=default_dataset_id,
+            dataset_id=str(example.get("dataset_id") or ""),
             name=str(example.get("name") or ""),
             goal=str(example.get("goal") or ""),
-            split_ids=list(example.get("split_ids") or []),
             difficulty=str(example.get("difficulty") or ""),
             risk=str(example.get("risk") or ""),
             source=str(example.get("source") or ""),
@@ -211,7 +195,7 @@ def _seed_eval_data(db: Session) -> tuple[int, int]:
                 snapshot={
                     "name": row.name,
                     "goal": row.goal,
-                    "split_ids": list(row.split_ids or []),
+                    "dataset_id": row.dataset_id,
                     "difficulty": row.difficulty,
                     "risk": row.risk,
                     "source": row.source,
@@ -249,6 +233,7 @@ def _seed_evaluators(db: Session) -> int:
                 judge_max_tokens=int(item.get("judge_max_tokens") or 0),
                 few_shot=list(item.get("few_shot") or []),
                 code_key=str(item.get("code_key") or ""),
+                dataset_ids=list(item.get("dataset_ids") or []),
                 version=int(item.get("version") or 1),
                 enabled=bool(item.get("enabled", True)),
                 creator="系统内置",
@@ -626,6 +611,9 @@ def populate(
                     ("bot", "麻烦您提供手机号和订单号，我帮您查。"),
                     ("user", "13900008790，8790"),
                     ("bot", "查到规则是 2 小时内收 70% 手续费。这个金额我改不了，帮您转领导。"),
+                    # 顾客重复原话 + 不满词：让这条样例命中 repeat_question 与 negative_feedback 信号。
+                    ("user", "临时有事，博物馆的票能退吗"),
+                    ("user", "一直踢皮球，我要投诉！"),
                 ],
                 "S-demo-1042": [
                     ("user", "孩子发烧了，明天真去不了，能全退吗"),
@@ -719,12 +707,17 @@ def seed_if_empty(force: bool = False) -> None:
             # 演示数据已在的老库可能还没有评测数据集与内置评估器，这里单独补一次。
             _seed_eval_data(db)
             _seed_evaluators(db)
+            ensure_default_signal_rules(db)
             db.commit()
+            # 评审队列：给还没评估过的存量会话补算一次信号（幂等，只处理 signal_keys 为空的）。
+            backfill_signals(db)
             return
         counts = populate(db)
         for key, value in preserved_settings:
             db.merge(AppSetting(key=key, value=value))
+        ensure_default_signal_rules(db)
         db.commit()
+        backfill_signals(db)
         print(
             "Seeded "
             + " ".join(f"{key}={value}" for key, value in counts.items())

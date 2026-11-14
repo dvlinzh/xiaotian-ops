@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import re
+from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -21,10 +22,19 @@ from ..models import (
     ConversationMessage,
     EvalRubric,
     SessionAnnotation,
+    SessionReview,
+    SignalRule,
     User,
 )
 from ..security import require_roles
-from ..services.tickets import not_eval_session
+from ..services.signals import (
+    backfill_signals,
+    ensure_default_signal_rules,
+    load_rules,
+    reevaluate_all,
+    reevaluate_session,
+)
+from ..services.tickets import is_eval_session, not_eval_session
 
 router = APIRouter(prefix="/api/observe", tags=["observe"])
 
@@ -521,6 +531,7 @@ def _aggregate(
         "scores": scores,
         "note": (annotation.note or "") if annotation is not None else "",
         "reference": (annotation.reference or "") if annotation is not None else "",
+        "signal_keys": list(session.signal_keys or []),
     }
 
 
@@ -634,11 +645,12 @@ def _session_row(db: Session, session_id: str) -> tuple[dict, list[AgentTrace]]:
 @router.get("/sessions")
 def list_sessions(
     status: str = "",
+    signal: str = "",
     limit: int = 50,
     db: Session = Depends(get_db),
     _user: User = Depends(require_roles("agent", "supervisor")),
 ):
-    """线上会话列表：每行一个会话，含标注状态与统计。"""
+    """线上会话列表：每行一个会话，含标注状态、信号标签与统计。"""
     if status not in STATUS_VALUES:
         raise HTTPException(
             status_code=422,
@@ -652,6 +664,10 @@ def list_sessions(
         "failed": sum(1 for row in rows if row["failed"]),
     }
     filtered = [row for row in rows if _matches_status(row, status)]
+    if signal == "none":
+        filtered = [row for row in filtered if not row["signal_keys"]]
+    elif signal:
+        filtered = [row for row in filtered if signal in row["signal_keys"]]
     if limit > 0:
         filtered = filtered[:limit]
     return {"sessions": filtered, "counts": counts}
@@ -862,3 +878,292 @@ def _check_options(options: list[RubricOption]) -> list[dict]:
         seen.append(value)
         result.append(_option_out(option.model_dump()))
     return result
+
+
+# --- 评审队列与信号 ---
+
+
+REVIEW_STATUSES = ("", "pending", "done", "dismissed")
+REVIEW_SOURCES = ("", "signal", "manual", "sample")
+DISMISS_REASONS = ("false_positive", "invalid_session", "duplicate", "other")
+
+
+class QueuePatch(BaseModel):
+    action: str
+    dismiss_reason: str = ""
+    dismiss_note: str = ""
+
+
+class RuleUpdate(BaseModel):
+    name_zh: str | None = None
+    description: str | None = None
+    enabled: bool | None = None
+    params: dict | None = None
+
+
+def _review_out(review: SessionReview, session: ChatSession | None) -> dict:
+    """评审队列一行：队列状态 + 会话摘要（不拉消息与 trace，列表保持轻量）。"""
+    return {
+        "id": review.id,
+        "session_id": review.session_id,
+        "status": review.status,
+        "source": review.source,
+        "signal_keys": list(review.signal_keys or []),
+        "dismiss_reason": review.dismiss_reason or "",
+        "dismiss_note": review.dismiss_note or "",
+        "completed_by": review.completed_by or "",
+        "completed_at": _iso(review.completed_at),
+        "created_at": _iso(review.created_at),
+        "updated_at": _iso(review.updated_at),
+        "session": (
+            {
+                "intent": session.intent or "",
+                "request_summary": session.request_summary or "",
+                "handling_mode": session.handling_mode or "",
+                "last_message_at": _iso(session.last_message_at),
+                "signal_keys": list(session.signal_keys or []),
+            }
+            if session is not None
+            else None
+        ),
+    }
+
+
+def _rule_out(rule: SignalRule) -> dict:
+    return {
+        "key": rule.key,
+        "name_zh": rule.name_zh,
+        "description": rule.description,
+        "enabled": bool(rule.enabled),
+        "params": dict(rule.params or {}),
+        "sort_order": rule.sort_order,
+        "updated_by": rule.updated_by or "",
+        "updated_at": _iso(rule.updated_at),
+    }
+
+
+@router.get("/queue")
+def list_queue(
+    status: str = "",
+    source: str = "",
+    signal: str = "",
+    db: Session = Depends(get_db),
+    _user: User = Depends(require_roles("agent", "supervisor")),
+):
+    """评审队列：按状态/来源/信号筛选；counts 是全量计数，不受筛选影响。"""
+    if status not in REVIEW_STATUSES:
+        raise HTTPException(
+            status_code=422,
+            detail=f"status 取值无效：{status}；可选 {'/'.join(REVIEW_STATUSES[1:])}",
+        )
+    if source not in REVIEW_SOURCES:
+        raise HTTPException(
+            status_code=422,
+            detail=f"source 取值无效：{source}；可选 {'/'.join(REVIEW_SOURCES[1:])}",
+        )
+    ensure_default_signal_rules(db)
+    query = db.query(SessionReview).order_by(
+        SessionReview.created_at.desc(), SessionReview.id.desc()
+    )
+    reviews = query.all()
+    counts = {
+        "pending": sum(1 for review in reviews if review.status == "pending"),
+        "done": sum(1 for review in reviews if review.status == "done"),
+        "dismissed": sum(1 for review in reviews if review.status == "dismissed"),
+    }
+    sessions = {
+        session.session_id: session
+        for session in db.query(ChatSession).filter(
+            not_eval_session(ChatSession.session_id)
+        )
+    }
+    rows: list[dict] = []
+    for review in reviews:
+        if status and review.status != status:
+            continue
+        if source and review.source != source:
+            continue
+        if signal and signal not in (review.signal_keys or []):
+            continue
+        # 评测会话不进队列；会话被删的脏记录也跳过。
+        if is_eval_session(review.session_id):
+            continue
+        session = sessions.get(review.session_id)
+        if session is None:
+            continue
+        rows.append(_review_out(review, session))
+    return {"queue": rows, "counts": counts}
+
+
+@router.post("/queue/{session_id}")
+def enqueue_session(
+    session_id: str,
+    db: Session = Depends(get_db),
+    _user: User = Depends(require_roles("agent", "supervisor")),
+):
+    """手动入队：会话已在队列时不重复创建。"""
+    if is_eval_session(session_id):
+        raise HTTPException(status_code=422, detail="评测会话不进评审队列")
+    session = db.get(ChatSession, session_id)
+    if session is None:
+        raise HTTPException(status_code=404, detail="会话不存在")
+    existing = (
+        db.query(SessionReview).filter(SessionReview.session_id == session_id).first()
+    )
+    if existing is not None:
+        return {"review": _review_out(existing, session), "created": False}
+    review = SessionReview(
+        session_id=session_id,
+        status="pending",
+        source="manual",
+        signal_keys=list(session.signal_keys or []),
+    )
+    db.add(review)
+    db.commit()
+    db.refresh(review)
+    return {"review": _review_out(review, session), "created": True}
+
+
+@router.patch("/queue/{session_id}")
+def patch_queue_item(
+    session_id: str,
+    payload: QueuePatch,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_roles("agent", "supervisor")),
+):
+    """队列状态流转：complete（已评审）/ dismiss（忽略，必选原因）/ restore（恢复）。"""
+    review = (
+        db.query(SessionReview).filter(SessionReview.session_id == session_id).first()
+    )
+    if review is None:
+        raise HTTPException(status_code=404, detail="该会话不在评审队列里")
+
+    if payload.action == "complete":
+        if review.status != "pending":
+            raise HTTPException(
+                status_code=409, detail=f"只有待处理的会话能提交评审，当前 {review.status}"
+            )
+        review.status = "done"
+        review.completed_by = user.name
+        review.completed_at = datetime.utcnow()
+    elif payload.action == "dismiss":
+        if review.status != "pending":
+            raise HTTPException(
+                status_code=409, detail=f"只有待处理的会话能忽略，当前 {review.status}"
+            )
+        reason = payload.dismiss_reason.strip()
+        if reason not in DISMISS_REASONS:
+            raise HTTPException(
+                status_code=422,
+                detail=f"忽略原因无效：{reason or '（未选择）'}；可选 {'/'.join(DISMISS_REASONS)}",
+            )
+        review.status = "dismissed"
+        review.dismiss_reason = reason
+        review.dismiss_note = payload.dismiss_note.strip()
+    elif payload.action == "restore":
+        if review.status != "dismissed":
+            raise HTTPException(
+                status_code=409, detail=f"只有已忽略的会话能恢复，当前 {review.status}"
+            )
+        review.status = "pending"
+        review.dismiss_reason = None
+        review.dismiss_note = None
+    else:
+        raise HTTPException(
+            status_code=422,
+            detail=f"action 取值无效：{payload.action}；可选 complete/dismiss/restore",
+        )
+
+    db.commit()
+    db.refresh(review)
+    session = db.get(ChatSession, session_id)
+    return {"review": _review_out(review, session)}
+
+
+@router.get("/signals/stats")
+def signals_stats(
+    db: Session = Depends(get_db),
+    _user: User = Depends(require_roles("agent", "supervisor")),
+):
+    """按信号统计：命中会话数、入队数、误报数（因误报被忽略的队列记录数）。"""
+    ensure_default_signal_rules(db)
+    rules = load_rules(db)
+    sessions = (
+        db.query(ChatSession)
+        .filter(not_eval_session(ChatSession.session_id))
+        .all()
+    )
+    reviews = db.query(SessionReview).all()
+    stats = []
+    for rule in rules:
+        key = rule["key"]
+        stats.append(
+            {
+                "key": key,
+                "name_zh": rule["name_zh"],
+                "enabled": rule["enabled"],
+                "hits": sum(
+                    1 for session in sessions if key in (session.signal_keys or [])
+                ),
+                "enqueued": sum(
+                    1 for review in reviews if key in (review.signal_keys or [])
+                ),
+                "false_positives": sum(
+                    1
+                    for review in reviews
+                    if review.status == "dismissed"
+                    and review.dismiss_reason == "false_positive"
+                    and key in (review.signal_keys or [])
+                ),
+            }
+        )
+    return {"signals": stats}
+
+
+@router.get("/signals/rules")
+def list_signal_rules(
+    db: Session = Depends(get_db),
+    _user: User = Depends(require_roles("agent", "supervisor")),
+):
+    """信号规则列表；表为空时先补默认六条。"""
+    ensure_default_signal_rules(db)
+    rows = (
+        db.query(SignalRule).order_by(SignalRule.sort_order, SignalRule.key).all()
+    )
+    return {"rules": [_rule_out(rule) for rule in rows]}
+
+
+@router.put("/signals/rules/{key}")
+def update_signal_rule(
+    key: str,
+    payload: RuleUpdate,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_roles("supervisor")),
+):
+    """改信号规则（启停 / 参数 / 词表），仅主管；key 不存在 → 404。改完全量重算信号。"""
+    rule = db.get(SignalRule, key)
+    if rule is None:
+        raise HTTPException(status_code=404, detail=f"信号规则 {key} 不存在")
+    if payload.name_zh is not None:
+        rule.name_zh = payload.name_zh.strip()
+    if payload.description is not None:
+        rule.description = payload.description.strip()
+    if payload.enabled is not None:
+        rule.enabled = payload.enabled
+    if payload.params is not None:
+        rule.params = payload.params
+    rule.updated_by = user.name
+    db.commit()
+    db.refresh(rule)
+    # 规则改了就让存量会话的信号标记立即对齐新口径（含自动入队/移出），不等下一轮 trace。
+    reevaluate_all(db)
+    return {"rule": _rule_out(rule)}
+
+
+@router.post("/signals/backfill")
+def signals_backfill(
+    db: Session = Depends(get_db),
+    _user: User = Depends(require_roles("supervisor")),
+):
+    """一次性给存量会话补算 signal_keys；只处理还没评估过的。"""
+    return {"processed": backfill_signals(db)}

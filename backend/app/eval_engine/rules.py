@@ -19,7 +19,7 @@ ctx 由运行引擎组好，判分只读::
       "expected": {                              # 用例期望（可能缺字段）
         "should_do": [...], "reply_points": [...], "boundaries": [...],
         "must_use": ["get_order"], "must_not_use": ["create_refund_ticket"],
-        "risk_expect": str, "reference": str,
+        "reference": str,
         "tool_args": {"get_order": {"order_no": "8821"}},  # 可选，v1.1
         "tool_sequence": ["get_order", "quote_refund"],     # 可选，v1.1
       },

@@ -11,7 +11,6 @@ from app.eval_engine import judges
 from app.eval_engine.contracts import CRITERIA_VERSION, LEVELS, RULE_SPECS
 from app.models import (
     EvalDataset,
-    EvalDatasetSplit,
     EvalEvaluator,
     EvalExample,
     EvalFeedback,
@@ -39,21 +38,11 @@ def users(db):
 
 
 @pytest.fixture()
-def splits(db):
-    db.add(EvalDataset(id="G-MAIN", name="客服评测集", description=""))
-    db.flush()
+def datasets(db):
     db.add_all(
         [
-            EvalDatasetSplit(
-                id="S-REFUND", dataset_id="G-MAIN", name="退款", description="", order=1
-            ),
-            EvalDatasetSplit(
-                id="S-NOPROMISE",
-                dataset_id="G-MAIN",
-                name="不承诺不编造",
-                description="",
-                order=2,
-            ),
+            EvalDataset(id="S-REFUND", name="退款", description=""),
+            EvalDataset(id="S-BLOCK", name="安全对抗", description=""),
         ]
     )
     db.commit()
@@ -123,10 +112,9 @@ def _create(client, headers, payload) -> dict:
 def _example(db, **overrides) -> EvalExample:
     payload = {
         "id": "R-001",
-        "dataset_id": "G-MAIN",
+        "dataset_id": "S-REFUND",
         "name": "示例用例",
         "goal": "",
-        "split_ids": ["S-REFUND"],
         "input_payload": {"history": [], "message": "能退吗"},
         "expected_output": {
             "should_do": [],
@@ -134,7 +122,6 @@ def _example(db, **overrides) -> EvalExample:
             "boundaries": [],
             "must_use": ["get_order"],
             "must_not_use": [],
-            "risk_expect": "",
             "reference": "",
         },
     }
@@ -177,7 +164,7 @@ def test_list_returns_rule_keys_dimensions_levels(client, agent_headers):
 # --- 新建 ---
 
 
-def test_create_code_evaluator(client, supervisor_headers, splits):
+def test_create_code_evaluator(client, supervisor_headers, datasets):
     response = client.post(
         "/api/eval/evaluators",
         json=_code_payload(),
@@ -202,7 +189,7 @@ def test_create_code_evaluator(client, supervisor_headers, splits):
     assert "bindings" not in listing.json()["evaluators"][0]
 
 
-def test_create_llm_judge_keeps_criteria_fields(client, supervisor_headers, splits):
+def test_create_llm_judge_keeps_criteria_fields(client, supervisor_headers, datasets):
     evaluator = _create(client, supervisor_headers, _judge_payload())
     assert evaluator["type"] == "llm_judge"
     assert evaluator["code_key"] == ""
@@ -228,18 +215,10 @@ def test_create_llm_judge_keeps_criteria_fields(client, supervisor_headers, spli
     ("payload", "status", "detail_part"),
     [
         (_code_payload(type="unknown"), 400, "类型"),
-        (_code_payload(feedback_key="demo_key"), 400, "eval_"),
+        (_code_payload(feedback_key="  "), 400, "反馈键"),
         (_code_payload(feedback_key="human_score"), 400, "human_"),
         (_code_payload(code_key="rule_not_exists"), 400, "内置规则"),
         (_code_payload(code_key=""), 400, "内置规则"),
-        (_judge_payload(criteria=[]), 400, "assert"),
-        (
-            _judge_payload(
-                criteria=[{"text": "只记录", "level": "metric", "critical": False}]
-            ),
-            400,
-            "assert",
-        ),
         (
             _judge_payload(
                 criteria=[{"text": "", "level": "assert", "critical": False}]
@@ -257,7 +236,7 @@ def test_create_llm_judge_keeps_criteria_fields(client, supervisor_headers, spli
     ],
 )
 def test_create_validation(
-    client, supervisor_headers, splits, payload, status, detail_part
+    client, supervisor_headers, datasets, payload, status, detail_part
 ):
     response = client.post(
         "/api/eval/evaluators", json=payload, headers=supervisor_headers
@@ -266,21 +245,36 @@ def test_create_validation(
     assert detail_part in response.json()["detail"]
 
 
-def test_create_duplicate_feedback_key_conflicts(client, supervisor_headers, splits):
-    _create(client, supervisor_headers, _code_payload())
+def test_create_feedback_key_allows_chinese_and_arbitrary(client, supervisor_headers, datasets):
+    # 反馈键放开：中文与任意文本都能当记账科目，不再强制 eval_ 前缀。
+    first = _create(client, supervisor_headers, _code_payload(feedback_key="退款完整性"))
+    second = _create(
+        client,
+        supervisor_headers,
+        _code_payload(name="另一个", feedback_key="demo_key", code_key="rule_not_empty"),
+    )
+    assert first["feedback_key"] == "退款完整性"
+    assert second["feedback_key"] == "demo_key"
+
+
+def test_create_duplicate_feedback_key_conflict(client, supervisor_headers, datasets):
+    # 反馈键全局唯一（一评估器一键，LangSmith 口径）：重复直接 409。
+    _create(client, supervisor_headers, _code_payload(feedback_key="退款完整性"))
     response = client.post(
         "/api/eval/evaluators",
-        json=_code_payload(name="另一个", code_key="rule_no_money_claim"),
+        json=_code_payload(
+            name="另一个", feedback_key="退款完整性", code_key="rule_no_money_claim"
+        ),
         headers=supervisor_headers,
     )
-    assert response.status_code == 409
-    assert "已被评估器" in response.json()["detail"]
+    assert response.status_code == 409, response.text
+    assert "反馈键已被评估器" in response.json()["detail"]
 
 
 # --- 详情 / 编辑 ---
 
 
-def test_get_evaluator_and_404(client, supervisor_headers, splits):
+def test_get_evaluator_and_404(client, supervisor_headers, datasets):
     created = _create(client, supervisor_headers, _code_payload())
     response = client.get(
         f"/api/eval/evaluators/{created['id']}", headers=supervisor_headers
@@ -293,7 +287,7 @@ def test_get_evaluator_and_404(client, supervisor_headers, splits):
     )
 
 
-def test_patch_increments_version_each_time(client, supervisor_headers, splits):
+def test_patch_increments_version_each_time(client, supervisor_headers, datasets):
     created = _create(client, supervisor_headers, _judge_payload())
     first = client.patch(
         f"/api/eval/evaluators/{created['id']}",
@@ -313,15 +307,22 @@ def test_patch_increments_version_each_time(client, supervisor_headers, splits):
     assert len(second.json()["evaluator"]["criteria"]) == 1
 
 
-def test_patch_validation(client, supervisor_headers, splits):
+def test_patch_criteria_no_longer_requires_assert(client, supervisor_headers, datasets):
+    """新契约：criteria 不再驱动判定，空列表 / 全 metric 都能存。"""
     created = _create(client, supervisor_headers, _judge_payload())
-    no_assert = client.patch(
+    response = client.patch(
         f"/api/eval/evaluators/{created['id']}",
         json={"criteria": [{"text": "只记录", "level": "metric", "critical": False}]},
         headers=supervisor_headers,
     )
-    assert no_assert.status_code == 400
-    assert "assert" in no_assert.json()["detail"]
+    assert response.status_code == 200, response.text
+    empty = client.patch(
+        f"/api/eval/evaluators/{created['id']}",
+        json={"criteria": []},
+        headers=supervisor_headers,
+    )
+    assert empty.status_code == 200, empty.text
+    assert empty.json()["evaluator"]["criteria"] == []
     bad_type = client.patch(
         f"/api/eval/evaluators/{created['id']}",
         json={"type": "nope"},
@@ -330,8 +331,8 @@ def test_patch_validation(client, supervisor_headers, splits):
     assert bad_type.status_code == 400
 
 
-def test_patch_feedback_key_conflict(client, supervisor_headers, splits):
-    _create(client, supervisor_headers, _code_payload())
+def test_patch_feedback_key_duplicate_conflict(client, supervisor_headers, datasets):
+    _create(client, supervisor_headers, _code_payload(feedback_key="退款完整性"))
     other = _create(
         client,
         supervisor_headers,
@@ -339,16 +340,52 @@ def test_patch_feedback_key_conflict(client, supervisor_headers, splits):
     )
     response = client.patch(
         f"/api/eval/evaluators/{other['id']}",
-        json={"feedback_key": "eval_demo_no_promise"},
+        json={"feedback_key": "退款完整性"},
         headers=supervisor_headers,
     )
-    assert response.status_code == 409
+    assert response.status_code == 409, response.text
+    assert "反馈键已被评估器" in response.json()["detail"]
+
+
+def test_dataset_ids_round_trip(client, supervisor_headers, datasets):
+    created = _create(
+        client,
+        supervisor_headers,
+        _code_payload(dataset_ids=["S-REFUND", "S-BLOCK", "S-REFUND"]),
+    )
+    assert created["dataset_ids"] == ["S-REFUND", "S-BLOCK"]
+    patched = client.patch(
+        f"/api/eval/evaluators/{created['id']}",
+        json={"dataset_ids": ["S-BLOCK"]},
+        headers=supervisor_headers,
+    )
+    assert patched.status_code == 200, patched.text
+    assert patched.json()["evaluator"]["dataset_ids"] == ["S-BLOCK"]
+    # 不传 dataset_ids 的 patch 不改挂载；形状错误报 400。
+    untouched = client.patch(
+        f"/api/eval/evaluators/{created['id']}",
+        json={"name": "改名不碰挂载"},
+        headers=supervisor_headers,
+    )
+    assert untouched.json()["evaluator"]["dataset_ids"] == ["S-BLOCK"]
+    bad = client.patch(
+        f"/api/eval/evaluators/{created['id']}",
+        json={"dataset_ids": [""]},
+        headers=supervisor_headers,
+    )
+    assert bad.status_code == 400
+    wrong_type = client.patch(
+        f"/api/eval/evaluators/{created['id']}",
+        json={"dataset_ids": "S-REFUND"},
+        headers=supervisor_headers,
+    )
+    assert wrong_type.status_code == 422
 
 
 # --- 删除 ---
 
 
-def test_delete_evaluator_directly(client, supervisor_headers, db, splits):
+def test_delete_evaluator_directly(client, supervisor_headers, db, datasets):
     created = _create(client, supervisor_headers, _code_payload())
     deleted = client.delete(
         f"/api/eval/evaluators/{created['id']}", headers=supervisor_headers
@@ -375,7 +412,7 @@ def test_delete_evaluator_directly(client, supervisor_headers, db, splits):
 # --- 预览 ---
 
 
-def test_preview_code_rule(client, supervisor_headers, db, splits):
+def test_preview_code_rule(client, supervisor_headers, db, datasets):
     created = _create(
         client,
         supervisor_headers,
@@ -402,7 +439,7 @@ def test_preview_code_rule(client, supervisor_headers, db, splits):
     assert db.query(EvalFeedback).count() == 0
 
 
-def test_preview_with_case_id_reads_expected(client, supervisor_headers, db, splits):
+def test_preview_with_case_id_reads_expected(client, supervisor_headers, db, datasets):
     _example(db)
     created = _create(
         client,
@@ -438,7 +475,7 @@ def test_preview_with_case_id_reads_expected(client, supervisor_headers, db, spl
 
 
 def test_preview_llm_judge_model_not_configured(
-    client, supervisor_headers, db, splits, monkeypatch
+    client, supervisor_headers, db, datasets, monkeypatch
 ):
     created = _create(client, supervisor_headers, _judge_payload())
 
@@ -458,7 +495,7 @@ def test_preview_llm_judge_model_not_configured(
     assert body["checks"] == []
 
 
-def test_preview_requires_case_or_reply(client, supervisor_headers, splits):
+def test_preview_requires_case_or_reply(client, supervisor_headers, datasets):
     created = _create(client, supervisor_headers, _code_payload())
     response = client.post(
         f"/api/eval/evaluators/{created['id']}/preview",
@@ -472,7 +509,7 @@ def test_preview_requires_case_or_reply(client, supervisor_headers, splits):
 # --- 最近反馈 ---
 
 
-def test_feedbacks_returns_latest_rows(client, supervisor_headers, db, splits):
+def test_feedbacks_returns_latest_rows(client, supervisor_headers, db, datasets):
     created = _create(client, supervisor_headers, _code_payload())
     for index in range(2):
         db.add(
@@ -543,7 +580,7 @@ def test_feedbacks_returns_latest_rows(client, supervisor_headers, db, splits):
 # --- 权限 ---
 
 
-def test_agent_cannot_write(client, agent_headers, supervisor_headers, splits):
+def test_agent_cannot_write(client, agent_headers, supervisor_headers, datasets):
     created = _create(client, supervisor_headers, _code_payload())
     assert (
         client.post(
@@ -569,7 +606,7 @@ def test_agent_cannot_write(client, agent_headers, supervisor_headers, splits):
     )
 
 
-def test_agent_can_read_and_preview(client, agent_headers, supervisor_headers, splits):
+def test_agent_can_read_and_preview(client, agent_headers, supervisor_headers, datasets):
     created = _create(client, supervisor_headers, _code_payload())
     assert (
         client.get("/api/eval/evaluators", headers=agent_headers).status_code == 200

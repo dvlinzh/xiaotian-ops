@@ -20,6 +20,7 @@ from ..models import (
     User,
 )
 from .rules import RefundQuote
+from .signals import reevaluate_session
 
 OPEN_STATUSES = ("new", "in_review", "evidence_needed", "escalated", "refund_pending")
 
@@ -733,6 +734,12 @@ def transition_ticket(
 
     add_event(db, ticket, actor, action, before, ticket.status, note)
     ticket.updated_at = datetime.utcnow()
+    # 工单状态变更后重算观察信号（如工单被驳回）；失败不阻断工单流转。
+    if ticket.session_id:
+        try:
+            reevaluate_session(db, ticket.session_id)
+        except Exception:  # noqa: BLE001 - 信号评估失败不影响工单流转
+            pass
     return ticket
 
 

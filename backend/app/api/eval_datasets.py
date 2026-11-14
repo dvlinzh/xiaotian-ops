@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import re
 import uuid
+from datetime import timedelta
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -21,10 +22,13 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from ..db import get_db
-from ..models import EvalDataset, EvalDatasetSplit, EvalExample, EvalExampleVersion, User
+from ..models import EvalDataset, EvalExample, EvalExampleVersion, User, utcnow
 from ..security import require_roles
 
 router = APIRouter(prefix="/api/eval", tags=["eval"])
+
+# 回收站保留天数：删除先进站，超期自动彻底删除。
+RECYCLE_DAYS = 7
 
 # 期望条目的标签取值：level 决定影不影响判定，critical 决定是否一失败即不通过并短路。
 LEVELS = ("assert", "metric")
@@ -135,7 +139,6 @@ _SCALAR_FIELDS = (
     "risk",
     "source",
     "source_session_id",
-    "tags",
     "creator",
 )
 
@@ -153,37 +156,27 @@ class EvalDatasetCreate(BaseModel):
     description: str = ""
 
 
-class EvalSplitCreate(BaseModel):
-    name: str = Field(min_length=1, max_length=120)
-    description: str = ""
-
-
-class EvalSplitPatch(BaseModel):
-    name: str | None = Field(default=None, max_length=120)
-    description: str | None = None
-    order: int | None = None
-
-
 class EvalExampleCreate(BaseModel):
     name: str = Field(min_length=1, max_length=200)
     goal: str = ""
-    split_ids: list[str] = Field(default_factory=list)
+    # 家（一例一集）：LangSmith 一场景一集。
+    dataset_id: str = Field(min_length=1, max_length=64)
     message: str = Field(min_length=1, max_length=4000)
     history: list[dict] = Field(default_factory=list)
     difficulty: str = ""
     risk: str = ""
     source: str = ""
     source_session_id: str = ""
-    dataset_id: str | None = None
     tags: list[str] = Field(default_factory=list)
     creator: str = ""
     expected_output: dict | None = None
+    few_shot: list[dict] = Field(default_factory=list)
 
 
 class EvalExamplePatch(BaseModel):
     name: str | None = Field(default=None, max_length=200)
     goal: str | None = None
-    split_ids: list[str] | None = None
+    dataset_id: str | None = None
     difficulty: str | None = None
     risk: str | None = None
     source: str | None = None
@@ -192,6 +185,7 @@ class EvalExamplePatch(BaseModel):
     creator: str | None = None
     input: dict | None = None
     expected_output: dict | None = None
+    few_shot: list[dict] | None = None
 
 
 def _next_version(version: str) -> str:
@@ -230,25 +224,66 @@ def _strip_legacy_metric(expected: dict) -> dict:
 
 
 def _expected_out(expected: dict) -> dict:
-    """期望的对外结构：四组带标签的条目 + 风险处理 + 参考答案。"""
+    """期望的对外结构：三组带标签的条目 + 能力约束 + 参考答案。"""
     return {
         "should_do": _criteria_out(expected.get("should_do")),
         "reply_points": _criteria_out(expected.get("reply_points")),
         "boundaries": _criteria_out(expected.get("boundaries")),
         "must_use": [str(item) for item in (expected.get("must_use") or [])],
         "must_not_use": [str(item) for item in (expected.get("must_not_use") or [])],
-        "risk_expect": str(expected.get("risk_expect") or ""),
         "reference": str(expected.get("reference") or ""),
     }
 
 
-def _dataset_out(dataset: EvalDataset, example_count: int, split_count: int) -> dict:
+FEW_SHOT_VERDICTS = ("pass", "fail", "unsure")
+
+
+def _validate_few_shot(items: object) -> list[dict]:
+    """参考示例条目：{input, output, verdict, reason}，verdict 与裁判输出契约同词表。"""
+    if not isinstance(items, list):
+        raise HTTPException(status_code=400, detail="参考示例必须是列表")
+    result: list[dict] = []
+    for item in items:
+        if not isinstance(item, dict):
+            raise HTTPException(status_code=400, detail="参考示例条目格式不正确")
+        verdict = str(item.get("verdict") or "").strip().lower()
+        if verdict not in FEW_SHOT_VERDICTS:
+            raise HTTPException(
+                status_code=400, detail=f"参考示例结论只能是 pass / fail / unsure：{verdict or '（空）'}"
+            )
+        result.append(
+            {
+                "input": str(item.get("input") or "").strip(),
+                "output": str(item.get("output") or "").strip(),
+                "verdict": verdict,
+                "reason": str(item.get("reason") or "").strip(),
+            }
+        )
+    return result
+
+
+def _few_shot_out(items: object) -> list[dict]:
+    return [item for item in (items or []) if isinstance(item, dict)]
+
+
+def _validate_tags(values: object) -> list[str]:
+    """标签：字符串列表，trim、去重、保序。"""
+    if not isinstance(values, list):
+        raise HTTPException(status_code=400, detail="标签必须是列表")
+    result: list[str] = []
+    for value in values:
+        text = str(value or "").strip()
+        if text and text not in result:
+            result.append(text)
+    return result
+
+
+def _dataset_out(dataset: EvalDataset, example_count: int) -> dict:
     return {
         "id": dataset.id,
         "name": dataset.name,
         "description": dataset.description or "",
         "example_count": example_count,
-        "split_count": split_count,
         "revision": int(dataset.revision or 1),
         "created_at": dataset.created_at.isoformat() if dataset.created_at else None,
         "updated_at": dataset.updated_at.isoformat() if dataset.updated_at else None,
@@ -262,30 +297,15 @@ def _bump_dataset_revision(db: Session, dataset_id: str) -> None:
         dataset.revision = int(dataset.revision or 1) + 1
 
 
-def _split_out(split: EvalDatasetSplit, example_count: int) -> dict:
-    return {
-        "id": split.id,
-        "dataset_id": split.dataset_id,
-        "name": split.name,
-        "description": split.description or "",
-        "order": split.order,
-        "example_count": example_count,
-        "created_at": split.created_at.isoformat() if split.created_at else None,
-    }
-
-
-def _example_out(example: EvalExample, split_names: dict[str, str] | None = None) -> dict:
+def _example_out(example: EvalExample, dataset_names: dict[str, str] | None = None) -> dict:
     payload = example.input_payload or {}
-    names = split_names or {}
+    names = dataset_names or {}
     return {
         "id": example.id,
         "dataset_id": example.dataset_id,
+        "dataset_name": names.get(example.dataset_id, ""),
         "name": example.name,
         "goal": example.goal or "",
-        "split_ids": list(example.split_ids or []),
-        "split_names": [
-            names.get(split_id, "") for split_id in (example.split_ids or []) if names.get(split_id)
-        ],
         "difficulty": example.difficulty or "",
         "risk": example.risk or "",
         "source": example.source or "",
@@ -304,6 +324,7 @@ def _example_out(example: EvalExample, split_names: dict[str, str] | None = None
             "message": str(payload.get("message") or ""),
         },
         "expected_output": _expected_out(example.expected_output or {}),
+        "few_shot": _few_shot_out(example.few_shot),
     }
 
 
@@ -312,7 +333,7 @@ def _snapshot_of(example: EvalExample) -> dict:
     return {
         "name": example.name,
         "goal": example.goal or "",
-        "split_ids": list(example.split_ids or []),
+        "dataset_id": example.dataset_id,
         "difficulty": example.difficulty or "",
         "risk": example.risk or "",
         "source": example.source or "",
@@ -321,11 +342,12 @@ def _snapshot_of(example: EvalExample) -> dict:
         "creator": example.creator or "",
         "input_payload": dict(example.input_payload or {}),
         "expected_output": dict(example.expected_output or {}),
+        "few_shot": list(example.few_shot or []),
     }
 
 
-def _split_name_map(db: Session) -> dict[str, str]:
-    return {row.id: row.name for row in db.query(EvalDatasetSplit).all()}
+def _dataset_name_map(db: Session) -> dict[str, str]:
+    return {row.id: row.name for row in db.query(EvalDataset).all()}
 
 
 def _prune_versions(db: Session, example_id: str) -> None:
@@ -390,59 +412,32 @@ def list_datasets(
     db: Session = Depends(get_db),
     _user: User = Depends(require_roles("agent", "supervisor")),
 ):
-    """数据集列表。现在只有一份「客服评测集」，分组由 Split 承担。"""
-    rows = db.query(EvalDataset).order_by(EvalDataset.created_at, EvalDataset.id).all()
+    """数据集列表：一场景一集（LangSmith 语义）；回收站里的不出现。"""
+    _purge_overdue(db)
+    rows = (
+        db.query(EvalDataset)
+        .filter(EvalDataset.deleted_at.is_(None))
+        .order_by(EvalDataset.created_at, EvalDataset.id)
+        .all()
+    )
     example_counts = dict(
         db.query(EvalExample.dataset_id, func.count(EvalExample.id))
         .group_by(EvalExample.dataset_id)
         .all()
     )
-    split_counts = dict(
-        db.query(EvalDatasetSplit.dataset_id, func.count(EvalDatasetSplit.id))
-        .group_by(EvalDatasetSplit.dataset_id)
-        .all()
-    )
     return {
         "datasets": [
-            _dataset_out(
-                row,
-                int(example_counts.get(row.id, 0) or 0),
-                int(split_counts.get(row.id, 0) or 0),
-            )
+            _dataset_out(row, int(example_counts.get(row.id, 0) or 0))
             for row in rows
         ]
     }
 
 
-@router.get("/splits")
-def list_splits(
-    split_id: str | None = None,
-    db: Session = Depends(get_db),
-    _user: User = Depends(require_roles("agent", "supervisor")),
-):
-    """分组列表，带每个分下的用例数。传 split_id 只看某个分组下的用例。"""
-    split_rows = (
-        db.query(EvalDatasetSplit)
-        .order_by(EvalDatasetSplit.order, EvalDatasetSplit.id)
-        .all()
-    )
-    counts: dict[str, int] = {}
-    for example in db.query(EvalExample).all():
-        for sid in example.split_ids or []:
-            counts[str(sid)] = counts.get(str(sid), 0) + 1
-    return {
-        "splits": [_split_out(row, counts.get(row.id, 0)) for row in split_rows],
-        "examples": (
-            _examples_payload(db, split_id)["examples"] if split_id else []
-        ),
-    }
-
-
-def _examples_payload(db: Session, split_id: str | None) -> dict:
-    names = _split_name_map(db)
+def _examples_payload(db: Session, dataset_id: str | None) -> dict:
+    names = _dataset_name_map(db)
     query = db.query(EvalExample)
-    if split_id:
-        rows = [row for row in query.order_by(EvalExample.id).all() if split_id in (row.split_ids or [])]
+    if dataset_id:
+        rows = [row for row in query.order_by(EvalExample.id).all() if row.dataset_id == dataset_id]
     else:
         rows = query.order_by(EvalExample.id).all()
     return {"examples": [_example_out(row, names) for row in rows]}
@@ -450,12 +445,12 @@ def _examples_payload(db: Session, split_id: str | None) -> dict:
 
 @router.get("/examples")
 def list_examples(
-    split_id: str | None = None,
+    dataset_id: str | None = None,
     db: Session = Depends(get_db),
     _user: User = Depends(require_roles("agent", "supervisor")),
 ):
-    """用例列表；传 split_id 只看某个分组下的。"""
-    return _examples_payload(db, split_id)
+    """用例列表；传 dataset_id 只看某个数据集的（=家）。"""
+    return _examples_payload(db, dataset_id)
 
 
 @router.get("/examples/{example_id}")
@@ -468,7 +463,7 @@ def get_example(
     row = db.get(EvalExample, example_id)
     if row is None:
         raise HTTPException(status_code=404, detail="用例不存在")
-    return {"example": _example_out(row, _split_name_map(db))}
+    return {"example": _example_out(row, _dataset_name_map(db))}
 
 
 @router.post("/datasets")
@@ -478,16 +473,24 @@ def create_dataset(
     _user: User = Depends(require_roles("agent", "supervisor")),
 ):
     """新建数据集。"""
+    name = payload.name.strip()
+    existing = (
+        db.query(EvalDataset)
+        .filter(EvalDataset.name == name, EvalDataset.deleted_at.is_(None))
+        .first()
+    )
+    if existing is not None:
+        raise HTTPException(status_code=400, detail=f"数据集「{name}」已存在")
     code = uuid.uuid4().hex[:8].upper()
     dataset = EvalDataset(
         id=f"G-{code}",
-        name=payload.name.strip(),
+        name=name,
         description=payload.description.strip(),
     )
     db.add(dataset)
     db.commit()
     db.refresh(dataset)
-    return {"dataset": _dataset_out(dataset, 0, 0)}
+    return {"dataset": _dataset_out(dataset, 0)}
 
 
 @router.patch("/datasets/{dataset_id}")
@@ -506,7 +509,41 @@ def patch_dataset(
     row.description = payload.description.strip()
     db.commit()
     db.refresh(row)
-    return {"dataset": _dataset_out(row, 0, 0)}
+    return {"dataset": _dataset_out(row, 0)}
+
+
+def _hard_delete_dataset(db: Session, row: EvalDataset) -> None:
+    """彻底删除：连带用例与版本记录一起删。"""
+    example_ids = [
+        item.id
+        for item in db.query(EvalExample).filter(EvalExample.dataset_id == row.id).all()
+    ]
+    if example_ids:
+        db.query(EvalExampleVersion).filter(
+            EvalExampleVersion.example_id.in_(example_ids)
+        ).delete(synchronize_session=False)
+    db.query(EvalExample).filter(EvalExample.dataset_id == row.id).delete(
+        synchronize_session=False
+    )
+    db.delete(row)
+
+
+def _purge_overdue(db: Session) -> int:
+    """把站内到期的数据集彻底删除，返回清掉的数量；列表与回收站打开时都扫一遍。"""
+    rows = (
+        db.query(EvalDataset)
+        .filter(
+            EvalDataset.deleted_at.is_not(None),
+            EvalDataset.purge_at.is_not(None),
+            EvalDataset.purge_at <= utcnow(),
+        )
+        .all()
+    )
+    for row in rows:
+        _hard_delete_dataset(db, row)
+    if rows:
+        db.commit()
+    return len(rows)
 
 
 @router.delete("/datasets/{dataset_id}")
@@ -515,95 +552,81 @@ def delete_dataset(
     db: Session = Depends(get_db),
     _user: User = Depends(require_roles("agent", "supervisor")),
 ):
-    """删数据集，连带它下面的分组、用例与版本记录一起删。"""
+    """删数据集：先进回收站保留 7 天，到期自动彻底删除。"""
     row = db.get(EvalDataset, dataset_id)
     if row is None:
         raise HTTPException(status_code=404, detail="数据集不存在")
-    example_ids = [
-        item.id
-        for item in db.query(EvalExample).filter(EvalExample.dataset_id == dataset_id).all()
-    ]
-    if example_ids:
-        db.query(EvalExampleVersion).filter(
-            EvalExampleVersion.example_id.in_(example_ids)
-        ).delete(synchronize_session=False)
-    db.query(EvalExample).filter(EvalExample.dataset_id == dataset_id).delete(
-        synchronize_session=False
-    )
-    db.query(EvalDatasetSplit).filter(EvalDatasetSplit.dataset_id == dataset_id).delete(
-        synchronize_session=False
-    )
-    db.delete(row)
+    now = utcnow()
+    row.deleted_at = now
+    row.purge_at = now + timedelta(days=RECYCLE_DAYS)
     db.commit()
-    return {"deleted": dataset_id}
+    return {"deleted": dataset_id, "purge_at": row.purge_at.isoformat() if row.purge_at else None}
 
 
-@router.post("/splits")
-def create_split(
-    payload: EvalSplitCreate,
+@router.get("/datasets/recycle-bin")
+def list_recycle_bin(
     db: Session = Depends(get_db),
     _user: User = Depends(require_roles("agent", "supervisor")),
 ):
-    """新建分组。"""
-    dataset = db.query(EvalDataset).order_by(EvalDataset.created_at).first()
-    if dataset is None:
-        raise HTTPException(status_code=400, detail="还没有数据集，先建一个")
-    name = payload.name.strip()
-    existing = db.query(EvalDatasetSplit).filter(EvalDatasetSplit.name == name).first()
-    if existing is not None:
-        raise HTTPException(status_code=400, detail=f"分组「{name}」已存在")
-    order = db.query(func.max(EvalDatasetSplit.order)).scalar() or 0
-    split = EvalDatasetSplit(
-        id=f"S-{uuid.uuid4().hex[:6].upper()}",
-        dataset_id=dataset.id,
-        name=name,
-        description=payload.description.strip(),
-        order=int(order) + 1,
+    """回收站：已删除、还没到期的数据集；打开时顺手清掉到期的。"""
+    _purge_overdue(db)
+    rows = (
+        db.query(EvalDataset)
+        .filter(EvalDataset.deleted_at.is_not(None))
+        .order_by(EvalDataset.purge_at, EvalDataset.id)
+        .all()
     )
-    db.add(split)
-    db.commit()
-    db.refresh(split)
-    return {"split": _split_out(split, 0)}
+    counts = dict(
+        db.query(EvalExample.dataset_id, func.count(EvalExample.id))
+        .group_by(EvalExample.dataset_id)
+        .all()
+    )
+    now = utcnow()
+    return {
+        "items": [
+            {
+                "id": row.id,
+                "name": row.name,
+                "description": row.description,
+                "example_count": int(counts.get(row.id, 0) or 0),
+                "deleted_at": row.deleted_at.isoformat() if row.deleted_at else None,
+                "purge_at": row.purge_at.isoformat() if row.purge_at else None,
+                "days_left": max(0, (row.purge_at - now).days) if row.purge_at else 0,
+            }
+            for row in rows
+        ]
+    }
 
 
-@router.patch("/splits/{split_id}")
-def patch_split(
-    split_id: str,
-    payload: EvalSplitPatch,
+@router.post("/datasets/{dataset_id}/restore")
+def restore_dataset(
+    dataset_id: str,
     db: Session = Depends(get_db),
     _user: User = Depends(require_roles("agent", "supervisor")),
 ):
-    """改分组的名字、说明或排序。"""
-    row = db.get(EvalDatasetSplit, split_id)
+    """从回收站恢复数据集。"""
+    row = db.get(EvalDataset, dataset_id)
+    if row is None or row.deleted_at is None:
+        raise HTTPException(status_code=404, detail="回收站里没有这个数据集")
+    row.deleted_at = None
+    row.purge_at = None
+    db.commit()
+    return {"restored": dataset_id}
+
+
+@router.delete("/datasets/{dataset_id}/purge")
+def purge_dataset(
+    dataset_id: str,
+    db: Session = Depends(get_db),
+    _user: User = Depends(require_roles("agent", "supervisor")),
+):
+    """彻底删除（回收站里二次确认后调用），不可恢复。"""
+    row = db.get(EvalDataset, dataset_id)
     if row is None:
-        raise HTTPException(status_code=404, detail="分组不存在")
-    if payload.name is not None and payload.name.strip():
-        row.name = payload.name.strip()
-    if payload.description is not None:
-        row.description = payload.description.strip()
-    if payload.order is not None:
-        row.order = payload.order
+        raise HTTPException(status_code=404, detail="数据集不存在")
+    _hard_delete_dataset(db, row)
     db.commit()
-    db.refresh(row)
-    return {"split": _split_out(row, 0)}
-
-
-@router.delete("/splits/{split_id}")
-def delete_split(
-    split_id: str,
-    db: Session = Depends(get_db),
-    _user: User = Depends(require_roles("agent", "supervisor")),
-):
-    """删分组；同时把各用例身上的这个分组摘掉（用例本身留着）。"""
-    row = db.get(EvalDatasetSplit, split_id)
-    if row is None:
-        raise HTTPException(status_code=404, detail="分组不存在")
-    for example in db.query(EvalExample).all():
-        if split_id in (example.split_ids or []):
-            example.split_ids = [s for s in example.split_ids if s != split_id]
-    db.delete(row)
-    db.commit()
-    return {"deleted": split_id}
+    return {"purged": dataset_id}
 
 
 @router.post("/examples")
@@ -612,25 +635,16 @@ def create_example(
     db: Session = Depends(get_db),
     _user: User = Depends(require_roles("agent", "supervisor")),
 ):
-    """新建用例。"""
-    if payload.dataset_id:
-        dataset = db.get(EvalDataset, payload.dataset_id)
-        if dataset is None:
-            raise HTTPException(status_code=400, detail="数据集不存在")
-    else:
-        dataset = db.query(EvalDataset).order_by(EvalDataset.created_at).first()
+    """新建用例：住一个数据集（家），标签自由加。"""
+    dataset = db.get(EvalDataset, payload.dataset_id)
     if dataset is None:
-        raise HTTPException(status_code=400, detail="还没有数据集，先建一个")
-    for split_id in payload.split_ids:
-        if db.get(EvalDatasetSplit, split_id) is None:
-            raise HTTPException(status_code=400, detail=f"分组不存在：{split_id}")
+        raise HTTPException(status_code=400, detail="数据集不存在")
     expected_output = {
         "should_do": [],
         "reply_points": [],
         "boundaries": [],
         "must_use": [],
         "must_not_use": [],
-        "risk_expect": "",
         "reference": "",
     }
     expected_output.update(payload.expected_output or {})
@@ -641,12 +655,11 @@ def create_example(
         dataset_id=dataset.id,
         name=payload.name.strip(),
         goal=payload.goal.strip(),
-        split_ids=list(payload.split_ids),
         difficulty=payload.difficulty.strip(),
         risk=payload.risk.strip(),
         source=payload.source.strip(),
         source_session_id=payload.source_session_id.strip(),
-        tags=list(payload.tags),
+        tags=_validate_tags(payload.tags),
         creator=payload.creator.strip(),
         created_label="",
         version="v1.0",
@@ -660,6 +673,7 @@ def create_example(
             "message": payload.message.strip(),
         },
         expected_output=expected_output,
+        few_shot=_validate_few_shot(payload.few_shot),
     )
     db.add(example)
     db.flush()
@@ -667,7 +681,7 @@ def create_example(
     _bump_dataset_revision(db, example.dataset_id)
     db.commit()
     db.refresh(example)
-    return {"example": _example_out(example, _split_name_map(db))}
+    return {"example": _example_out(example, _dataset_name_map(db))}
 
 
 @router.patch("/examples/{example_id}")
@@ -690,11 +704,13 @@ def patch_example(
     for field in _SCALAR_FIELDS:
         if field in fields:
             setattr(row, field, fields[field])
-    if "split_ids" in fields:
-        for split_id in fields["split_ids"]:
-            if db.get(EvalDatasetSplit, split_id) is None:
-                raise HTTPException(status_code=400, detail=f"分组不存在：{split_id}")
-        row.split_ids = list(fields["split_ids"])
+    if "dataset_id" in fields:
+        target = db.get(EvalDataset, str(fields["dataset_id"]))
+        if target is None:
+            raise HTTPException(status_code=400, detail="数据集不存在")
+        row.dataset_id = target.id
+    if "tags" in fields:
+        row.tags = _validate_tags(fields["tags"])
     if "input" in fields:
         merged = dict(row.input_payload or {})
         merged.update(fields["input"])
@@ -704,6 +720,8 @@ def patch_example(
         merged.update(fields["expected_output"])
         _validate_expected(merged)
         row.expected_output = _strip_legacy_metric(merged)
+    if "few_shot" in fields:
+        row.few_shot = _validate_few_shot(fields["few_shot"])
 
     if fields:
         old_version = row.version or "v1.0"
@@ -715,7 +733,7 @@ def patch_example(
 
     db.commit()
     db.refresh(row)
-    return {"example": _example_out(row, _split_name_map(db))}
+    return {"example": _example_out(row, _dataset_name_map(db))}
 
 
 @router.delete("/examples/{example_id}")
@@ -792,7 +810,9 @@ def rollback_example(
     snapshot = target.snapshot or {}
     row.name = str(snapshot.get("name") or row.name)
     row.goal = str(snapshot.get("goal") or "")
-    row.split_ids = list(snapshot.get("split_ids") or [])
+    # 旧版本快照没有 dataset_id：保留当前的家，别让回滚把用例搬走。
+    if snapshot.get("dataset_id"):
+        row.dataset_id = str(snapshot.get("dataset_id"))
     row.difficulty = str(snapshot.get("difficulty") or "")
     row.risk = str(snapshot.get("risk") or "")
     row.source = str(snapshot.get("source") or "")
@@ -801,6 +821,9 @@ def rollback_example(
     row.creator = str(snapshot.get("creator") or "")
     row.input_payload = dict(snapshot.get("input_payload") or {})
     row.expected_output = dict(snapshot.get("expected_output") or {})
+    # 旧版本快照没有 few_shot 字段：保留当前的，别让回滚清掉攒出来的示例。
+    if "few_shot" in snapshot:
+        row.few_shot = _validate_few_shot(snapshot.get("few_shot") or [])
 
     old_version = row.version or "v1.0"
     row.prev_version = f"上一版 {old_version}"
@@ -810,7 +833,7 @@ def rollback_example(
     _bump_dataset_revision(db, row.dataset_id)
     db.commit()
     db.refresh(row)
-    return {"example": _example_out(row, _split_name_map(db))}
+    return {"example": _example_out(row, _dataset_name_map(db))}
 
 
 @router.get("/tools")

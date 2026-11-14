@@ -218,20 +218,6 @@ export default function AdminCustomer() {
   const nodeMs = new Map(nodeSteps.map((step) => [step.name, step.ms]));
   const totalMs = nodeSteps.reduce((sum, step) => sum + step.ms, 0);
 
-  const counts: Record<CustomerNodeKey, number> = {
-    safety: 0,
-    route: 0,
-    think: 0,
-    act: 0,
-    verify: 0,
-    respond: 0,
-    handoff: 0,
-  };
-  for (const event of events) {
-    const key = EVENT_NODE[event.type];
-    if (key) counts[key] += 1;
-  }
-
   const nodeRan = (key: CustomerNodeKey) =>
     key === "handoff" ? Boolean(turn?.handoff) : nodeMs.has(key);
 
@@ -239,16 +225,6 @@ export default function AdminCustomer() {
     CUSTOMER_MAIN_NODES.filter((key) => nodeRan(key)).length +
     (nodeRan("act") ? 1 : 0) +
     (nodeRan("handoff") ? 1 : 0);
-
-  const nodeMeta = (key: CustomerNodeKey) => {
-    if (!nodeRan(key)) return CUSTOMER_NODES[key].meta;
-    if (key === "handoff") return turn?.handoff_reason || "本轮已转人工";
-    const ms = nodeMs.get(key) ?? 0;
-    const bits: string[] = [];
-    if (ms >= 100) bits.push(seconds(ms));
-    if (counts[key] > 0) bits.push(`${counts[key]} 条`);
-    return bits.length > 0 ? bits.join(" · ") : "本轮已执行";
-  };
 
   const visibleEvents = picked ? events.filter((event) => EVENT_NODE[event.type] === picked) : events;
 
@@ -277,7 +253,6 @@ export default function AdminCustomer() {
           {item.zh}
           <em>{item.en}</em>
         </span>
-        <span className="sfp-node__meta">{nodeMeta(key)}</span>
       </button>
     );
   };

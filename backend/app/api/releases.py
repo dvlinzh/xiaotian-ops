@@ -1,4 +1,4 @@
-"""版本与发布：配置快照的存取与回滚。
+"""配置快照（发布版本）：配置快照的存取、删除与回滚。
 
 快照 = 发布时存下的一份运行时配置；回滚 = 按快照把配置还原回去。
 只主管可发布与回滚（与权限约定一致：客服不能改配置、不能发布）。
@@ -80,6 +80,24 @@ def get_snapshot(
     if snapshot is None:
         raise HTTPException(status_code=404, detail="快照不存在")
     return {"snapshot": {**_out(snapshot), "content": snapshot.content or {}}}
+
+
+@router.delete("/{snapshot_id}")
+def delete_snapshot(
+    snapshot_id: int,
+    db: Session = Depends(get_db),
+    _user: User = Depends(require_roles("supervisor")),
+):
+    """删一份快照：版本号不复用；别的快照不再指向被删的这版。"""
+    snapshot = db.get(ReleaseSnapshot, snapshot_id)
+    if snapshot is None:
+        raise HTTPException(status_code=404, detail="快照不存在")
+    db.query(ReleaseSnapshot).filter(ReleaseSnapshot.rollback_of == snapshot_id).update(
+        {"rollback_of": None}
+    )
+    db.delete(snapshot)
+    db.commit()
+    return {"deleted": 1}
 
 
 @router.post("/{snapshot_id}/rollback")

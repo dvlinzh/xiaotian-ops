@@ -1,7 +1,7 @@
 """评测体系 v1 · 评估器管理（交接 §六 / §八 / §九）。
 
 一个评估器 = 一组判据 + 一个裁判（模型裁判或内置规则），落库可复用，聚合轴是
-``feedback_key``；评估器在单次测试向导的评估器页被勾选，不存在「挂载到分组」。
+``feedback_key``；评估器在单次测试向导的评估器页被勾选，另可挂载到数据集（默认判定组）。
 11 条内置规则与 6 个默认模型裁判的基线只在 ``eval_engine.contracts`` 里定义一份，
 这里只落库与校验。
 
@@ -30,7 +30,6 @@ from sqlalchemy.orm import Session
 from ..db import get_db
 from ..eval_engine import judges, rules
 from ..eval_engine.contracts import (
-    EVALUATOR_FEEDBACK_PREFIX,
     HUMAN_FEEDBACK_PREFIX,
     LEVELS,
     RULE_NAMES,
@@ -77,6 +76,7 @@ class EvalEvaluatorIn(BaseModel):
     judge_max_tokens: int = 2500
     few_shot: list[dict] = Field(default_factory=list)
     code_key: str = ""
+    dataset_ids: list[str] = Field(default_factory=list)
     enabled: bool = True
     creator: str = ""
 
@@ -94,6 +94,7 @@ class EvalEvaluatorPatch(BaseModel):
     judge_max_tokens: int | None = None
     few_shot: list[dict] | None = None
     code_key: str | None = None
+    dataset_ids: list[str] | None = None
     enabled: bool | None = None
     creator: str | None = None
 
@@ -158,6 +159,7 @@ def _evaluator_out(row: EvalEvaluator) -> dict:
         "judge_max_tokens": int(row.judge_max_tokens or 0),
         "few_shot": list(row.few_shot or []),
         "code_key": row.code_key or "",
+        "dataset_ids": list(row.dataset_ids or []),
         "version": int(row.version or 1),
         "enabled": bool(row.enabled),
         "creator": row.creator or "",
@@ -214,14 +216,15 @@ def _validate_name(raw: str) -> str:
 def _validate_feedback_key(
     db: Session, raw: str, *, exclude_id: str | None = None
 ) -> str:
+    """反馈键 = 记账科目：允许中文、全局唯一、禁 human_ 前缀（一评估器一键）。"""
     key = str(raw or "").strip()
+    if not key:
+        raise HTTPException(status_code=400, detail="反馈键不能为空")
+    if len(key) > 80:
+        raise HTTPException(status_code=400, detail="反馈键不能超过 80 字")
     if key.startswith(HUMAN_FEEDBACK_PREFIX):
         raise HTTPException(
             status_code=400, detail="反馈键不能使用 human_ 前缀（那是人工评分项）"
-        )
-    if not key.startswith(EVALUATOR_FEEDBACK_PREFIX):
-        raise HTTPException(
-            status_code=400, detail="反馈键必须以 eval_ 开头"
         )
     query = db.query(EvalEvaluator).filter(EvalEvaluator.feedback_key == key)
     if exclude_id:
@@ -229,9 +232,25 @@ def _validate_feedback_key(
     conflict = query.first()
     if conflict is not None:
         raise HTTPException(
-            status_code=409, detail=f"反馈键 {key} 已被评估器「{conflict.name}」使用"
+            status_code=409, detail=f"反馈键已被评估器「{conflict.name}」使用"
         )
     return key
+
+
+def _validate_dataset_ids(raw: object) -> list[str]:
+    """挂载数据集：数据集清单是稳定种子，不做存在性校验；只防形状错误。"""
+    if raw is None:
+        return []
+    if not isinstance(raw, list):
+        raise HTTPException(status_code=400, detail="挂载数据集必须是列表")
+    result: list[str] = []
+    for item in raw:
+        dataset_id = str(item or "").strip()
+        if not dataset_id:
+            raise HTTPException(status_code=400, detail="挂载数据集 id 不能为空")
+        if dataset_id not in result:
+            result.append(dataset_id)
+    return result
 
 
 def _validate_criteria(items: object) -> list[dict]:
@@ -263,15 +282,6 @@ def _validate_criteria(items: object) -> list[dict]:
             }
         )
     return result
-
-
-def _validate_llm_assert(criteria: list[dict]) -> None:
-    """模型裁判至少要一条 assert 判据，否则轮内合成没有判定依据。"""
-    if not any(item["level"] == LEVEL_ASSERT for item in criteria):
-        raise HTTPException(
-            status_code=400,
-            detail="模型裁判至少需要一条 level=assert 的判据，否则没有判定依据",
-        )
 
 
 def _validate_code_key(raw: str) -> str:
@@ -325,6 +335,7 @@ def create_evaluator(
     evaluator_type = _validate_type(payload.type)
     name = _validate_name(payload.name)
     feedback_key = _validate_feedback_key(db, payload.feedback_key)
+    dataset_ids = _validate_dataset_ids(payload.dataset_ids)
     criteria = _validate_criteria(payload.criteria)
     dimension = payload.dimension.strip()
     code_key = ""
@@ -333,8 +344,6 @@ def create_evaluator(
         criteria = []
         if not dimension:
             dimension = RULE_SPECS[code_key]["dimension"]
-    else:
-        _validate_llm_assert(criteria)
     evaluator = EvalEvaluator(
         id=f"ev-{uuid.uuid4().hex[:10]}",
         key=f"custom_{uuid.uuid4().hex[:8]}",
@@ -350,6 +359,7 @@ def create_evaluator(
         judge_max_tokens=int(payload.judge_max_tokens or 2500),
         few_shot=list(payload.few_shot or []),
         code_key=code_key,
+        dataset_ids=dataset_ids,
         version=1,
         enabled=bool(payload.enabled),
         creator=payload.creator.strip() or (user.name or user.email),
@@ -378,6 +388,8 @@ def update_evaluator(
         row.feedback_key = _validate_feedback_key(
             db, payload.feedback_key, exclude_id=row.id
         )
+    if payload.dataset_ids is not None:
+        row.dataset_ids = _validate_dataset_ids(payload.dataset_ids)
 
     evaluator_type = (
         _validate_type(payload.type) if payload.type is not None else row.type
@@ -404,7 +416,6 @@ def update_evaluator(
             dimension = RULE_SPECS[code_key]["dimension"]
     else:
         code_key = ""
-        _validate_llm_assert(criteria)
     row.type = evaluator_type
     row.code_key = code_key
     row.criteria = criteria
@@ -447,6 +458,7 @@ def delete_evaluator(
 def _preview_context(db: Session, payload: EvalPreviewIn) -> dict:
     expected: dict = {}
     history = list(payload.history or [])
+    few_shot: list = []
     message = ""
     if payload.case_id:
         example = db.get(EvalExample, payload.case_id)
@@ -457,6 +469,7 @@ def _preview_context(db: Session, payload: EvalPreviewIn) -> dict:
         if not history:
             history = list(input_payload.get("history") or [])
         message = str(input_payload.get("message") or "")
+        few_shot = list(example.few_shot or [])
     return {
         "reply": payload.reply or "",
         "history": history,
@@ -466,6 +479,7 @@ def _preview_context(db: Session, payload: EvalPreviewIn) -> dict:
         "model_calls": [],
         "events": [],
         "message": message,
+        "few_shot": few_shot,
     }
 
 

@@ -69,7 +69,6 @@
 
 .admin-shell.admin-pro .adp-side__brand {
   height: 56px;
-  padding: 0 8px 0 12px;
   flex: none;
   display: flex;
   align-items: center;
@@ -107,7 +106,7 @@
 
 .admin-shell.admin-pro .adp-side__brandtext em {
   font-style: normal;
-  font-size: 10.5px;
+  font-size: 11.5px;
   color: var(--ink-3);
   letter-spacing: 0.02em;
 }
@@ -273,7 +272,7 @@
   border-radius: 5px;
   background: var(--line-soft);
   color: var(--ink-3);
-  font-size: 11px;
+  font-size: 11.5px;
 }
 
 .admin-shell.admin-pro .adp-user__name {
@@ -281,7 +280,7 @@
   color: var(--ink);
 }
 .admin-shell.admin-pro .adp-user__role {
-  font-size: 11px;
+  font-size: 11.5px;
   color: var(--ink-3);
 }
 
@@ -337,7 +336,7 @@
   justify-content: space-between;
   gap: 8px;
   padding: 5px 8px 7px;
-  font-size: 11px;
+  font-size: 11.5px;
   color: var(--ink-3);
 }
 .admin-shell.admin-pro .admin-user__opt {
@@ -364,7 +363,7 @@
 }
 .admin-shell.admin-pro .admin-user__opt-role {
   margin-left: auto;
-  font-size: 11px;
+  font-size: 11.5px;
   color: var(--ink-3);
 }
 .admin-shell.admin-pro .admin-user__opt-mark {
@@ -378,19 +377,21 @@
   flex: 1 1 auto;
   min-height: 0;
   overflow: auto;
-  padding: 20px 24px 28px;
+  /* 左右各留 15% 留白（随主区宽度等比），内容在中间铺满 */
+  padding: 20px 15% 28px;
   max-width: none;
   margin: 0;
 }
 .admin-shell.admin-shell--fill .admin-main {
   overflow: hidden;
-  padding: 0;
+  /* 铺满型页面同样左右各留 15% 留白，垂直方向仍由页面自己撑满 */
+  padding: 0 15%;
 }
 .admin-shell.admin-shell--fill .adp-main {
   min-height: 0;
 }
 .admin-shell.admin-pro .admin-main--fill {
-  padding: 0;
+  padding: 0 15%;
 }
 
 /* 页面本身不再做居中窄栏 */
@@ -604,7 +605,7 @@
   border-bottom: 1px solid var(--line);
   background: #fafbfc;
   color: var(--ink-3);
-  font-size: 11px;
+  font-size: 11.5px;
   font-weight: 500;
   white-space: nowrap;
 }
@@ -628,7 +629,7 @@
   border: 0;
   background: var(--line-soft);
   color: var(--ink-3);
-  font-size: 11px;
+  font-size: 11.5px;
   font-weight: 500;
   display: inline-flex;
   align-items: center;
@@ -774,7 +775,7 @@
 }
 .admin-shell.admin-pro .adp-side__sectionlabel {
   padding: 6px 9px 3px;
-  font-size: 10.5px;
+  font-size: 11.5px;
   font-weight: 500;
   color: var(--ink-4);
   letter-spacing: 0.02em;
@@ -817,7 +818,7 @@
   color: var(--ink);
 }
 .admin-shell.admin-pro .adp-user__role {
-  font-size: 10.5px;
+  font-size: 11.5px;
   color: var(--ink-3);
 }
 .admin-shell.admin-pro .adp-side__foot .admin-user__menu {
@@ -844,10 +845,6 @@
   margin: 0;
 }
 .admin-shell.admin-pro .adp-side__brand .adp-collapse:hover {
-  background: var(--line-soft);
-  color: var(--ink);
-}
-.admin-shell.admin-pro .adp-collapse:hover {
   background: var(--line-soft);
   color: var(--ink);
 }

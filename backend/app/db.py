@@ -6,7 +6,22 @@ from sqlalchemy.orm import DeclarativeBase, sessionmaker
 from .config import settings
 
 connect_args = {"check_same_thread": False} if settings.database_url.startswith("sqlite") else {}
+if settings.database_url.startswith("sqlite"):
+    # 并行跑批会有多个线程同时短写：WAL + busy_timeout 让写排队等待而不是报锁冲突。
+    connect_args["timeout"] = 30
 engine = create_engine(settings.database_url, connect_args=connect_args)
+
+if settings.database_url.startswith("sqlite"):
+    from sqlalchemy import event
+
+    @event.listens_for(engine, "connect")
+    def _sqlite_pragmas(dbapi_connection, _record) -> None:  # noqa: ANN001
+        cursor = dbapi_connection.cursor()
+        cursor.execute("PRAGMA journal_mode=WAL")
+        cursor.execute("PRAGMA busy_timeout=30000")
+        cursor.execute("PRAGMA synchronous=NORMAL")
+        cursor.close()
+
 SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
 
 
@@ -215,17 +230,13 @@ def ensure_schema() -> None:
                     conn.execute(text(ddl))
             except Exception:  # noqa: BLE001 - 并发启动/重复迁移不阻断服务
                 pass
-    # 评测：一条用例归属多个分组（Split），并能回溯到来源线上会话。
-    # 新表由 create_all 建；旧库补两列。
+    # 评测：一条用例住一个数据集（家）+ 标签，能回溯到来源线上会话。
+    # 新表由 create_all 建；旧库补一列。
     if "eval_examples" in inspector.get_table_names():
         example_columns = {
             column["name"] for column in inspector.get_columns("eval_examples")
         }
         for column_name, ddl in (
-            (
-                "split_ids",
-                "ALTER TABLE eval_examples ADD COLUMN split_ids JSON DEFAULT '[]'",
-            ),
             (
                 "source_session_id",
                 "ALTER TABLE eval_examples ADD COLUMN source_session_id VARCHAR(100) DEFAULT ''",
@@ -236,6 +247,17 @@ def ensure_schema() -> None:
             try:
                 with engine.begin() as conn:
                     conn.execute(text(ddl))
+            except Exception:  # noqa: BLE001 - 并发启动/重复迁移不阻断服务
+                pass
+    # 评审队列：chat_sessions 补 signal_keys 列（session_reviews / signal_rules 两张新表由 create_all 建）。
+    if "chat_sessions" in inspector.get_table_names():
+        session_columns = {
+            column["name"] for column in inspector.get_columns("chat_sessions")
+        }
+        if "signal_keys" not in session_columns:
+            try:
+                with engine.begin() as conn:
+                    conn.execute(text("ALTER TABLE chat_sessions ADD COLUMN signal_keys JSON"))
             except Exception:  # noqa: BLE001 - 并发启动/重复迁移不阻断服务
                 pass
 

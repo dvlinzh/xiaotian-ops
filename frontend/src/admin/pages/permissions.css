@@ -12,7 +12,7 @@
   border-radius: 5px;
   background: #f2f4f7;
   color: var(--ink-3);
-  font-size: 11px;
+  font-size: 11.5px;
 }
 
 .admin-shell .permissions-page .adm-page-head {
@@ -74,7 +74,7 @@
 
 .admin-shell .perm-matrix thead th {
   padding: 7px 10px;
-  font-size: 11px;
+  font-size: 11.5px;
   font-weight: 500;
   color: var(--ink-3);
   background: #fafbfc;
@@ -108,7 +108,7 @@
 
 .admin-shell .perm-who__role {
   margin-left: 8px;
-  font-size: 11px;
+  font-size: 11.5px;
   font-weight: 400;
   color: var(--ink-3);
 }
@@ -174,7 +174,7 @@
 
 .admin-shell .perm-members thead th {
   padding: 7px 14px;
-  font-size: 11px;
+  font-size: 11.5px;
   font-weight: 500;
   color: var(--ink-3);
   background: #fafbfc;
@@ -270,7 +270,7 @@
 
 .admin-shell .perm-audit thead th {
   padding: 7px 14px;
-  font-size: 11px;
+  font-size: 11.5px;
   font-weight: 500;
   color: var(--ink-3);
   background: #fafbfc;

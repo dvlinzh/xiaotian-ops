@@ -36,7 +36,7 @@
 .evx-col--baseline { width: 78px; }
 .evx-col--time { width: 96px; }
 .evx-col--ops { width: 76px; }
-.evx-col--case { width: 220px; }
+.evx-col--case { width: 200px; }
 
 .evx-table td {
   overflow: hidden;
@@ -84,12 +84,23 @@
   margin-right: 6px;
 }
 
+/* 结果表：整行不再能点，点用例名或右侧箭头才展开 */
+.evx-matrix .evs-runs__row {
+  cursor: default;
+}
+
+/* 展开的明细行：表格单元格的 nowrap 不能带进详情卡，否则判词、对话、基础数据会溢出 */
+.evx-matrix .evs-runs__detail td {
+  white-space: normal;
+  overflow-wrap: break-word;
+}
+
 /* 结论与变化徽标 */
 .evx-verdict {
   display: inline-block;
   padding: 0 7px;
   border-radius: 5px;
-  font-size: 11px;
+  font-size: 11.5px;
   line-height: 18px;
   white-space: nowrap;
 }
@@ -151,7 +162,27 @@
   margin-top: 16px;
   padding: 16px;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: 8px;
+}
+
+/* 实验表的状态格：状态圆点 + 文本，运行中带一条细进度条 */
+.evx-statuscell {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.evx-statuscell__text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.evx-statuscell .evx-progress {
+  flex: 0 0 72px;
+  height: 4px;
 }
 
 /* ---------- 当前这次实验的状态条 ---------- */
@@ -165,7 +196,7 @@
   gap: 12px;
   padding: 10px 16px;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: 8px;
   background: #fff;
   box-shadow: 0 1px 2px rgba(30, 42, 51, 0.06);
 }
@@ -222,6 +253,190 @@
   transition: width 0.3s ease;
 }
 
+/* ---------- 顶部这次实验的详情表 ---------- */
+
+/* 状态条与结果卡都在这块里；滚过来时给上面的状态条留位 */
+.evx-reportwrap {
+  scroll-margin-top: 104px;
+}
+
+.evx-report {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+/* 滚过来时给上面那条状态条留位，别把报告标题盖住 */
+  scroll-margin-top: 104px;
+}
+
+/* 弹窗里的报告卡：做得大些，一屏尽量装得下整张表 */
+.evx-reportmodal .evc-modal__card {
+  width: min(1680px, 96vw);
+  height: auto;
+  max-height: min(920px, 94vh);
+}
+
+/* 表头里的搜索与筛选别把整行撑开 */
+.admin-shell .evx-report .evx-search {
+  width: 140px;
+  flex: 0 0 auto;
+}
+
+.admin-shell .evx-report select.adm-input {
+  width: auto;
+  flex: 0 0 auto;
+}
+
+/* 结果表的新列：运行数据 */
+.evx-col--basic {
+  width: 98px;
+}
+
+/* 评分项列：一列一个反馈键，表头横排、最多两行 */
+.evx-col--key {
+  width: 84px;
+  padding: 0 2px;
+}
+
+/* 表头给两行名字留出上下呼吸，别贴着边 */
+.admin-shell .evx-matrix th.evx-col--key {
+  padding: 7px 4px;
+}
+
+.admin-shell .evx-matrix td.evx-keycell {
+  padding: 8px 2px;
+}
+
+/* 表头横排：最多两行，完整名放不下时 title 提示 */
+.evx-keyhead {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  max-width: 100%;
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.35;
+  color: var(--ink-2);
+  white-space: normal;
+  word-break: break-all;
+}
+
+/* 评分格：小一号，通过率高的格子也不挤 */
+.evx-verdict--sm {
+  font-size: 11.5px;
+  padding: 0 3px;
+}
+
+/* 单元格里的长文本截断：列宽才不会被内容撑开 */
+.evx-clip {
+  display: inline-block;
+  max-width: 124px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+  font-size: 12.5px;
+  color: var(--ink-2);
+}
+
+.evx-clip--case {
+  max-width: 96px;
+}
+
+.evx-clip--basic {
+  max-width: 90px;
+}
+
+/* ---------- 结果汇总（用例四态 + 每个评分项的通过/计分） ---------- */
+
+/* 汇总块：原来「结果」那一行与「按评分项」那一行并成一块 */
+.evx-sum {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+/* 指标带：复用详情页运行信息栏（evc-metrics）的样式，这里只补布局与语义色。
+   总览比详情页宽得多，auto-fit 会把少数几个格子拉满整行，改 auto-fill 保持每格紧凑。 */
+.evx-metrics {
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+}
+
+.evx-metrics__v--ok { color: #067647; }
+.evx-metrics__v--bad { color: #b42318; }
+.evx-metrics__v--warn { color: #b54708; }
+
+.evx-metricsgroup {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.evx-metricsgroup__label {
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+
+/* 指标带里的组标签：占满一整行，把规则裁判/模型裁判隔成上下两段 */
+.evx-metrics__grouplabel {
+  grid-column: 1 / -1;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ink-3);
+}
+
+/* 表格里点开明细的两个入口：用例名与右侧箭头 */
+.evx-casebtn {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.evx-casebtn:hover .evx-clip--case {
+  color: var(--accent-deep);
+}
+
+.evx-expandbtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--ink-3);
+  cursor: pointer;
+}
+
+.evx-expandbtn:hover {
+  background: rgba(59, 110, 168, 0.08);
+  color: var(--ink);
+}
+
+/* 弹窗里看的时候，状态条不吸顶也不带阴影 */
+.evx-runbar--modal {
+  position: static;
+  padding: 0 0 4px;
+  border: 0;
+  box-shadow: none;
+}
+
 /* ---------- Studio 发起区（常驻在页面顶部） ---------- */
 
 .evx-start {
@@ -230,7 +445,7 @@
   gap: 14px;
   padding: 16px;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: 8px;
   background: #fff;
 }
 
@@ -239,6 +454,37 @@
   align-items: center;
   gap: 10px;
   font-size: 13px;
+}
+
+.evx-start__head strong {
+  font-size: 13.5px;
+}
+
+/* 区块折叠开关：标题本身可点，收起时给一句状态摘要 */
+.evx-blocktoggle {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+
+.evx-blocktoggle:hover .evc-wz__label {
+  color: var(--accent-deep);
+}
+
+.evx-blocktoggle__hint {
+  font-size: 11.5px;
+  font-weight: 400;
+  color: var(--ink-3);
+}
+
+.evx-blocktoggle__caret {
+  font-size: 11.5px;
+  color: var(--ink-3);
 }
 
 .evx-start__body {
@@ -270,7 +516,7 @@
 .evx-evals {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
-  gap: 0 20px;
+  gap: 4px 20px;
 }
 
 .evx-evals__group {
@@ -279,7 +525,7 @@
   align-items: baseline;
   gap: 6px;
   padding: 8px 0 2px;
-  font-size: 11px;
+  font-size: 11.5px;
   color: var(--ink-3);
 }
 
@@ -313,12 +559,12 @@
 }
 
 .evx-evalitem__key {
-  max-width: 160px;
+  max-width: 200px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 10.5px;
+  font-size: 11.5px;
   color: var(--ink-4);
 }
 
@@ -372,7 +618,7 @@
 }
 
 .evx-node-item__meta {
-  font-size: 11px;
+  font-size: 11.5px;
   color: var(--ink-3);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
 }
@@ -406,7 +652,7 @@
 
 .evx-node-detail__prompt textarea {
   width: 100%;
-  min-height: 190px;
+  min-height: 120px;
   padding: 10px;
   border: 1px solid var(--line);
   border-radius: 6px;

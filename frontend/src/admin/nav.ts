@@ -37,7 +37,8 @@ export const ADMIN_NAV_GROUPS: AdminNavGroup[] = [
       { label: "Dataset", to: "/admin/evalset", match: ["/admin/evalset"] },
       { label: "Studio", to: "/admin/eval", match: ["/admin/eval"] },
       { label: "Evaluator", to: "/admin/evaluators", match: ["/admin/evaluators"] },
-      { label: "Observe", to: "/admin/ops", match: ["/admin/ops"] },
+      { label: "Observe", to: "/admin/observe", match: ["/admin/observe"] },
+      { label: "Review", to: "/admin/review", match: ["/admin/review"] },
     ],
   },
   {
@@ -46,6 +47,7 @@ export const ADMIN_NAV_GROUPS: AdminNavGroup[] = [
     items: [
       { label: "LLM 节点", to: "/admin/config/llm/safety", match: ["/admin/config/llm"] },
       { label: "资源与工具", to: "/admin/config/resources/tools", match: ["/admin/config/resources"] },
+      { label: "信号规则", to: "/admin/config/signal-rules", match: ["/admin/config/signal-rules"] },
     ],
   },
   {

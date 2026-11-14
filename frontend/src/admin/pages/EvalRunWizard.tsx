@@ -252,7 +252,6 @@ export type WizardSubmit = {
   temperature: string;
   nodeConfigs: Record<string, EvalConfigNodeVars>;
   snapshotId: number | null;
-  baselineRunId: number | null;
 };
 
 type Props = {
@@ -262,7 +261,6 @@ type Props = {
   loading: boolean;
   error: string;
   submitting: boolean;
-  baselineId: number | null;
   onClose: () => void;
   onReload: () => void;
   onSubmit: (result: WizardSubmit) => void;
@@ -275,7 +273,6 @@ export default function EvalRunWizard({
   loading,
   error,
   submitting,
-  baselineId,
   onClose,
   onReload,
   onSubmit,
@@ -294,7 +291,6 @@ export default function EvalRunWizard({
   const [configSource, setConfigSource] = useState("");
   const rememberedRef = useRef<RememberedConfig | null>(null);
   const [rememberedReady, setRememberedReady] = useState(false);
-  const [baselineOn, setBaselineOn] = useState(Boolean(baselineId));
   const [stepIndex, setStepIndex] = useState(0);
   const [saveOpen, setSaveOpen] = useState(false);
   const [snapshotName, setSnapshotName] = useState("");
@@ -585,7 +581,6 @@ export default function EvalRunWizard({
         <input type="checkbox" checked={on} onChange={() => toggleEvaluator(item.id)} />
         <span className="evc-evalcard__name">{item.name}</span>
         <span className="evc-evalcard__meta">
-          <span>{item.dimension || "—"}</span>
           <span className="evc-evalcard__key">{item.feedback_key}</span>
         </span>
       </label>
@@ -640,7 +635,6 @@ export default function EvalRunWizard({
       temperature: "",
       nodeConfigs: buildNodeConfigs(),
       snapshotId: null,
-      baselineRunId: baselineOn && baselineId ? baselineId : null,
     });
   };
 
@@ -1112,16 +1106,6 @@ export default function EvalRunWizard({
                           ))}
                         </select>
                       </label>
-                      {baselineId ? (
-                        <label className="evc-wz__baseline">
-                          <input
-                            type="checkbox"
-                            checked={baselineOn}
-                            onChange={(event) => setBaselineOn(event.target.checked)}
-                          />
-                          跑完与基线 #{baselineId} 对比
-                        </label>
-                      ) : null}
                     </div>
                   </section>
                 </div>

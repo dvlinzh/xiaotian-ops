@@ -15,6 +15,8 @@ from sqlalchemy import Engine, inspect, text
 EVAL_V1_COLUMNS: dict[str, list[tuple[str, str]]] = {
     "eval_datasets": [
         ("revision", "ALTER TABLE eval_datasets ADD COLUMN revision INTEGER DEFAULT 1"),
+        ("deleted_at", "ALTER TABLE eval_datasets ADD COLUMN deleted_at DATETIME"),
+        ("purge_at", "ALTER TABLE eval_datasets ADD COLUMN purge_at DATETIME"),
     ],
     "eval_case_runs": [
         ("repetitions", "ALTER TABLE eval_case_runs ADD COLUMN repetitions INTEGER DEFAULT 1"),
@@ -38,11 +40,6 @@ EVAL_V1_COLUMNS: dict[str, list[tuple[str, str]]] = {
             "stage",
             "ALTER TABLE eval_case_runs ADD COLUMN stage VARCHAR(20) DEFAULT 'done'",
         ),
-        ("baseline_of", "ALTER TABLE eval_case_runs ADD COLUMN baseline_of INTEGER"),
-        (
-            "compared_to_run_id",
-            "ALTER TABLE eval_case_runs ADD COLUMN compared_to_run_id INTEGER",
-        ),
         (
             "criteria_version",
             "ALTER TABLE eval_case_runs ADD COLUMN criteria_version VARCHAR(20) DEFAULT ''",
@@ -53,6 +50,12 @@ EVAL_V1_COLUMNS: dict[str, list[tuple[str, str]]] = {
     "eval_run_repetitions": [
         ("rules_ms", "ALTER TABLE eval_run_repetitions ADD COLUMN rules_ms INTEGER DEFAULT 0"),
         ("judges_ms", "ALTER TABLE eval_run_repetitions ADD COLUMN judges_ms INTEGER DEFAULT 0"),
+    ],
+    "eval_examples": [
+        ("few_shot", "ALTER TABLE eval_examples ADD COLUMN few_shot JSON DEFAULT '[]'"),
+    ],
+    "eval_evaluators": [
+        ("dataset_ids", "ALTER TABLE eval_evaluators ADD COLUMN dataset_ids JSON DEFAULT '[]'"),
     ],
 }
 

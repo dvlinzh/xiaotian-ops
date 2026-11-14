@@ -9,8 +9,6 @@ export interface CustomerNode {
   zh: string;
   /** 节点名旁的英文小字，仅作装饰标注 */
   en: string;
-  /** 流程节点上的一行分支提示 */
-  meta: string;
   /** 选中节点后「本轮事件」上方说明块的职责（原型脚本文案，较短） */
   role: string;
   /** 该说明块的出口（原型脚本文案，较短） */
@@ -42,7 +40,6 @@ export const CUSTOMER_NODES: Record<CustomerNodeKey, CustomerNode> = {
     key: "safety",
     zh: "安全筛查",
     en: "safety",
-    meta: "放行 / 拦截 / 异常",
     role: "先判断这句话有没有风险或越权，只输出放行 / 拦截 / 异常，不做业务判断",
     exit: "放行 → 分流；拦截 → 组织回复（固定话术）；异常 → 转人工",
     panelRole: "先判断这句话有没有风险或越权，只输出 放行 / 拦截 / 异常 三种结果；不做业务判断，也不写回复。",
@@ -55,7 +52,6 @@ export const CUSTOMER_NODES: Record<CustomerNodeKey, CustomerNode> = {
     key: "route",
     zh: "分流",
     en: "route",
-    meta: "固定完整处理",
     role: "只判断这轮走快速处理还是完整处理，不选业务类型、不排步骤、不查后台",
     exit: "完整处理 → 思考",
     panelRole: "只判断这轮走快速处理还是完整处理，本阶段固定走完整处理，直接进思考；不选业务类型、不排步骤、不查后台。",
@@ -68,7 +64,6 @@ export const CUSTOMER_NODES: Record<CustomerNodeKey, CustomerNode> = {
     key: "think",
     zh: "思考",
     en: "think",
-    meta: "可追问 · 可转人工",
     role: "理解顾客意图和目标，决定调工具、追问、回复还是转人工",
     exit: "调工具 → 执行工具；追问 → 组织回复（跳过核对）；转人工 → 转人工",
     panelRole: "先理解顾客意图和目标，再决定调工具、追问、回复还是转人工；记录计划与已查到的事实。",
@@ -81,7 +76,6 @@ export const CUSTOMER_NODES: Record<CustomerNodeKey, CustomerNode> = {
     key: "act",
     zh: "执行工具",
     en: "act",
-    meta: "循环：思考 ⇄ 执行工具，每轮最多 5 次",
     role: "每轮只执行一步查询，查到的结果交回思考，最多 5 次",
     exit: "结果 → 思考",
     panelRole: "每次只执行一步查询（查订单、查产品、查退款规则），把查到的结果记录下来交回思考；不生成话术、不改计划。",
@@ -94,7 +88,6 @@ export const CUSTOMER_NODES: Record<CustomerNodeKey, CustomerNode> = {
     key: "verify",
     zh: "核对",
     en: "verify",
-    meta: "打回 → 思考",
     role: "发最终回复前核对清楚事实，不通过就带着原因回思考",
     exit: "通过 → 组织回复；打回 → 思考（同轮最多 2 次）",
     panelRole: "发最终回复前核对清楚事实：通过就把核对好的事实交给回复节点，不通过就带着原因回思考；不调模型、不重查数据。",
@@ -107,7 +100,6 @@ export const CUSTOMER_NODES: Record<CustomerNodeKey, CustomerNode> = {
     key: "respond",
     zh: "组织回复",
     en: "respond",
-    meta: "按核对结果写话术",
     role: "按核对好的事实或追问要点组织对客话术",
     exit: "发出（拦截时走固定话术）",
     panelRole: "按核对好的事实或追问要点组织对客话术，只说顾客能看懂的话；不查后台数据、不核对事实、不编造事实。",
@@ -120,7 +112,6 @@ export const CUSTOMER_NODES: Record<CustomerNodeKey, CustomerNode> = {
     key: "handoff",
     zh: "转人工",
     en: "handoff",
-    meta: "思考、核对可转；安全筛查异常也走这里",
     role: "把当前对话、已查到的信息和卡住的地方整理好交给人工",
     exit: "客服处理（不向顾客说明内部角色）",
     panelRole: "把当前对话、已查到的信息和卡住的地方整理好交给人工，不向顾客说明内部角色。",

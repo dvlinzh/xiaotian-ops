@@ -37,7 +37,8 @@
   display: block;
   height: 100%;
   min-height: 0;
-  padding: 0;
+  /* 三栏工具页（导航/工单列/详情都是固定宽），留白给 6% 就够，15% 会把消息流压太窄 */
+  padding: 0 6%;
 }
 
 .admin-shell.admin-pro .admin-main--fill > .wb-app.wb-app-cards,
@@ -1084,11 +1085,6 @@
 .admin-shell.admin-pro .wb-app.wb-app-cards .wb-ticket-item__line {
   font-size: 12px;
   color: var(--ink-2);
-}
-
-.admin-shell.admin-pro .wb-app.wb-app-cards .wb-ticket-item__req {
-  font-size: 11.5px;
-  color: var(--ink-3);
 }
 
 .admin-shell.admin-pro .wb-app.wb-app-cards .wb-ticket-list__empty {

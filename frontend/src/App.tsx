@@ -17,16 +17,18 @@ const AdminWorkbench = lazy(() => import("./admin/pages/AdminWorkbench"));
 const AdminOrders = lazy(() => import("./admin/pages/Orders"));
 const AdminPermissions = lazy(() => import("./admin/pages/Permissions"));
 const AdminAudit = lazy(() => import("./admin/pages/PermissionAudit"));
-const AdminOps = lazy(() => import("./admin/pages/Ops"));
+const AdminObserve = lazy(() => import("./admin/pages/Observe"));
+const AdminReview = lazy(() => import("./admin/pages/Review"));
+const AdminSignalRules = lazy(() => import("./admin/pages/SignalRules"));
 const AdminSessions = lazy(() => import("./admin/pages/Sessions"));
 const AdminTickets = lazy(() => import("./admin/pages/AdminTickets"));
 const AdminConfigLlmNode = lazy(() => import("./admin/pages/ConfigLlmNode"));
+const AdminConfigSnapshots = lazy(() => import("./admin/pages/ConfigSnapshots"));
 const AdminConfigResources = lazy(() => import("./admin/pages/ConfigResources"));
 const AdminEval = lazy(() => import("./admin/pages/Eval"));
 const AdminEvalSet = lazy(() => import("./admin/pages/EvalSet"));
 const AdminEvaluators = lazy(() => import("./admin/pages/Evaluators"));
-const AdminRunConfig = lazy(() => import("./admin/pages/RunConfig"));
-const AdminRelease = lazy(() => import("./admin/pages/Release"));
+
 
 function AdminPage({ children }: { children: ReactNode }) {
   return (
@@ -34,6 +36,12 @@ function AdminPage({ children }: { children: ReactNode }) {
       <Suspense fallback={<div className="admin-empty">加载中…</div>}>{children}</Suspense>
     </AdminShell>
   );
+}
+
+/** 保留 query 的重定向（/admin/ops?session=x → /admin/observe?session=x）。 */
+function RedirectPreservingQuery({ to }: { to: string }) {
+  const location = useLocation();
+  return <Navigate to={`${to}${location.search}`} replace />;
 }
 
 function RequireAuth({ roles, children }: { roles: Role[]; children: ReactNode }) {
@@ -164,12 +172,16 @@ export default function App() {
         <Route path="/admin/orders" element={<AdminPage><AdminOrders /></AdminPage>} />
         <Route path="/admin/permissions" element={<AdminPage><AdminPermissions /></AdminPage>} />
         <Route path="/admin/audit" element={<AdminPage><AdminAudit /></AdminPage>} />
-        <Route path="/admin/ops" element={<AdminPage><AdminOps /></AdminPage>} />
+        <Route path="/admin/ops" element={<RedirectPreservingQuery to="/admin/observe" />} />
+        <Route path="/admin/observe" element={<AdminPage><AdminObserve /></AdminPage>} />
+        <Route path="/admin/review" element={<AdminPage><AdminReview /></AdminPage>} />
+        <Route path="/admin/config/signal-rules" element={<AdminPage><AdminSignalRules /></AdminPage>} />
         <Route path="/admin/sessions" element={<AdminPage><AdminSessions /></AdminPage>} />
         <Route path="/admin/tickets" element={<AdminPage><AdminTickets /></AdminPage>} />
-        {/* 配置：LLM / Tools / Skills / 知识库 四个节点 */}
+        {/* 配置：LLM 四节点 + 配置快照 / Tools / Skills / 知识库 */}
         <Route path="/admin/config" element={<Navigate to="/admin/config/llm/safety" replace />} />
         <Route path="/admin/config/llm" element={<Navigate to="/admin/config/llm/safety" replace />} />
+        <Route path="/admin/config/llm/snapshots" element={<AdminPage><AdminConfigSnapshots /></AdminPage>} />
         <Route path="/admin/config/llm/:node" element={<AdminPage><AdminConfigLlmNode /></AdminPage>} />
         <Route path="/admin/config/tools" element={<Navigate to="/admin/config/resources/tools" replace />} />
         <Route path="/admin/config/skills" element={<Navigate to="/admin/config/resources/skills" replace />} />
@@ -183,9 +195,10 @@ export default function App() {
         <Route path="/admin/eval" element={<AdminPage><AdminEval /></AdminPage>} />
         <Route path="/admin/evalset" element={<AdminPage><AdminEvalSet /></AdminPage>} />
         <Route path="/admin/evaluators" element={<AdminPage><AdminEvaluators /></AdminPage>} />
-        {/* 运行配置不能挂 /admin/eval/ 前缀：会与 Experiment 的路径前缀匹配冲突 */}
-        <Route path="/admin/run-config" element={<AdminPage><AdminRunConfig /></AdminPage>} />
-        <Route path="/admin/release" element={<AdminPage><AdminRelease /></AdminPage>} />
+
+        {/* 运行配置与版本与发布已并入「配置 · LLM 节点」，老地址跳过去 */}
+        <Route path="/admin/run-config" element={<Navigate to="/admin/config/llm/safety" replace />} />
+        <Route path="/admin/release" element={<Navigate to="/admin/config/llm/snapshots" replace />} />
         <Route path="/admin/*" element={<Navigate to="/admin/overview" replace />} />
         <Route path="*" element={<Navigate to="/admin/overview" replace />} />
       </Routes>

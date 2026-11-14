@@ -153,7 +153,6 @@ export default function AdminTicketBoard() {
                   {ticket.customer_name} · {ticket.product_name}
                   <b className="mono wb-ticket-item__amount">{money(ticket.refundable_amount)}</b>
                 </span>
-                <span className="wb-ticket-item__req">{ticket.customer_request}</span>
               </button>
             ))}
           </div>

@@ -41,6 +41,13 @@ def record_trace(
         prompt_version=prompt_version,
     )
     db.add(trace)
+    # 每轮 trace 落库后重算观察信号；失败不阻断轨迹审计本身。
+    try:
+        from .signals import reevaluate_session
+
+        reevaluate_session(db, session_id)
+    except Exception:  # noqa: BLE001 - 信号评估失败不影响 trace 落库
+        pass
     return trace
 
 

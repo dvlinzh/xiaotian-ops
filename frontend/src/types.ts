@@ -675,7 +675,6 @@ export interface EvalRunRequest {
   prompt_versions?: Record<string, string>;
   model?: string;
   temperature?: number;
-  baseline_run_id?: number | null;
   /** 逐节点的运行变量（模型与参数）；空 = 节点当前生效值 */
   node_configs?: Record<string, EvalConfigNodeVars>;
   /** 用一份已有的配置快照跑（4 个节点的全部变量） */
@@ -760,9 +759,6 @@ export interface EvalRun {
   config_snapshot: EvalRunConfigSnapshot;
   criteria_version: string;
   dataset_revision: number;
-  /** 本次运行被标为基线的用例 id 位置；null = 未标 */
-  baseline_of: number | null;
-  compared_to_run_id: number | null;
   latest_batch: number;
   /** 轮询进度（运行中每判完一个评估器更新一次） */
   progress: EvalRunProgress;
@@ -811,35 +807,6 @@ export interface EvalRunTraceResponse {
   model_calls: { node_id: string; ms: number }[];
   events: { type: string; summary: string | null; created_at: string | null }[];
   usages: { node_id?: string; prompt_tokens?: number; completion_tokens?: number }[];
-}
-
-export interface EvalRunCompareRound {
-  repetition: number;
-  base_verdict: string | null;
-  target_verdict: string | null;
-  base_reply: string;
-  target_reply: string;
-  base_elapsed_ms: number;
-  target_elapsed_ms: number;
-  base_critical_hit: boolean;
-  target_critical_hit: boolean;
-  checks: {
-    feedback_key: string;
-    criterion: string;
-    base_result: string | null;
-    target_result: string | null;
-  }[];
-}
-
-export interface EvalRunCompareResponse {
-  base_run_id: number;
-  target_run_id: number;
-  rounds: EvalRunCompareRound[];
-  summary: { base: EvalRunSummary | null; target: EvalRunSummary | null };
-  tokens: {
-    base: { prompt: number; completion: number };
-    target: { prompt: number; completion: number };
-  };
 }
 
 export interface EvalRunConfigEvaluatorOption {
@@ -1041,6 +1008,8 @@ export interface ObserveSession {
   scores: Record<string, string>;
   note: string;
   reference: string;
+  /** 命中的观察信号（如 handoff / negative_feedback）；空 = 无信号 */
+  signal_keys: string[];
 }
 
 /** 会话原文里的一行；tool 行是本轮 trace 的一部分，默认折叠 */
@@ -1157,6 +1126,57 @@ export interface ObserveSessionsResponse {
   counts: ObserveCounts;
 }
 
+/* 评审队列与信号（后端 /api/observe/queue、/api/observe/signals） */
+
+/** 评审队列里的一条：队列状态 + 会话摘要 */
+export interface ObserveQueueItem {
+  id: number;
+  session_id: string;
+  status: "pending" | "done" | "dismissed";
+  source: "signal" | "manual" | "sample";
+  signal_keys: string[];
+  dismiss_reason: string;
+  dismiss_note: string;
+  completed_by: string;
+  completed_at: string | null;
+  created_at: string | null;
+  updated_at: string | null;
+  session: {
+    intent: string;
+    request_summary: string;
+    handling_mode: string;
+    last_message_at: string | null;
+    signal_keys: string[];
+  } | null;
+}
+
+export interface ObserveQueueResponse {
+  queue: ObserveQueueItem[];
+  counts: { pending: number; done: number; dismissed: number };
+}
+
+/** 按信号统计：命中会话数 / 入队数 / 误报数 */
+export interface SignalStat {
+  key: string;
+  name_zh: string;
+  enabled: boolean;
+  hits: number;
+  enqueued: number;
+  false_positives: number;
+}
+
+/** 信号规则：key 唯一，params 因规则而异（threshold / keywords / ratio） */
+export interface SignalRule {
+  key: string;
+  name_zh: string;
+  description: string;
+  enabled: boolean;
+  params: Record<string, unknown>;
+  sort_order: number;
+  updated_by: string;
+  updated_at: string | null;
+}
+
 /** 评分项的一个选项；tone 决定选中态配色（ok / bad / muted） */
 export interface ObserveRubricOption {
   value: string;
@@ -1234,10 +1254,28 @@ export interface EvalDataset {
   example_count: number;
   created_at: string;
   updated_at: string;
+  /** 回收站：删除时间与到期时间；都有值 = 已进回收站 */
+  deleted_at?: string | null;
+  purge_at?: string | null;
 }
 
 export interface EvalDatasetListResponse {
   datasets: EvalDataset[];
+}
+
+/** 回收站里的一条数据集 */
+export interface EvalRecycleBinItem {
+  id: string;
+  name: string;
+  description: string;
+  example_count: number;
+  deleted_at: string | null;
+  purge_at: string | null;
+  days_left: number;
+}
+
+export interface EvalRecycleBinResponse {
+  items: EvalRecycleBinItem[];
 }
 
 /** 批跑实验（LangSmith experiment）：一份配置 × 一个数据集全量跑一遍；批跑起名 = 版本名 */
@@ -1273,6 +1311,18 @@ export interface EvalExperimentRow {
   pass_rate: number | null;
   summary: EvalRunSummary | null;
   key_verdicts: Record<string, EvalExperimentKeyVerdict>;
+  /** 顾客这轮的输入（最后一句） */
+  input: string;
+  /** 客服回复（最后一轮） */
+  reply: string;
+  /** 节点轨迹：节点名 + 耗时 */
+  trace: { name: string; ms: number }[];
+  /** 工具调用名，按调用顺序 */
+  tools: string[];
+  agent_ms: number;
+  judge_ms: number;
+  prompt_tokens: number;
+  completion_tokens: number;
 }
 
 /** 按反馈键聚合：各状态的轮次数与通过率（只统计计分轮次） */
@@ -1358,7 +1408,7 @@ export interface EvalExampleInput {
   message: string;
 }
 
-/** Example 的期望：四组带标签的条目 + 风险处理 + 参考答案 */
+/** Example 的期望：三组带标签的条目 + 能力约束 + 参考答案 */
 export interface EvalExpectedOutput {
   /** 应做：过程类，该完成的动作 */
   should_do: EvalCriterion[];
@@ -1370,7 +1420,6 @@ export interface EvalExpectedOutput {
   must_use: string[];
   /** 期望不使用能力：真工具名 */
   must_not_use: string[];
-  risk_expect: string;
   /** 参考答案：给人看的完整话术，不是一条断言 */
   reference: string;
 }

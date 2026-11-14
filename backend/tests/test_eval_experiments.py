@@ -64,7 +64,6 @@ def base(db):
                     "boundaries": [],
                     "must_use": [],
                     "must_not_use": [],
-                    "risk_expect": "",
                     "reference": "",
                 },
             )

@@ -10,7 +10,7 @@
   border-radius: 5px;
   background: #f2f4f7;
   color: var(--ink-3);
-  font-size: 11px;
+  font-size: 11.5px;
 }
 
 /* 指标条 */
@@ -33,7 +33,7 @@
   border-left: 0;
 }
 .admin-shell .ev-metric > span {
-  font-size: 11px;
+  font-size: 11.5px;
   color: var(--ink-3);
 }
 .admin-shell .ev-metric > b {
@@ -48,7 +48,7 @@
 }
 .admin-shell .ev-metric > em {
   font-style: normal;
-  font-size: 10.5px;
+  font-size: 11.5px;
   color: var(--ink-3);
 }
 
@@ -99,7 +99,7 @@
 .admin-shell .ev-table th {
   padding: 7px 12px;
   text-align: left;
-  font-size: 11px;
+  font-size: 11.5px;
   font-weight: 500;
   color: var(--ink-3);
   background: #fafbfc;
@@ -129,7 +129,7 @@
 }
 .admin-shell .ev-table__sub {
   margin-left: 8px;
-  font-size: 11px;
+  font-size: 11.5px;
   color: var(--ink-3);
 }
 .admin-shell .ev-table__time {
