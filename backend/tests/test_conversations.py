@@ -1393,3 +1393,92 @@ def test_conversation_detail_exposes_agent_events_and_steps(db, seeded):
     labels = [step["label"] for step in detail["steps"]]
     assert labels[:3] == ["计划", "调用工具", "事实更正"]
     assert "get_order" in detail["steps"][1]["detail"]
+
+
+def _outbound_session(db, session_id, mode="ai", last_role="bot"):
+    """构造一个「bot/客服已外发、顾客 31 分钟没回」的会话。"""
+    session = svc.create_session(db, session_id)
+    session.handling_mode = mode
+    stale = datetime.utcnow() - timedelta(minutes=31)
+    db.add(
+        ConversationMessage(
+            session_id=session_id,
+            role=last_role,
+            content="已为您登记",
+            created_at=stale,
+        )
+    )
+    session.last_message_at = stale
+    db.commit()
+    return session
+
+
+def test_silent_close_closes_ai_session_after_outbound_timeout(db, seeded):
+    """R5：bot 外发后顾客 30 分钟未回复，sweep 自动暂时关闭会话。"""
+    from app.services.conversation_rules import sweep
+
+    session = _outbound_session(db, "S-r5-ai")
+    sweep(db)
+    db.commit()
+    db.refresh(session)
+    assert session.handling_mode == "closed"
+    assert session.close_reason == "customer_silent"
+
+
+def test_silent_close_covers_human_session(db, seeded):
+    """R5：客服外发后顾客超时未回复，人工接待中的会话同样暂时关闭。"""
+    from app.services.conversation_rules import sweep
+
+    session = _outbound_session(db, "S-r5-human", mode="human", last_role="agent")
+    sweep(db)
+    db.commit()
+    db.refresh(session)
+    assert session.handling_mode == "closed"
+    assert session.close_reason == "customer_silent"
+
+
+def test_silent_close_skips_when_customer_sent_last_message(db, seeded):
+    """R5：最后一条是顾客消息（客服还没回）不算顾客静默，不关闭。"""
+    from app.services.conversation_rules import sweep
+
+    session = _outbound_session(db, "S-r5-skip")
+    replied = datetime.utcnow() - timedelta(minutes=1)
+    db.add(
+        ConversationMessage(
+            session_id=session.session_id,
+            role="user",
+            content="订单 8821",
+            created_at=replied,
+        )
+    )
+    session.last_message_at = replied
+    db.commit()
+    sweep(db)
+    db.commit()
+    db.refresh(session)
+    assert session.handling_mode != "closed"
+
+
+def test_silent_close_keeps_sessions_with_open_ticket(db, seeded):
+    """R5：会话里有未完成工单时不自动关闭，工单不丢。"""
+    from app.services.conversation_rules import sweep
+
+    session = _outbound_session(db, "S-r5-ticket")
+    quote = quote_refund(seeded.order_full, seeded.zoo_rule)
+    create_ticket(
+        db,
+        seeded.order_full,
+        seeded.zoo_rule,
+        quote,
+        "想退票",
+        "退款：订单 8821",
+        "change_of_plan",
+        session_id=session.session_id,
+        summary="顾客想退票",
+        intent="refund",
+    )
+    db.commit()
+    sweep(db)
+    db.commit()
+    db.refresh(session)
+    assert session.handling_mode != "closed"

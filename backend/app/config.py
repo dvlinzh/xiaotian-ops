@@ -78,9 +78,9 @@ class Settings:
     conversation_bot_return_minutes: int = int(
         os.getenv("CONVERSATION_BOT_RETURN_MINUTES", "60")
     )
-    # 静默后顾客仍不回复：自动关闭会话。
+    # bot/客服外发后顾客仍不回复：自动暂时关闭会话，顾客再发言可重开。
     conversation_silent_close_minutes: int = int(
-        os.getenv("CONVERSATION_SILENT_CLOSE_MINUTES", "60")
+        os.getenv("CONVERSATION_SILENT_CLOSE_MINUTES", "30")
     )
 
 

@@ -198,21 +198,32 @@ def test_summary_counts_exclude_eval_sessions(db, seeded):
 
 def test_rule_sweep_skips_eval_sessions(db, seeded):
     now = datetime.utcnow()
-    stale = (now - timedelta(hours=3)).isoformat()
+    stale = now - timedelta(hours=3)
     eval_session = _make_session(
         db,
         EVAL_SESSION,
         mode="silent",
-        state={"silent_at": stale},
+        state={"silent_at": stale.isoformat()},
         minutes=180,
     )
     normal_session = _make_session(
         db,
         NORMAL_SESSION,
         mode="silent",
-        state={"silent_at": stale},
+        state={"silent_at": stale.isoformat()},
         minutes=180,
     )
+    # R5 按「最后一条外发消息」计时：给两个会话都补一条 3 小时前的 bot 消息。
+    # created_at 直接取 last_message_at，避免两次 utcnow() 的微秒差被当成顾客后发过言。
+    for session in (eval_session, normal_session):
+        db.add(
+            ConversationMessage(
+                session_id=session.session_id,
+                role="bot",
+                content="还在吗",
+                created_at=session.last_message_at,
+            )
+        )
     db.commit()
 
     result = sweep(db)

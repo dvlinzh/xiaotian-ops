@@ -139,8 +139,8 @@ RULE_SPECS: list[dict] = [
     },
     {
         "key": "silent_close",
-        "name": "静默超时自动关闭",
-        "description": "静默后顾客仍不回复，自动关闭会话；会话里有未完成工单则不关",
+        "name": "外发后无回复自动关闭",
+        "description": "bot 或客服发出消息后顾客一直没回复，超时自动暂时关闭会话（顾客再发言可重开）；有未完成工单则不关",
         "unit": "minutes",
         "setting": "conversation_silent_close_minutes",
         "editable": True,
@@ -279,15 +279,6 @@ def is_closing_message(text: str | None) -> bool:
         return False
     tail = compact[end:]
     return tail == "" or tail in CLOSING_TAILS
-
-
-def _parse_dt(value: str | None) -> datetime | None:
-    if not value:
-        return None
-    try:
-        return datetime.fromisoformat(value)
-    except (TypeError, ValueError):
-        return None
 
 
 def _last_user_messages(db: Session, session_ids: list[str]) -> dict[str, str]:
@@ -444,15 +435,19 @@ def _apply_silent_close(
     db: Session,
     session: ChatSession,
     now: datetime,
+    outbound_at: datetime | None,
     open_tickets: int,
     minutes: int,
 ) -> dict | None:
-    """R5：静默超时自动关闭。"""
-    if session.handling_mode != "silent":
+    """R5：bot/客服外发后顾客超时未回复，自动暂时关闭会话。"""
+    if session.handling_mode not in ("ai", "silent", "human", "waiting_human"):
         return None
-    # silent_at 缺失的旧会话退回用最后一条消息时间起算，避免永远关不掉。
-    started = _parse_dt((session.state or {}).get("silent_at")) or session.last_message_at
-    if started is None or now - started < timedelta(minutes=minutes):
+    if outbound_at is None:
+        return None
+    # 顾客比外发消息更晚发过言：球在客服侧，不属于顾客静默。
+    if session.last_message_at and session.last_message_at > outbound_at:
+        return None
+    if now - outbound_at < timedelta(minutes=minutes):
         return None
     if open_tickets:
         # 有未完成工单不自动关闭：留给人工处理，工单不丢。
@@ -479,7 +474,7 @@ def _apply_silent_close(
         "auto_close_silent",
         before,
         "closed",
-        f"静默 {minutes} 分钟仍无顾客回复，自动关闭",
+        f"外发 {minutes} 分钟无顾客回复，自动关闭",
     )
     conversation_service.refresh_session(db, session)
     return _action(
@@ -489,7 +484,7 @@ def _apply_silent_close(
         "auto_close_silent",
         before,
         "closed",
-        f"静默 {minutes} 分钟仍无顾客回复，自动关闭",
+        f"外发 {minutes} 分钟无顾客回复，自动关闭",
     )
 
 
@@ -700,15 +695,15 @@ def sweep(
                 )
             )
 
-    # R5：静默超时自动关闭（有未完成工单则不关）。
+    # R5：bot/客服外发后顾客超时未回复，自动暂时关闭（有未完成工单则不关）。
     if cfg["silent_close"]["enabled"]:
+        outbound = conversation_service._last_role_at(db, ids, ("bot", "agent"))
         for session in sessions:
-            if session.handling_mode != "silent":
-                continue
             action = _apply_silent_close(
                 db,
                 session,
                 now,
+                outbound.get(session.session_id),
                 open_tickets.get(session.session_id, 0),
                 cfg["silent_close"]["minutes"],
             )
