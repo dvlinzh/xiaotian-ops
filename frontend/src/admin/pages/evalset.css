@@ -991,7 +991,7 @@
 
 .evc-cols {
   display: grid;
-  grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 32px;
   align-items: start;
 }
@@ -1146,7 +1146,7 @@
   display: flex;
   align-items: flex-start;
   gap: 8px;
-  max-width: 78%;
+  max-width: 90%;
   padding: 7px 11px;
   border-radius: 12px;
   font-size: 12.5px;
