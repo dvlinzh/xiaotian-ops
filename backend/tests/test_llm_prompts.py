@@ -73,7 +73,7 @@ def test_code_baseline_when_no_db_rows(db):
     )
     assert prompts.get_system_prompt(db, "respond") == (
         prompts.RESPOND_SYSTEM,
-        "respond-v2",
+        "respond-v3",
     )
 
 
@@ -88,7 +88,7 @@ def test_db_current_version_wins(db):
     _add_prompt(db, "think", "think-v7", "DB 当前 think", current=True)
     assert prompts.get_system_prompt(db, "think") == ("DB 当前 think", "think-v7")
     # 其他节点不受影响
-    assert prompts.get_system_prompt(db, "respond")[1] == "respond-v2"
+    assert prompts.get_system_prompt(db, "respond")[1] == "respond-v3"
 
 
 # --- 运行期指定版本：优先 DB 查得到的那一版，查不到回落代码常量 ---
