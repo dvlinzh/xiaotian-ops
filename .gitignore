@@ -83,5 +83,14 @@ backend/scripts/*.out.json
 # 本地运行产物与一次性脚本
 backend/app.db
 *.bak
+.sync-backups/
 /fix-fonts.py
+
+# 过程稿与模拟历史数据：只留本地，不随仓库发布
+docs/showcase/
+docs/项目发展沿革-2026.md
+docs/screenshots/copilot-after-takeover.png
+docs/screenshots/copilot-suggestion-draft.png
+scripts/generate_showcase_history.py
+scripts/capture_copilot.js
 frontend/%TEMP%/

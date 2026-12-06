@@ -1,8 +1,8 @@
-# 本地宝小天客服 Ops
+# 小天客服 Ops
 
-面向本地生活客服场景的全栈智能体工作台。Electron 负责桌面外壳与窗口生命周期，React 负责界面，FastAPI + LangGraph 负责对话、订单、退款、知识库与评测。默认租户是「天天周末」，产品名是「本地宝小天客服 Ops」。
+面向本地生活客服场景的全栈智能体工作台。Electron 负责桌面外壳与窗口生命周期，React 负责界面，FastAPI + LangGraph 负责对话、订单、退款、知识库与评测。项目简称「小天客服 Ops」，桌面产品名仍是「本地宝小天客服 Ops」，默认租户是「天天周末」。
 
-代码仓库：<https://github.com/dvlinzh/ttzm-xiaotian-ops>（私有）。项目复盘见 [`docs/项目复盘-2026-12.md`](docs/项目复盘-2026-12.md)。
+代码仓库：<https://github.com/dvlinzh/xiaotian-ops>（私有，由原 `ttzmchatbot` 仓库改名）。项目复盘见 [`docs/项目复盘-2026-12.md`](docs/项目复盘-2026-12.md)。
 
 > 当前库内是演示数据，页面上已有「演示数据」标识；没有额外增加新的示例数据，也没有把演示数据包装成真实经营数据。
 
@@ -39,6 +39,28 @@
 ![登录](docs/screenshots/01-login.png)
 
 ![历史会话](docs/screenshots/06-sessions.png)
+
+## Copilot（接管建议）
+
+Copilot 不是第二套 Agent，而是挂在现有 Agent 主链上的交付模式：动作建议由 `think` 节点产出，建议回复由 `respond` 节点产出，外层 `package` 只做代码组装，不新增 `suggest` 大模型节点。
+
+- **没有自己的提示词和版本**：始终跟随线上 `think / respond`，不锁版本、不分叉。
+- **只填入输入框，不自动发送**：客服确认后再发，避免越权。
+- **依据必须随建议返回**：开关只控制「查看原文」入口，不控制依据本身。
+- **全局与个人双开关**：全局默认开启，只有开发者能关；个人默认开启；全局关闭不影响 Agent 正常客服回复。
+- **交付条数**：默认 1 条动作 + 1 条回复，最多 1 条动作 + 2 条回复。
+
+开发者可以在 `/admin/developer/copilot` 维护交付参数、查看组合预览和进入评测：
+
+![Copilot 配置](docs/screenshots/13-copilot-config.png)
+
+生成中不假装流式，文字行用骨架屏闪烁，完成后整块出现：
+
+![Copilot 生成中](docs/screenshots/14-copilot-generating.png)
+
+依据抽屉只放命中的原文和出处，关键句用黄色标出：
+
+![Copilot 依据原文](docs/screenshots/15-copilot-evidence.png)
 
 ## 这个项目解决什么
 
@@ -121,6 +143,8 @@ docs/screenshots/ # 项目截图
 scripts/          # 图标生成、截图、开发辅助
 ```
 
+Copilot 的同步脚本：`scripts/sync_copilot.py` 把配置页、接口和接入点同步到原始开发项目；`--check` 只检查差异，不写文件。
+
 ## 主要页面
 
 - `/login`：工号 / 手机号 / 快捷登录。
@@ -131,6 +155,7 @@ scripts/          # 图标生成、截图、开发辅助
 - `/admin/observe`：历史会话。
 - `/admin/diagnosis`：会话问题诊断。
 - `/admin/developer/evalset`：评测集与评估器。
+- `/admin/developer/copilot`：Copilot 配置（仅开发者），含交付参数、组合预览和评测入口。
 - `/admin/knowledge-admin`：知识库管理。
 - `/admin/shift-schedule`：排班管理。
 - `/admin/developer/model`：模型配置（仅开发者）。
@@ -156,3 +181,4 @@ cd backend
 - 退款只生成申请工单，不执行资金操作。
 - 安装包暂不内置 Python；跨机器分发前需要补齐运行时。
 - 部分运营页面仍以本地 SQLite 为主，未接公司统一账号、工单和消息网关。
+- Copilot 当前完成配置页、生成状态和接口；工作台内的建议条接入是下一步，不在本版冒充已全量上线。

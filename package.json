@@ -3,7 +3,7 @@
   "productName": "本地宝小天客服 Ops",
   "version": "0.3.0",
   "private": true,
-  "description": "本地宝小天客服 Ops：面向本地生活客服场景的全栈智能体工作台",
+  "description": "小天客服 Ops：面向本地生活客服场景的全栈智能体工作台（桌面产品名：本地宝小天客服 Ops）",
   "main": "electron/main.cjs",
   "author": "本地宝 · 小天客服团队",
   "license": "UNLICENSED",

@@ -12,6 +12,7 @@ from .api import (
     chat,
     conversation_rules,
     conversations,
+    copilot,
     showcase,
     diagnosis,
     eval_cases,
@@ -110,6 +111,7 @@ app.include_router(users.router, dependencies=guard)
 app.include_router(chat.router)
 app.include_router(conversations.router, dependencies=guard)
 app.include_router(conversations.agents_router, dependencies=guard)
+app.include_router(copilot.router, dependencies=guard)
 app.include_router(inbox.router, dependencies=guard)
 app.include_router(conversation_rules.router, dependencies=guard)
 app.include_router(orders.router, dependencies=guard)

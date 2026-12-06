@@ -7,6 +7,7 @@ import type { RagOverview } from "../../types";
 import { LLM_NODES } from "../data/configmodel";
 import { canEditPath, levelOf } from "../page-roles";
 import { ChunkManagerPanel } from "./ChunkManagerPanel";
+import CopilotConfigPage from "./CopilotConfig";
 import EvalSet from "./EvalSet";
 import { DeveloperLiveConfig, type PromptVersionMap } from "./DeveloperLiveConfig";
 import DeveloperModelConfig from "./DeveloperModelConfig";
@@ -16,7 +17,7 @@ import { RetrievalDebugPanel } from "./RetrievalDebugPanel";
 import SkillManager from "./SkillManager";
 import "./developer-console.css";
 
-type TabKey = "skills" | "release" | "retrieval" | "chunks" | "prompts" | "model" | "evalset" | "runs";
+type TabKey = "skills" | "release" | "retrieval" | "chunks" | "prompts" | "model" | "copilot" | "evalset" | "runs";
 
 /** 页签清单：每个页签现在是二级导航里的一页，顺序即导航顺序。 */
 const TAB_META: { key: TabKey; label: string }[] = [
@@ -26,6 +27,7 @@ const TAB_META: { key: TabKey; label: string }[] = [
   { key: "chunks", label: "切片管理" },
   { key: "prompts", label: "提示词配置" },
   { key: "model", label: "模型配置" },
+  { key: "copilot", label: "Copilot 配置" },
   { key: "evalset", label: "评测集" },
   { key: "runs", label: "运行记录" },
 ];
@@ -174,7 +176,7 @@ export default function DeveloperConsole() {
         </div>
       </header>
 
-      {tab !== "release" ? (
+      {tab !== "release" && tab !== "copilot" ? (
         <DeveloperLiveConfig
           overview={overview}
           promptVersions={promptVersions}
@@ -189,6 +191,7 @@ export default function DeveloperConsole() {
       tab !== "runs" &&
       tab !== "prompts" &&
       tab !== "model" &&
+      tab !== "copilot" &&
       tab !== "skills" ? (
         <div className="dev-error">{error}</div>
       ) : null}
@@ -217,6 +220,8 @@ export default function DeveloperConsole() {
         />
       ) : tab === "model" ? (
         <DeveloperModelConfig />
+      ) : tab === "copilot" ? (
+        <CopilotConfigPage />
       ) : loading && !overview ? (
         <PanelSkeleton
           preset={tab === "chunks" ? "table" : "form"}

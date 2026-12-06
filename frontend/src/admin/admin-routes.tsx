@@ -70,6 +70,7 @@ const DEVELOPER_TAB_SKELETON: Record<string, SkeletonPreset> = {
   chunks: "table",
   prompts: "detail",
   model: "form",
+  copilot: "detail",
   evalset: "cards",
   runs: "table",
 };

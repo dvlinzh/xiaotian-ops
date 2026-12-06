@@ -128,6 +128,7 @@ export const ADMIN_NAV_SECTIONS: AdminNavSection[] = [
       { label: "检索策略", to: "/admin/developer/retrieval", feature: "developer_tools" },
       { label: "切片管理", to: "/admin/developer/chunks", feature: "developer_tools" },
       { label: "提示词配置", to: "/admin/developer/prompts", feature: "developer_tools" },
+      { label: "Copilot 配置", to: "/admin/developer/copilot", feature: "developer_tools" },
       { label: "模型配置", to: "/admin/developer/model", feature: "developer_tools" },
       { label: "评测集", to: "/admin/developer/evalset", feature: "evaluation" },
       { label: "运行记录", to: "/admin/developer/runs", feature: "evaluation" },
