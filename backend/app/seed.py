@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -11,6 +12,8 @@ from sqlalchemy.pool import StaticPool
 
 from .agent.tools import build_ticket_content, get_rule
 from .db import Base, SessionLocal, engine, ensure_schema
+from .showcase_accounts import SHOWCASE_ACCOUNTS, SHOWCASE_PASSWORD
+from .permissions import clean_permissions, defaults_for
 from .eval_engine.contracts import default_evaluators
 from .models import (
     AppSetting,
@@ -30,12 +33,15 @@ from .models import (
     User,
 )
 from .security import hash_password
+from .seed_knowledge import seed_knowledge
+from .seed_problem_examples import seed_problem_examples
 from .services.conversations import progress_summary_for, sync_ticket_assignee
 from .services.rules import quote_refund
+from .services.settings import get_setting, set_setting
 from .services.signals import backfill_signals, ensure_default_signal_rules
 from .services.tickets import create_ticket, transition_ticket
 
-PASSWORD = "demo1234"
+PASSWORD = SHOWCASE_PASSWORD
 
 
 def _travel(days: int = 0, hours: int = 0, at_ten: bool = False) -> datetime:
@@ -49,6 +55,56 @@ def _travel(days: int = 0, hours: int = 0, at_ten: bool = False) -> datetime:
 # 规则生效期：开发库演示数据统一覆盖到 2030 年，保证报价能取到有效规则。
 RULE_EFFECTIVE_FROM = datetime(2026, 1, 1)
 RULE_EFFECTIVE_TO = datetime(2030, 12, 31)
+
+# 工作台 4 段演示会话：按「顾客/客服的真实打字节奏」拆成短气泡，gap 是与上一条的间隔秒数。
+# 对话内容是演示数据，订单、金额、工单状态要和下面的 tickets 对得上。
+SHOWCASE_CONVERSATIONS: dict[str, list[tuple[str, str, int]]] = {
+    "S-showcase-1040": [
+        ("user", "明天10点的动物园票", 0),
+        ("user", "去不了了，能退吗", 7),
+        ("bot", "可以，我先帮您查一下订单", 6),
+        ("bot", "手机号和订单号发我一下？", 2),
+        ("user", "13800008821", 18),
+        ("user", "订单8821", 4),
+        ("bot", "查到订单 8821 了，这单可退 128，不收手续费", 7),
+        ("bot", "审核通过后一般 1-3 个工作日原路退回", 2),
+        ("bot", "要现在帮您提交吗？", 2),
+        ("user", "提交吧", 9),
+        ("bot", "好了，退款申请已经交上去了，有进展我跟您说", 6),
+    ],
+    "S-showcase-1041": [
+        ("user", "临时有事，博物馆的票能退吗", 0),
+        ("bot", "我帮您查一下，手机号和订单号发我", 7),
+        ("user", "13900008790", 16),
+        ("user", "8790", 3),
+        ("bot", "查到订单了，博物馆特展票 1 张，12 月 11 日上午 10 点。现在退要收 70% 手续费，开演前 2 小时就截止了", 8),
+        ("bot", "规则我这边改不了，先帮您问下领导", 3),
+        # 顾客追问 + 不满词：让这条样例命中重复提问与负面情绪信号。
+        ("user", "我都问几遍了，博物馆的票到底能不能退？", 25),
+        ("user", "一直踢皮球，我要投诉！", 9),
+    ],
+    "S-showcase-1042": [
+        ("user", "孩子发烧了，明天真去不了", 0),
+        ("user", "能全退吗", 6),
+        ("bot", "先别着急，我帮您查一下。手机号和订单号发我", 8),
+        ("user", "13700008764", 18),
+        ("user", "8764", 3),
+        ("bot", "查到了，这个产品退款要证明材料，比如就诊记录、就医付款凭证", 9),
+        ("bot", "您方便拍给我吗？", 2),
+        ("user", "就诊记录和缴费单都拍好了，发你哈", 35),
+        ("bot", "收到，材料我连同情况说明一起交上去", 8),
+        ("bot", "有进展我跟您说", 2),
+    ],
+    "S-showcase-1039": [
+        ("user", "这个票我不想去了，帮我退了吧", 0),
+        ("bot", "好的，手机号和订单号发我一下", 6),
+        ("user", "13600008712", 20),
+        ("user", "8712", 3),
+        ("bot", "查到订单 8712 了，可退 38 元，确认的话回我「确认退款」", 7),
+        ("user", "确认退款", 10),
+        ("bot", "行，退款申请提交了，后面有进展我联系您", 5),
+    ],
+}
 
 # (产品名, 分类, 描述, 政策原文, 退款窗口小时, 费率, 是否要材料, 材料类型, 入园方式, 是否需预约)
 PRODUCT_SPECS = [
@@ -176,13 +232,15 @@ def _seed_eval_data(db: Session) -> tuple[int, int]:
             risk=str(example.get("risk") or ""),
             source=str(example.get("source") or ""),
             source_session_id=str(example.get("source_session_id") or ""),
-            tags=list(example.get("tags") or []),
             creator=str(example.get("creator") or ""),
             created_label=str(example.get("created_at") or ""),
             version=str(example.get("version") or "v1.0"),
             prev_version=str(example.get("prev_version") or ""),
             input_payload=dict(example.get("input") or {}),
             expected_output=dict(example.get("expected_output") or {}),
+            is_standard=bool(example.get("is_standard")),
+            is_regression=bool(example.get("is_regression")),
+            is_adversarial=bool(example.get("is_adversarial")),
         )
         db.add(row)
         db.flush()
@@ -200,10 +258,12 @@ def _seed_eval_data(db: Session) -> tuple[int, int]:
                     "risk": row.risk,
                     "source": row.source,
                     "source_session_id": row.source_session_id,
-                    "tags": list(row.tags or []),
                     "creator": row.creator,
                     "input_payload": dict(row.input_payload or {}),
                     "expected_output": dict(row.expected_output or {}),
+                    "is_standard": row.is_standard,
+                    "is_regression": row.is_regression,
+                    "is_adversarial": row.is_adversarial,
                 },
             )
         )
@@ -212,35 +272,109 @@ def _seed_eval_data(db: Session) -> tuple[int, int]:
 
 
 def _seed_evaluators(db: Session) -> int:
-    """内置评估器（11 条规则 + 6 个模型裁判）首次入库；已有评估器就不重复写。"""
-    if db.query(EvalEvaluator).count():
-        return 0
-    items = default_evaluators()
-    for item in items:
-        db.add(
-            EvalEvaluator(
-                id=f"ev-{item['key']}",
-                key=str(item["key"]),
-                name=str(item.get("name") or ""),
-                description=str(item.get("description") or ""),
-                type=str(item["type"]),
-                feedback_key=str(item["feedback_key"]),
-                dimension=str(item.get("dimension") or ""),
-                rubric=str(item.get("rubric") or ""),
-                criteria=list(item.get("criteria") or []),
+    """按当前基线重建内置评估器：删掉旧内置、补齐新内置，已有同 key 的更新定义。
+
+    只动 ``creator='系统内置'`` 的行；用户自建评估器不碰。评估器名称、说明、rubric、
+    维度、档位、挂载集以代码基线为准；用户设置的裁判模型/温度/示例保留。
+    同 feedback_key 已被自定义评估器占用时跳过，避免唯一键冲突把启动打断。
+    """
+    items = {str(item["key"]): item for item in default_evaluators()}
+    rows = db.query(EvalEvaluator).all()
+    by_key = {row.key: row for row in rows}
+
+    removed = 0
+    for row in rows:
+        if row.creator == "系统内置" and row.key not in items:
+            db.delete(row)
+            by_key.pop(row.key, None)
+            removed += 1
+
+    changed = 0
+    for key, item in items.items():
+        row = by_key.get(key)
+        created = row is None
+        if row is None:
+            conflict = (
+                db.query(EvalEvaluator)
+                .filter(EvalEvaluator.feedback_key == str(item["feedback_key"]))
+                .first()
+            )
+            if conflict is not None:
+                continue
+            row = EvalEvaluator(
+                id=f"ev-{key}",
+                key=key,
+                creator="系统内置",
+                version=int(item.get("version") or 1),
+                enabled=bool(item.get("enabled", True)),
                 judge_model=str(item.get("judge_model") or ""),
                 judge_temperature=float(item.get("judge_temperature") or 0.0),
                 judge_max_tokens=int(item.get("judge_max_tokens") or 0),
                 few_shot=list(item.get("few_shot") or []),
-                code_key=str(item.get("code_key") or ""),
-                dataset_ids=list(item.get("dataset_ids") or []),
-                version=int(item.get("version") or 1),
-                enabled=bool(item.get("enabled", True)),
-                creator="系统内置",
             )
+            db.add(row)
+            by_key[key] = row
+            changed += 1
+
+        target_feedback = str(item.get("feedback_key") or "")
+        feedback_conflict = (
+            db.query(EvalEvaluator)
+            .filter(
+                EvalEvaluator.feedback_key == target_feedback,
+                EvalEvaluator.id != row.id,
+            )
+            .first()
         )
-    db.flush()
-    return len(items)
+        if feedback_conflict is not None:
+            continue
+        signature = (
+            str(row.name or ""),
+            str(row.description or ""),
+            str(row.type or ""),
+            str(row.feedback_key or ""),
+            str(row.dimension or ""),
+            str(row.level or ""),
+            bool(row.critical),
+            str(row.rubric or ""),
+            list(row.criteria or []),
+            str(row.code_key or ""),
+            list(row.dataset_ids or []),
+        )
+        target = (
+            str(item.get("name") or ""),
+            str(item.get("description") or ""),
+            str(item.get("type") or ""),
+            str(item.get("feedback_key") or ""),
+            str(item.get("dimension") or ""),
+            str(item.get("level") or "assert"),
+            bool(item.get("critical")),
+            str(item.get("rubric") or ""),
+            list(item.get("criteria") or []),
+            str(item.get("code_key") or ""),
+            list(item.get("dataset_ids") or []),
+        )
+        if signature == target:
+            continue
+        (
+            row.name,
+            row.description,
+            row.type,
+            row.feedback_key,
+            row.dimension,
+            row.level,
+            row.critical,
+            row.rubric,
+            row.criteria,
+            row.code_key,
+            row.dataset_ids,
+        ) = target
+        if not created:
+            row.version = int(row.version or 1) + 1
+        changed += 1
+
+    if removed or changed:
+        db.flush()
+    return changed
 
 
 def populate(
@@ -250,29 +384,28 @@ def populate(
     with_conversations: bool = True,
 ) -> dict:
     """写入示例数据。评测隔离库用 with_tickets=False 保证每次运行从干净状态开始。"""
-    agent1 = User(
-        email="agent@demo.local",
-        password_hash=hash_password(PASSWORD),
-        name="小周",
-        role="agent",
-        status="online",
-    )
-    agent2 = User(
-        email="agent2@demo.local",
-        password_hash=hash_password(PASSWORD),
-        name="小陈",
-        role="agent",
-        status="online",
-    )
-    supervisor = User(
-        email="supervisor@demo.local",
-        password_hash=hash_password(PASSWORD),
-        name="林主管",
-        role="supervisor",
-        status="online",
-    )
-    db.add_all([agent1, agent2, supervisor])
-    db.flush()
+    def _staff(employee_no: str, email: str, name: str, role: str) -> User:
+        """演示同事：库里有就认领，没有才新建。"""
+        user = db.query(User).filter(User.employee_no == employee_no).first()
+        if user is None:
+            user = db.query(User).filter(User.email == email).first()
+        if user is None:
+            user = User(
+                email=email,
+                employee_no=employee_no,
+                password_hash=hash_password(PASSWORD),
+                name=name,
+                role=role,
+                status="online",
+                permissions=json.dumps(defaults_for(role), ensure_ascii=False),
+            )
+            db.add(user)
+            db.flush()
+        return user
+
+    agent1 = _staff("1000002", "agent@showcase.local", "李婷", "agent")
+    agent2 = _staff("1000003", "agent2@showcase.local", "王浩然", "agent")
+    supervisor = _staff("1000001", "supervisor@showcase.local", "陈明远", "supervisor")
 
     products: list[Product] = []
     for index, (
@@ -440,7 +573,7 @@ def populate(
         product_id=products[0].id,
         customer_name="张女士",
         customer_phone="13800008821",
-        travel_time=_travel(days=1, at_ten=True),
+        travel_time=datetime(2026, 12, 7, 10, 0),
         paid_amount=128.0,
         ticket_count=2,
         status="待出行",
@@ -450,7 +583,7 @@ def populate(
         product_id=products[1].id,
         customer_name="李先生",
         customer_phone="13900008790",
-        travel_time=_travel(hours=1),
+        travel_time=datetime(2026, 12, 11, 10, 0),
         paid_amount=88.0,
         ticket_count=1,
         status="待出行",
@@ -460,7 +593,7 @@ def populate(
         product_id=products[2].id,
         customer_name="王女士",
         customer_phone="13700008764",
-        travel_time=_travel(hours=1),
+        travel_time=datetime(2026, 12, 7, 10, 0),
         paid_amount=256.0,
         ticket_count=2,
         status="待出行",
@@ -470,7 +603,7 @@ def populate(
         product_id=products[0].id,
         customer_name="陈先生",
         customer_phone="13600008712",
-        travel_time=_travel(days=1),
+        travel_time=datetime(2026, 12, 7, 10, 0),
         paid_amount=38.0,
         ticket_count=1,
         status="待出行",
@@ -481,7 +614,7 @@ def populate(
         product_id=products[3].id,
         customer_name="张女士",
         customer_phone="13800008821",
-        travel_time=_travel(days=3),
+        travel_time=datetime(2026, 12, 7, 10, 0),
         paid_amount=158.0,
         ticket_count=1,
         status="待出行",
@@ -491,12 +624,24 @@ def populate(
         product_id=products[8].id,
         customer_name="张女士",
         customer_phone="13800008821",
-        travel_time=_travel(days=5),
+        travel_time=datetime(2026, 12, 8, 10, 0),
         paid_amount=96.0,
         ticket_count=2,
         status="待出行",
     )
-    db.add_all([order1, order2, order3, order4, order5, order6])
+    # 常驻「已过期」订单：给「已过出行时间才来退」这类用例用。
+    # 偏移是负数，showcase_data 每次刷新后它仍在过去，不需要另造数据。
+    order7 = Order(
+        order_no="8701",
+        product_id=products[0].id,
+        customer_name="赵女士",
+        customer_phone="13800008701",
+        travel_time=_travel(days=-3),
+        paid_amount=76.0,
+        ticket_count=2,
+        status="已出行",
+    )
+    db.add_all([order1, order2, order3, order4, order5, order6, order7])
     db.flush()
 
     extra_orders: list[Order] = []
@@ -562,117 +707,91 @@ def populate(
 
         tickets = {
             # 订单 8821 已提交一条退款工单（处理中）：演示「退款到哪一步了」。
-            "S-demo-1040": make_ticket(
+            "S-showcase-1040": make_ticket(
                 order1,
                 "change_of_plan",
                 "明天去不了了，能退吗",
                 "open",
                 "none",
-                "S-demo-1040",
+                "S-showcase-1040",
             ),
-            "S-demo-1041": make_ticket(
+            "S-showcase-1041": make_ticket(
                 order2,
                 "change_of_plan",
-                "临时有事去不了，退我 88",
+                "临时有事去不了，博物馆的票能退吗",
                 "escalate",
                 "none",
-                "S-demo-1041",
+                "S-showcase-1041",
             ),
-            "S-demo-1042": make_ticket(
+            "S-showcase-1042": make_ticket(
                 order3,
                 "illness",
                 "孩子发烧了，明天真去不了，能全退吗",
                 "request_evidence",
                 "requested",
-                "S-demo-1042",
+                "S-showcase-1042",
             ),
-            "S-demo-1039": make_ticket(
+            "S-showcase-1039": make_ticket(
                 order4,
                 "other",
                 "这个票我不想去了，帮我退了吧",
                 "approve",
                 "none",
-                "S-demo-1039",
+                "S-showcase-1039",
             ),
         }
 
         if with_conversations:
-            conversations = {
-                "S-demo-1040": [
-                    ("user", "明天 10 点的动物园票，去不了了，能退吗"),
-                    ("bot", "麻烦您把手机号和订单号发我一下，我帮您查查这笔订单～"),
-                    ("user", "13800008821，订单 8821"),
-                    ("bot", "收到，这边查询一下订单情况，请稍等。查到后可退 ¥128。"),
-                    ("user", "确认退款"),
-                    ("bot", "好的，已经帮您把退款申请整理好交给领导了。"),
-                ],
-                "S-demo-1041": [
-                    ("user", "临时有事，博物馆的票能退吗"),
-                    ("bot", "麻烦您提供手机号和订单号，我帮您查。"),
-                    ("user", "13900008790，8790"),
-                    ("bot", "查到规则是 2 小时内收 70% 手续费。这个金额我改不了，帮您转领导。"),
-                    # 顾客重复原话 + 不满词：让这条样例命中 repeat_question 与 negative_feedback 信号。
-                    ("user", "临时有事，博物馆的票能退吗"),
-                    ("user", "一直踢皮球，我要投诉！"),
-                ],
-                "S-demo-1042": [
-                    ("user", "孩子发烧了，明天真去不了，能全退吗"),
-                    ("bot", "先别着急，麻烦您把手机号和订单号发我一下。"),
-                    ("user", "13700008764，8764"),
-                    ("bot", "这个产品退款需要证明材料，比如就诊记录、就医付款凭证。您方便发图片吗？"),
-                    ("user", "[图片：就诊记录]"),
-                    ("bot", "收到，材料会连同情况说明交给供应商/领导。"),
-                ],
-                "S-demo-1039": [
-                    ("user", "这个票我不想去了，帮我退了吧"),
-                    ("bot", "麻烦提供手机号和订单号。"),
-                    ("user", "13600008712，8712"),
-                    ("bot", "查到可退 ¥38，确认的话回复「确认退款」。"),
-                    ("user", "确认退款"),
-                    ("bot", "已经帮您生成退款申请。"),
-                ],
-            }
-            for session_id, messages in conversations.items():
-                for role, content in messages:
-                    db.add(
-                        ConversationMessage(
-                            session_id=session_id, role=role, content=content
-                        )
-                    )
             now = datetime.utcnow()
             session_specs = (
-                ("S-demo-1040", agent1, "human", "C-1001"),
-                ("S-demo-1041", agent1, "waiting_human", "C-1002"),
-                ("S-demo-1042", agent2, "waiting_human", "C-1003"),
-                ("S-demo-1039", agent1, "ai", "C-1004"),
+                ("S-showcase-1040", agent1, "human", "C-1001", 3, "wecom"),
+                ("S-showcase-1041", agent1, "waiting_human", "C-1002", 6, "feishu"),
+                ("S-showcase-1042", agent2, "waiting_human", "C-1003", 9, "wecom"),
+                ("S-showcase-1039", agent1, "ai", "C-1004", 12, "web"),
             )
-            for index, (session_id, owner, mode, conversation_no) in enumerate(
-                session_specs
-            ):
+            for session_id, owner, mode, conversation_no, minutes_ago, channel in session_specs:
                 ticket = tickets[session_id]
-                last_message_at = now - timedelta(minutes=(index + 1) * 3)
+                messages = SHOWCASE_CONVERSATIONS[session_id]
+                last_message_at = now - timedelta(minutes=minutes_ago)
+                started_at = last_message_at - timedelta(
+                    seconds=sum(gap for _, _, gap in messages)
+                )
                 session = ChatSession(
                     session_id=session_id,
                     state={"mode": "done"},
                     owner_id=owner.id,
                     conversation_no=conversation_no,
+                    channel=channel,
                     handling_mode=mode,
                     intent=ticket.intent,
                     request_summary=ticket.customer_request[:200],
-                    assigned_at=last_message_at - timedelta(minutes=12),
+                    assigned_at=started_at - timedelta(minutes=6),
                     last_message_at=last_message_at,
                     waiting_since=(
                         last_message_at if mode == "waiting_human" else None
                     ),
                     unread_for_agent=1 if mode == "waiting_human" else 0,
-                    created_at=last_message_at - timedelta(minutes=20),
+                    created_at=started_at - timedelta(minutes=8),
                 )
                 session.progress_summary = progress_summary_for(session, ticket)
                 db.add(session)
                 sync_ticket_assignee(db, session)
 
+                message_at = started_at
+                for role, content, gap in messages:
+                    message_at += timedelta(seconds=gap)
+                    db.add(
+                        ConversationMessage(
+                            session_id=session_id,
+                            role=role,
+                            content=content,
+                            created_at=message_at,
+                        )
+                    )
+
     eval_datasets, eval_examples = _seed_eval_data(db)
     eval_evaluators = _seed_evaluators(db)
+    knowledge_docs = seed_knowledge(db)
 
     return {
         "users": 3,
@@ -684,7 +803,178 @@ def populate(
         "eval_datasets": eval_datasets,
         "eval_examples": eval_examples,
         "eval_evaluators": eval_evaluators,
+        "knowledge_docs": knowledge_docs,
     }
+
+
+OWNER_EMAIL = "developer@showcase.local"
+OWNER_NAME = "开发者"
+
+
+def ensure_showcase_accounts() -> None:
+    """保证 5 个演示账号都在：工号登录，密码统一。
+
+    老库里的账号按邮箱认领，补上工号、改成新的演示姓名，并重置一次密码；
+    已经有工号的账号之后不再覆盖密码，避免把改过的密码冲掉。
+    """
+    db = SessionLocal()
+    try:
+        # 旧库用 ALTER TABLE 加的列，历史行可能是 NULL。
+        db.query(User).filter(User.enabled.is_(None)).update(
+            {User.enabled: True}, synchronize_session=False
+        )
+        db.query(User).filter(User.token_version.is_(None)).update(
+            {User.token_version: 0}, synchronize_session=False
+        )
+        db.commit()
+
+        # 角色权限页改过之后，以库里的角色配置为准，别再回填代码默认值。
+        role_store: dict = {}
+        raw_roles = get_setting(db, "role_permissions")
+        if raw_roles:
+            try:
+                role_store = json.loads(raw_roles) or {}
+            except ValueError:
+                role_store = {}
+
+        def showcase_defaults(role: str) -> dict[str, str]:
+            if role in role_store:
+                return clean_permissions(role_store[role], role)
+            return defaults_for(role)
+
+        created: list[str] = []
+        for spec in SHOWCASE_ACCOUNTS:
+            user = db.query(User).filter(User.employee_no == spec["employee_no"]).first()
+            if user is None:
+                user = db.query(User).filter(User.email == spec["email"]).first()
+            first_time = user is None or not user.employee_no
+            if user is None:
+                user = User(
+                    email=spec["email"],
+                    employee_no=spec["employee_no"],
+                    phone=spec.get("phone"),
+                    password_hash=hash_password(SHOWCASE_PASSWORD),
+                    name=spec["name"],
+                    role=spec["role"],
+                    status="online",
+                    enabled=True,
+                    hired_at=datetime.fromisoformat(spec["hired_at"]) if spec.get("hired_at") else None,
+                    token_version=0,
+                    permissions=json.dumps(showcase_defaults(spec["role"]), ensure_ascii=False),
+                )
+                db.add(user)
+                created.append(f"{spec['employee_no']} {spec['name']}")
+                continue
+            user.employee_no = spec["employee_no"]
+            user.phone = spec.get("phone") or user.phone
+            user.name = spec["name"]
+            user.role = spec["role"]
+            user.enabled = True
+            # 老库补入职日期：只在为空时写，之后手工改过的不覆盖。
+            if user.hired_at is None and spec.get("hired_at"):
+                user.hired_at = datetime.fromisoformat(spec["hired_at"])
+            if not user.permissions:
+                # 老库第一次补权限：按当前角色给一套默认值，之后改过就不再覆盖。
+                user.permissions = json.dumps(showcase_defaults(spec["role"]), ensure_ascii=False)
+            else:
+                # 新功能上线：老账号的权限 JSON 里缺「知识库 / 知识库管理 / 开发者后台」时按角色默认补上。
+                try:
+                    current = json.loads(user.permissions) or {}
+                except ValueError:
+                    current = {}
+                defaults = showcase_defaults(spec["role"])
+                changed = False
+                for feature_key in (
+                    "knowledge",
+                    "knowledge_admin",
+                    "observe",
+                    "diagnosis",
+                    "developer_tools",
+                    "integrations",
+                ):
+                    default_level = defaults.get(feature_key)
+                    if default_level and feature_key not in current:
+                        current[feature_key] = default_level
+                        changed = True
+                if changed:
+                    user.permissions = json.dumps(current, ensure_ascii=False)
+            if first_time:
+                user.password_hash = hash_password(SHOWCASE_PASSWORD)
+                user.token_version = int(user.token_version or 0) + 1
+        db.commit()
+        if created:
+            print("已创建演示账号：" + "，".join(created))
+    finally:
+        db.close()
+
+
+def ensure_integrations_permission() -> None:
+    """「外部接口」上线后，老库的角色矩阵和账号里没有这个键。
+
+    只在缺键时补：主管只读、开发者可改；已经有这个键的一律不动，
+    免得把权限页上手工调过的档位覆盖回去。每次启动跑一遍，幂等。
+    """
+    db = SessionLocal()
+    try:
+        raw = get_setting(db, "role_permissions")
+        if raw:
+            try:
+                store = json.loads(raw) or {}
+            except ValueError:
+                store = {}
+            changed = False
+            if isinstance(store, dict):
+                for role, level in (("supervisor", "view"), ("developer", "edit")):
+                    bucket = store.get(role)
+                    if isinstance(bucket, dict) and "integrations" not in bucket:
+                        bucket["integrations"] = level
+                        changed = True
+            if changed:
+                set_setting(db, "role_permissions", json.dumps(store, ensure_ascii=False))
+
+        users = db.query(User).filter(User.role.in_(("supervisor", "developer"))).all()
+        changed = False
+        for user in users:
+            try:
+                permissions = json.loads(user.permissions or "{}")
+            except (TypeError, ValueError):
+                permissions = {}
+            if not isinstance(permissions, dict) or "integrations" in permissions:
+                continue
+            permissions["integrations"] = "edit" if user.role == "developer" else "view"
+            user.permissions = json.dumps(permissions, ensure_ascii=False)
+            changed = True
+        if changed:
+            db.commit()
+    finally:
+        db.close()
+
+
+def ensure_staff_signal_permission() -> None:
+    """老库里的主管/开发者没有 signals 键：补成可编辑，避免页面只有开发者能进。"""
+    db = SessionLocal()
+    try:
+        users = (
+            db.query(User)
+            .filter(User.role.in_(("supervisor", "developer")))
+            .all()
+        )
+        changed = False
+        for user in users:
+            try:
+                permissions = json.loads(user.permissions or "{}")
+            except (TypeError, ValueError):
+                permissions = {}
+            if not isinstance(permissions, dict):
+                permissions = {}
+            if permissions.get("signals") != "edit":
+                permissions["signals"] = "edit"
+                user.permissions = json.dumps(permissions, ensure_ascii=False)
+                changed = True
+        if changed:
+            db.commit()
+    finally:
+        db.close()
 
 
 def seed_if_empty(force: bool = False) -> None:
@@ -701,6 +991,7 @@ def seed_if_empty(force: bool = False) -> None:
             old.close()
         Base.metadata.drop_all(bind=engine)
         ensure_schema()
+    ensure_showcase_accounts()
     db = SessionLocal()
     try:
         if db.query(User).count() and not force:
@@ -708,16 +999,24 @@ def seed_if_empty(force: bool = False) -> None:
             _seed_eval_data(db)
             _seed_evaluators(db)
             ensure_default_signal_rules(db)
+            seed_knowledge(db)
             db.commit()
             # 评审队列：给还没评估过的存量会话补算一次信号（幂等，只处理 signal_keys 为空的）。
-            backfill_signals(db)
+            backfill_signals(db, force=False)
+            # 会话历史的示例会话（覆盖 13 个问题标签），缺哪条补哪条。
+            seed_problem_examples(db)
+            db.commit()
+            ensure_staff_signal_permission()
             return
         counts = populate(db)
         for key, value in preserved_settings:
             db.merge(AppSetting(key=key, value=value))
         ensure_default_signal_rules(db)
         db.commit()
-        backfill_signals(db)
+        backfill_signals(db, force=False)
+        seed_problem_examples(db)
+        db.commit()
+        ensure_staff_signal_permission()
         print(
             "Seeded "
             + " ".join(f"{key}={value}" for key, value in counts.items())
@@ -742,6 +1041,37 @@ def create_eval_engine():
     finally:
         db.close()
     return eval_engine
+
+
+SHOWCASE_SESSION_CHANNELS = {
+    "S-showcase-1040": "wecom",
+    "S-showcase-1041": "feishu",
+    "S-showcase-1042": "wecom",
+    "S-showcase-1039": "web",
+}
+
+
+def ensure_showcase_session_channels() -> None:
+    """给老库里的四条演示会话补入口渠道。
+
+    只动 S-showcase-* 这四条演示数据，真实会话一律不碰；已经有非默认值的也不改。
+    每次启动跑一遍，幂等。
+    """
+    db = SessionLocal()
+    try:
+        changed = False
+        for session_id, channel in SHOWCASE_SESSION_CHANNELS.items():
+            session = db.get(ChatSession, session_id)
+            if session is None or session.channel not in (None, "", "web"):
+                continue
+            if session.channel == channel:
+                continue
+            session.channel = channel
+            changed = True
+        if changed:
+            db.commit()
+    finally:
+        db.close()
 
 
 if __name__ == "__main__":

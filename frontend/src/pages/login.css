@@ -1,0 +1,467 @@
+/* 登录页：外层「账号登录 / 快捷登录」，内层「工号密码 / 手机验证码」。
+   颜色、圆角、尺寸都来自 tokens.css；本文件不写色值、阴影和圆角字面量。 */
+
+.login-page {
+  position: relative;
+  background-color: var(--c-canvas);
+  background-image: var(--g-auth-wash);
+}
+
+.login-page .login-card {
+  width: var(--auth-card-w);
+}
+
+.login-page .login-brand h1 {
+  font-size: var(--auth-title-size);
+}
+
+.login-page .form-stack {
+  gap: var(--auth-gap);
+}
+
+/* 登录页控件：高度、圆角、填色只认令牌，换皮肤时不用改这里 */
+.login-page input:not([type="checkbox"]) {
+  height: var(--auth-ctl-h);
+  border-radius: var(--auth-ctl-r);
+  border-color: var(--auth-ctl-line);
+  background: var(--auth-ctl-bg);
+}
+
+.login-page input:not([type="checkbox"]):focus {
+  background: var(--auth-ctl-bg-focus);
+}
+
+.login-page .primary-button {
+  height: var(--auth-btn-h);
+  border-radius: var(--auth-btn-r);
+}
+
+/* 报错条也走登录页的圆角档位 */
+.login-page .callout {
+  border-radius: var(--auth-note-r);
+}
+
+.login-page .primary-button:active:not(:disabled) {
+  background: var(--c-accent-press);
+}
+
+/* ---------- 外层切换：账号登录 / 快捷登录 ---------- */
+
+.login-modes {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 4px;
+  margin-bottom: 18px;
+  border-radius: var(--auth-seg-r);
+  background: var(--c-segment-bg);
+}
+
+.login-modes__btn {
+  height: var(--auth-seg-btn-h);
+  border: 0;
+  border-radius: var(--auth-seg-btn-r);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.login-modes__btn.is-active {
+  background: var(--surface);
+  color: var(--text);
+  font-weight: 600;
+  box-shadow: var(--sh-1);
+}
+
+/* ---------- 内层切换：工号密码 / 手机验证码 ---------- */
+
+.login-tabs {
+  display: flex;
+  gap: 18px;
+  margin-bottom: 14px;
+  border-bottom: 1px solid var(--border);
+}
+
+.login-tabs__btn {
+  position: relative;
+  padding: 0 0 9px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.login-tabs__btn.is-active {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.login-tabs__btn.is-active::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 2px;
+  border-radius: var(--r-pill);
+  background: var(--accent);
+}
+
+/* ---------- 表单补充 ---------- */
+
+.login-page .login-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.login-page .login-field__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.login-forgot-link {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+/* 点击热区撑到 24px 高，文字位置不动 */
+.login-forgot-link::after {
+  content: "";
+  position: absolute;
+  inset: -6px -4px;
+}
+
+.login-forgot-link__icon {
+  width: 14px;
+  height: 14px;
+  border: 1px solid currentColor;
+  border-radius: var(--r-pill);
+  font-size: 9px;
+  font-style: normal;
+  line-height: 12px;
+  text-align: center;
+}
+
+/* 忘记密码：提示走浮层，不占文档流，不把下面的字段顶走 */
+.login-hint-wrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.login-hint {
+  position: absolute;
+  /* 落在卡片右侧的留白里：不压输入框、不顶行高、和触发点同一水平线 */
+  left: calc(100% + var(--auth-card-pad) + 14px);
+  top: 50%;
+  z-index: 30;
+  width: max-content;
+  max-width: 220px;
+  margin: 0;
+  padding: 7px 12px;
+  border: 1px solid var(--c-line);
+  border-radius: var(--auth-note-r);
+  background: var(--c-surface);
+  box-shadow: var(--sh-2);
+  color: var(--c-ink-2);
+  font-size: 12px;
+  line-height: 1.5;
+  text-align: left;
+  transform: translateY(-50%);
+  animation: login-hint-in 140ms var(--ease);
+}
+
+@keyframes login-hint-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* 卡片右侧放不下时，落回触发点上方 */
+@media (max-width: 920px) {
+  .login-hint {
+    left: auto;
+    right: 0;
+    top: auto;
+    bottom: calc(100% + 8px);
+    transform: none;
+  }
+}
+
+@media (max-width: 520px) {
+  .login-hint {
+    max-width: calc(100vw - 72px);
+  }
+}
+
+.login-page .login-remember {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  margin-top: -2px;
+  font-size: 12px;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.login-page .login-remember input {
+  flex: 0 0 auto;
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.login-page .login-remember span {
+  white-space: nowrap;
+}
+
+.login-code {
+  display: flex;
+  gap: 8px;
+}
+
+.login-code input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.login-code__send {
+  flex: 0 0 108px;
+  height: var(--auth-ctl-h);
+  border: 1px solid var(--auth-ctl-line);
+  border-radius: var(--auth-ctl-r);
+  background: var(--auth-ctl-bg);
+  color: var(--accent);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.login-code__send:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+
+.login-code__send:disabled {
+  color: var(--muted);
+  cursor: default;
+}
+
+.login-devcode {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: var(--auth-note-r);
+  background: var(--c-info-soft);
+  color: var(--c-info-text);
+  font-size: 12px;
+}
+
+/* ---------- 快捷登录 ---------- */
+
+.quick-list__title,
+.quick-showcase__title {
+  margin-bottom: 8px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.quick-list {
+  margin-bottom: 16px;
+}
+
+.quick-row {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  margin-bottom: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--auth-row-r);
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.quick-row:hover {
+  border-color: var(--auth-hover-line);
+  background: var(--auth-hover-bg);
+}
+
+.quick-row__main {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 10px 40px 10px 12px;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+
+.quick-row__main:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.quick-avatar {
+  flex: 0 0 var(--auth-avatar);
+  height: var(--auth-avatar);
+  border-radius: var(--r-pill);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: var(--auth-avatar);
+  text-align: center;
+}
+
+.quick-row__text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.quick-row__text b {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.quick-row__text small {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.quick-row__go {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--accent);
+}
+
+.quick-row__forget {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: var(--r-pill);
+  background: transparent;
+  color: var(--c-ink-4);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.quick-row__forget:hover {
+  background: var(--c-hover);
+  color: var(--c-ink-3);
+}
+
+.quick-empty {
+  margin: 0 0 6px;
+  padding: 14px 12px;
+  border: 1px dashed var(--border);
+  border-radius: var(--auth-row-r);
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--muted);
+}
+
+.quick-showcase {
+  margin: 4px 0 16px;
+  padding-top: 14px;
+  border-top: 1px dashed var(--border);
+}
+
+.quick-showcase__grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.quick-showcase__btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--auth-ctl-r);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.quick-showcase__btn small {
+  font-size: 10px;
+  color: var(--muted);
+}
+
+.quick-showcase__btn:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.quick-showcase__btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.login-back {
+  width: 100%;
+  padding: 9px 0;
+  border: 0;
+  border-radius: var(--auth-ctl-r);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.login-back:hover {
+  color: var(--accent);
+  background: var(--c-hover);
+}
+
+@media (max-width: 480px) {
+  .login-page .login-card {
+    width: 100%;
+    padding: 22px 18px;
+  }
+
+  .quick-showcase__grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

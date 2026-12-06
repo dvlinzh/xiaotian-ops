@@ -12,7 +12,7 @@ __pycache__/
 *.egg
 *.egg-info/
 dist/
-build/
+backend/build/
 venv/
 .venv/
 
@@ -39,14 +39,37 @@ Thumbs.db
 
 # Node
 node_modules/
+release/
+electron*.log
+frontend/.vite/
 
 # 设计文件只保留本地，不随仓库发布
+docs/design/
 docs/designs/
+设计稿/
 docs/adr/
 docs/archive/
 docs/后台原型/
 openspec/
 docs/refund-chain-design.md
+docs/产品能力描述-草稿.md
+docs/简历项目经历-草稿.md
+
+# 本地 Agent 工具与技能
+.agents/
+.claude/
+agent/
+skills-lock.json
+
+# UI 审计截图与探针产物
+cap*/
+ui-audit-out/
+probeRelease/
+.oil-ui/
+.gstack/
+logs/
+frontend/*.png
+backend/start_server.ps1
 
 # 本地脚本归档
 scripts/archive/
@@ -60,5 +83,14 @@ backend/scripts/*.out.json
 # 本地运行产物与一次性脚本
 backend/app.db
 *.bak
+.sync-backups/
 /fix-fonts.py
+
+# 过程稿与模拟历史数据：只留本地，不随仓库发布
+docs/showcase/
+docs/项目发展沿革-2026.md
+docs/screenshots/copilot-after-takeover.png
+docs/screenshots/copilot-suggestion-draft.png
+scripts/generate_showcase_history.py
+scripts/capture_copilot.js
 frontend/%TEMP%/

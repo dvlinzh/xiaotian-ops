@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import logging
 import uuid
 from datetime import datetime
 
@@ -19,6 +20,7 @@ from ..models import (
     ConversationTask,
 )
 from ..services import conversations as conversation_service
+from ..services import agent_activity
 from ..services import conversation_state
 from ..services import summaries, traces
 from . import persona
@@ -27,12 +29,17 @@ from .core import prompts as core_prompts
 from .core.graph import run_core
 from .core.state import AgentState
 
+logger = logging.getLogger(__name__)
+
 # 调试轨迹里保留的最终 state 快照字段。
 _DEBUG_SNAPSHOT_KEYS = (
     "safety_action",
     "safety_assessment",
     "route",
     "route_assessment",
+    "fast_retrieval",
+    "fast_guard",
+    "fast_decision",
     "think_decision",
     "understanding",
     "thought",
@@ -125,6 +132,40 @@ def _debug_payload(
     }
 
 
+def _record_turn_failure(
+    db: Session,
+    session_id: str,
+    user_message_id: int,
+    exc: BaseException,
+) -> None:
+    """本轮抛异常：留一条 ``turn_failed`` 事件，观察窗据此显示失败并提供重试。
+
+    事件里带上已经跑完的步骤与卡住的节点，失败卡片才有内容可讲；没拿到
+    内存进度（例如进程刚重启）就只留错误原因。
+    """
+    reason = str(exc).strip() or type(exc).__name__
+    snapshot = agent_activity.fail(session_id, error=reason)
+    try:
+        db.rollback()
+        session = db.get(ChatSession, session_id)
+        if session is None:
+            return
+        db.add(
+            AgentEvent(
+                session_id=session_id,
+                type="turn_failed",
+                before=session.handling_mode,
+                after=session.handling_mode,
+                summary=f"AI 本轮没有跑完：{type(exc).__name__} {reason}"[:400],
+                payload={**snapshot, "kind": type(exc).__name__, "message_id": user_message_id},
+            )
+        )
+        db.commit()
+    except Exception:  # noqa: BLE001 - 记录失败不能再盖住原来的异常
+        db.rollback()
+        logger.exception("记录失败轮次失败：session=%s", session_id)
+
+
 def run_chat(
     db: Session,
     session_id: str | None,
@@ -132,9 +173,14 @@ def run_chat(
     *,
     force_loop: bool = False,
     complete=None,
+    reuse_last_message: bool = False,
 ) -> dict:
-    """执行一轮对话；``complete`` 用于测试 / 演示注入假模型。"""
-    del force_loop  # 保留形参兼容（demo/runner 仍会传），新链单一路径。
+    """执行一轮对话；``complete`` 用于测试 / 演示注入假模型。
+
+    ``reuse_last_message`` 用于「重试这一轮」：不新增顾客消息，直接拿最后一条
+    顾客消息重跑，回复照常落库。
+    """
+    del force_loop  # 保留形参兼容（showcase/runner 仍会传），新链单一路径。
     session_id = session_id or f"S-{uuid.uuid4().hex[:10]}"
     session = db.get(ChatSession, session_id)
     if session is None:
@@ -151,19 +197,35 @@ def run_chat(
         .order_by(ConversationMessage.created_at.asc())
         .all()
     )
-    history = [
-        {"id": row.id, "role": row.role, "content": row.content} for row in history_rows
-    ]
 
-    user_message = ConversationMessage(
-        session_id=session_id, role="user", content=message
-    )
-    db.add(user_message)
-    db.flush()
-    user_message_id = user_message.id
-    session.last_message_at = datetime.utcnow()
-    session.unread_for_agent = (session.unread_for_agent or 0) + 1
-    conversation_service.refresh_session(db, session, message)
+    if reuse_last_message:
+        last_user = next(
+            (row for row in reversed(history_rows) if row.role == "user"), None
+        )
+        if last_user is None:
+            raise ValueError("没有可重跑的顾客消息")
+        message = last_user.content
+        user_message_id = last_user.id
+        # 重跑时这一条顾客消息就是「本轮输入」，不能再算进历史。
+        history = [
+            {"id": row.id, "role": row.role, "content": row.content}
+            for row in history_rows
+            if row.id < user_message_id
+        ]
+    else:
+        history = [
+            {"id": row.id, "role": row.role, "content": row.content}
+            for row in history_rows
+        ]
+        user_message = ConversationMessage(
+            session_id=session_id, role="user", content=message
+        )
+        db.add(user_message)
+        db.flush()
+        user_message_id = user_message.id
+        session.last_message_at = datetime.utcnow()
+        session.unread_for_agent = (session.unread_for_agent or 0) + 1
+        conversation_service.refresh_session(db, session, message)
 
     if session.handling_mode in ("human", "waiting_human"):
         # 人工接管后 AI 停发；顾客消息只落库，由客服回复。
@@ -214,10 +276,22 @@ def run_chat(
     since_event_id = int(since_row[0]) if since_row else 0
     debug_on = core_debug.debug_enabled_for(session_id)
     recorder, recorder_token = core_debug.new_turn_recorder(enabled=debug_on)
+    release_cleanup = None
+    agent_activity.begin(session_id, message=message)
     try:
+        # 会话创建时绑定的发布版本：进行中的会话继续用旧版，新会话才用新版。
+        from ..services.release import apply_session_release
+
+        release_cleanup = apply_session_release(db, session_id)
         result = run_core(db, initial, complete=complete)
+    except Exception as exc:  # noqa: BLE001 - 记下失败轮次后原样抛出
+        _record_turn_failure(db, session_id, user_message_id, exc)
+        raise
     finally:
+        if release_cleanup is not None:
+            release_cleanup()
         core_debug.reset_turn_recorder(recorder_token)
+        agent_activity.end(session_id)
     reply = result.get("reply") or persona.fallback_retry()
 
     session = db.get(ChatSession, session_id)
@@ -285,6 +359,40 @@ def run_chat(
             }
             if debug_payload is not None:
                 reply_meta["debug"] = debug_payload
+            citations: list[dict] = []
+            seen_citations: set[tuple] = set()
+            # 快路径没有工具观察，引用直接取检索命中的制度片段。
+            for item in (result.get("fast_retrieval") or {}).get("selected") or []:
+                key = (
+                    item.get("doc_no"),
+                    item.get("version"),
+                    item.get("section_path"),
+                )
+                if key in seen_citations:
+                    continue
+                seen_citations.add(key)
+                citations.append(
+                    {
+                        "doc_no": str(item.get("doc_no") or ""),
+                        "title": str(item.get("title") or ""),
+                        "version": str(item.get("version") or ""),
+                        "section_path": str(item.get("section_path") or ""),
+                        "layer": str(item.get("layer") or ""),
+                        "score": item.get("score"),
+                    }
+                )
+            for observation in result.get("observations") or []:
+                summary = observation.get("summary") or {}
+                for citation in summary.get("citations") or []:
+                    key = (
+                        citation.get("doc_no"),
+                        citation.get("version"),
+                        citation.get("section_path"),
+                    )
+                    if key in seen_citations:
+                        continue
+                    seen_citations.add(key)
+                    citations.append(citation)
             traces.record_trace(
                 db,
                 session_id=session_id,
@@ -299,6 +407,7 @@ def run_chat(
                     "think_decision": result.get("think_decision"),
                     "plan": result.get("plan") or {},
                     "tool_result": result.get("tool_result") or {},
+                    "citations": citations,
                 },
                 verify_result=result.get("verify_result") or {},
                 reply=reply,

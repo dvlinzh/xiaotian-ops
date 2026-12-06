@@ -1,0 +1,567 @@
+/* 员工管理页：一张员工表 + 「添加账号」弹层。 */
+
+.admin-shell .adm-page.acc-page > .adm-page-head {
+  margin-bottom: 0;
+}
+
+.admin-shell .adm-page.acc-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-5);
+}
+
+/* ---------- 员工表 ---------- */
+
+.admin-shell .acc-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.admin-shell .acc-table {
+  width: 100%;
+  min-width: 1000px;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: var(--fs-13);
+}
+
+.admin-shell .acc-table th,
+.admin-shell .acc-table td {
+  padding: var(--sp-3);
+  text-align: left;
+  vertical-align: middle;
+  border-bottom: 1px solid var(--c-line-soft);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.admin-shell .acc-table th {
+  font-size: var(--fs-12);
+  font-weight: 500;
+  color: var(--c-ink-3);
+}
+
+.admin-shell .acc-table th:nth-child(1) { width: 12%; }
+.admin-shell .acc-table th:nth-child(2) { width: 9%; }
+.admin-shell .acc-table th:nth-child(3) { width: 11%; }
+.admin-shell .acc-table th:nth-child(4) { width: 17%; }
+.admin-shell .acc-table th:nth-child(5) { width: 8%; }
+.admin-shell .acc-table th:nth-child(6) { width: 15%; }
+.admin-shell .acc-table th:nth-child(7) { width: 12%; }
+.admin-shell .acc-table th:nth-child(8) { width: 16%; }
+
+/* 首列贴左基线、末列贴右基线 */
+.admin-shell .acc-table th:first-child,
+.admin-shell .acc-table td:first-child {
+  padding-left: 0;
+}
+
+.admin-shell .acc-table th:last-child,
+.admin-shell .acc-table td:last-child {
+  padding-right: 0;
+  text-align: right;
+}
+
+.admin-shell .acc-table thead th {
+  border-bottom-color: var(--c-line);
+}
+
+.admin-shell .acc-table tbody tr:hover > td {
+  background: var(--c-surface-2);
+}
+
+.admin-shell .acc-table tbody tr.is-off > td {
+  color: var(--c-ink-3);
+}
+
+.admin-shell .acc-table tbody tr.is-off .acc-actions button:not(:disabled) {
+  opacity: 0.9;
+}
+
+.admin-shell .acc-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.admin-shell .acc-name {
+  font-weight: 500;
+}
+
+.admin-shell .acc-num {
+  font-family: var(--font-mono);
+  font-size: var(--fs-12);
+  color: var(--c-ink-2);
+  letter-spacing: 0.02em;
+}
+
+.admin-shell .acc-muted {
+  color: var(--c-ink-4);
+}
+
+.admin-shell .acc-time {
+  color: var(--c-ink-3);
+  font-size: var(--fs-12);
+}
+
+.admin-shell .acc-self,
+.admin-shell .acc-lock {
+  margin-left: var(--sp-2);
+  padding: 1px 6px;
+  border-radius: var(--r-pill);
+  font-size: var(--fs-11);
+}
+
+.admin-shell .acc-self {
+  background: var(--c-accent-soft);
+  color: var(--c-accent);
+}
+
+.admin-shell .acc-lock {
+  background: var(--c-surface-3);
+  color: var(--c-ink-3);
+}
+
+.admin-shell .acc-contact {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.admin-shell .acc-chip {
+  padding: 1px 8px;
+  border-radius: var(--r-pill);
+  background: var(--c-surface-3);
+  color: var(--c-ink-3);
+  font-size: var(--fs-11);
+  white-space: nowrap;
+}
+
+.admin-shell .acc-chip.is-on {
+  background: var(--c-success-soft);
+  color: var(--c-success);
+}
+
+.admin-shell .acc-state {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: var(--r-pill);
+  background: var(--c-success-soft);
+  color: var(--c-success);
+  font-size: var(--fs-12);
+}
+
+.admin-shell .acc-state.is-off {
+  background: var(--c-surface-3);
+  color: var(--c-ink-3);
+}
+
+.admin-shell .acc-table select {
+  width: 100%;
+  max-width: 104px;
+  height: var(--ctl-sm);
+  padding: 0 var(--sp-2);
+  border: 1px solid var(--c-line);
+  border-radius: var(--shape-base);
+  background: var(--c-surface);
+  color: var(--c-ink);
+  font: inherit;
+  font-size: var(--fs-12);
+}
+
+.admin-shell .acc-table select:disabled {
+  background: var(--c-surface-3);
+  color: var(--c-ink-3);
+  cursor: default;
+}
+
+/* 角色下拉统一宽度：三行「开发者/管理员/客服」宽度才不会参差 */
+.admin-shell.admin-pro .acc-table--people tbody td:nth-child(3) select {
+  width: 120px;
+  max-width: 120px;
+}
+
+/* 操作列表头跟行内按钮同一条右基线 */
+.admin-shell.admin-pro .acc-table--people thead th:last-child {
+  text-align: right;
+}
+
+/* ---------- 权限入口与行内操作 ---------- */
+
+.admin-shell .acc-perm-cell {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.admin-shell .acc-perm-btn,
+.admin-shell .acc-actions button {
+  height: var(--ctl-sm);
+  padding: 0 var(--sp-2);
+  border: 1px solid var(--c-line);
+  border-radius: var(--shape-base);
+  background: var(--c-surface);
+  color: var(--c-ink-2);
+  font: inherit;
+  font-size: var(--fs-12);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.admin-shell .acc-perm-btn:hover,
+.admin-shell .acc-perm-btn.is-open,
+.admin-shell .acc-actions button:hover:not(:disabled) {
+  border-color: var(--c-accent);
+  color: var(--c-accent);
+}
+
+.admin-shell .acc-perm-sum {
+  font-size: var(--fs-11);
+  color: var(--c-ink-4);
+}
+
+.admin-shell .acc-actions {
+  display: flex;
+  flex-wrap: nowrap;
+  justify-content: flex-end;
+  gap: var(--sp-2);
+}
+
+.admin-shell .acc-actions button {
+  flex: 0 0 auto;
+}
+
+.admin-shell .acc-actions button.is-danger {
+  border-color: var(--c-danger-line);
+  color: var(--c-danger);
+}
+
+.admin-shell .acc-actions button.is-danger:hover:not(:disabled) {
+  border-color: var(--c-danger);
+  color: var(--c-danger);
+}
+
+.admin-shell .acc-actions button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* ---------- 权限面板：按工作空间分组，一行一项，三档切换 ---------- */
+
+.admin-shell .acc-table tbody tr.acc-perm-row > td {
+  padding: 0 var(--sp-5) var(--sp-5);
+  background: var(--c-surface-2);
+  white-space: normal;
+  overflow: visible;
+}
+
+.admin-shell .acc-perms {
+  columns: 2;
+  column-gap: var(--sp-4);
+  padding-top: var(--sp-4);
+}
+
+.admin-shell .acc-perm-group {
+  break-inside: avoid;
+  margin-bottom: var(--sp-4);
+  padding: var(--sp-4);
+  border: 1px solid var(--c-line-soft);
+  border-radius: var(--r-md);
+  background: var(--c-surface);
+}
+
+.admin-shell .acc-perm-group__title {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  margin: 0 0 var(--sp-2);
+  font-size: var(--fs-12);
+  font-weight: 600;
+  color: var(--c-ink-2);
+}
+
+.admin-shell .acc-perm-group__count {
+  font-weight: 500;
+  color: var(--c-ink-4);
+}
+
+.admin-shell .acc-perm-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  min-height: 36px;
+}
+
+.admin-shell .acc-perm-line + .acc-perm-line {
+  border-top: 1px solid var(--c-line-soft);
+}
+
+.admin-shell .acc-perm-line__label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-13);
+  color: var(--c-ink-2);
+}
+
+.admin-shell .acc-seg {
+  display: inline-flex;
+  flex: 0 0 auto;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--c-line);
+  border-radius: var(--r-pill);
+  background: var(--c-surface-2);
+}
+
+.admin-shell .acc-seg__btn {
+  height: 24px;
+  padding: 0 var(--sp-3);
+  border: 0;
+  border-radius: var(--r-pill);
+  background: transparent;
+  color: var(--c-ink-3);
+  font: inherit;
+  font-size: var(--fs-12);
+  cursor: pointer;
+  transition:
+    background var(--dur) var(--ease),
+    color var(--dur) var(--ease);
+}
+
+.admin-shell .acc-seg__btn:hover:not(:disabled):not(.is-on) {
+  background: var(--c-surface-3);
+  color: var(--c-ink);
+}
+
+.admin-shell .acc-seg__btn.is-on {
+  background: var(--c-accent-soft);
+  color: var(--c-accent-deep);
+  font-weight: 600;
+}
+
+.admin-shell .acc-seg__btn.is-on[data-level="none"] {
+  background: var(--c-surface-3);
+  color: var(--c-ink-3);
+  font-weight: 500;
+}
+
+.admin-shell .acc-seg__btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.admin-shell .acc-note {
+  margin: 0;
+  font-size: var(--fs-12);
+  line-height: var(--lh-body);
+  color: var(--c-ink-3);
+}
+
+/* ---------- 添加账号弹层 ---------- */
+
+.acc-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--sp-5);
+}
+
+.acc-modal__mask {
+  position: absolute;
+  inset: 0;
+  background: rgba(31, 41, 51, 0.28);
+}
+
+.acc-modal__card {
+  position: relative;
+  width: min(560px, 100%);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  padding: var(--sp-5);
+  border-radius: var(--r-lg);
+  background: var(--c-surface);
+  box-shadow: var(--sh-overlay);
+}
+
+.acc-modal__head h3 {
+  margin: 0;
+  font-size: var(--fs-17);
+  font-weight: 600;
+}
+
+.acc-modal__head p {
+  margin: var(--sp-1) 0 0;
+  font-size: var(--fs-12);
+  color: var(--c-ink-3);
+}
+
+.acc-modal__grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--sp-3) var(--sp-4);
+}
+
+.acc-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  min-width: 0;
+  font-size: var(--fs-12);
+  color: var(--c-ink-3);
+}
+
+.acc-field--wide {
+  grid-column: 1 / -1;
+}
+
+.acc-field .adm-input,
+.acc-field .adm-select {
+  width: 100%;
+  min-width: 0;
+}
+
+.acc-modal__foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--sp-2);
+}
+
+@media (max-width: 1100px) {
+  .admin-shell .acc-perms {
+    columns: 1;
+  }
+}
+
+@media (max-width: 720px) {
+
+  .acc-modal__grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* 员工管理 v2：统计条 + 头像 + 入职日期 */
+.admin-shell .acc-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--sp-3);
+  margin: 0 0 var(--sp-4);
+}
+
+.admin-shell .acc-stat {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-2);
+  padding: 14px var(--sp-4);
+  border: 1px solid var(--c-line);
+  border-radius: var(--shape-base);
+  background: var(--c-surface);
+}
+
+.admin-shell .acc-stat__label {
+  color: var(--c-ink-3);
+  font-size: var(--fs-12);
+}
+
+.admin-shell .acc-stat strong {
+  margin-left: auto;
+  color: var(--c-ink);
+  font-size: 26px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 1;
+}
+
+.admin-shell .acc-stat__unit {
+  color: var(--c-ink-4);
+  font-size: var(--fs-11);
+}
+
+.admin-shell .acc-stat--on strong {
+  color: var(--c-success);
+}
+
+.admin-shell .acc-stat--off strong {
+  color: var(--c-ink-4);
+}
+
+.admin-shell .acc-table--people th:nth-child(1) { width: 38%; }
+.admin-shell .acc-table--people th:nth-child(2) { width: 16%; }
+.admin-shell .acc-table--people th:nth-child(3) { width: 14%; }
+.admin-shell .acc-table--people th:nth-child(4) { width: 14%; }
+.admin-shell .acc-table--people th:nth-child(5) { width: 18%; }
+
+.admin-shell .acc-table--people td {
+  padding-top: 14px;
+  padding-bottom: 14px;
+}
+
+.admin-shell .acc-person {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  min-width: 0;
+}
+
+.admin-shell .acc-avatar {
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  background: var(--c-surface-3);
+  color: var(--c-ink-2);
+  font-size: var(--fs-14);
+  font-weight: 600;
+}
+
+.admin-shell .acc-avatar--supervisor {
+  background: var(--c-accent-soft);
+  color: var(--c-accent-deep);
+}
+
+.admin-shell .acc-avatar--developer {
+  background: var(--c-ink);
+  color: #fff;
+}
+
+.admin-shell .acc-person__main {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.admin-shell .acc-person__name {
+  display: flex;
+  align-items: center;
+  gap: 0;
+}
+
+.admin-shell .acc-person__meta {
+  color: var(--c-ink-4);
+  font-size: var(--fs-11);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.admin-shell .acc-date {
+  color: var(--c-ink-2);
+  font-family: var(--font-mono);
+  font-size: var(--fs-12);
+  white-space: nowrap;
+}
+
+@media (max-width: 900px) {
+  .admin-shell .acc-stats {
+    grid-template-columns: 1fr;
+  }
+}

@@ -1,4 +1,4 @@
-/* Experiment 页：实验列表、结果表（用例 × 反馈键）、基线对比、新建实验面板。
+/* Experiment 页：实验列表、结果表（用例 × 指标）、基线对比、新建实验面板。
  *
  * 设计语言（与后台其他页一致）：
  *   圆角  外层大卡 12px · 块与行 8px · 徽章与按钮 6px
@@ -7,9 +7,9 @@
  */
 
 .evx-page {
-  --evx-ok: #067647;
-  --evx-danger: #b42318;
-  --evx-warn: #b54708;
+  --evx-ok: var(--c-success);
+  --evx-danger: var(--c-danger);
+  --evx-warn: var(--c-warn);
 }
 
 /* ---------- 实验列表 ---------- */
@@ -70,7 +70,7 @@
   max-width: 180px;
 }
 
-/* 结果矩阵：列数随反馈键变化，自动布局 */
+/* 结果矩阵：列数随指标变化，自动布局 */
 .evx-matrix {
   width: 100%;
 }
@@ -99,8 +99,8 @@
 .evx-verdict {
   display: inline-block;
   padding: 0 7px;
-  border-radius: 5px;
-  font-size: 11.5px;
+  border-radius: var(--shape-base);
+  font-size: 12px;
   line-height: 18px;
   white-space: nowrap;
 }
@@ -111,22 +111,22 @@
 }
 
 .evx-verdict--bad {
-  background: rgba(180, 35, 24, 0.08);
+  background: color-mix(in srgb, var(--c-danger) 8%, transparent);
   color: var(--evx-danger);
 }
 
 .evx-verdict--warn {
-  background: rgba(181, 71, 8, 0.09);
+  background: color-mix(in srgb, var(--c-danger) 9%, transparent);
   color: var(--evx-warn);
 }
 
 .evx-verdict--none {
-  background: rgba(30, 42, 51, 0.05);
+  background: rgba(31, 41, 51, 0.05);
   color: var(--ink-3);
 }
 
 .evx-delta {
-  font-size: 12.5px;
+  font-size: 13px;
   font-variant-numeric: tabular-nums;
 }
 
@@ -162,7 +162,7 @@
   margin-top: 16px;
   padding: 16px;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--shape-base);
 }
 
 /* 实验表的状态格：状态圆点 + 文本，运行中带一条细进度条 */
@@ -196,9 +196,9 @@
   gap: 12px;
   padding: 10px 16px;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--shape-base);
   background: #fff;
-  box-shadow: 0 1px 2px rgba(30, 42, 51, 0.06);
+  box-shadow: 0 1px 2px rgba(31, 41, 51, 0.06);
 }
 
 .evx-runbar__dot {
@@ -215,11 +215,11 @@
 }
 
 .evx-runbar__dot--done {
-  background: #067647;
+  background: var(--c-success);
 }
 
 .evx-runbar__dot--failed {
-  background: #b42318;
+  background: var(--c-danger);
 }
 
 @keyframes evx-pulse {
@@ -232,7 +232,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--ink-2);
 }
 
@@ -240,15 +240,15 @@
   flex: 1 1 auto;
   min-width: 80px;
   height: 6px;
-  border-radius: 999px;
-  background: rgba(30, 42, 51, 0.08);
+  border-radius: var(--shape-full);
+  background: rgba(31, 41, 51, 0.08);
   overflow: hidden;
 }
 
 .evx-progress__fill {
   display: block;
   height: 100%;
-  border-radius: 999px;
+  border-radius: var(--shape-full);
   background: var(--accent);
   transition: width 0.3s ease;
 }
@@ -266,7 +266,7 @@
   gap: 12px;
   padding: 16px;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--shape-base);
   background: #fff;
 /* 滚过来时给上面那条状态条留位，别把报告标题盖住 */
   scroll-margin-top: 104px;
@@ -295,7 +295,7 @@
   width: 98px;
 }
 
-/* 评分项列：一列一个反馈键，表头横排、最多两行 */
+/* 评分项列：一列一个指标，表头横排、最多两行 */
 .evx-col--key {
   width: 84px;
   padding: 0 2px;
@@ -317,7 +317,7 @@
   -webkit-line-clamp: 2;
   overflow: hidden;
   max-width: 100%;
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 500;
   line-height: 1.35;
   color: var(--ink-2);
@@ -327,7 +327,7 @@
 
 /* 评分格：小一号，通过率高的格子也不挤 */
 .evx-verdict--sm {
-  font-size: 11.5px;
+  font-size: 12px;
   padding: 0 3px;
 }
 
@@ -339,7 +339,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   vertical-align: bottom;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--ink-2);
 }
 
@@ -368,9 +368,9 @@
   grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
 }
 
-.evx-metrics__v--ok { color: #067647; }
-.evx-metrics__v--bad { color: #b42318; }
-.evx-metrics__v--warn { color: #b54708; }
+.evx-metrics__v--ok { color: var(--c-success); }
+.evx-metrics__v--bad { color: var(--c-danger); }
+.evx-metrics__v--warn { color: var(--c-warn); }
 
 .evx-metricsgroup {
   display: flex;
@@ -379,14 +379,14 @@
 }
 
 .evx-metricsgroup__label {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--ink-3);
 }
 
 /* 指标带里的组标签：占满一整行，把规则裁判/模型裁判隔成上下两段 */
 .evx-metrics__grouplabel {
   grid-column: 1 / -1;
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 600;
   color: var(--ink-3);
 }
@@ -418,14 +418,14 @@
   height: 22px;
   padding: 0;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--shape-base);
   background: none;
   color: var(--ink-3);
   cursor: pointer;
 }
 
 .evx-expandbtn:hover {
-  background: rgba(59, 110, 168, 0.08);
+  background: rgba(47, 92, 143, 0.08);
   color: var(--ink);
 }
 
@@ -445,7 +445,7 @@
   gap: 14px;
   padding: 16px;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--shape-base);
   background: #fff;
 }
 
@@ -457,7 +457,7 @@
 }
 
 .evx-start__head strong {
-  font-size: 13.5px;
+  font-size: 13px;
 }
 
 /* 区块折叠开关：标题本身可点，收起时给一句状态摘要 */
@@ -477,13 +477,13 @@
 }
 
 .evx-blocktoggle__hint {
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 400;
   color: var(--ink-3);
 }
 
 .evx-blocktoggle__caret {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--ink-3);
 }
 
@@ -525,7 +525,7 @@
   align-items: baseline;
   gap: 6px;
   padding: 8px 0 2px;
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--ink-3);
 }
 
@@ -535,14 +535,14 @@
   align-items: center;
   gap: 8px;
   padding: 3px 6px;
-  border-radius: 6px;
-  font-size: 12.5px;
+  border-radius: var(--shape-base);
+  font-size: 13px;
   color: var(--ink-2);
   cursor: pointer;
 }
 
 .evx-evalitem:hover {
-  background: rgba(59, 110, 168, 0.06);
+  background: rgba(47, 92, 143, 0.06);
 }
 
 .evx-evalitem input {
@@ -564,7 +564,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--ink-4);
 }
 
@@ -596,29 +596,29 @@
   gap: 2px;
   padding: 8px 10px;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--shape-base);
   background: #fff;
   text-align: left;
   cursor: pointer;
 }
 
 .evx-node-item:hover {
-  border-color: rgba(59, 110, 168, 0.35);
+  border-color: rgba(47, 92, 143, 0.35);
 }
 
 .evx-node-item.is-on {
-  border-color: rgba(59, 110, 168, 0.45);
-  background: rgba(59, 110, 168, 0.07);
+  border-color: rgba(47, 92, 143, 0.45);
+  background: rgba(47, 92, 143, 0.07);
 }
 
 .evx-node-item__name {
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--ink);
 }
 
 .evx-node-item__meta {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--ink-3);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
 }
@@ -629,7 +629,7 @@
   gap: 10px;
   padding: 12px;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--shape-base);
 }
 
 .evx-node-detail__head {
@@ -655,7 +655,7 @@
   min-height: 120px;
   padding: 10px;
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: var(--shape-base);
   font-size: 12px;
   line-height: 1.75;
   color: var(--ink);

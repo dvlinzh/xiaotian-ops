@@ -1,6 +1,6 @@
 # 退款工单字段与状态机
 
-> 状态：ALIGNED（2026-10-22）。对应设计文档 `docs/refund-chain-design.md`。字段名用于 demo 与后续接口映射；真实后台与 agent 的字段名待确认。
+> 状态：ALIGNED（2026-10-22）。字段名用于 showcase 与后续接口映射；当前运行链见 `docs/runtime-execution-steps.md`，真实后台与 agent 的字段名待确认。
 >
 > 2026-10-23 v1.1：tickets 表已补 `intent`/`source`、规则快照（`rule_source`/`rule_refund_window_hours`/`rule_fee_rate`/`rule_evidence_required`/`rule_evidence_types`）与可选字段（`verified_at`/`snapshot_ref`/`uncertainty_flags`/`confidence`/`model_version`/`evidence_notes`/`execution_status`/`first_responded_at`/`assigned_by`/`customer_id`/`payment_method`/`order_channel`）。升级旧库请先运行 `backend/scripts/migrate_ticket_columns.py`。
 

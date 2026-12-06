@@ -1,0 +1,406 @@
+/* 后台外壳 · 微信式两层导航
+   一级 56px 图标条只放图标，二级 200px 列表放页面名。
+   本文件只引用 styles/tokens.css 的变量：几何改 --adp-*，颜色改 --c-*，一处改全站变。 */
+
+/* ---------- 一级：图标条 ---------- */
+/* 标题栏 / 窗口控制：默认不画，M3 皮肤下才出现在顶部 48 的通栏条里 */
+.adp-titlebar,
+.adp-wincontrols {
+  display: none;
+}
+
+.admin-shell.admin-pro .adp-rail {
+  width: var(--adp-rail-w);
+  flex: 0 0 var(--adp-rail-w);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-d4);
+  padding: var(--sp-d4) 0 var(--sp-d6);
+  min-height: 0;
+  background: transparent;
+  /* 弹出面板要压过二级列表和内容区 */
+  position: relative;
+  z-index: 40;
+}
+
+.adp-rail__nav {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-d3);
+  margin-top: var(--sp-d6);
+}
+
+/* 模式按钮：只有图标，选中靠底色 + 颜色，不做左侧竖条 */
+.adp-mode {
+  position: relative;
+  width: var(--adp-tile);
+  height: var(--adp-tile);
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-md);
+  background: transparent;
+  color: var(--c-ink-3);
+  cursor: pointer;
+  transition: background-color .14s ease, color .14s ease;
+}
+
+.adp-mode:hover {
+  background: var(--c-surface-3);
+  color: var(--c-ink);
+}
+
+.adp-mode.is-active {
+  background: var(--c-accent-soft);
+  color: var(--c-accent);
+}
+
+/* ---------- 一级图标：悬停弹出该分区的页面名 ---------- */
+.adp-mode-wrap {
+  position: relative;
+  display: flex;
+  justify-content: center;
+}
+
+.adp-flyout {
+  position: absolute;
+  left: calc(100% + var(--sp-3));
+  top: calc(-1 * var(--sp-1));
+  z-index: 60;
+  width: 168px;
+  padding: var(--sp-2);
+  border-radius: var(--r-md);
+  background: var(--c-surface);
+  box-shadow: var(--sh-overlay);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translateX(-4px);
+  transition: opacity .12s ease, transform .12s ease, visibility .12s;
+}
+
+/* 图标与面板之间的 12px 缝也要接得住鼠标，否则移过去就断了 */
+.adp-flyout::before {
+  content: "";
+  position: absolute;
+  left: calc(-1 * var(--sp-3));
+  top: 0;
+  bottom: 0;
+  width: var(--sp-3);
+}
+
+/* 只在折叠态弹：展开时二级列表本来就在左边，再弹一层会盖住它 */
+.admin-shell.admin-pro.is-collapsed .adp-mode-wrap:hover .adp-flyout,
+.admin-shell.admin-pro.is-collapsed .adp-mode-wrap:focus-within .adp-flyout {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transform: translateX(0);
+}
+
+.adp-flyout__head {
+  padding: var(--sp-1) var(--sp-3) var(--sp-1);
+  font-size: var(--fs-11);
+  letter-spacing: .04em;
+  color: var(--c-ink-4);
+}
+
+.adp-flyout__nav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.adp-flyout__item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  height: 36px;
+  padding: 0 var(--sp-3);
+  border-radius: var(--r-sm);
+  color: var(--c-ink-2);
+  font-size: var(--fs-13);
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background-color .12s ease, color .12s ease;
+}
+
+.adp-flyout__item:hover {
+  background: var(--c-surface-2);
+  color: var(--c-ink);
+}
+
+.adp-flyout__item.is-active {
+  background: var(--c-accent-soft);
+  color: var(--c-accent-deep);
+  font-weight: 500;
+}
+
+.adp-mode__icon {
+  width: var(--adp-icon);
+  height: var(--adp-icon);
+}
+
+.adp-mode__dot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 8px;
+  height: 8px;
+  border-radius: var(--r-circle);
+  background: var(--c-danger);
+}
+
+.adp-rail__foot {
+  margin-top: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-d2);
+}
+
+.adp-rail__toggle {
+  width: var(--adp-tile);
+  height: var(--adp-tile);
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-md);
+  background: transparent;
+  color: var(--c-ink-3);
+  cursor: pointer;
+}
+
+.adp-rail__toggle:hover {
+  background: var(--c-surface-3);
+  color: var(--c-ink-2);
+}
+
+.adp-rail__toggle svg {
+  width: var(--adp-icon-sm);
+  height: var(--adp-icon-sm);
+}
+
+/* 账号：条里只留头像，信息在弹层里 */
+.admin-shell.admin-pro .adp-rail .admin-user-wrap {
+  position: relative;
+  flex: none;
+}
+
+.admin-shell.admin-pro .adp-rail .admin-user {
+  width: var(--adp-tile);
+  height: var(--adp-tile);
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-md);
+  background: transparent;
+  cursor: pointer;
+}
+
+.admin-shell.admin-pro .adp-rail .admin-user:hover,
+.admin-shell.admin-pro .adp-rail .admin-user.is-open {
+  background: var(--c-surface-2);
+}
+
+.admin-shell.admin-pro .adp-rail .admin-user .adp-user__meta {
+  display: none;
+}
+
+.admin-shell.admin-pro .adp-rail .admin-user__avatar {
+  width: var(--adp-icon);
+  height: var(--adp-icon);
+  border-radius: var(--r-circle);
+  display: grid;
+  place-items: center;
+  background: var(--c-accent-soft);
+  color: var(--c-accent);
+  font-size: var(--fs-11);
+  font-weight: 600;
+}
+
+/* 弹层朝右开，不然 56px 的条装不下 */
+.admin-shell.admin-pro .adp-rail .admin-user__menu {
+  top: auto;
+  bottom: 0;
+  right: auto;
+  left: calc(100% + var(--sp-d2));
+}
+
+/* 顶部头像的名片往下开：贴着头像下沿，别顶出窗口 */
+.admin-shell.admin-pro .adp-rail .adp-rail__me .admin-user__menu {
+  top: calc(100% + var(--sp-d3));
+  bottom: auto;
+  right: auto;
+  left: 0;
+}
+
+.adp-menu-title {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-d2);
+  min-width: 0;
+}
+
+.adp-showcase-tag {
+  padding: 0 var(--sp-d2);
+  border-radius: var(--r-xs);
+  background: var(--c-warn-soft);
+  color: var(--c-warn);
+  font-size: var(--fs-10);
+  font-style: normal;
+  line-height: var(--sp-d8);
+  white-space: nowrap;
+}
+
+/* ---------- 二级：页面列表 ---------- */
+.admin-shell.admin-pro .adp-sub {
+  width: var(--adp-sub-w);
+  flex: 0 0 var(--adp-sub-w);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  margin: var(--sp-d4) var(--sp-d4) var(--sp-d4) 0;
+  border-radius: var(--r-surface);
+  background: var(--c-surface);
+  overflow: hidden;
+  transition: width .16s ease, flex-basis .16s ease, margin .16s ease;
+}
+
+.admin-shell.admin-pro.is-collapsed .adp-sub {
+  width: 0;
+  flex-basis: 0;
+  margin-right: 0;
+}
+
+.adp-sub__head {
+  flex: none;
+  height: var(--adp-head-h);
+  display: flex;
+  align-items: center;
+  padding: 0 var(--sp-d8);
+}
+
+.adp-sub__title {
+  margin: 0;
+  font-size: var(--fs-15);
+  font-weight: 500;
+  color: var(--c-ink);
+  white-space: nowrap;
+}
+
+.adp-sub__nav {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-d1);
+  padding: var(--sp-d2) var(--sp-d4) var(--sp-d4);
+}
+
+.admin-shell.admin-pro .adp-sublink {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-d2);
+  height: var(--adp-row-h);
+  padding: 0 var(--sp-d4);
+  border-radius: var(--r-md);
+  color: var(--c-ink-2);
+  font-size: var(--fs-13);
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background-color .12s ease, color .12s ease;
+}
+
+.admin-shell.admin-pro .adp-sublink:hover {
+  background: var(--c-surface-2);
+  color: var(--c-ink);
+}
+
+.admin-shell.admin-pro .adp-sublink.is-active {
+  background: var(--c-accent-soft);
+  color: var(--c-accent);
+  font-weight: 500;
+}
+
+.adp-sublink__dot {
+  margin-left: auto;
+  width: 8px;
+  height: 8px;
+  border-radius: var(--r-circle);
+  background: var(--c-danger);
+}
+
+
+
+
+
+
+
+/* ---------- 会话待看数：一级图标 / 二级栏 / 二级导航同一份数字 ---------- */
+.adp-mode__badge {
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: var(--r-pill);
+  background: var(--c-danger);
+  color: #fff;
+  font-size: 9.5px;
+  font-style: normal;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.adp-sublink__num {
+  margin-left: auto;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--r-pill);
+  background: var(--c-danger);
+  color: #fff;
+  font-size: 10px;
+  font-style: normal;
+  font-weight: 600;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 二级栏标题右侧的合计：灰底小胶囊，别跟红点抢注意力 */
+.admin-shell.admin-pro .adp-sub__title {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-d3);
+}
+
+.adp-sub__count {
+  padding: 2px 8px;
+  border-radius: var(--r-pill);
+  background: var(--c-surface-2);
+  color: var(--c-ink-3);
+  font-size: var(--fs-11);
+  font-weight: 500;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+}

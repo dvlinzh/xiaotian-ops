@@ -12,6 +12,8 @@ from app.services.tickets import (
     transition_ticket,
 )
 
+pytestmark = pytest.mark.key
+
 
 def _make_ticket(db, seeded, *, status="new", order=None, rule=None):
     order = order or seeded.order_full

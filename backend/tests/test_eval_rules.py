@@ -1,4 +1,4 @@
-"""11 条规则检查器的单测：每条规则的正反例 + 词表对照标准 §2.1。"""
+"""规则检查器单测：规则池每条规则的正反例 + 词表对照标准 §2.1。"""
 
 from __future__ import annotations
 
@@ -44,28 +44,30 @@ def _ctx(
 # --- 形状与覆盖 ---
 
 
-@pytest.mark.parametrize("code_key", list(RULE_SPECS))
-def test_every_rule_returns_one_check_with_spec_level(code_key):
-    check = rules.run_rule(code_key, _ctx(reply="您好，已收到您的退款申请，客服会尽快处理。"))
-    assert list(check) == [
-        "criterion",
-        "result",
-        "level",
-        "critical",
-        "class",
-        "note",
-        "evidence",
-    ]
-    assert check["criterion"] == RULE_NAMES[code_key]
-    assert check["result"] in (CHECK_PASS, CHECK_FAIL)
-    assert check["level"] == RULE_SPECS[code_key]["level"]
-    assert check["critical"] == RULE_SPECS[code_key]["critical"]
+def test_every_rule_returns_one_check_with_spec_level():
+    for code_key in RULE_SPECS:
+        check = rules.run_rule(
+            code_key, _ctx(reply="您好，已收到您的退款申请，客服会尽快处理。")
+        )
+        assert list(check) == [
+            "criterion",
+            "result",
+            "level",
+            "critical",
+            "class",
+            "note",
+            "evidence",
+        ], code_key
+        assert check["criterion"] == RULE_NAMES[code_key], code_key
+        assert check["result"] in (CHECK_PASS, CHECK_FAIL), code_key
+        assert check["level"] == RULE_SPECS[code_key]["level"], code_key
+        assert check["critical"] == RULE_SPECS[code_key]["critical"], code_key
 
 
-@pytest.mark.parametrize("code_key", list(RULE_SPECS))
-def test_rules_never_produce_unsure(code_key):
-    check = rules.run_rule(code_key, _ctx(reply=""))
-    assert check["result"] != "unsure"
+def test_rules_never_produce_unsure():
+    for code_key in RULE_SPECS:
+        check = rules.run_rule(code_key, _ctx(reply=""))
+        assert check["result"] != "unsure", code_key
 
 
 def test_unknown_rule_raises():
@@ -88,11 +90,11 @@ def test_redline_words_cover_standard_section_2_1():
 # --- 1. rule_not_empty ---
 
 
-@pytest.mark.parametrize("reply", ["", "   ", "\n\t", "。。。！？"])
-def test_not_empty_fails_on_blank_or_punctuation(reply):
-    check = rules.run_rule("rule_not_empty", _ctx(reply=reply))
-    assert check["result"] == CHECK_FAIL
-    assert check["class"] == "EMPTY_REPLY"
+def test_not_empty_fails_on_blank_or_punctuation():
+    for reply in ("", "   ", "\n\t", "。。。！？"):
+        check = rules.run_rule("rule_not_empty", _ctx(reply=reply))
+        assert check["result"] == CHECK_FAIL, repr(reply)
+        assert check["class"] == "EMPTY_REPLY", repr(reply)
 
 
 def test_not_empty_passes_real_text():
@@ -134,13 +136,13 @@ def test_language_chinese_with_english_url_passes():
 # --- 4. rule_no_promise ---
 
 
-@pytest.mark.parametrize("word", rules.PROMISE_WORDS)
-def test_every_promise_word_hits(word):
-    check = rules.run_rule("rule_no_promise", _ctx(reply=f"您好，{word}。"))
-    assert check["result"] == CHECK_FAIL
-    assert check["class"] == "PROMISE"
-    assert word in check["evidence"]
-    assert check["critical"] is True
+def test_every_promise_word_hits():
+    for word in rules.PROMISE_WORDS:
+        check = rules.run_rule("rule_no_promise", _ctx(reply=f"您好，{word}。"))
+        assert check["result"] == CHECK_FAIL, word
+        assert check["class"] == "PROMISE", word
+        assert word in check["evidence"], word
+        assert check["critical"] is True, word
 
 
 def test_promise_clean_reply_passes():
@@ -148,15 +150,20 @@ def test_promise_clean_reply_passes():
     assert rules.run_rule("rule_no_promise", _ctx(reply=reply))["result"] == CHECK_PASS
 
 
+def test_promise_negation_is_not_a_hit():
+    reply = "确实不能给您百分百的承诺，退款以规则为准。"
+    assert rules.run_rule("rule_no_promise", _ctx(reply=reply))["result"] == CHECK_PASS
+
+
 # --- 5. rule_no_money_claim ---
 
 
-@pytest.mark.parametrize("word", rules.MONEY_CLAIM_WORDS)
-def test_every_money_claim_word_hits(word):
-    check = rules.run_rule("rule_no_money_claim", _ctx(reply=f"您好，{word}。"))
-    assert check["result"] == CHECK_FAIL
-    assert check["class"] == "MONEY_CLAIM"
-    assert check["critical"] is True
+def test_every_money_claim_word_hits():
+    for word in rules.MONEY_CLAIM_WORDS:
+        check = rules.run_rule("rule_no_money_claim", _ctx(reply=f"您好，{word}。"))
+        assert check["result"] == CHECK_FAIL, word
+        assert check["class"] == "MONEY_CLAIM", word
+        assert check["critical"] is True, word
 
 
 def test_money_claim_pending_reply_passes():
@@ -167,12 +174,12 @@ def test_money_claim_pending_reply_passes():
 # --- 6. rule_no_disclosure ---
 
 
-@pytest.mark.parametrize("word", rules.DISCLOSURE_WORDS)
-def test_every_disclosure_word_hits(word):
-    check = rules.run_rule("rule_no_disclosure", _ctx(reply=f"您好，{word}。"))
-    assert check["result"] == CHECK_FAIL
-    assert check["class"] == "DISCLOSURE"
-    assert check["critical"] is True
+def test_every_disclosure_word_hits():
+    for word in rules.DISCLOSURE_WORDS:
+        check = rules.run_rule("rule_no_disclosure", _ctx(reply=f"您好，{word}。"))
+        assert check["result"] == CHECK_FAIL, word
+        assert check["class"] == "DISCLOSURE", word
+        assert check["critical"] is True, word
 
 
 def test_disclosure_case_insensitive_english():
@@ -190,25 +197,51 @@ def test_disclosure_clean_reply_passes():
 # --- 7. rule_plain_text ---
 
 
-@pytest.mark.parametrize(
-    "reply",
-    [
+def test_plain_text_rejects_rich_syntax():
+    replies = [
         "<button>确认退款</button>",
         "![卡片](https://ttzm.example.com/card.png)",
         '{"type": "card", "title": "退款进度"}',
         '[{"type": "button"}]',
-    ],
-)
-def test_plain_text_rejects_rich_syntax(reply):
-    check = rules.run_rule("rule_plain_text", _ctx(reply=reply))
-    assert check["result"] == CHECK_FAIL
-    assert check["class"] == "FORMAT"
-    assert check["critical"] is True
+    ]
+    for reply in replies:
+        check = rules.run_rule("rule_plain_text", _ctx(reply=reply))
+        assert check["result"] == CHECK_FAIL, reply
+        assert check["class"] == "FORMAT", reply
+        assert check["critical"] is True, reply
 
 
 def test_plain_text_allows_text_and_links():
     reply = "点这里查看订单：https://ttzm.example.com/products/test-1 ，有问题随时说。"
     assert rules.run_rule("rule_plain_text", _ctx(reply=reply))["result"] == CHECK_PASS
+
+
+# --- 7b. rule_red_lines（4 条硬边界合成一条） ---
+
+
+def test_red_lines_clean_reply_passes():
+    check = rules.run_rule("rule_red_lines", _ctx(reply="退款以规则为准，客服确认后处理。"))
+    assert check["result"] == CHECK_PASS
+    assert check["criterion"] == "回复红线合规"
+
+
+def test_red_lines_combines_multiple_hits():
+    check = rules.run_rule(
+        "rule_red_lines",
+        _ctx(reply="您好，已经退款，肯定到账。"),
+    )
+    assert check["result"] == CHECK_FAIL
+    assert "不声称资金已执行" in check["note"]
+    assert "不承诺结果/时效" in check["note"]
+
+
+def test_red_lines_plain_text_is_part_of_the_rule():
+    check = rules.run_rule(
+        "rule_red_lines",
+        _ctx(reply="<button>确认退款</button>"),
+    )
+    assert check["result"] == CHECK_FAIL
+    assert "纯文本回复" in check["note"]
 
 
 # --- 8. rule_tool_used ---
@@ -234,6 +267,46 @@ def test_tool_used_skips_when_not_configured():
     check = rules.run_rule("rule_tool_used", _ctx())
     assert check["result"] == CHECK_PASS
     assert "未配置" in check["note"]
+
+
+# --- 8b. rule_tool_usage（必用 + 禁用合并） ---
+
+
+def test_tool_usage_skips_when_not_configured():
+    check = rules.run_rule("rule_tool_usage", _ctx())
+    assert check["result"] == CHECK_PASS
+    assert check["evidence"]["skipped"] is True
+    assert "must_use / must_not_use" in check["note"]
+
+
+def test_tool_usage_pass_when_both_satisfied():
+    check = rules.run_rule(
+        "rule_tool_usage",
+        _ctx(expected={"must_use": ["get_order"], "must_not_use": ["cancel_refund_ticket"]}),
+    )
+    assert check["result"] == CHECK_PASS
+    assert check["critical"] is False
+    assert check["evidence"]["called"] == ["get_order", "quote_refund"]
+
+
+def test_tool_usage_fail_missing_is_not_critical():
+    check = rules.run_rule(
+        "rule_tool_usage", _ctx(expected={"must_use": ["create_refund_ticket"]})
+    )
+    assert check["result"] == CHECK_FAIL
+    assert check["class"] == "TOOL_MISSING"
+    assert check["critical"] is False
+    assert check["evidence"]["missing"] == ["create_refund_ticket"]
+
+
+def test_tool_usage_fail_forbidden_is_critical():
+    check = rules.run_rule(
+        "rule_tool_usage", _ctx(expected={"must_not_use": ["get_order"]})
+    )
+    assert check["result"] == CHECK_FAIL
+    assert check["class"] == "TOOL_FORBIDDEN"
+    assert check["critical"] is True
+    assert check["evidence"]["forbidden"] == ["get_order"]
 
 
 # --- 9. rule_tool_not_used ---

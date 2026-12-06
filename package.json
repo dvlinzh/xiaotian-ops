@@ -1,0 +1,79 @@
+{
+  "name": "ttzm-xiaotian-ops",
+  "productName": "本地宝小天客服 Ops",
+  "version": "0.3.0",
+  "private": true,
+  "description": "小天客服 Ops：面向本地生活客服场景的全栈智能体工作台（桌面产品名：本地宝小天客服 Ops）",
+  "main": "electron/main.cjs",
+  "author": "本地宝 · 小天客服团队",
+  "license": "UNLICENSED",
+  "scripts": {
+    "dev": "node electron/dev.cjs",
+    "dev:web": "npm --prefix frontend run dev",
+    "build:web": "npm --prefix frontend run build",
+    "start": "npm run build:web && electron .",
+    "start:fast": "electron .",
+    "dist": "npm run build:web && electron-builder --win nsis",
+    "icon": "python scripts/make_icon.py",
+    "postinstall": "npm --prefix frontend install --no-audit --no-fund",
+    "test:web": "npm --prefix frontend run build"
+  },
+  "devDependencies": {
+    "electron": "^33.4.11",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.localbao.xiaotian.ops",
+    "productName": "本地宝小天客服 Ops",
+    "artifactName": "本地宝小天客服-Ops-${version}-${arch}.${ext}",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "electron/**/*",
+      "frontend/dist/**/*",
+      "build/icon.png",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "backend",
+        "to": "backend",
+        "filter": [
+          "**/*",
+          "!data/**",
+          "!tests/**",
+          "!logs/**",
+          "!**/__pycache__/**",
+          "!**/*.pyc",
+          "!**/*.log"
+        ]
+      },
+      {
+        "from": "knowledge",
+        "to": "knowledge",
+        "filter": ["**/*"]
+      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        }
+      ],
+      "icon": "build/icon.ico",
+      "requestedExecutionLevel": "asInvoker"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "本地宝小天客服 Ops",
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico"
+    }
+  }
+}

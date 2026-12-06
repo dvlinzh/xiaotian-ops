@@ -1,0 +1,244 @@
+/* 顶栏里的页面标签：直接用现有 adp-titlebar 当标签栏，不再新建一条栏。
+   对齐内容面左边缘（一级栏 + 外壳带 + 二级导航的宽度），选中标签与白色内容面连成一体。
+   叠在 workbench-gemini-m3.css 之上，所以标题栏那条用双类名抬高一级。 */
+
+html[data-skin="gemini"] .admin-shell.admin-pro .adp-titlebar.adp-titlebar {
+  position: relative;
+}
+
+.adp-tabs {
+  position: absolute;
+  bottom: 0;
+  left: calc(
+    var(--m3-w-rail, 64px) + var(--shell-gutter, 16px) + var(--adp-sub-w, 200px)
+  );
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: var(--shell-titlebar-h, 40px);
+  z-index: 1;
+  -webkit-app-region: no-drag;
+}
+.adp-tabs--flush {
+  left: calc(var(--m3-w-rail, 64px) + var(--shell-gutter, 16px));
+}
+
+/* ---------- 单个标签：等宽 184、高 28 ---------- */
+.adp-tab {
+  position: relative;
+  flex: 0 0 184px;
+  width: 184px;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 0 12px 0 16px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: #44526a;
+  font-family: inherit;
+  font-size: 15px;
+  line-height: 1;
+  letter-spacing: 0.2px;
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+  transition:
+    background-color 170ms cubic-bezier(0.2, 0, 0, 1),
+    color 170ms cubic-bezier(0.2, 0, 0, 1);
+}
+.adp-tab:hover {
+  background: rgba(255, 255, 255, 0.55);
+}
+.adp-tab.is-on {
+  background: #fff;
+  color: #16202e;
+  font-weight: 600;
+  border-radius: 10px 10px 0 0;
+}
+/* 选中标签向下压过 8px 缝，接到白色内容面 */
+.adp-tab.is-on::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 100%;
+  height: 8px;
+  background: #fff;
+}
+
+.adp-tab__label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* 两侧柔和过渡：8px 凹形圆角，把竖向标签边顺到横向页面边 */
+.adp-tab__fillet {
+  position: absolute;
+  bottom: -8px;
+  width: 8px;
+  height: 8px;
+  display: block;
+  pointer-events: none;
+}
+.adp-tab__fillet--l {
+  left: -8px;
+}
+.adp-tab__fillet--r {
+  right: -8px;
+}
+/* 贴内容面左边缘的那一个标签，左边没有缝可顺，不画左侧圆角 */
+.adp-tab.is-on:first-child .adp-tab__fillet--l {
+  display: none;
+}
+
+/* 关闭：当前标签常驻，其余悬停时才浮出来；位置一直占着，标签宽度不会跳 */
+.adp-tab__x {
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  margin-right: -4px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: #59647a;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 120ms cubic-bezier(0.2, 0, 0, 1);
+  -webkit-app-region: no-drag;
+}
+.adp-tab:hover .adp-tab__x,
+.adp-tab.is-on .adp-tab__x {
+  opacity: 1;
+  visibility: visible;
+}
+.adp-tab__x svg {
+  width: 11px;
+  height: 11px;
+}
+.adp-tab__x:hover {
+  background: rgba(20, 30, 50, 0.08);
+}
+
+/* 未选中标签之间的短分隔线；贴着当前标签的一侧不画 */
+.adp-tab + .adp-tab::before {
+  content: "";
+  position: absolute;
+  left: -1.5px;
+  top: 50%;
+  width: 1px;
+  height: 13px;
+  transform: translateY(-50%);
+  background: rgba(58, 84, 122, 0.24);
+}
+.adp-tab.is-on::before,
+.adp-tab.is-on + .adp-tab::before {
+  display: none;
+}
+
+/* ---------- 放不下时的 » 与折叠菜单 ---------- */
+.adp-tabs__more-wrap {
+  position: relative;
+  -webkit-app-region: no-drag;
+}
+.adp-tabs__more {
+  width: 34px;
+  height: 28px;
+  margin-left: 2px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #44526a;
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+}
+.adp-tabs__more:hover,
+.adp-tabs__more[aria-expanded="true"] {
+  background: rgba(255, 255, 255, 0.55);
+}
+.adp-tabs__menu {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  min-width: 200px;
+  margin-top: 2px;
+  padding: 6px;
+  border-radius: 12px;
+  /* 菜单靠色调分层，不用阴影；比白面深一档才看得出边界 */
+  background: var(--m3-surface-2, #eef3fb);
+  box-shadow: 0 0 0 1px rgba(30, 55, 95, 0.06);
+  z-index: 5;
+}
+.adp-tabs__menu-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: 8px;
+}
+.adp-tabs__menu-row:hover {
+  background: rgba(20, 40, 70, 0.06);
+}
+.adp-tabs__menu-go {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 0;
+  background: transparent;
+  color: #1a2230;
+  font-family: inherit;
+  font-size: 14px;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.adp-tabs__menu-x {
+  flex: 0 0 auto;
+  width: 22px;
+  height: 22px;
+  margin-right: 4px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: #59647a;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+.adp-tabs__menu-x svg {
+  width: 11px;
+  height: 11px;
+}
+.adp-tabs__menu-x:hover {
+  background: rgba(20, 30, 50, 0.08);
+}
+
+/* 内容面左上角：第一个标签就是当前页时抹成直角，标签才能顺着长下来。
+   标记挂在 <html> 上，避免被 React 重写的 className 冲掉。 */
+html[data-skin="gemini"].has-tabs-first .admin-shell.admin-pro .admin-main {
+  border-top-left-radius: 0;
+}
+/* 单页分区（看板 / 顾客端）没有二级导航，卡片自己就是内容面左边缘，
+   它那圈 16 圆角会 overflow:hidden 把白面切出缺口，这里一起抹平 */
+html[data-skin="gemini"].has-tabs-flush .admin-shell.admin-pro .adp-card {
+  border-top-left-radius: 0;
+}
+
+/* 后台多标签：切走的页必须彻底藏住。订单页用 :has 把 .admin-main 改成 display:flex，会盖掉 [hidden] 的浏览器默认样式 */
+.admin-main[hidden] {
+  display: none !important;
+}
+

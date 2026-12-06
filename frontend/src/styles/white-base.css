@@ -1,0 +1,266 @@
+/* 白底 + 灰卡
+   ─────────────────────────────────────────────────────────────
+   底（内容面、分栏、对话区）一律纯白；凡是有边界的块 —— 面板里的卡、
+   气泡、统计块、搜索框 —— 降一档灰。灰块里再嵌一层就用回白。
+   层级只靠明度差，不加描边、不加阴影。
+
+   覆盖范围（按用户要求「先做这个」）：工作台 / 顾客端 / 值班安排。
+   其它页面仍走旧的「灰底白卡」，逐页迁过来时把根类名加进这里即可。
+   ！删掉 main.tsx 里这一行 import 即整体回到旧配色。
+   ───────────────────────────────────────────────────────────── */
+
+/* 白底 + 淡灰卡
+   ─────────────────────────────────────────────────────────────
+   只有内容面是纯白；框架（顶栏 + 一级条）、二级导航各占一档冷蓝，靠三个
+   色阶把「框 → 条 → 面」分开。内容面里的块只比白深一点点，不压成灰；
+   块里再嵌一层就用回白。
+   层级只靠明度差，不加描边、不加阴影。
+   ！删掉 main.tsx 里这一行 import 即整体回到旧的灰底白卡。
+   ───────────────────────────────────────────────────────────── */
+
+/* ---------- 0. 外壳：三段色阶，标题栏/一级条最深、二级导航浅一档、内容面纯白 ----------
+   三档都由 tokens 的 --m3-surface-0/2/3 决定，改色只改那一处。 */
+html[data-skin="gemini"] body:has(.admin-shell.admin-pro),
+html[data-skin="gemini"] .admin-shell.admin-pro,
+html[data-skin="gemini"] .admin-shell.admin-pro .adp-titlebar {
+  background: var(--m3-surface-0);
+}
+
+html[data-skin="gemini"] .admin-shell.admin-pro .adp-card,
+html[data-skin="gemini"] .admin-shell.admin-pro .adp-main {
+  background: var(--m3-surface-2);
+}
+
+/* 内容面：纯白，左侧两角对二级导航收 16，右侧由卡片自己裁 */
+html[data-skin="gemini"] .admin-shell.admin-pro .admin-main {
+  background: var(--m3-surface-3);
+  border-left: 0;
+  border-radius: var(--card-radius) 0 0 var(--card-radius);
+}
+
+/* 二级导航条目：条本身是浅蓝，悬停再浅一档；选中是白色气泡 */
+html[data-skin="gemini"] .admin-shell.admin-pro .adp-sublink:hover {
+  background: #f3f7fc;
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .adp-sublink.is-active {
+  background: var(--m3-surface-3);
+}
+
+/* 一级图标栏：选中是白药丸，悬停是半透明白 */
+html[data-skin="gemini"] .admin-shell.admin-pro .adp-mode:hover {
+  background: rgba(255, 255, 255, 0.56);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .adp-mode.is-active {
+  background: var(--c-surface);
+}
+
+/* 头像名片 / 导航浮层：白药丸和内容面同色，浮层改用浅灰面才浮得住 */
+html[data-skin="gemini"] .admin-shell.admin-pro .admin-user__menu {
+  background: #eef3fa;
+  border-color: transparent;
+  box-shadow: none;
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .adp-flyout {
+  background: #eef3fa;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+/* ---------- 0.5 页面里的卡：统一走灰卡 ----------
+   各页自造的卡壳（不叫 .adm-card 的那批）在这里登记一次，页面 css 不再各写一遍底色。
+   新增页面：把它的卡壳类名加进下面这一行即可。 */
+html[data-skin="gemini"] .admin-shell.admin-pro .admin-main
+  :is(.adm-card, .card, .mp-provider, .sessions-panel, .evs-folder, .evl-mini, .adm-lm, .acc-stat, .res-card, .res-status):not(.duty-next):not(.kb-book):not(.login-card) {
+  background: var(--c-surface-2);
+}
+/* 灰卡里再嵌一层，用回白，保持一深一浅 */
+html[data-skin="gemini"] .admin-shell.admin-pro .admin-main
+  :is(.adm-card, .card) :is(.adm-card, .card) {
+  background: var(--c-surface);
+}
+/* 列表管理器的表体是「内容」，灰壳里保持白，行才看得清 */
+html[data-skin="gemini"] .admin-shell.admin-pro .admin-main .adm-lm .adm-lm__tablewrap {
+  background: var(--c-surface);
+  border-radius: var(--shape-base) var(--shape-base) 0 0;
+}
+
+/* ---------- 0.6 列表页占满一屏：分页条永远在视口里 ----------
+   .adm-lm 本身是「表体滚动 + 底部固定」的壳，前提是外层给高度；
+   否则整页被表格顶长，分页条掉到折叠线以下。 */
+html[data-skin="gemini"] .admin-shell.admin-pro .admin-main:has(.adm-lm) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .admin-main:has(.adm-lm) > .adm-page {
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .admin-main:has(.adm-lm) > .adm-page > .adm-lm {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+/* 权限分段器：灰卡上灰轨道 + 白药丸，选中的那档才看得出来 */
+html[data-skin="gemini"] .admin-shell.admin-pro .acc-seg {
+  border-color: transparent;
+  background: var(--c-surface-3);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .acc-seg__btn.is-on {
+  background: var(--c-surface);
+  border: 1px solid var(--c-line);
+  color: var(--c-ink);
+  font-weight: 500;
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .acc-seg__btn.is-on[data-level="none"] {
+  background: var(--c-surface);
+  color: var(--c-ink-4);
+  font-weight: 400;
+}
+
+/* ---------- 1. 内容面：只有这一层是白 ---------- */
+html[data-skin="gemini"] .admin-shell.admin-pro .admin-main {
+  background: #fff;
+}
+
+/* 页头：全站只在这里声明一次。标题 22/500、副标题 14、页头不画下划线，
+   列表页比默认再宽一档。任何页面进内容槽都长这样，页面 css 不再各写一份。 */
+html[data-skin="gemini"] .admin-shell.admin-pro .adm-page {
+  max-width: var(--page-max);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .adm-page-head {
+  margin-bottom: 18px;
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .adm-page-title {
+  font-size: 22px;
+  font-weight: 500;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .adm-page-sub {
+  margin-top: 6px;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--c-ink-3);
+}
+
+/* ---------- 2. 工作台 ---------- */
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-rail,
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-chat,
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-case {
+  background: #fff;
+}
+
+/* 队列：白底上靠灰块表示选中，行本身不画卡 */
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards :is(.wb-row, .wb-queue-item):hover {
+  background: var(--c-surface-2);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards :is(.wb-row, .wb-queue-item).active {
+  background: var(--c-surface-3);
+}
+
+/* 搜索框：白栏上的灰胶囊 */
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-search input {
+  background-color: var(--c-surface-2);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-search input:focus {
+  background-color: var(--c-surface-2);
+}
+
+/* 气泡：顾客和 AI 都是灰卡，人接手的仍是浅蓝卡 */
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-msg.customer .wb-bubble,
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-msg.bot .wb-bubble {
+  background: var(--c-surface-2);
+}
+
+/* 右栏：外层白，块是灰，块里再嵌一层回白 */
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards :is(.wb-case-block, .wb-case-block--ticket) {
+  background: var(--c-surface-2);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-case-request,
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-order-card {
+  background: var(--c-surface);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-order-card:hover {
+  background: var(--c-surface-3);
+}
+
+/* ---------- 3. 顾客端：样式全部归 AdminCustomer.css ----------
+   这里曾有一整套「三块灰面」的补丁（顶栏灰、气泡灰、指标块灰、会话行灰）。
+   页面已经换成和工作台同一套白面 + 分线画法，补丁全部撤掉，避免两处各写一份。 */
+
+/* ---------- 4. 值班安排 ---------- */
+html[data-skin="gemini"] .admin-shell.admin-pro .duty-page .duty-card,
+html[data-skin="gemini"] .admin-shell.admin-pro .duty-page .duty-rail__card {
+  background: var(--c-surface-2);
+}
+/* 灰卡里的「想休/想上」标记改回白，否则和卡底一个色 */
+html[data-skin="gemini"] .admin-shell.admin-pro .duty-page .duty-day.has-wish:not(.is-today) {
+  background: var(--c-surface);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .duty-page .duty-day.is-clickable:hover:not(.is-today) {
+  background: var(--c-surface-3);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .duty-page .duty-cta {
+  background: var(--c-surface);
+}
+/* 底部选班条：白页上要有壳，用灰 */
+html[data-skin="gemini"] .admin-shell.admin-pro .duty-page .duty-pickbar {
+  background: var(--c-surface-2);
+  border-color: transparent;
+}
+
+/* ---------- 5. 知识两页：工具条 / 筛选片 ----------
+   页头那三条（标题 / 副标题 / 间距）已经收进上面第 1 节，这里只剩这两页自己的工具条。 */
+html[data-skin="gemini"] .admin-shell.admin-pro :is(.kb-page, .kba-page) .adm-toolbar {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+  margin-bottom: 20px;
+}
+
+html[data-skin="gemini"] .admin-shell.admin-pro :is(.kb-page, .kba-page) .adm-chip {
+  height: 32px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: var(--shape-full);
+  background: transparent;
+  font-size: 13px;
+  color: var(--c-ink-3);
+}
+
+html[data-skin="gemini"] .admin-shell.admin-pro :is(.kb-page, .kba-page) .adm-chip span {
+  margin-left: 6px;
+  font-size: 12px;
+  color: var(--c-ink-4);
+}
+
+html[data-skin="gemini"] .admin-shell.admin-pro :is(.kb-page, .kba-page) .adm-chip.is-active {
+  background: var(--c-surface-3);
+  color: var(--c-ink);
+  font-weight: 500;
+}
+
+html[data-skin="gemini"] .admin-shell.admin-pro :is(.kb-page, .kba-page) .adm-chip.is-active span {
+  color: var(--c-ink-3);
+}
+
+/* 搜索框：无边框 + tonal 底，聚焦时回白加环（filled field） */
+html[data-skin="gemini"] .admin-shell.admin-pro :is(.kb-page, .kba-page) .adm-search {
+  height: 40px;
+  border: 0;
+  border-radius: var(--shape-full);
+  background: var(--c-surface-2);
+  font-size: 14px;
+}
+
+html[data-skin="gemini"] .admin-shell.admin-pro :is(.kb-page, .kba-page) .adm-search:focus {
+  background: var(--c-surface);
+  box-shadow: 0 0 0 2px var(--c-accent);
+  outline: 0;
+}

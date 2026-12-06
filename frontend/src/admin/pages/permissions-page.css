@@ -1,0 +1,309 @@
+/* 权限管理：左成员、右权限矩阵。三档按钮复用员工管理的 .acc-seg。 */
+
+/* 保存权限属于「当前选中的人/角色」，跟着配置面板走，页面标题栏只留标题和说明。 */
+.admin-shell .pm-save__state {
+  color: var(--c-warn);
+  font-size: var(--fs-12);
+  white-space: nowrap;
+}
+
+.admin-shell .pm-save__state.is-saved {
+  color: var(--c-success);
+}
+
+.admin-shell .pm-layout {
+  display: grid;
+  grid-template-columns: 280px minmax(0, 1fr);
+  gap: var(--sp-4);
+  align-items: start;
+}
+
+.admin-shell .pm-people {
+  padding: 0;
+  overflow: hidden;
+}
+
+.admin-shell .pm-people__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  padding: var(--sp-4) var(--sp-4) var(--sp-3);
+  border-bottom: 1px solid var(--c-line-soft);
+}
+
+.admin-shell .pm-people__head h2 {
+  margin: 0;
+  font-size: var(--fs-14);
+  font-weight: 600;
+}
+
+.admin-shell .pm-people__head span {
+  color: var(--c-ink-4);
+  font-size: var(--fs-12);
+}
+
+.admin-shell .pm-people__list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 560px;
+  overflow: auto;
+  padding: var(--sp-2);
+}
+
+.admin-shell .pm-people__empty {
+  padding: var(--sp-6) var(--sp-4);
+  color: var(--c-ink-3);
+  font-size: var(--fs-12);
+}
+
+.admin-shell .pm-person {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  width: 100%;
+  padding: var(--sp-2) var(--sp-2);
+  border: 0;
+  border-radius: var(--r-8, var(--shape-base));
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+.admin-shell .pm-person:hover {
+  background: var(--c-surface-3);
+}
+
+.admin-shell .pm-person.is-active {
+  background: var(--c-accent-soft);
+}
+
+.admin-shell .pm-person__avatar {
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: var(--c-surface-3);
+  color: var(--c-ink-2);
+  font-size: var(--fs-12);
+  font-weight: 600;
+}
+
+.admin-shell .pm-person.is-active .pm-person__avatar {
+  background: var(--c-accent);
+  color: #fff;
+}
+
+.admin-shell .pm-person__main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.admin-shell .pm-person__name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--c-ink);
+  font-size: var(--fs-13);
+}
+
+.admin-shell .pm-person__name em {
+  padding: 0 6px;
+  border-radius: var(--r-pill);
+  background: var(--c-accent-soft);
+  color: var(--c-accent);
+  font-style: normal;
+  font-size: var(--fs-11);
+}
+
+.admin-shell .pm-person__role {
+  color: var(--c-ink-3);
+  font-size: var(--fs-11);
+}
+
+.admin-shell .pm-person__off {
+  flex: 0 0 auto;
+  color: var(--c-ink-4);
+  font-size: var(--fs-11);
+}
+
+.admin-shell .pm-detail {
+  min-height: 520px;
+  padding: var(--sp-5);
+}
+
+.admin-shell .pm-detail__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--sp-3) var(--sp-4);
+  padding-bottom: var(--sp-3);
+  border-bottom: 1px solid var(--c-line-soft);
+}
+
+.admin-shell .pm-detail__aside {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: var(--sp-3);
+  margin-left: auto;
+}
+
+.admin-shell .pm-detail__head h2 {
+  margin: 0;
+  font-size: var(--fs-15);
+  font-weight: 600;
+}
+
+.admin-shell .pm-detail__head p {
+  margin: 4px 0 0;
+  color: var(--c-ink-3);
+  font-size: var(--fs-12);
+}
+
+.admin-shell .pm-detail__count {
+  flex: 0 0 auto;
+  padding: 4px 10px;
+  border-radius: var(--r-pill);
+  background: var(--c-surface-3);
+  color: var(--c-ink-2);
+  font-size: var(--fs-12);
+}
+
+.admin-shell .pm-detail__empty {
+  padding: 160px 0;
+  text-align: center;
+  color: var(--c-ink-3);
+  font-size: var(--fs-13);
+}
+
+.admin-shell .pm-lock {
+  margin-top: var(--sp-3);
+  padding: var(--sp-3) var(--sp-3);
+  border: 1px solid var(--c-warn-line);
+  border-radius: var(--r-8, var(--shape-base));
+  background: var(--c-warn-soft);
+  color: var(--c-warn);
+  font-size: var(--fs-12);
+}
+
+.admin-shell .pm-groups {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-4);
+  margin-top: var(--sp-4);
+}
+
+.admin-shell .pm-col {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  min-width: 0;
+  flex: 1 1 0;
+}
+
+.admin-shell .pm-group {
+  padding: var(--sp-3) var(--sp-4) 2px;
+  border: 1px solid var(--c-line-soft);
+  border-radius: var(--r-10, var(--shape-base));
+  background: var(--c-surface-2);
+}
+
+.admin-shell .pm-group h3 {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  margin: 0 0 var(--sp-1);
+  color: var(--c-ink-2);
+  font-size: var(--fs-12);
+  font-weight: 600;
+}
+
+.admin-shell .pm-group h3 span {
+  color: var(--c-ink-4);
+  font-weight: 400;
+}
+
+.admin-shell .pm-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  padding: 7px 0;
+  border-top: 1px dashed var(--c-line-soft);
+}
+
+.admin-shell .pm-row__label {
+  color: var(--c-ink);
+  font-size: var(--fs-12);
+}
+
+/* 系统必需项：按钮点不动，但要看得出是「故意锁死」，不是加载失败 */
+.admin-shell .pm-row__lock {
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: var(--r-pill);
+  background: var(--c-surface-3);
+  color: var(--c-ink-3);
+  font-style: normal;
+  font-size: var(--fs-11);
+}
+
+.admin-shell .pm-row--locked .acc-seg__btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+@media (max-width: 1100px) {
+  .admin-shell .pm-detail__aside {
+    width: 100%;
+    justify-content: flex-end;
+  }
+
+  .admin-shell .pm-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .admin-shell .pm-groups {
+    flex-direction: column;
+  }
+}
+
+/* 权限管理：角色徽标 */
+.admin-shell .pm-role__badge {
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: var(--c-surface-3);
+  color: var(--c-ink-2);
+  font-size: var(--fs-12);
+  font-weight: 600;
+}
+
+.admin-shell .pm-role__badge[data-role="supervisor"] {
+  background: var(--c-accent-soft);
+  color: var(--c-accent-deep);
+}
+
+.admin-shell .pm-role__badge[data-role="developer"] {
+  background: var(--c-ink);
+  color: #fff;
+}
+
+.admin-shell .pm-lock--note {
+  border-color: var(--c-line);
+  background: var(--c-surface-2);
+  color: var(--c-ink-3);
+}

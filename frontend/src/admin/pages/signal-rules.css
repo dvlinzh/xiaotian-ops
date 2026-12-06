@@ -1,0 +1,399 @@
+/* 配置 · 信号管理：一页维护全部信号，参数在右侧抽屉里改。 */
+
+.admin-shell .sigrules-page {
+  padding-bottom: var(--sp-6);
+}
+
+/* ---------- 顶部总览 ---------- */
+
+.admin-shell .sigrules-summary {
+  /* 页面是定高纵向 flex，总览不能参与收缩，否则指标会被裁掉 */
+  flex: 0 0 auto;
+  margin: 0 0 var(--sp-3);
+  overflow: hidden;
+  border: 1px solid var(--c-line-soft);
+  border-radius: var(--r-lg);
+  background: var(--c-surface);
+}
+
+.admin-shell .sigrules-summary__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  padding: 14px 20px 12px;
+}
+
+.admin-shell .sigrules-summary__title {
+  color: var(--c-ink);
+  font-size: var(--fs-13);
+  font-weight: 600;
+}
+
+.admin-shell .sigrules-summary__hint {
+  color: var(--c-ink-4);
+  font-size: var(--fs-12);
+}
+
+.admin-shell .sigrules-summary__grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  border-top: 1px solid var(--c-line-soft);
+}
+
+.admin-shell .sigrules-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding: 16px 20px 18px;
+  border-right: 1px solid var(--c-line-soft);
+  background: linear-gradient(180deg, var(--c-surface) 0%, var(--c-surface-2) 100%);
+}
+
+.admin-shell .sigrules-metric:last-child {
+  border-right: 0;
+}
+
+.admin-shell .sigrules-metric.is-accent {
+  background: linear-gradient(180deg, var(--c-accent-soft) 0%, var(--c-surface) 100%);
+}
+
+.admin-shell .sigrules-metric__label {
+  color: var(--c-ink-3);
+  font-size: var(--fs-12);
+  line-height: 1.4;
+}
+
+.admin-shell .sigrules-metric__value {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  color: var(--c-ink);
+  font-size: 28px;
+  font-weight: 650;
+  line-height: 1.05;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+}
+
+.admin-shell .sigrules-metric.is-accent .sigrules-metric__value {
+  color: var(--c-accent-deep);
+}
+
+.admin-shell .sigrules-metric__unit {
+  color: var(--c-ink-4);
+  font-size: var(--fs-12);
+  font-weight: 400;
+  letter-spacing: 0;
+}
+
+.admin-shell .sigrules-note {
+  margin: 0 0 var(--sp-3);
+  color: var(--c-ink-4);
+  font-size: var(--fs-12);
+  line-height: 1.6;
+}
+
+/* 分组筛选：一个整体分段选择器，四个选项共用一个轨道 */
+.admin-shell .sigrules-seg {
+  display: inline-flex;
+  align-self: flex-start;
+  align-items: center;
+  gap: 2px;
+  height: 36px;
+  padding: 3px;
+  margin: 0 0 var(--sp-3);
+  border-radius: var(--r-pill);
+  background: var(--c-surface-2);
+}
+
+.admin-shell .sigrules-seg__item {
+  height: 30px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: var(--r-pill);
+  background: transparent;
+  color: var(--c-ink-3);
+  font-size: var(--fs-12);
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.admin-shell .sigrules-seg__item:hover {
+  color: var(--c-ink);
+}
+
+.admin-shell .sigrules-seg__item.is-active {
+  background: var(--c-surface);
+  color: var(--c-accent-deep);
+  font-weight: 600;
+}
+
+/* ---------- 提示条 ---------- */
+
+.admin-shell .sigrules-flash {
+  margin: 0 0 var(--sp-3);
+  font-size: var(--fs-12);
+  line-height: 1.6;
+}
+
+.admin-shell .sigrules-flash.is-ok {
+  color: var(--c-success);
+}
+
+.admin-shell .sigrules-flash.is-bad {
+  color: var(--c-danger);
+}
+
+/* ---------- 规则表 ---------- */
+
+.admin-shell .sigrules-page .adm-lm__table tbody th.sigrules-rule {
+  font-weight: 500;
+  color: var(--c-ink);
+}
+
+.admin-shell .sigrules-rule__name {
+  display: block;
+  font-size: var(--fs-13);
+  line-height: 1.45;
+}
+
+.admin-shell .sigrules-rule__key {
+  display: block;
+  margin-top: 2px;
+  font-family: var(--font-mono);
+  font-size: var(--fs-11);
+  color: var(--c-ink-4);
+}
+
+.admin-shell .sigrules-rule__meta {
+  display: block;
+  margin-top: 3px;
+  font-size: var(--fs-11);
+  line-height: 1.45;
+  color: var(--c-ink-4);
+}
+
+.admin-shell .sigrules-page .adm-lm__table tbody td.sigrules-desc {
+  white-space: normal;
+  line-height: 1.55;
+  color: var(--c-ink-2);
+}
+
+.admin-shell .sigrules-page .adm-lm__table th.sigrules-num,
+.admin-shell .sigrules-page .adm-lm__table td.sigrules-num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.admin-shell .sigrules-page .adm-lm__table tbody td.sigrules-num {
+  color: var(--c-ink-2);
+}
+
+.admin-shell .sigrules-page .adm-lm__table tbody td.sigrules-num--strong {
+  color: var(--c-ink);
+  font-weight: 600;
+}
+
+/* 参数是长句：允许换行，别被单元格的 nowrap 截成省略号 */
+.admin-shell .sigrules-page .adm-lm__table tbody td.sigrules-param {
+  white-space: normal;
+}
+
+.admin-shell .sigrules-param {
+  white-space: normal;
+  line-height: 1.55;
+}
+
+.admin-shell .sigrules-param > span {
+  color: var(--c-ink-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.admin-shell .sigrules-param > span.sigrules-muted {
+  color: var(--c-ink-4);
+}
+
+.admin-shell .sigrules-link {
+  display: inline-block;
+  margin-left: var(--sp-2);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--c-accent-deep);
+  font-size: var(--fs-12);
+  cursor: pointer;
+}
+
+.admin-shell .sigrules-link:hover {
+  text-decoration: underline;
+}
+
+.admin-shell .sigrules-empty {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-3);
+}
+
+/* ---------- 参数抽屉 ---------- */
+
+/* 只留布局：正文的边距与滚动由 drawers.css 给 */
+.admin-shell .sigrules-drawer__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-5);
+}
+
+.admin-shell .sigrules-drawer__hint {
+  margin: 0;
+  padding: var(--sp-3);
+  border-radius: var(--r-md);
+  background: var(--c-surface-2);
+  font-size: var(--fs-12);
+  line-height: 1.65;
+  color: var(--c-ink-3);
+}
+
+.admin-shell .sigrules-field {
+  display: block;
+}
+
+.admin-shell .sigrules-field__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  margin-bottom: var(--sp-2);
+}
+
+.admin-shell .sigrules-field__label {
+  font-size: var(--fs-12);
+  color: var(--c-ink-2);
+}
+
+.admin-shell .sigrules-field__unit {
+  font-size: var(--fs-11);
+  color: var(--c-ink-4);
+}
+
+.admin-shell .sigrules-field__hint {
+  display: block;
+  margin-top: var(--sp-2);
+  font-size: var(--fs-12);
+  line-height: 1.6;
+  color: var(--c-ink-3);
+}
+
+.admin-shell .sigrules-drawer .sigrules-number {
+  width: 132px;
+  flex: none;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.admin-shell .sigrules-number-wrap {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.admin-shell .sigrules-number__unit {
+  font-size: var(--fs-12);
+  color: var(--c-ink-3);
+}
+
+/* 词表：一个小胶囊一个词，右侧可删 */
+.admin-shell .sigrules-keywords {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  min-height: var(--ctl-sm);
+}
+
+.admin-shell .sigrules-keyword {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 26px;
+  padding: 0 var(--sp-2);
+  border: 1px solid var(--c-line);
+  border-radius: var(--r-pill);
+  background: var(--c-surface-2);
+  font-size: var(--fs-12);
+  color: var(--c-ink-2);
+}
+
+.admin-shell .sigrules-keyword button {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--c-ink-4);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.admin-shell .sigrules-keyword button:hover:not(:disabled) {
+  background: var(--c-danger-soft);
+  color: var(--c-danger);
+}
+
+.admin-shell .sigrules-keyword-add {
+  display: flex;
+  gap: var(--sp-2);
+  margin-top: var(--sp-3);
+}
+
+.admin-shell .sigrules-keyword-add .adm-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.admin-shell .sigrules-bool {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+}
+
+@media (max-width: 900px) {
+  .admin-shell .sigrules-summary__grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .admin-shell .sigrules-metric {
+    border-right: 1px solid var(--c-line-soft);
+    border-bottom: 1px solid var(--c-line-soft);
+  }
+
+  .admin-shell .sigrules-metric:nth-child(2n) {
+    border-right: 0;
+  }
+
+  .admin-shell .sigrules-metric:last-child {
+    grid-column: 1 / -1;
+    border-right: 0;
+    border-bottom: 0;
+  }
+}
+
+@media (max-width: 520px) {
+  .admin-shell .sigrules-summary__grid {
+    grid-template-columns: 1fr;
+  }
+
+  .admin-shell .sigrules-metric,
+  .admin-shell .sigrules-metric:nth-child(2n) {
+    border-right: 0;
+    border-bottom: 1px solid var(--c-line-soft);
+  }
+
+  .admin-shell .sigrules-metric:last-child {
+    border-bottom: 0;
+  }
+}

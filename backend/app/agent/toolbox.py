@@ -19,7 +19,7 @@ from __future__ import annotations
 import inspect
 import re
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
@@ -35,6 +35,7 @@ from ..models import (
     RefundRule,
     RescheduleRule,
     Ticket,
+    ToolDefinition,
 )
 from ..services import evidence as evidence_service
 from ..services.rules import (
@@ -134,6 +135,17 @@ def _fact(
 
 def _iso(value: datetime | None) -> str:
     return value.isoformat() if value is not None else ""
+
+
+# 工单时间按库里的 UTC 存，对客展示要换成本地时间，否则凌晨会显示成前一天下午。
+LOCAL_TZ = timezone(timedelta(hours=8))
+
+
+def _local_iso(value: datetime | None) -> str:
+    if value is None:
+        return ""
+    aware = value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value
+    return aware.astimezone(LOCAL_TZ).isoformat()
 
 
 def _order_anomaly(order: Order) -> str | None:
@@ -346,6 +358,55 @@ def _wanted_list(value: object) -> list[str]:
     return [text] if text else []
 
 
+_SUIT_ALIASES = {
+    "两大一小": "亲子",
+    "两大两小": "亲子",
+    "一大一小": "亲子",
+    "带娃": "亲子",
+    "孩子": "亲子",
+    "小孩": "亲子",
+    "儿童": "亲子",
+    "宝宝": "亲子",
+    "长辈": "老人",
+    "父母": "老人",
+    "爸妈": "老人",
+    "夫妻": "情侣",
+    "对象": "情侣",
+    "闺蜜": "朋友",
+    "同事": "朋友",
+    "全家": "家人",
+    "家庭": "家人",
+}
+
+
+def _normalize_suit(values: list[str]) -> set[str]:
+    """把「两大一小」「带娃」这类同行人描述归一到产品标签。"""
+    out: set[str] = set()
+    for raw in values:
+        text = raw.strip()
+        if not text:
+            continue
+        if text in ("亲子", "老人", "情侣", "朋友", "家人"):
+            out.add(text)
+            continue
+        if text in _SUIT_ALIASES:
+            out.add(_SUIT_ALIASES[text])
+            continue
+        if any(word in text for word in ("娃", "孩子", "小孩", "儿童", "宝宝", "亲子", "小")):
+            out.add("亲子")
+        elif any(word in text for word in ("老人", "长辈", "父母", "爸妈")):
+            out.add("老人")
+        elif any(word in text for word in ("情侣", "夫妻", "对象")):
+            out.add("情侣")
+        elif any(word in text for word in ("朋友", "闺蜜", "同事")):
+            out.add("朋友")
+        elif any(word in text for word in ("全家", "家庭", "家人")):
+            out.add("家人")
+        else:
+            out.add(text)
+    return out
+
+
 def search_products(
     db: Session,
     city: str = "",
@@ -369,7 +430,7 @@ def search_products(
         except (TypeError, ValueError):
             return _fail("search_products", "invalid_input", "预算必须是数字")
         query = query.filter(Product.price <= price)
-    wanted_suit = set(_wanted_list(suitable_for))
+    wanted_suit = _normalize_suit(_wanted_list(suitable_for))
     wanted_tags = set(_wanted_list(tags))
     try:
         limit = max(1, min(int(limit or 5), 5))
@@ -695,7 +756,7 @@ def _ticket_for_order(
 def _ticket_facts(ticket: Ticket) -> list[dict]:
     """工单事实：统一 after_sales_ticket.*；refund_ticket.* 保留旧前缀兼容 07。"""
     ref = f"ticket:{ticket.ticket_no}"
-    updated_at = _iso(ticket.updated_at or ticket.created_at)
+    updated_at = _local_iso(ticket.updated_at or ticket.created_at)
     kind_text = ticket_kind_text(ticket)
     status_text = ticket_status_text(ticket)
     facts = [
@@ -746,7 +807,7 @@ def get_ticket_status(
         "kind_text": ticket_kind_text(ticket),
         "status": ticket.status,
         "status_text": ticket_status_text(ticket),
-        "updated_at": _iso(updated_at),
+        "updated_at": _local_iso(updated_at),
     }
     return _ok("get_ticket_status", data, _ticket_facts(ticket))
 
@@ -1046,7 +1107,7 @@ def create_refund_ticket(
         ),
         _fact(
             "after_sales_ticket.updated_at",
-            _iso(ticket.updated_at or ticket.created_at),
+            _local_iso(ticket.updated_at or ticket.created_at),
             ref,
             source_type="ticket",
         ),
@@ -1175,7 +1236,7 @@ def cancel_refund_ticket(
         ),
         _fact(
             "after_sales_ticket.updated_at",
-            _iso(ticket.updated_at or ticket.created_at),
+            _local_iso(ticket.updated_at or ticket.created_at),
             ref,
             source_type="ticket",
         ),
@@ -1195,22 +1256,34 @@ def cancel_refund_ticket(
 
 
 def search_knowledge(db: Session, query: str, limit: int = 5) -> ToolResult:
-    """全文检索仓库 Markdown；返回路径、标题与片段，不编造文档内容。
+    """检索后台已发布的制度：供应商细则 > 品类规则 > 平台通用。
 
-    事实本只写一条固定键 ``doc.answer``（命中片段标题 + 文本拼接），供 verify/respond
-    引用叙述性回答；data 仍保留原片段列表供审计与调试。
+    检索走关键词 + 语义混合，只取已发布、在有效期内、切片版本等于当前版本的制度。
+    data 带 doc_no / version / section_path / layer，act 节点据此把「引用了哪份制度、
+    哪个版本、哪一段」写进 trace；事实本仍只写一条 ``doc.answer``。
     """
-    del db  # 知识源与数据库无关；保留参数让工具调用签名一致
     query = (query or "").strip()
     if not query:
         return _fail("search_knowledge", "invalid_input", "缺少检索关键词")
-    source = get_knowledge_source()
+    try:
+        source = get_knowledge_source(db)
+    except TypeError:
+        source = get_knowledge_source()
     chunks = source.search(query, limit=limit)
+    if not chunks:
+        # 后台库还没灌制度时，回退到仓库里的 Markdown，避免回答完全无依据
+        from .knowledge import MarkdownKnowledgeSource
+
+        chunks = MarkdownKnowledgeSource().search(query, limit=limit)
     data = [
         {
             "doc_id": chunk.doc_id,
+            "doc_no": getattr(chunk, "doc_no", "") or "",
             "title": chunk.title,
+            "version": getattr(chunk, "version", "") or "",
             "path": chunk.path,
+            "section_path": getattr(chunk, "section_path", "") or "",
+            "layer": getattr(chunk, "layer", "") or "",
             "text": chunk.text,
             "score": chunk.score,
         }
@@ -1292,6 +1365,10 @@ def call_tool(
     spec = TOOL_SPECS.get(name)
     if spec is None:
         return _fail(name, "unsupported", f"未知工具：{name}")
+    # 后台停用的工具直接拒绝：说明文字可改，行为开关不能绕过。
+    row = db.get(ToolDefinition, name)
+    if row is not None and not row.enabled:
+        return _fail(name, "disabled", f"工具已停用：{name}")
     params = inspect.signature(spec.handler).parameters
     call_kwargs = dict(kwargs)
     if "task" in params:

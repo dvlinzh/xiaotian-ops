@@ -28,9 +28,9 @@ EVAL_SESSION_2 = "EVAL-abc123def1"
 NORMAL_SESSION = "S-normal-1"
 
 
-def _auth(client, email, password="demo1234"):
+def _auth(client, employee_no, password="showcase1234"):
     response = client.post(
-        "/api/auth/login", json={"email": email, "password": password}
+        "/api/auth/login", json={"employee_no": employee_no, "password": password}
     )
     assert response.status_code == 200, response.text
     return {"Authorization": f"Bearer {response.json()['access_token']}"}
@@ -83,7 +83,7 @@ def _make_ticket(db, seeded, *, session_id, order=None, rule=None):
 def _elsewhere_agent(db, seeded, *, assigned_at):
     other = User(
         email="agent2@test.local",
-        password_hash=hash_password("demo1234"),
+        password_hash=hash_password("showcase1234"),
         name="小陈",
         role="agent",
         status="online",
@@ -263,7 +263,7 @@ def test_workbench_endpoints_hide_eval_data(client, db, seeded):
         db, seeded, session_id=NORMAL_SESSION, order=seeded.order_fee
     )
     db.commit()
-    headers = _auth(client, "supervisor@test.local")
+    headers = _auth(client, "1000001")
 
     tickets = client.get("/api/tickets", headers=headers)
     assert tickets.status_code == 200, tickets.text

@@ -9,11 +9,12 @@
 
 from __future__ import annotations
 
+import json
 import re
 from datetime import datetime, time, timedelta
 
 from fastapi import HTTPException
-from sqlalchemy import func, update
+from sqlalchemy import and_, func, or_, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
@@ -23,13 +24,18 @@ from ..models import (
     ChatSession,
     ConversationEvent,
     ConversationMessage,
+    ConversationRead,
     ConversationTask,
     Order,
+    ReleaseSnapshot,
     Ticket,
     TicketSupplement,
     User,
 )
 from . import ledger as ledger_service
+from . import agent_activity
+from . import orders as order_service
+from . import traces as trace_service
 from .tickets import OPEN_STATUSES, add_event as add_ticket_event, not_eval_session
 
 CONVERSATION_CLOSE_REASONS = {
@@ -216,14 +222,26 @@ def add_event(
     return event
 
 
-def create_session(db: Session, session_id: str) -> ChatSession:
+def create_session(db: Session, session_id: str, channel: str = "web") -> ChatSession:
+    # 新会话记下当前发布版本：从开始到结束都按这一版配置跑。
+    release_version_id = None
+    if not session_id.startswith("EVAL-"):
+        active = (
+            db.query(ReleaseSnapshot)
+            .filter(ReleaseSnapshot.status == "active")
+            .order_by(ReleaseSnapshot.created_at.desc(), ReleaseSnapshot.id.desc())
+            .first()
+        )
+        release_version_id = active.id if active is not None else None
     for attempt in range(5):
         session = ChatSession(
             session_id=session_id,
             state={},
             handling_mode="ai",
             conversation_no=next_conversation_no(db),
+            channel=channel,
             last_message_at=_now(),
+            release_version_id=release_version_id,
         )
         savepoint = db.begin_nested()
         try:
@@ -620,29 +638,16 @@ def steps_for(
     return steps
 
 
-def order_payload(ticket: Ticket | None) -> dict | None:
-    if ticket is None:
-        return None
-    order = ticket.order
-    return {
-        "no": order.order_no,
-        "product_name": order.product.name,
-        "product_url": f"https://example.com/products/{order.product_id}",
-        "travel_date": order.travel_time,
-        "quantity": 1,
-        "paid_amount": order.paid_amount,
-        "payment_method": ticket.payment_method or "",
-        "ordered_at": order.created_at,
-        "status": order.status,
-    }
-
-
 def customer_payload(
-    db: Session, ticket: Ticket | None, session_id: str
+    db: Session,
+    ticket: Ticket | None,
+    session_id: str,
+    related_orders: list[Order] | None = None,
 ) -> dict | None:
-    if ticket is None:
+    """顾客基本信息：有工单看工单订单，没有工单就用会话里识别出的订单。"""
+    order = ticket.order if ticket is not None else (related_orders or [None])[0]
+    if order is None:
         return None
-    order = ticket.order
     history_count = (
         db.query(func.count(func.distinct(Ticket.session_id)))
         .join(Order, Ticket.order_id == Order.id)
@@ -766,7 +771,9 @@ def handback(
     if session.handling_mode != "human":
         raise HTTPException(status_code=409, detail="只有人工接待中的会话可以交还 AI")
     ticket = latest_open_ticket(db, session.session_id) or latest_ticket(db, session.session_id)
-    if ticket and ticket.status in {"refund_pending", "refunded", "rejected", "closed"}:
+    # 已退款可以交还：钱已落账，后续是出行建议/售后答疑，AI 可以接。
+    # 仍禁止待退款、已拒绝、已关闭，避免 AI 碰资金决策。
+    if ticket and ticket.status in {"refund_pending", "rejected", "closed"}:
         raise HTTPException(status_code=409, detail="工单已进入资金或关闭阶段，不能交还")
     commitments = [str(item).strip() for item in (commitments or []) if str(item).strip()]
     state = dict(session.state or {})
@@ -817,8 +824,11 @@ def reassign(db: Session, session: ChatSession, actor: User, target_id: int) -> 
     if session.handling_mode == "closed":
         raise HTTPException(status_code=409, detail="会话已关闭，不能改派")
     target = db.get(User, target_id)
-    if target is None or target.role != "agent" or target.status != "online":
-        raise HTTPException(status_code=400, detail="改派目标必须是在线客服")
+    if target is None or not target.enabled or target.role not in ("agent", "supervisor"):
+        raise HTTPException(status_code=400, detail="改派目标需为客服或主管")
+    # 客服要在线才接新会话；主管随时可以接（转主管是升级路径，不等在线状态）。
+    if target.role == "agent" and target.status != "online":
+        raise HTTPException(status_code=400, detail="该客服当前不在线，改派给在线同事")
     before = str(session.owner_id or "")
     _conditional_session_update(
         db,
@@ -901,7 +911,10 @@ def send_agent_message(
     actor: User,
     content: str,
     client_message_id: str,
+    attachments: list[str] | None = None,
 ) -> ConversationMessage:
+    attachment_payload = json.dumps(attachments or [], ensure_ascii=False)
+
     def existing_message() -> ConversationMessage | None:
         return (
             db.query(ConversationMessage)
@@ -915,6 +928,7 @@ def send_agent_message(
             or message.role != "agent"
             or message.actor_id != actor.id
             or message.content != content
+            or (message.attachments or "[]") != attachment_payload
         ):
             raise HTTPException(
                 status_code=409,
@@ -930,6 +944,7 @@ def send_agent_message(
         session_id=session.session_id,
         role="agent",
         content=content,
+        attachments=attachment_payload if attachments else None,
         actor_id=actor.id,
         client_message_id=client_message_id,
     )
@@ -995,6 +1010,124 @@ def _last_role_at(
     return {row.session_id: row.last_at for row in rows}
 
 
+def _unread_counts(
+    db: Session, session_ids: list[str], user_id: int | None = None
+) -> dict[str, int]:
+    """某个人在这批会话上的未读条数：顾客发的、他还没看过、也没人回过的那些。
+
+    起算点是两个位置的较大者：最后一条 bot/人工消息、以及他自己读到的位置。
+    所以他点开会话看到消息后归零；之后顾客再发，才会重新出现。
+    """
+    if not session_ids:
+        return {}
+    last_reply = dict(
+        db.query(
+            ConversationMessage.session_id,
+            func.max(ConversationMessage.id),
+        )
+        .filter(
+            ConversationMessage.session_id.in_(session_ids),
+            ConversationMessage.role != "user",
+        )
+        .group_by(ConversationMessage.session_id)
+        .all()
+    )
+    reads: dict[str, int] = {}
+    if user_id is not None:
+        reads = dict(
+            db.query(
+                ConversationRead.session_id,
+                ConversationRead.last_read_message_id,
+            )
+            .filter(
+                ConversationRead.session_id.in_(session_ids),
+                ConversationRead.user_id == user_id,
+            )
+            .all()
+        )
+    clauses = []
+    for session_id in session_ids:
+        floor = max(last_reply.get(session_id) or 0, reads.get(session_id) or 0)
+        clauses.append(
+            and_(
+                ConversationMessage.session_id == session_id,
+                ConversationMessage.id > floor,
+            )
+        )
+    rows = (
+        db.query(
+            ConversationMessage.session_id,
+            func.count(ConversationMessage.id).label("total"),
+        )
+        .filter(
+            or_(*clauses),
+            ConversationMessage.role == "user",
+        )
+        .group_by(ConversationMessage.session_id)
+        .all()
+    )
+    return {row.session_id: int(row.total) for row in rows}
+
+
+def mark_conversation_read(db: Session, session_id: str, user_id: int) -> None:
+    """把这条会话的已读位置推到最新一条消息。
+
+    只在真的往后走的时候写库：详情页每 2 秒轮询一次，绝大多数时候没事可做。
+    """
+    latest = (
+        db.query(func.max(ConversationMessage.id))
+        .filter(ConversationMessage.session_id == session_id)
+        .scalar()
+    )
+    if not latest:
+        return
+    row = (
+        db.query(ConversationRead)
+        .filter(
+            ConversationRead.session_id == session_id,
+            ConversationRead.user_id == user_id,
+        )
+        .one_or_none()
+    )
+    if row is None:
+        db.add(
+            ConversationRead(
+                session_id=session_id,
+                user_id=user_id,
+                last_read_message_id=int(latest),
+            )
+        )
+        db.flush()
+        return
+    if int(row.last_read_message_id or 0) < int(latest):
+        row.last_read_message_id = int(latest)
+        db.flush()
+
+
+def attention_counts(db: Session, user: User, scope: str = "mine") -> dict:
+    """导航角标的唯一取数口：需要人工看顾的会话数。
+
+    客服 = 待处理 ∪ 自己有未读的会话；主管只看待处理（全组积压全算他头上没人看得过来）。
+    口径跟左边队列里的分段数字同源，不另造一套算法。
+    """
+    items = list_conversations(db, user, scope=scope)
+    pending = 0
+    unread = 0
+    total = 0
+    for item in items:
+        if item["handling_mode"] == "closed":
+            continue
+        needs = item["handling_mode"] == "waiting_human" or item["pending"]
+        has_unread = item["unread"] > 0
+        if needs:
+            pending += 1
+        if has_unread:
+            unread += 1
+        if needs or (has_unread and user.role != "supervisor"):
+            total += 1
+    return {"total": total, "pending": pending, "unread": unread}
+
+
 def _rule_minutes(db: Session, key: str, fallback: int) -> int:
     """生效阈值：app_settings 覆盖 settings 默认值（延迟导入避免循环依赖）。"""
     from .conversation_rules import thresholds
@@ -1022,6 +1155,7 @@ def mark_silent(
         return False
     ids = [session.session_id for session in sessions]
     outbound = _last_role_at(db, ids, ("bot", "agent"))
+    last_messages = _last_messages(db, ids)
     changed = False
     for session in sessions:
         if session.handling_mode != "ai":
@@ -1029,7 +1163,11 @@ def mark_silent(
         last_at = outbound.get(session.session_id)
         if last_at is None:
             continue
-        if session.last_message_at and session.last_message_at > last_at:
+        # 最后一条是顾客消息：球在客服侧，不属于顾客静默。
+        # 不能用 last_message_at 比：它是会话级时间戳，落库时比消息本身晚几毫秒，
+        # 拿它跟消息 created_at 比会把「客服已回复、顾客没回」的会话全判成顾客刚说过话。
+        last_message = last_messages.get(session.session_id)
+        if last_message is not None and last_message.role == "user":
             continue
         if now - last_at < timedelta(minutes=minutes):
             continue
@@ -1147,11 +1285,85 @@ def apply_human_timeouts(
     return changed
 
 
+def _handoff_pending_label(note: str | None) -> str:
+    text = (note or "").strip().lower()
+    if not text or text in ("ai 转人工", "转人工"):
+        return "转人工"
+    if any(key in text for key in ("emotion", "complaint", "情绪", "投诉")):
+        return "情绪升级"
+    if any(key in text for key in ("timeout", "超时", "长时间未处理")):
+        return "服务超时"
+    if any(key in text for key in ("manual", "human", "要求人工", "人工请求")):
+        return "顾客要求人工"
+    if any(key in text for key in ("unsupported", "not_supported", "无法", "不支持", "超出")):
+        return "AI 处理不了"
+    if any(
+        key in text
+        for key in (
+            "invalid_think",
+            "model_unavailable",
+            "semantic_unavailable",
+            "tool_loop_limit",
+            "verify_bounce_limit",
+            "internal_verify_error",
+            "config_invalid",
+            "error",
+            "失败",
+            "异常",
+        )
+    ):
+        return "AI 处理异常"
+    return "转人工"
+
+
+def pending_reason_for(
+    session: ChatSession,
+    ticket: Ticket | None,
+    task: ConversationTask | None,
+    order: Order | None,
+    *,
+    overdue: bool = False,
+    handoff_note: str | None = None,
+) -> str:
+    """待处理池的入池原因；空串表示不需要人工。
+
+    AI 托管/静默但已有未结工单，或任务已识别为退款且订单还在，
+    都算「AI 已做完 80%，等人确认」。人工接待中的会话归「接待中」。
+    """
+    if session.handling_mode in ("closed", "human"):
+        return ""
+    if session.handling_mode == "waiting_human":
+        if overdue:
+            return "超时未接管"
+        return _handoff_pending_label(handoff_note)
+    state = session.state or {}
+    if state.get("pending_human_request"):
+        return "顾客要求人工"
+    if ticket is not None and ticket.status in OPEN_STATUSES:
+        if ticket.status == "evidence_needed":
+            return "待补材料"
+        if ticket.status == "escalated":
+            return "主管处理"
+        return "待确认退款" if ticket.intent == "refund" else "工单待处理"
+    if task is None or order is None:
+        return ""
+    remaining = int(order.ticket_count or 1) - int(order.refunded_quantity or 0)
+    if remaining <= 0:
+        return ""
+    intent = classify_intent(
+        task.goal or "",
+        ticket.intent if ticket is not None else None,
+    )
+    if task.sop == "refund_apply" or task.kind == "refund" or intent == "refund":
+        return "待确认退款"
+    return ""
+
+
 def list_conversations(
     db: Session, user: User, scope: str = "mine", status: str | None = None
 ) -> list[dict]:
     query = db.query(ChatSession).filter(not_eval_session(ChatSession.session_id))
-    if user.role != "supervisor" or scope == "mine":
+    if user.role not in ("supervisor", "developer") or scope == "mine":
         query = query.filter(ChatSession.owner_id == user.id)
     sessions = (
         query.order_by(
@@ -1170,6 +1382,7 @@ def list_conversations(
         sessions = [session for session in sessions if session.handling_mode == status]
     ids = [s.session_id for s in sessions]
     last = _last_messages(db, ids)
+    unread = _unread_counts(db, ids, user.id)
     associations = ticket_associations(db, ids)
     ticket_ids = set().union(*associations.values()) if associations else set()
     tickets = (
@@ -1200,12 +1413,71 @@ def list_conversations(
         if owner_ids
         else {}
     )
+    # 最近一次转人工原因：state 不存原因，事件 note 里才有。
+    handoff_notes: dict[str, str] = {}
+    if ids:
+        for session_id, note in (
+            db.query(ConversationEvent.session_id, ConversationEvent.note)
+            .filter(
+                ConversationEvent.session_id.in_(ids),
+                ConversationEvent.action == "handoff",
+            )
+            .order_by(ConversationEvent.id.desc())
+            .all()
+        ):
+            handoff_notes.setdefault(session_id, note or "")
+    # 没有工单的会话也能在队列里显示已识别订单：读进行中任务收集的 order_no。
+    active_tasks = (
+        db.query(ConversationTask)
+        .filter(
+            ConversationTask.session_id.in_(ids),
+            ConversationTask.status == "active",
+        )
+        .order_by(ConversationTask.updated_at.desc(), ConversationTask.id.desc())
+        .all()
+        if ids
+        else []
+    )
+    task_by_session: dict[str, ConversationTask] = {}
+    slot_order_no: dict[str, str] = {}
+    task_goal: dict[str, str] = {}
+    for task in active_tasks:
+        if task.session_id in task_by_session:
+            continue
+        task_by_session[task.session_id] = task
+        slots = task.slots or {}
+        if isinstance(slots, str):
+            try:
+                slots = json.loads(slots)
+            except ValueError:
+                slots = {}
+        order_no = str(slots.get("order_no") or "").strip() if isinstance(slots, dict) else ""
+        if order_no:
+            slot_order_no[task.session_id] = order_no
+        if task.goal:
+            task_goal[task.session_id] = task.goal
+    slot_orders = (
+        {
+            order.order_no: order
+            for order in db.query(Order)
+            .options(selectinload(Order.product))
+            .filter(Order.order_no.in_(set(slot_order_no.values())))
+            .all()
+        }
+        if slot_order_no
+        else {}
+    )
+    slot_order_by_session = {
+        session_id: slot_orders[order_no]
+        for session_id, order_no in slot_order_no.items()
+        if order_no in slot_orders
+    }
     now = _now()
     timeout = cfg["wait_timeout"]["minutes"] * 60
     items: list[dict] = []
     for session in sessions:
         ticket = selected.get(session.session_id)
-        order = ticket.order if ticket else None
+        order = ticket.order if ticket else slot_order_by_session.get(session.session_id)
         open_ticket = ticket is not None and ticket.status in OPEN_STATUSES
         if session.handling_mode == "waiting_human":
             bucket = "pending_takeover"
@@ -1223,7 +1495,21 @@ def list_conversations(
         waiting = 0
         if session.handling_mode == "waiting_human" and session.waiting_since:
             waiting = max(0, int((now - session.waiting_since).total_seconds()))
+        overdue = session.handling_mode == "waiting_human" and waiting > timeout
         owner = owners.get(session.owner_id) if session.owner_id else None
+        list_intent = session.intent or (ticket.intent if ticket else "other")
+        if task_goal.get(session.session_id):
+            list_intent = classify_intent(
+                task_goal[session.session_id], ticket.intent if ticket else None
+            )
+        pending_reason = pending_reason_for(
+            session,
+            ticket,
+            task_by_session.get(session.session_id),
+            order,
+            overdue=overdue,
+            handoff_note=handoff_notes.get(session.session_id),
+        )
         items.append(
             {
                 "session_id": session.session_id,
@@ -1238,9 +1524,11 @@ def list_conversations(
                 "last_message_at": session.last_message_at,
                 "waiting_seconds": waiting,
                 "wait_timeout_seconds": timeout,
-                "overdue": session.handling_mode == "waiting_human" and waiting > timeout,
-                "intent": session.intent or (ticket.intent if ticket else "other"),
-                "unread": session.unread_for_agent,
+                "overdue": overdue,
+                "pending": bool(pending_reason),
+                "pending_reason": pending_reason,
+                "intent": list_intent,
+                "unread": unread.get(session.session_id, 0),
                 "closed_at": session.closed_at,
                 "close_reason": session.close_reason,
                 "silent_at": state.get("silent_at") if session.handling_mode == "silent" else None,
@@ -1304,28 +1592,75 @@ def conversation_detail(db: Session, session: ChatSession) -> dict:
     if session.handling_mode == "waiting_human" and session.waiting_since:
         waiting = max(0, int((now - session.waiting_since).total_seconds()))
     last = messages[-1].content if messages else ""
+    order_payloads, related, _ = order_service.order_payloads(db, ticket, messages)
+    primary_order = order_payloads[0] if order_payloads else None
+    # 会话摘要要记“识别出的诉求”。session.request_summary 会随最后一句话滚掉，
+    # 有进行中的任务时用任务目标更稳（例如顾客最后只说“好的”，目标仍是退款）。
+    active_task = (
+        db.query(ConversationTask)
+        .filter(
+            ConversationTask.session_id == session.session_id,
+            ConversationTask.status == "active",
+        )
+        .order_by(ConversationTask.updated_at.desc(), ConversationTask.id.desc())
+        .first()
+    )
+    # 观察窗要的是「这一单在办什么」：没有进行中的任务时回退到最近一个任务，
+    # 已完成的会话也能说清刚才那一轮的目的。
+    latest_task = active_task or (
+        db.query(ConversationTask)
+        .filter(ConversationTask.session_id == session.session_id)
+        .order_by(ConversationTask.updated_at.desc(), ConversationTask.id.desc())
+        .first()
+    )
+    task_goal = (active_task.goal or "").strip() if active_task else ""
+    request_text = task_goal or session.request_summary or request_summary_for(None, ticket)
+    intent_value = classify_intent(task_goal, ticket.intent if ticket else None) if task_goal else (
+        session.intent or (ticket.intent if ticket else "other")
+    )
+    overdue = session.handling_mode == "waiting_human" and waiting > timeout
+    handoff_note = (
+        db.query(ConversationEvent.note)
+        .filter(
+            ConversationEvent.session_id == session.session_id,
+            ConversationEvent.action == "handoff",
+        )
+        .order_by(ConversationEvent.id.desc())
+        .scalar()
+        or ""
+    )
+    pending_reason = pending_reason_for(
+        session,
+        ticket,
+        active_task,
+        related[0] if related else None,
+        overdue=overdue,
+        handoff_note=handoff_note,
+    )
     return {
         "session_id": session.session_id,
         "conversation_no": session.conversation_no or "",
         "handling_mode": session.handling_mode,
         "owner": {"id": owner.id, "name": owner.name} if owner else None,
-        "customer_name": ticket.order.customer_name if ticket else None,
-        "product_name": ticket.order.product.name if ticket else None,
-        "order_no": ticket.order.order_no if ticket else None,
+        "customer_name": primary_order["customer_name"] if primary_order else None,
+        "product_name": primary_order["product_name"] if primary_order else None,
+        "order_no": primary_order["no"] if primary_order else None,
         "last_message": last,
         "last_message_at": session.last_message_at,
         "waiting_seconds": waiting,
         "wait_timeout_seconds": timeout,
-        "overdue": session.handling_mode == "waiting_human" and waiting > timeout,
-        "intent": session.intent or (ticket.intent if ticket else "other"),
+        "overdue": overdue,
+        "pending": bool(pending_reason),
+        "pending_reason": pending_reason,
+        "intent": intent_value,
         "unread": session.unread_for_agent,
         "closed_at": session.closed_at,
         "close_reason": session.close_reason,
-        "request_summary": session.request_summary
-        or request_summary_for(None, ticket),
+        "request_summary": request_text,
         "progress_summary": progress_summary_for(session, ticket),
-        "customer": customer_payload(db, ticket, session.session_id),
-        "order": order_payload(ticket),
+        "customer": customer_payload(db, ticket, session.session_id, related),
+        "order": primary_order,
+        "orders": order_payloads,
         "key_facts": key_facts_for(ticket),
         "tickets": [ticket_brief(t) for t in tickets],
         "history": history_payload(db, ticket, session.session_id),
@@ -1349,6 +1684,7 @@ def conversation_detail(db: Session, session: ChatSession) -> dict:
                 "id": message.id,
                 "role": message.role,
                 "content": message.content,
+                "attachments": json.loads(message.attachments) if message.attachments else [],
                 "actor_id": message.actor_id,
                 "actor_name": actors[message.actor_id].name
                 if message.actor_id and message.actor_id in actors
@@ -1359,6 +1695,17 @@ def conversation_detail(db: Session, session: ChatSession) -> dict:
             for message in messages
         ],
         "steps": steps_for(session, ticket, agent_events),
+        # 工作台的 Agent 观察窗：进行中看内存进度，其余回放最后一轮轨迹。
+        "agent_activity": agent_activity.build_activity(
+            session=session,
+            messages=messages,
+            agent_events=agent_events,
+            traces=trace_service.list_traces(db, session.session_id, limit=20),
+            active_task=latest_task,
+            pending_reason=pending_reason,
+            waiting_seconds=waiting,
+            read_only=False,
+        ),
         "agent_events": [
             {
                 "id": event.id,

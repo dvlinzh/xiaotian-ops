@@ -90,12 +90,12 @@ export default function TicketDrawer({ ticketId, detail, canSupervise, onClose, 
     : [];
 
   return (
-    <ConfigProvider theme={{ token: { colorPrimary: "#4a7fa8", borderRadius: 10 } }}>
+    <ConfigProvider theme={{ token: { colorPrimary: "#2f5c8f", borderRadius: 16 } }}>
       <Drawer
         open={ticketId != null}
         onClose={onClose}
         placement="right"
-        width={480}
+        width="var(--drawer-w)"
         title="工单详情"
         className="wb-drawer"
         rootClassName="wb-drawer-root"

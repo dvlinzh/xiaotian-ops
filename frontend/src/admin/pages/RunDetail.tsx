@@ -1,5 +1,5 @@
 // 评测体系 · 一次运行的完整明细：多轮汇总、失败判据、逐轮卡片（对话 / trace / 评判结果）。
-// Dataset 页 Runs 页签的行展开用；用例卡片里不再放运行记录。
+// 评测集页 Runs 页签的行展开用；用例卡片里不再放运行记录。
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../../api";
 import type {
@@ -20,12 +20,13 @@ export const RUN_STATUS_LABEL: Record<string, string> = {
   failed: "失败",
 };
 
-/** 四态语义色：通过绿、不通过橙、不确定蓝、错误红 */
-const FEEDBACK_TONE: Record<string, "pass" | "fail" | "unsure" | "error"> = {
+/** 四态语义色：通过绿、不通过橙、不确定蓝、错误红；跳过是灰 */
+const FEEDBACK_TONE: Record<string, "pass" | "fail" | "unsure" | "error" | "muted"> = {
   通过: "pass",
   不通过: "fail",
   不确定: "unsure",
   错误: "error",
+  跳过: "muted",
 };
 
 const CHECK_TONE: Record<string, "ok" | "bad" | "warn"> = {
@@ -40,6 +41,7 @@ const JUDGE_RANK: Record<string, number> = {
   错误: 1,
   不确定: 2,
   通过: 3,
+  跳过: 4,
 };
 
 const CHECK_LABEL: Record<string, string> = {
@@ -148,28 +150,52 @@ function SummaryBlock({ run }: { run: EvalRun }) {
     { key: "critical", label: "红线次数", value: String(summary.critical_hits), bad: summary.critical_hits > 0 },
   ];
   return (
-    <div className="evc-summary">
-      {cells.map((cell) => (
-        <div className={`evc-summary__cell${cell.sub ? " is-sub" : ""}`} key={cell.key}>
-          <span className="evc-summary__k">{cell.label}</span>
-          <b className={`evc-summary__v${cell.bad ? " is-bad" : ""}`}>{cell.value}</b>
-        </div>
-      ))}
-    </div>
+    <>
+      <div className="evc-summary">
+        {cells.map((cell) => (
+          <div className={`evc-summary__cell${cell.sub ? " is-sub" : ""}`} key={cell.key}>
+            <span className="evc-summary__k">{cell.label}</span>
+            <b className={`evc-summary__v${cell.bad ? " is-bad" : ""}`}>{cell.value}</b>
+          </div>
+        ))}
+      </div>
+      <div className="evc-latency">
+        <span>
+          平均响应 <b>{summary.agent_ms_avg != null ? fmtMs(summary.agent_ms_avg) : "—"}</b>
+        </span>
+        <span>
+          P95 响应 <b>{summary.agent_ms_p95 != null ? fmtMs(summary.agent_ms_p95) : "—"}</b>
+        </span>
+        <span>
+          平均判定 <b>{summary.judge_ms_avg != null ? fmtMs(summary.judge_ms_avg) : "—"}</b>
+        </span>
+        <span className="evc-latency__hint">响应 = 客服生成耗时；判定 = 裁判耗时，分开看</span>
+      </div>
+    </>
   );
 }
 
-/** 一条判据：结果 + 判据文字一行内聚，注释与证据在下 */
+/** 一条判据：结果 + 判据文字一行内聚，注释与证据在下。
+ *  只有「判定」级（assert）才用红/绿表达成败；「记录」级只是提示没覆盖，用灰字。 */
 function CritRow({ check }: { check: EvalCheck }) {
+  const isAssert = check.level === "assert";
+  const tone = isAssert ? CHECK_TONE[check.result] ?? "warn" : "muted";
+  const label = isAssert
+    ? CHECK_LABEL[check.result] ?? check.result
+    : check.result === "pass"
+      ? "已覆盖"
+      : check.result === "fail"
+        ? "建议补充"
+        : CHECK_LABEL[check.result] ?? check.result;
   return (
     <li className="evc-crit">
       <div className="evc-crit__row">
-        <span className="evc-crit__result" data-tone={CHECK_TONE[check.result] ?? "warn"}>
-          {CHECK_LABEL[check.result] ?? check.result}
+        <span className="evc-crit__result" data-tone={tone}>
+          {label}
         </span>
         <span className="evc-crit__text">{check.criterion}</span>
         <span className="evc-crit__tags">
-          <span className="evc-tag">{check.level === "assert" ? "判定" : "记录"}</span>
+          <span className="evc-tag">{isAssert ? "判定" : "记录"}</span>
           {check.critical ? <span className="evc-tag evc-tag--critical">关键</span> : null}
           {check.class ? <code className="evc-code">{check.class}</code> : null}
         </span>
@@ -190,10 +216,10 @@ function FeedbackRow({
 }: {
   feedback: EvalFeedback;
   evaluator?: EvalEvaluatorSnapshot;
-  /** 纠正提交成功后（已落 human 反馈并攒进用例参考示例），交回父级刷新 */
+  /** 纠正提交成功后（已落 human 反馈），交回父级刷新 */
   onCorrected: () => Promise<void> | void;
 }) {
-  const [open, setOpen] = useState(feedback.value !== "通过");
+  const [open, setOpen] = useState(!feedback.skipped && feedback.value !== "通过");
   const [passOpen, setPassOpen] = useState(false);
   const [correctOpen, setCorrectOpen] = useState(false);
   const [correctValue, setCorrectValue] = useState<"通过" | "不通过" | "不确定">("不通过");
@@ -201,12 +227,15 @@ function FeedbackRow({
   const [correctBusy, setCorrectBusy] = useState(false);
   const [correctError, setCorrectError] = useState("");
   const isRule = evaluator?.type === "code";
-  const failed = feedback.checks.filter((check) => check.result !== "pass");
-  const passed = feedback.checks.filter((check) => check.result === "pass");
-  const peek =
-    failed[0]?.criterion ||
-    feedback.comment ||
-    (feedback.checks.length > 0 ? `${feedback.checks.length} 条判据通过` : "无判据");
+  const skipped = feedback.skipped;
+  const displayValue = skipped ? "跳过" : feedback.value;
+  const failed = skipped ? [] : feedback.checks.filter((check) => check.result !== "pass");
+  const passed = skipped ? [] : feedback.checks.filter((check) => check.result === "pass");
+  const peek = skipped
+    ? feedback.comment || "用例未配置这项，跳过"
+    : failed[0]?.criterion ||
+      feedback.comment ||
+      (feedback.checks.length > 0 ? `${feedback.checks.length} 条判据通过` : "无判据");
 
   const submitCorrection = async () => {
     if (!correctReason.trim()) {
@@ -231,10 +260,10 @@ function FeedbackRow({
   };
   return (
     <article
-      className={`evc-fb is-${FEEDBACK_TONE[feedback.value] ?? "muted"}${open ? " is-open" : ""}`}
+      className={`evc-fb is-${FEEDBACK_TONE[displayValue] ?? "muted"}${open ? " is-open" : ""}`}
     >
       <button type="button" className="evc-fb__head" onClick={() => setOpen((prev) => !prev)} aria-expanded={open}>
-        <StateChip value={feedback.value} />
+        <StateChip value={displayValue} />
         <span className="evc-fb__name">{evaluator?.name ?? feedback.feedback_key}</span>
         <span className="evc-fb__type">{isRule ? "规则" : evaluator ? "模型" : "评估器"}</span>
         {feedback.critical_hit ? <span className="evc-flag">红线</span> : null}
@@ -279,7 +308,7 @@ function FeedbackRow({
               <span className="evc-chip" title={feedback.reviewer ? `纠正人 ${feedback.reviewer}` : undefined}>
                 人工纠正
               </span>
-            ) : (
+            ) : skipped ? null : (
               <button
                 type="button"
                 className="evc-linkbtn evc-fb__correct"
@@ -303,7 +332,7 @@ function FeedbackRow({
               <input
                 className="adm-input"
                 value={correctReason}
-                placeholder="纠正理由（会攒进用例参考示例）"
+                placeholder="纠正理由（会记入纠错记录）"
                 onChange={(event) => setCorrectReason(event.target.value)}
               />
               <button
@@ -336,6 +365,16 @@ function FeedbackRow({
 /** 运行信息：总耗时、节点耗时、token、首次响应，一条紧凑带 */
 function RunInfo({ rep }: { rep: EvalRunRepetition }) {
   const cells: { key: string; label: string; value: string }[] = [
+    {
+      key: "agent",
+      label: "客服响应",
+      value: fmtMs(rep.agent_ms || 0),
+    },
+    {
+      key: "judge",
+      label: "评测判定",
+      value: fmtMs(rep.judge_ms || 0),
+    },
     {
       key: "total",
       label: "总耗时",
@@ -471,7 +510,7 @@ function RoundCard({
   const [error, setError] = useState("");
   const [flash, setFlash] = useState("");
   // 判决分两页看：不通过（含不确定/错误）在前，通过在后
-  const [judgeTab, setJudgeTab] = useState<"bad" | "ok">("bad");
+  const [judgeTab, setJudgeTab] = useState<"bad" | "ok" | "skip">("bad");
   // 单轮直接展开逐个看；多轮时失败的展开、通过的收起，一眼扫完
   const [open, setOpen] = useState(
     total <= 1 || rep.verdict === "不通过" || rep.verdict === "错误",
@@ -482,10 +521,15 @@ function RoundCard({
   const feedbacks = rep.feedbacks
     .filter((item) => item.batch === activeBatch)
     .sort((a, b) => (JUDGE_RANK[a.value] ?? 9) - (JUDGE_RANK[b.value] ?? 9));
-  const okCount = feedbacks.filter((item) => item.value === "通过").length;
-  const problemCount = feedbacks.length - okCount;
+  const okCount = feedbacks.filter((item) => item.value === "通过" && !item.skipped).length;
+  const skippedCount = feedbacks.filter((item) => item.skipped).length;
+  const problemCount = feedbacks.length - okCount - skippedCount;
   const shown = feedbacks.filter((item) =>
-    judgeTab === "ok" ? item.value === "通过" : item.value !== "通过",
+    judgeTab === "ok"
+      ? item.value === "通过" && !item.skipped
+      : judgeTab === "skip"
+        ? item.skipped
+        : item.value !== "通过" && !item.skipped,
   );
 
   const submitRescore = async () => {
@@ -594,6 +638,15 @@ function RoundCard({
               >
                 通过 {okCount}
               </button>
+              {skippedCount ? (
+                <button
+                  type="button"
+                  className={`evc-batch${judgeTab === "skip" ? " is-active" : ""}`}
+                  onClick={() => setJudgeTab("skip")}
+                >
+                  未参与
+                </button>
+              ) : null}
             </span>
           </div>
 
@@ -607,12 +660,14 @@ function RoundCard({
                   evaluator={evaluatorMap.get(item.evaluator_id)}
                   onCorrected={async () => {
                     await onRefresh();
-                    setFlash("已攒进用例参考示例");
+                    setFlash("已记入纠错记录");
                   }}
                 />
               ))
             ) : (
-              <p className="evc-muted">没有{judgeTab === "ok" ? "通过" : "未通过"}的判决。</p>
+              <p className="evc-muted">
+                没有{judgeTab === "ok" ? "通过" : judgeTab === "skip" ? "未参与" : "未通过"}的判决。
+              </p>
             )}
           </div>
 

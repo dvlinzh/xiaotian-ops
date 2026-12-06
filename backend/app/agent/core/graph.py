@@ -1,9 +1,9 @@
-"""新主链构图：safety → route → think ⇄ act → verify → respond / handoff。
+"""新主链构图：safety → route →（fast 检索/门禁 | think ⇄ act）→ verify → respond / handoff。
 
 拓扑（设计 03）：
     START → safety
     safety: pass → route；block → respond（固定话术）；error → handoff
-    route → think（本变更恒 slow）
+    route: fast → fast_retrieve → fast_guard → respond / think；slow → think
     think: tool → act；ask → respond；reply → verify；handoff → handoff
     act → think
     verify: 通过 → respond；打回 → think（到上限转 handoff）
@@ -22,6 +22,7 @@ from . import nodes
 from .debug import current_recorder
 from .llm_config import NODE_IDS, complete_for
 from .state import AgentState
+from ...services import agent_activity
 
 
 def _recorded_complete(node_id: str, call):
@@ -77,15 +78,36 @@ def _completers(complete=None) -> dict:
 
 
 def _timed_node(name: str, node):
-    """节点计时：记录节点名、耗时与返回的 state 键；不改变节点行为。"""
+    """节点计时：记录节点名、耗时与返回的 state 键；不改变节点行为。
+
+    同时给工作台的观察窗报一份实时进度：节点进出写内存，act 先记下要调的
+    工具与参数，这样客服看到的「正在做什么」是当下这一刻，而不是上一轮。
+    """
 
     def wrapped(state):
         recorder = current_recorder()
+        session_id = state.get("session_id")
+        agent_activity.node_started(session_id, name)
+        if name == "act":
+            step = state.get("plan_step") if isinstance(state.get("plan_step"), dict) else {}
+            if step.get("tool"):
+                agent_activity.note_tool(
+                    session_id, tool=str(step.get("tool") or ""), args=step.get("args") or {}
+                )
         started = perf_counter()
         result = node(state)
+        ms = (perf_counter() - started) * 1000
         if recorder is not None:
             keys = list(result.keys()) if isinstance(result, dict) else []
             recorder.record_node(name, started, keys)
+        tool = ""
+        ok = None
+        if name == "act" and isinstance(result, dict):
+            tool_result = result.get("tool_result")
+            if isinstance(tool_result, dict):
+                tool = str(tool_result.get("tool") or "")
+                ok = bool(tool_result.get("ok"))
+        agent_activity.node_finished(session_id, name, ms, tool=tool, ok=ok)
         return result
 
     return wrapped
@@ -105,6 +127,12 @@ def build_core_graph(db: Session, complete=None):
         _timed_node(
             "route", partial(nodes.route_node, db=db, complete=completes["route"])
         ),
+    )
+    graph.add_node(
+        "fast_retrieve", _timed_node("fast_retrieve", partial(nodes.fast_retrieve_node, db=db))
+    )
+    graph.add_node(
+        "fast_guard", _timed_node("fast_guard", partial(nodes.fast_guard_node, db=db))
     )
     graph.add_node(
         "think",
@@ -137,7 +165,17 @@ def build_core_graph(db: Session, complete=None):
         nodes.safety_route,
         {"respond": "respond", "handoff": "handoff", "route": "route"},
     )
-    graph.add_edge("route", "think")
+    graph.add_conditional_edges(
+        "route",
+        nodes.route_route,
+        {"fast_retrieve": "fast_retrieve", "think": "think"},
+    )
+    graph.add_edge("fast_retrieve", "fast_guard")
+    graph.add_conditional_edges(
+        "fast_guard",
+        nodes.fast_route,
+        {"respond": "respond", "think": "think"},
+    )
     graph.add_conditional_edges(
         "think",
         nodes.think_route,

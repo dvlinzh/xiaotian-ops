@@ -27,10 +27,10 @@ BASE_TIME = datetime(2026, 11, 1, 10, 0, 0)
 # --- 通用工具 ---
 
 
-def _auth(client, email, password="demo1234"):
+def _auth(client, employee_no, password="showcase1234"):
     """登录取令牌；observe 的接口只放行 agent / supervisor。"""
     response = client.post(
-        "/api/auth/login", json={"email": email, "password": password}
+        "/api/auth/login", json={"employee_no": employee_no, "password": password}
     )
     assert response.status_code == 200, response.text
     return {"Authorization": f"Bearer {response.json()['access_token']}"}
@@ -239,8 +239,8 @@ def _seed_turn(db, session_id, *, minutes=0, handling_mode="ai", agent_id=None):
 
 @pytest.fixture()
 def agent_headers(client, seeded):
-    """客服令牌；observe 只放行 agent / supervisor。"""
-    return _auth(client, "agent@test.local")
+    """观察与标注令牌；评分项和人工标注只放行主管。"""
+    return _auth(client, "1000001")
 
 
 # --- 会话列表 ---
@@ -420,7 +420,7 @@ def test_annotation_marks_session_annotated_then_failed(
     assert annotation["scores"] == {"correctness": "pass"}
     assert annotation["note"] == "回复与订单一致"
     assert annotation["reference"] == "订单 8821 待出行"
-    assert annotation["annotator_name"] == "小周"
+    assert annotation["annotator_name"] == seeded.supervisor.name
 
     listing = client.get("/api/observe/sessions", headers=agent_headers)
     assert listing.status_code == 200, listing.text
@@ -667,14 +667,15 @@ def test_observe_requires_agent_or_supervisor(client, db):
 
     customer = User(
         email="customer@test.local",
-        password_hash=hash_password("demo1234"),
+        employee_no="1000003",
+        password_hash=hash_password("showcase1234"),
         name="顾客甲",
         role="customer",
         status="online",
     )
     db.add(customer)
     db.commit()
-    customer_headers = _auth(client, "customer@test.local")
+    customer_headers = _auth(client, "1000003")
 
     forbidden = client.get("/api/observe/sessions", headers=customer_headers)
     assert forbidden.status_code == 403, (
@@ -696,7 +697,7 @@ def test_observe_requires_agent_or_supervisor(client, db):
 def test_supervisor_can_read_observe(client, db, seeded):
     """supervisor 也能看 observe。"""
     _seed_turn(db, "S-observe-supervisor", minutes=0)
-    headers = _auth(client, "supervisor@test.local")
+    headers = _auth(client, "1000001")
     response = client.get("/api/observe/sessions", headers=headers)
     assert response.status_code == 200, response.text
     assert [row["session_id"] for row in response.json()["sessions"]] == [

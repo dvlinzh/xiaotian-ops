@@ -1,0 +1,1109 @@
+/* ============================================================
+   冷白皮肤 · Material 3 Expressive 整页骨架（第四层，最后生效）
+   只在 html[data-skin="gemini"] 下生效；纸感、石墨一字不动。
+   回滚：删掉 main.tsx 里这一行 import，立刻回到平铺版。
+
+   照着 M3 抄三件事：
+   1. 字 —— 只用角色，不用字号。9 个角色取自 M3 基线 15 级，
+      行高按中文放宽（language height = medium，+7%）。
+      层级靠“字号 + 颜色”，不靠 600/700 硬加粗。
+   2. 形 —— 按 shape scale 分档：面 28 / 卡 16 / 行 12 / 胶囊 full，
+      由外到内一档一档收，不出现刻度外的半径。
+   3. 层 —— 色调分层（面 → 浅面 → 诉求面），不靠阴影和描边；
+      阴影只留给被选中的那一条。间距一律 4 的倍数。
+   ============================================================ */
+
+/* ---------- 0. 应用外壳（App Shell）：顶栏 + 一级导航 + 二级导航 + 内容槽 ----------
+   一个网格管住全部骨架，页面只管内容：
+     行 1 = 48 顶栏（跨满整行）
+     行 2 = 一级导航 | 二级导航 | 内容槽
+   表面层级从外到内三档：surface-1 → surface-2 → surface-3（白）。 */
+/* 窗口外角 32 = 卡片 16 + 带子 16（同心）；外壳外露处用同档底色兜住，不留白角 */
+html[data-skin="gemini"] body:has(.admin-shell.admin-pro) {
+  background: var(--m3-surface-0);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro {
+  margin: 0;
+  height: 100vh;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--m3-surface-0);
+  border-radius: var(--shell-radius);
+  box-shadow: none;
+  display: grid;
+  grid-template-columns: var(--m3-w-rail) minmax(0, 1fr);
+  grid-template-rows: var(--shell-titlebar-h) minmax(0, 1fr);
+  /* 带子与导航一起收紧：四周留白更薄，一级栏、二级栏都让点宽度给内容 */
+  --m3-w-rail: 56px;
+  --adp-rail-w: 56px;
+  --adp-sub-w: 144px;
+  --shell-gutter: 12px;
+  --shell-gutter-top: 6px;
+  --shell-gutter-end: 6px;
+}
+/* 卡片：二级导航 + 内容面合成一整张，四角 16，四周被外壳带包住 */
+html[data-skin="gemini"] .admin-shell.admin-pro .adp-card {
+  grid-column: 2;
+  grid-row: 2;
+  display: grid;
+  grid-template-columns: var(--adp-sub-w) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  /* 四周带子：上与右、下同为一档（8），左侧留给一级栏的 16 */
+  margin: var(--shell-gutter-top) var(--shell-gutter-end) var(--shell-gutter-end) var(--shell-gutter);
+  border-radius: var(--card-radius);
+  overflow: hidden;
+  /* 卡片底色取二级导航那一档：白面左侧收圆角时，缺口露出的就是它 */
+  background: var(--m3-surface-2);
+  /* M3 的层级靠色调，不靠投影 */
+  box-shadow: none;
+}
+/* 收起二级列表：卡片里只留内容面 */
+html[data-skin="gemini"] .admin-shell.admin-pro.is-collapsed .adp-card {
+  grid-template-columns: 0 minmax(0, 1fr);
+}
+/* 单页分区没有二级导航，内容面直接占满整张卡片 */
+html[data-skin="gemini"] .admin-shell.admin-pro .adp-card.adp-card--single {
+  grid-template-columns: 0 minmax(0, 1fr);
+}
+/* 顶栏：外壳最外层，颜色最深；整条是 Electron 拖拽区 */
+html[data-skin="gemini"] .admin-shell.admin-pro .adp-titlebar {
+  grid-column: 1 / -1;
+  grid-row: 1;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  position: static;
+  height: auto;
+  padding: 0 var(--sp-3) 0 var(--sp-4);
+  z-index: 60;
+  -webkit-app-region: drag;
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .adp-rail {
+  grid-column: 1;
+  grid-row: 2;
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .adp-sub {
+  grid-column: 1;
+  min-width: 0;
+  min-height: 0;
+}
+/* 内容槽：卡片右半，白面直接铺满，四周带子由卡片外边距负责 */
+html[data-skin="gemini"] .admin-shell.admin-pro .adp-main {
+  grid-column: 2;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  padding: 0;
+  background: var(--m3-surface-2);
+  scrollbar-gutter: auto;
+}
+/* 唯一的内容面：白底；左侧两角和二级导航之间收 16，右侧两角由卡片自己裁 */
+html[data-skin="gemini"] .admin-shell.admin-pro .admin-main {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  margin: 0;
+  padding: var(--sp-5) var(--sp-6);
+  border-radius: var(--card-radius) 0 0 var(--card-radius);
+  background: var(--m3-surface-3);
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  box-shadow: none;
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .admin-main--fill {
+  padding: 0;
+  overflow: hidden;
+}
+/* 收起二级导航：白面自己是卡片最左，不再收内圆角 */
+html[data-skin="gemini"] .admin-shell.admin-pro.is-collapsed .adp-main {
+  background: var(--m3-surface-3);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro.is-collapsed .admin-main {
+  border-radius: 0;
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .adp-titlebar__brand { display: none; }
+/* 一级条顶部：当前操作人头像，顶边正好压在标题栏下边缘，点开个人概况 */
+html[data-skin="gemini"] .admin-shell.admin-pro .adp-rail__me {
+  position: relative;
+  display: flex;
+  justify-content: center;
+  padding: 0;
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .adp-rail__me .admin-user {
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border-radius: var(--shape-base);
+  background: transparent;
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .adp-rail__me .admin-user:hover {
+  background: var(--c-surface-2);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .adp-rail__me .admin-user__avatar {
+  width: 40px;
+  height: 40px;
+  border-radius: var(--shape-base);
+  background: var(--m3-surface-3);
+  color: var(--c-accent-deep);
+  font-size: var(--type-title-m);
+  font-weight: var(--type-w-medium);
+  box-shadow: none;
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .adp-rail__me .admin-user__menu {
+  top: calc(100% + var(--sp-2));
+  left: 0;
+  right: auto;
+  bottom: auto;
+  width: 248px;
+  padding: var(--sp-2);
+  border: 0;
+  border-radius: var(--shape-base);
+  /* 名片用内容面白，和二级导航的浅灰蓝差一档；靠轻投影浮起来 */
+  background: var(--m3-surface-3);
+  box-shadow: var(--sh-2);
+}
+/* 菜单头：头像 + 姓名/角色/邮箱，像微信那张个人概况 */
+html[data-skin="gemini"] .admin-shell.admin-pro .admin-user__menu-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-2) var(--sp-2) var(--sp-3);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .admin-user__menu-avatar {
+  flex: 0 0 auto;
+  width: var(--sp-7);
+  height: var(--sp-7);
+  display: grid;
+  place-items: center;
+  border-radius: var(--shape-base);
+  background: var(--c-accent-soft);
+  color: var(--c-accent-deep);
+  font-size: var(--type-title-m);
+  font-weight: var(--type-w-medium);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .admin-user__menu-id {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .admin-user__menu-role {
+  font-size: var(--type-label-m);
+  line-height: var(--type-label-m-lh);
+  color: var(--c-ink-3);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .admin-user__menu-mail {
+  font-size: var(--type-label-m);
+  line-height: var(--type-label-m-lh);
+  color: var(--c-ink-4);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .admin-user__menu-title {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--sp-1);
+  padding: var(--sp-2);
+  font-size: var(--type-label-m);
+  color: var(--c-ink-3);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .adp-menu-title {
+  flex-wrap: nowrap;
+  white-space: nowrap;
+  font-size: var(--type-label-l);
+  color: var(--c-ink);
+}
+/* 一级条底部：设置（微信那个 ≡），菜单从下往上弹 */
+html[data-skin="gemini"] .admin-shell.admin-pro .adp-rail__set {
+  position: relative;
+  display: flex;
+  justify-content: center;
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .adp-rail__set .admin-user__menu {
+  top: auto;
+  bottom: calc(100% + var(--sp-2));
+  left: 0;
+  right: auto;
+  width: 248px;
+  padding: var(--sp-2);
+  border: 0;
+  border-radius: var(--shape-base);
+  background: var(--m3-surface-3);
+  box-shadow: var(--sh-2);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .adp-rail__set .adp-rail__toggle.is-open {
+  background: var(--m3-c-tint-2);
+  color: var(--c-accent-deep);
+}
+/* 窗口控制：贴在通栏条右端，胶囊悬停；关闭沿用错误色 */
+html[data-skin="gemini"] .admin-shell.admin-pro .adp-wincontrols {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  -webkit-app-region: no-drag;
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .adp-wincontrols__btn {
+  width: var(--sp-6);
+  height: var(--sp-5);
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--shape-full);
+  background: transparent;
+  color: var(--m3-c-hero-label);
+  cursor: pointer;
+  transition: background-color .12s ease, color .12s ease;
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .adp-wincontrols__btn:hover {
+  background: rgba(255, 255, 255, 0.5);
+  color: var(--c-ink);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .adp-wincontrols__btn--close:hover {
+  background: var(--c-danger-soft);
+  color: var(--c-danger);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .adp-wincontrols__btn svg {
+  width: var(--sp-3);
+  height: var(--sp-3);
+}
+/* 工作台：白面由外壳提供，这里只做满铺容器，不再自己画一张卡 */
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards {
+  height: 100%;
+  padding: 0;
+  background: transparent;
+  border-radius: 0;
+  overflow: hidden;
+  box-shadow: none;
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-frame {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  grid-template-columns: var(--m3-w-queue) minmax(0, 1fr);
+}
+/* 摘要栏自己滚：窗口矮的时候两张卡不能直接被切掉 */
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-case {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-workspace {
+  grid-template-columns: minmax(0, 1fr) var(--m3-w-case);
+}
+
+/* ---------- 1. 一级条：最外层表面，和顶栏同一档 ---------- */
+/* 一级条：左右各留 16（左是窗口边，右是外壳带），图标在「窗口左边 → 卡片左边」这段里居中 */
+html[data-skin="gemini"] .admin-shell.admin-pro .adp-rail {
+  width: auto;
+  flex: none;
+  padding: var(--shell-gutter-top) 0 var(--shell-gutter) var(--shell-gutter);
+  gap: var(--sp-2);
+  background: transparent;
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .adp-mode {
+  width: 44px;
+  height: 40px;
+  border-radius: var(--shape-full);
+  color: var(--c-ink-3);
+}
+/* 图标按微信的 24 走：20 太小，一排放五个就显挤 */
+html[data-skin="gemini"] .admin-shell.admin-pro .adp-mode__icon {
+  width: var(--sp-5);
+  height: var(--sp-5);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .adp-rail__nav {
+  gap: 6px;
+  margin-top: var(--sp-4);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .adp-mode:hover {
+  background: rgba(255, 255, 255, 0.62);
+  color: var(--c-ink);
+}
+/* 选中的那颗药丸：靠白面和上一层拉开色阶，不加投影 */
+html[data-skin="gemini"] .admin-shell.admin-pro .adp-mode.is-active {
+  background: var(--m3-surface-3);
+  color: var(--c-accent-deep);
+  box-shadow: none;
+}
+/* 悬停弹出的分区卡（气泡）：M3 menu 的形——surface-container 底、16 圆角、内边距 8、行 44 */
+html[data-skin="gemini"] .admin-shell.admin-pro .adp-flyout {
+  width: 208px;
+  padding: var(--sp-2);
+  border-radius: var(--card-radius);
+  background: var(--m3-surface-2);
+  box-shadow: none;
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .adp-flyout__head {
+  padding: var(--sp-1) var(--sp-3) var(--sp-2);
+  font-size: var(--type-label-m);
+  line-height: var(--type-label-m-lh);
+  letter-spacing: 0.04em;
+  color: var(--c-ink-4);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .adp-flyout__item {
+  height: 44px;
+  border-radius: var(--shape-full);
+  font-size: var(--type-body-l);
+  line-height: var(--type-body-l-lh);
+  color: var(--c-ink-2);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .adp-flyout__item:hover {
+  background: rgba(255, 255, 255, 0.62);
+  color: var(--c-ink);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .adp-flyout__item.is-active {
+  background: var(--m3-surface-3);
+  color: var(--c-accent-deep);
+  font-weight: var(--type-w-medium);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .adp-rail__toggle {
+  width: 44px;
+  height: 40px;
+  border-radius: var(--shape-full);
+  color: var(--c-ink-3);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .adp-rail__toggle:hover {
+  background: var(--c-surface-2);
+  color: var(--c-ink-2);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .adp-rail__toggle svg {
+  width: var(--sp-5);
+  height: var(--sp-5);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .adp-rail__foot {
+  display: flex;
+  justify-content: center;
+  padding-bottom: 0;
+}
+
+/* ---------- 2. 二级列表：卡片左半，中间层表面，右缘和内容面直贴 ---------- */
+html[data-skin="gemini"] .admin-shell.admin-pro .adp-sub {
+  background: var(--m3-surface-2);
+  margin: 0;
+  border-radius: 0;
+  overflow: hidden;
+  padding-top: 0;
+}
+/* 收起二级列表时，队列要贴着图标条，不能留一条空沟 */
+html[data-skin="gemini"] .admin-shell.admin-pro.is-collapsed .adp-sub {
+  display: none;
+}
+html[data-skin="gemini"] .admin-shell.admin-pro.is-collapsed .wb-app-cards .wb-frame {
+  padding-left: 0;
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .adp-sub__head {
+  height: auto;
+  /* 标题不要贴着卡片上沿：上 24、下 12，给 22 的字留出呼吸 */
+  padding: var(--sp-5) var(--sp-4) var(--sp-3);
+  display: flex;
+  align-items: center;
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .adp-sub__title {
+  /* 分区名是这张卡片的标题，按 M3 title-large 走 22，明显压住下面 16 的菜单 */
+  font-size: var(--type-title-l);
+  line-height: var(--type-title-l-lh);
+  font-weight: var(--type-w-medium);
+  color: var(--c-ink);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .adp-sub__nav {
+  padding: var(--sp-1) var(--sp-2) var(--sp-2);
+  gap: 0;
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .adp-sublink {
+  /* 16 的字配 48 的行（M3 单行列表的标准高度），40 太挤 */
+  height: var(--sp-7);
+  padding: 0 var(--sp-3);
+  /* 和一级图标同一套形状语言：选中态都是整颗药丸 */
+  border-radius: var(--shape-full);
+  /* 二级导航是“读名字”的地方，按 M3 body-large 走 16，不要 14 */
+  font-size: var(--type-body-l);
+  line-height: var(--type-body-l-lh);
+  font-weight: var(--type-w-regular);
+  color: var(--c-ink-2);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .adp-sublink:hover {
+  background: rgba(255, 255, 255, 0.7);
+  color: var(--c-ink);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .adp-sublink.is-active {
+  background: var(--m3-surface-3);
+  color: var(--c-accent-deep);
+  font-weight: var(--type-w-medium);
+  box-shadow: none;
+}
+
+/* ---------- 3. 三栏：色调分层 + 1px 淡线分栏 ---------- */
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-rail {
+  width: var(--m3-w-queue);
+  flex: 0 0 var(--m3-w-queue);
+  background: var(--m3-c-tint);
+  border: 0;
+  border-right: 1px solid var(--c-line);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-chat {
+  background: var(--c-surface);
+  border: 0;
+  border-right: 1px solid var(--c-line);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-case {
+  width: var(--m3-w-case);
+  flex: 0 0 var(--m3-w-case);
+  background: var(--m3-c-tint);
+  border: 0;
+}
+/* 同色调的头顶不画线；只有白头顶压灰对话面时才用线分开 */
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-case-top {
+  border-bottom: 0;
+}
+
+/* ---------- 4. 队列 ---------- */
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-queue-head {
+  height: var(--m3-h-head);
+  padding: 0 var(--sp-5);
+  gap: var(--sp-2);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-queue-title {
+  font-size: var(--type-title-m);
+  line-height: var(--type-title-m-lh);
+  font-weight: var(--type-w-medium);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-queue-count {
+  font-size: var(--type-label-s);
+  line-height: var(--type-label-s-lh);
+  color: var(--c-ink-4);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-search {
+  order: 1;
+  padding: 0 var(--sp-3) var(--sp-2);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-search input {
+  height: var(--m3-h-field);
+  border: 0;
+  border-radius: var(--shape-full);
+  background-color: var(--c-surface);
+  background-position: var(--sp-4) center;
+  font-size: var(--type-body-m);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-search input:focus {
+  background-color: var(--c-surface);
+  box-shadow: 0 0 0 2px var(--c-focus);
+}
+/* 页签：M3 的筛选胶囊 */
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-seg {
+  order: 2;
+  flex: none;
+  height: auto;
+  align-items: center;
+  gap: var(--sp-1);
+  padding: 0 var(--sp-3) var(--sp-3);
+  border: 0;
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-seg-item {
+  flex: 0 0 auto;
+  height: var(--m3-h-tab);
+  margin: 0;
+  padding: 0 var(--sp-3);
+  border: 0;
+  border-radius: var(--shape-full);
+  background: none;
+  font-size: var(--type-label-m);
+  line-height: var(--type-label-m-lh);
+  font-weight: var(--type-w-regular);
+  color: var(--c-ink-3);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-seg-item:hover {
+  background: var(--c-surface-2);
+  color: var(--c-ink);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-seg-item.active,
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-seg-item.active:hover {
+  background: var(--c-accent-soft);
+  color: var(--c-accent-deep);
+  font-weight: var(--type-w-medium);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-seg-item.active b {
+  color: var(--c-accent);
+}
+/* 默认视图会同时点亮两项：第二项只留字重，不上底色 */
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-seg-item.active ~ .wb-seg-item.active {
+  background: none;
+  color: var(--c-ink-2);
+  font-weight: var(--type-w-regular);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-seg-item.active ~ .wb-seg-item.active b {
+  color: var(--c-ink-4);
+}
+
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-list {
+  order: 3;
+  display: flex;
+  flex-direction: column;
+  padding: 0 var(--sp-2) var(--sp-2);
+  gap: 2px;
+}
+/* 行：一条一张小卡，选中的那条浮起来 */
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards :is(.wb-row, .wb-queue-item) {
+  padding: var(--sp-3) var(--sp-3);
+  border: 0;
+  border-radius: var(--shape-base);
+  background: transparent;
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards :is(.wb-row, .wb-queue-item):hover {
+  background: var(--c-surface-2);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards :is(.wb-row, .wb-queue-item).active {
+  background: var(--c-surface);
+  box-shadow: none;
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards :is(.wb-row, .wb-queue-item).active::before {
+  content: none;
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-name,
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-qi-name {
+  font-size: var(--type-title-s);
+  line-height: var(--type-title-s-lh);
+  font-weight: var(--type-w-medium);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-last,
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-qi-text {
+  font-size: var(--type-body-s);
+  line-height: var(--type-body-s-lh);
+  color: var(--c-ink-3);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-time,
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-qi-time {
+  font-size: var(--type-label-s);
+  line-height: var(--type-label-s-lh);
+  color: var(--c-ink-4);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-sla.warn {
+  color: var(--c-danger);
+}
+
+/* ---------- 5. 会话 ---------- */
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-conv-head {
+  height: var(--m3-h-head);
+  padding: 0 var(--sp-5);
+  gap: var(--sp-3);
+  border: 0;
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-conv-avatar {
+  width: var(--m3-h-avatar);
+  height: var(--m3-h-avatar);
+  /* 头像不是按钮，不跟着全站 999 走；也否决过纯圆，统一到唯一的 16 */
+  border-radius: var(--shape-base);
+  background: var(--c-accent-soft);
+  color: var(--c-accent-deep);
+  font-size: var(--type-title-s);
+  font-weight: var(--type-w-medium);
+}
+/* M3 顶栏标题就是 title-large：22 / 500，靠尺寸不靠加粗 */
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-conv-name {
+  font-size: var(--type-title-l);
+  line-height: var(--type-title-l-lh);
+  font-weight: var(--type-w-medium);
+  letter-spacing: 0;
+}
+/* 按钮：M3 的 40 高胶囊，14 / 500 */
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-conv-actions {
+  gap: var(--sp-2);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-btn {
+  height: var(--m3-h-btn);
+  padding: 0 var(--sp-5);
+  border: 1px solid var(--c-line);
+  border-radius: var(--shape-full);
+  background: var(--c-surface);
+  font-size: var(--type-label-l);
+  line-height: var(--type-label-l-lh);
+  font-weight: var(--type-w-medium);
+  color: var(--c-ink-2);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-btn:hover {
+  background: var(--c-surface-2);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-btn.primary {
+  border-color: transparent;
+  background: var(--c-accent-soft);
+  color: var(--c-accent-deep);
+}
+/* AI 处理步骤：一条可折叠的说明，不是一块面板 */
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-steps {
+  margin: 0 var(--sp-5) var(--sp-3);
+  border: 0;
+  border-radius: var(--shape-base);
+  background: var(--c-surface-2);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-steps-head {
+  height: var(--m3-h-tab);
+  padding: 0 var(--sp-3);
+  font-size: var(--type-label-m);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-steps-body {
+  padding: 0 var(--sp-3) var(--sp-3);
+}
+
+/* 对话区降一档灰，白气泡才浮得起来（全站无阴影，只能靠 tone 分层） */
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-chat {
+  background: var(--c-surface-2);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-conv-head {
+  background: var(--c-surface);
+  border-bottom: 1px solid var(--c-line);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-composer {
+  background: var(--c-surface);
+}
+
+/* 消息：三种来源三种底色，一律给壳；间距只在这里定义一次 */
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-messages {
+  padding: var(--sp-4) var(--sp-5) var(--sp-4);
+  gap: 0;
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-msg {
+  max-width: 70%;
+}
+/* 同一个人连着说话也要有缝，否则两句话会粘成一段 */
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-msg + .wb-msg:not(.is-first) {
+  margin-top: 6px;
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-msg.is-first {
+  margin-top: var(--sp-4);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-bubble {
+  padding: 10px var(--sp-4);
+  border: 0;
+  border-radius: var(--shape-base);
+  font-size: var(--type-body-m);
+  line-height: var(--type-body-m-lh);
+}
+/* 顾客与 AI 都用白：在灰底上是一张真卡，靠左右分置区分来源 */
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-msg.customer .wb-bubble {
+  background: var(--c-surface);
+  color: var(--c-ink);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-msg.bot .wb-bubble {
+  background: var(--c-surface);
+  color: var(--c-ink-2);
+}
+/* 我们这边发的：用主色混出来的浅蓝卡，一眼看出是人接手了 */
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-msg.agent .wb-bubble {
+  background: color-mix(in srgb, var(--c-accent) 13%, var(--c-surface));
+  color: var(--c-ink);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-msg-who {
+  margin-bottom: var(--sp-1);
+  font-size: var(--type-label-s);
+  line-height: var(--type-label-s-lh);
+  color: var(--c-ink-4);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-msg-time {
+  margin-top: 6px;
+  font-size: var(--type-label-s);
+  line-height: var(--type-label-s-lh);
+  color: var(--c-ink-4);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-composer {
+  padding: var(--sp-2) var(--sp-5) var(--sp-4);
+  border-top: 1px solid var(--c-line-soft);
+}
+
+/* ---------- 6. 摘要：三张卡 ---------- */
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-case-body {
+  /* base 里是 display:block，gap 会失效，卡片必定贴死 */
+  display: flex;
+  flex-direction: column;
+  padding: var(--sp-4) var(--sp-4) var(--sp-5);
+  gap: var(--sp-3);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards :is(.wb-case-block, .wb-case-block--ticket) {
+  padding: var(--sp-4);
+  border: 0;
+  border-radius: var(--shape-base);
+  background: var(--c-surface);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-case-head {
+  height: auto;
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-case-title {
+  font-size: var(--type-title-m);
+  line-height: var(--type-title-m-lh);
+  font-weight: var(--type-w-medium);
+  letter-spacing: 0;
+  color: var(--c-ink);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-intent-chip,
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-ticket-chip {
+  height: auto;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-size: var(--type-label-s);
+  line-height: var(--type-label-s-lh);
+  font-weight: var(--type-w-regular);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-intent-chip {
+  color: var(--c-ink-4);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-ticket-chip {
+  color: var(--c-accent);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-ticket-chip::before {
+  content: "·";
+  margin: 0 var(--sp-1);
+  color: var(--c-ink-4);
+}
+
+/* 进度：五段，走到的亮 —— M3 的 segmented progress */
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-ticket-steps {
+  margin-top: var(--sp-4);
+  gap: var(--sp-1);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-ticket-step {
+  padding-top: 0;
+  gap: var(--sp-1);
+  align-items: stretch;
+  font-size: var(--type-label-s);
+  line-height: var(--type-label-s-lh);
+  text-align: center;
+  white-space: nowrap;
+  color: var(--c-ink-4);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-ticket-step::after {
+  display: none;
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-ticket-step-dot {
+  position: static;
+  width: 100%;
+  height: var(--sp-1);
+  border-radius: var(--sp-1);
+  background: var(--m3-c-tint-2);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-ticket-step.done .wb-ticket-step-dot {
+  background: var(--c-accent-soft);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-ticket-step.now .wb-ticket-step-dot {
+  background: var(--c-accent);
+  box-shadow: none;
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-ticket-step.now {
+  color: var(--c-accent-deep);
+  font-weight: var(--type-w-medium);
+}
+
+/* 诉求：摘要卡里单独一张浅底卡，跟订单卡同层 */
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-case-request {
+  margin: var(--sp-3) 0 0;
+  padding: var(--sp-3) var(--sp-4);
+  border-radius: var(--shape-base);
+  background: var(--m3-c-tint);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-case-request-k {
+  display: block;
+  margin: 0 0 var(--sp-2);
+  font-size: var(--type-label-s);
+  line-height: var(--type-label-s-lh);
+  font-weight: var(--type-w-regular);
+  letter-spacing: 0;
+  color: var(--c-ink-4);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-case-request p {
+  /* 22 在 350 宽里会断出孤字，退回 body-large，靠字号差和留白拉开层级 */
+  font-size: var(--type-body-l);
+  line-height: var(--type-body-l-lh);
+  font-weight: var(--type-w-regular);
+  letter-spacing: 0;
+  color: var(--c-ink);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-case-note {
+  display: flex;
+  margin-top: var(--sp-3);
+  gap: var(--sp-3);
+  align-items: baseline;
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-case-note > span {
+  font-size: var(--type-label-s);
+  line-height: var(--type-label-s-lh);
+  color: var(--c-ink-4);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-case-note p {
+  font-size: var(--type-body-m);
+  line-height: var(--type-body-m-lh);
+  color: var(--c-ink-2);
+}
+
+/* 关联订单：大卡里再一张 12 圆角的小卡 */
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-order-list {
+  gap: var(--sp-2);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-order-card {
+  padding: var(--sp-3) var(--sp-4);
+  border: 0;
+  border-radius: var(--shape-base);
+  background: var(--m3-c-tint);
+  gap: var(--sp-3);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-order-card:hover {
+  background: var(--m3-c-tint-2);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-order-name {
+  font-size: var(--type-title-m);
+  line-height: var(--type-title-m-lh);
+  font-weight: var(--type-w-medium);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-order-status,
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-order-status.is-open,
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-order-status.is-warn,
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-order-status.is-part,
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-order-status.is-done {
+  height: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  font-size: var(--type-label-m);
+  line-height: var(--type-label-m-lh);
+  font-weight: var(--type-w-medium);
+}
+/* 四格：标签在上、值在下；钱用 headline-medium，28 / 400 */
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-order-meta {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--sp-3) var(--sp-4);
+  margin-top: 0;
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-order-meta > span {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  min-width: 0;
+  font-size: var(--type-body-m);
+  line-height: var(--type-body-m-lh);
+  color: var(--c-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-order-meta > span::before {
+  font-family: var(--font-sans);
+  font-size: var(--type-label-s);
+  line-height: var(--type-label-s-lh);
+  font-weight: var(--type-w-regular);
+  color: var(--c-ink-4);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-order-meta > span:nth-child(1)::before { content: "订单号"; }
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-order-meta > span:nth-child(2)::before { content: "出行日期"; }
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-order-meta > span:nth-child(3)::before { content: "数量"; }
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-order-meta > span:nth-child(4)::before { content: "实付"; }
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-order-meta > span:nth-child(4) {
+  order: -1;
+  grid-column: 1 / -1;
+  font-size: var(--type-headline-m);
+  line-height: var(--type-headline-m-lh);
+  font-weight: var(--type-w-regular);
+  letter-spacing: 0;
+  color: var(--c-accent-deep);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-order-card-foot {
+  margin-top: 0;
+  font-size: var(--type-body-s);
+  line-height: var(--type-body-s-lh);
+  color: var(--c-ink-4);
+}
+/* 结论交给坐席，右栏不再写“可退多少”；脚注只剩一个入口，靠右 */
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-order-open {
+  font-size: var(--type-body-s);
+  color: var(--c-accent);
+}
+
+/* 咨询历史：同一种卡，密一点 */
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-hist-row {
+  font-size: var(--type-body-s);
+  line-height: var(--type-body-s-lh);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-case-foot {
+  border: 0;
+  background: transparent;
+}
+
+/* 意图标签不出现时（默认“咨询”），工单号前面那个分隔点不要留 */
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-summary-tags > .wb-ticket-chip:first-child::before {
+  content: none;
+}
+
+/* 托管状态行：坐在输入框上方，跟对话区一起，不单独占一条工具栏 */
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-hold-line {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding-bottom: var(--sp-1);
+  font-size: var(--type-label-m);
+  color: var(--c-ink-4);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-hold-line b {
+  font-weight: 500;
+  color: var(--c-ink-2);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-hold-line .wb-btn {
+  height: 28px;
+  padding: 0 var(--sp-3);
+  font-size: var(--type-label-s);
+}
+
+/* ---------- 输入区：一颗胶囊居中，托管按钮并排 ---------- */
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-composer {
+  gap: var(--sp-2);
+  padding: var(--sp-3) var(--sp-5) var(--sp-4);
+}
+/* 常用回复、预览条、输入框共用一条 760 中轴，左缘才对得齐 */
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-quick-wrap {
+  width: 100%;
+  max-width: 760px;
+  margin: 0 auto;
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-quick {
+  padding: 0;
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-sendbar {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  width: 100%;
+  max-width: 760px;
+  margin: 0 auto;
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-sender {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 48px;
+  padding: 0 var(--sp-1);
+  border: 0;
+  border-radius: var(--shape-full);
+  background: var(--c-surface-2);
+  box-shadow: none;
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-sender:focus-within {
+  background: var(--c-surface-2);
+  box-shadow: inset 0 0 0 2px var(--c-accent);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-sender input {
+  height: 44px;
+  font-size: var(--type-body-m);
+  line-height: var(--type-body-m-lh);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-plus {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: var(--r-circle);
+  background: none;
+  color: var(--c-ink-3);
+  font-size: 19px;
+  line-height: 1;
+  cursor: pointer;
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-plus:hover:not(:disabled) {
+  background: rgba(31, 31, 31, 0.06);
+  color: var(--c-ink);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-plus:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-send {
+  width: 36px;
+  height: 36px;
+  border-radius: var(--r-circle);
+  font-size: 16px;
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-hold-btn {
+  flex: none;
+  height: 40px;
+  padding: 0 var(--sp-4);
+}
+
+/* 待发送图片：输入框上方一排缩略图，右上角一个叉 */
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-attach-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  width: 100%;
+  max-width: 760px;
+  margin: 0 auto;
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-attach {
+  position: relative;
+  width: 64px;
+  height: 64px;
+  border-radius: var(--shape-base);
+  overflow: hidden;
+  background: var(--c-surface-2);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-attach img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-attach-x {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 18px;
+  height: 18px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: var(--r-circle);
+  background: rgba(20, 28, 40, 0.62);
+  color: #fff;
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+/* 气泡里的图：按 16 圆角切，最大 220 */
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-bubble.has-media {
+  padding: 6px 6px 8px;
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-bubble-media {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-bubble-media img {
+  display: block;
+  max-width: 220px;
+  max-height: 220px;
+  border-radius: 10px;
+  object-fit: cover;
+}
+
+/* 整块对话区接住拖拽 */
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-chat.is-dragging {
+  box-shadow: inset 0 0 0 2px var(--c-accent);
+}
+
+/* 折叠态悬停弹出的二级目录：跟着主骨架一起收窄，行高也压一档 */
+html[data-skin="gemini"] .admin-shell.admin-pro .adp-flyout {
+  width: 148px;
+  padding: 6px;
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .adp-flyout__head {
+  padding: 2px 10px 4px;
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .adp-flyout__item {
+  height: 32px;
+  padding: 0 10px;
+}
+

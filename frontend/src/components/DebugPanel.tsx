@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 
 import { api } from "../api";
+import { SkeletonList } from "./ui/Skeleton";
 import type {
   ChatDebugResponse,
   DebugEvent,
@@ -10,8 +11,8 @@ import type {
   DebugTurn,
   DebugTurnRun,
   DebugUnderstanding,
-  DemoCheck,
-  DemoScenarioTurn,
+  ShowcaseCheck,
+  ShowcaseScenarioTurn,
 } from "../types";
 
 interface Props {
@@ -19,11 +20,11 @@ interface Props {
   onClose: () => void;
   sessionId: string | null;
   refreshToken: number;
-  demoChecks: DemoCheck[];
-  demoTurn: DemoScenarioTurn | null;
-  demoStep: number | null;
-  demoMessage: string;
-  demoReply: string;
+  showcaseChecks: ShowcaseCheck[];
+  showcaseTurn: ShowcaseScenarioTurn | null;
+  showcaseStep: number | null;
+  showcaseMessage: string;
+  showcaseReply: string;
 }
 
 type TabId = "run" | "loop" | "assert" | "think" | "tools" | "state" | "raw";
@@ -134,7 +135,7 @@ function confidenceText(value: number | undefined): string {
   return `${Math.round(Math.max(0, Math.min(1, value)) * 100)}%`;
 }
 
-function expectedFor(name: string, turn: DemoScenarioTurn | null): string {
+function expectedFor(name: string, turn: ShowcaseScenarioTurn | null): string {
   if (!turn) return "";
   switch (name) {
     case "expected_tools":
@@ -216,10 +217,10 @@ function Hint({ children }: { children: ReactNode }) {
 
 function AssertionList({
   checks,
-  demoTurn,
+  showcaseTurn,
 }: {
-  checks: DemoCheck[];
-  demoTurn: DemoScenarioTurn | null;
+  checks: ShowcaseCheck[];
+  showcaseTurn: ShowcaseScenarioTurn | null;
 }) {
   if (!checks.length) {
     return <Hint>本步还没有断言结果，跑完一个演示步骤后显示。</Hint>;
@@ -227,7 +228,7 @@ function AssertionList({
   return (
     <ul className="debug-asserts">
       {checks.map((check, index) => {
-        const expected = expectedFor(check.name, demoTurn);
+        const expected = expectedFor(check.name, showcaseTurn);
         return (
           <li
             key={`${check.name}-${index}`}
@@ -746,11 +747,11 @@ export default function DebugPanel({
   onClose,
   sessionId,
   refreshToken,
-  demoChecks,
-  demoTurn,
-  demoStep,
-  demoMessage,
-  demoReply,
+  showcaseChecks,
+  showcaseTurn,
+  showcaseStep,
+  showcaseMessage,
+  showcaseReply,
 }: Props) {
   const [turns, setTurns] = useState<DebugTurn[]>([]);
   const [enabled, setEnabled] = useState(false);
@@ -810,24 +811,24 @@ export default function DebugPanel({
   // 后端 turns 最新在前：selected=0 即最新一轮。
   const selectedTurn: DebugTurn | null = turns[selected] ?? turns[0] ?? null;
   const isLatest = selected === 0;
-  const demoActive = demoChecks.length > 0 || Boolean(demoTurn);
-  const tabs = demoActive ? TABS : TABS.filter((item) => item.id !== "assert");
+  const showcaseActive = showcaseChecks.length > 0 || Boolean(showcaseTurn);
+  const tabs = showcaseActive ? TABS : TABS.filter((item) => item.id !== "assert");
 
   useEffect(() => {
     if (!tabs.some((item) => item.id === tab)) setTab("run");
   }, [tabs, tab]);
 
-  const summaryMessage = selectedTurn?.message || (isLatest ? demoMessage : "");
-  const summaryReply = selectedTurn?.reply || (isLatest ? demoReply : "");
+  const summaryMessage = selectedTurn?.message || (isLatest ? showcaseMessage : "");
+  const summaryReply = selectedTurn?.reply || (isLatest ? showcaseReply : "");
 
   const payload = useMemo(
     () => ({
       ...(selectedTurn ?? {}),
-      demo: demoActive
-        ? { step: demoStep, checks: demoChecks, message: demoMessage, reply: demoReply }
+      showcase: showcaseActive
+        ? { step: showcaseStep, checks: showcaseChecks, message: showcaseMessage, reply: showcaseReply }
         : undefined,
     }),
-    [selectedTurn, demoActive, demoStep, demoChecks, demoMessage, demoReply],
+    [selectedTurn, showcaseActive, showcaseStep, showcaseChecks, showcaseMessage, showcaseReply],
   );
 
   const writeClipboard = async (text: string): Promise<boolean> => {
@@ -874,11 +875,11 @@ export default function DebugPanel({
     if (tab === "assert") {
       return (
         <section className="debug-section">
-          <SectionTitle meta={demoStep ? `演示第 ${demoStep} 步` : undefined}>
+          <SectionTitle meta={showcaseStep ? `演示第 ${showcaseStep} 步` : undefined}>
             本步断言（expected / actual）
           </SectionTitle>
           {isLatest ? (
-            <AssertionList checks={demoChecks} demoTurn={demoTurn} />
+            <AssertionList checks={showcaseChecks} showcaseTurn={showcaseTurn} />
           ) : (
             <Hint>演示断言跟随最近一次演示步骤，切换回「最新一轮」查看。</Hint>
           )}
@@ -887,12 +888,12 @@ export default function DebugPanel({
     }
     if (loading && !turns.length) {
       return (
-        <div className="debug-skeleton" aria-label="加载中">
-          <i />
-          <i />
-          <i />
-          <i />
-        </div>
+        <SkeletonList
+          rows={4}
+          height={54}
+          label="加载中"
+          className="debug-skeleton"
+        />
       );
     }
     if (!turns.length) {
@@ -903,7 +904,7 @@ export default function DebugPanel({
           ? "过程记录已关闭"
           : "等待本轮轨迹";
       const desc = loadError
-        ? "后端过程接口接入后这里会自动显示节点、think、工具与状态；演示断言仍可查看。"
+        ? "暂无过程数据"
         : disabled
           ? "后端以 DEBUG_CONSOLE=0 启动时不记录过程轨迹。"
           : "发送一条消息或演示步骤完成后，右侧会出现本轮轨迹。";
@@ -912,9 +913,9 @@ export default function DebugPanel({
           <span className="debug-empty-icon">◌</span>
           <strong>{title}</strong>
           <p>{desc}</p>
-          {demoChecks.length ? (
+          {showcaseChecks.length ? (
             <div className="debug-empty-asserts">
-              <AssertionList checks={demoChecks} demoTurn={demoTurn} />
+              <AssertionList checks={showcaseChecks} showcaseTurn={showcaseTurn} />
             </div>
           ) : null}
         </section>
@@ -934,12 +935,12 @@ export default function DebugPanel({
       default:
         return (
           <>
-            {demoChecks.length && isLatest ? (
+            {showcaseChecks.length && isLatest ? (
               <section className="debug-section">
-                <SectionTitle meta={demoStep ? `演示第 ${demoStep} 步` : undefined}>
+                <SectionTitle meta={showcaseStep ? `演示第 ${showcaseStep} 步` : undefined}>
                   本步断言
                 </SectionTitle>
-                <AssertionList checks={demoChecks} demoTurn={demoTurn} />
+                <AssertionList checks={showcaseChecks} showcaseTurn={showcaseTurn} />
               </section>
             ) : null}
             <section className="debug-section">
@@ -971,7 +972,7 @@ export default function DebugPanel({
             <strong>对话过程</strong>
             <small>
               {turns.length ? `${turns.length} 轮轨迹` : "等待轨迹"}
-              {demoStep ? ` · 演示第 ${demoStep} 步` : ""}
+              {showcaseStep ? ` · 演示第 ${showcaseStep} 步` : ""}
             </small>
           </div>
         </div>
@@ -1046,7 +1047,7 @@ export default function DebugPanel({
         </div>
       ) : null}
 
-      {demoActive || turns.length ? (
+      {showcaseActive || turns.length ? (
         <nav className="debug-tabs" aria-label="过程分区">
           {tabs.map((item) => (
             <button
@@ -1056,7 +1057,7 @@ export default function DebugPanel({
               onClick={() => setTab(item.id)}
             >
               {item.label}
-              {item.id === "assert" && demoChecks.some((check) => !check.ok) ? (
+              {item.id === "assert" && showcaseChecks.some((check) => !check.ok) ? (
                 <i className="debug-tab-dot" />
               ) : null}
             </button>
@@ -1067,7 +1068,7 @@ export default function DebugPanel({
       <div className="debug-body">{renderBody()}</div>
       <footer className="debug-foot">
         <span>只读 · 最近 10 轮</span>
-        <span>{demoActive ? "演示会话" : "普通会话"}</span>
+        <span>{showcaseActive ? "演示会话" : "普通会话"}</span>
       </footer>
     </aside>
   );

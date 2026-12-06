@@ -2,26 +2,31 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 
 import type { User } from "../../types";
+import { Skeleton } from "../ui/Skeleton";
+import FeedbackSubmitDrawer from "../feedback/FeedbackSubmitDrawer";
 import CasePanel from "./CasePanel";
-import MessageStream from "./MessageStream";
+import MessageStream from "./MessageStream";import OrderDrawer from "./OrderDrawer";
+import OfflineGate from "./OfflineGate";
 import Rail from "./Rail";
 import SharedHeader from "./SharedHeader";
 import StatusBar from "./StatusBar";
 import TicketDrawer from "./TicketDrawer";
-import { CloseDialog, HandbackDialog } from "./WorkbenchDialogs";
+import { CloseDialog, ReassignDialog } from "./WorkbenchDialogs";
 import { matchesFilter, sortConversations } from "./listUtils";
-import { categoryOf, DEFAULT_CATEGORIES, queueRank } from "./queueCategories";
+import { categoryOf, closedToday, DEFAULT_CATEGORIES, queueRank } from "./queueCategories";
 import { useConversations } from "./useConversations";
 
 interface Props {
   user: User;
   onLogout: () => void;
-  onStatus: (status: string) => void;
+  onStatus?: (status: string) => void;
   /** 队列范围：客服看自己的（mine），管理后台看全部（all） */
   scope?: "mine" | "all";
+  /** 只读：能看全部会话，不能接管、不能发消息（开发者默认这样）。 */
+  readOnly?: boolean;
 }
 
-export default function AgentWorkbench({ user, onLogout, onStatus, scope = "mine" }: Props) {
+export default function AgentWorkbench({ user, onLogout, onStatus, scope = "mine", readOnly = false }: Props) {
   const {
     items,
     detail,
@@ -42,16 +47,27 @@ export default function AgentWorkbench({ user, onLogout, onStatus, scope = "mine
     failed,
     retry,
     close,
+    reassign,
+    retryAgentTurn,
   } = useConversations(scope, scope === "all");
   const [segment, setSegment] = useState("default");
   const [filter, setFilter] = useState("");
   const [ticketId, setTicketId] = useState<number | null>(null);
+  const [orderNo, setOrderNo] = useState<string | null>(null);
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [closeOpen, setCloseOpen] = useState(false);
-  const [handbackOpen, setHandbackOpen] = useState(false);
+  const [reassignOpen, setReassignOpen] = useState(false);
   const segmentRef = useRef(segment);
+  const lastSessionRef = useRef<string | null>(null);
 
   useEffect(() => {
-    setTicketId(null);
+    // 只在真正换会话时收起抽屉；轮询时 detail 可能短暂为 null，不能误关。
+    const sessionId = detail?.session_id ?? null;
+    if (sessionId && sessionId !== lastSessionRef.current) {
+      lastSessionRef.current = sessionId;
+      setTicketId(null);
+      setOrderNo(null);
+    }
   }, [detail?.session_id]);
 
   const visible = useMemo(() => {
@@ -59,7 +75,9 @@ export default function AgentWorkbench({ user, onLogout, onStatus, scope = "mine
       .filter((item) =>
         segment === "default"
           ? DEFAULT_CATEGORIES.includes(categoryOf(item))
-          : categoryOf(item) === segment,
+          : segment === "history"
+            ? closedToday(item)
+            : categoryOf(item) === segment,
       )
       .filter((item) => matchesFilter(item, filter));
     // 先按列表原有紧急度排序，再按分段归位（稳定排序）：待接管 > 接待中 > AI > 历史。
@@ -88,139 +106,168 @@ export default function AgentWorkbench({ user, onLogout, onStatus, scope = "mine
     if (ok) setCloseOpen(false);
   };
 
-  const confirmHandback = async (reason: string, commitments: string[]) => {
-    const ok = await handback(reason, commitments);
-    if (ok) setHandbackOpen(false);
+  const confirmReassign = async (ownerId: number) => {
+    const ok = await reassign(ownerId);
+    if (ok) setReassignOpen(false);
   };
 
-  const statusMessage = connectionLost ? "连接中断，正在重试" : error;
+  // 断线走整块遮罩（OfflineGate），顶部那条只留「这一步没成」的动作错误
+  const statusMessage = connectionLost ? "" : error;
+  const statusNode = statusMessage ? (
+    <StatusBar message={statusMessage} tone="warn" onRetry={() => void refresh()} />
+  ) : null;
   const aiCount = items.filter((item) => categoryOf(item) === "ai").length;
   const [previewStatus, setPreviewStatus] = useState(user.status);
   return (
     <div className="wb-app wb-app-cards">
-      {scope === "all" ? (
-        <header className="wb-page-title">
-          <h1>工作台</h1>
-          <span>主管视角 · 全部会话</span>
-        </header>
-      ) : (
-        <SharedHeader detail={detail} supervisor={false} items={items} agents={agents} summary={summary} />
-      )}
-      <Rail
-        user={user}
+      <SharedHeader
+        supervisor={scope === "all"}
         items={items}
-        visible={visible}
-        selectedId={selectedId}
-        onSelect={select}
-        filter={filter}
-        onFilter={setFilter}
-        segment={segment}
-        onSegment={setSegment}
-        supervisor={false}
-        groupBy="status"
-        onGroupBy={() => undefined}
-        onStatus={(next) => {
-          setPreviewStatus(next);
-          onStatus(next);
-        }}
-        status={previewStatus}
-        onLogout={onLogout}
-        loading={loading}
+        agents={agents}
+        summary={summary}
       />
-      <div className="wb-workspace">
-        <StatusBar message={statusMessage} onRetry={() => void refresh()} />
-        {detailLoading && !detail ? (
-          <main className="wb-chat">
-            <div className="wb-messages">
-              <div className="wb-skel-msg" />
-              <div className="wb-skel-msg short" />
-              <div className="wb-skel-msg" />
-            </div>
-          </main>
-        ) : detail ? (
-          <MessageStream
-            detail={detail}
-            readOnly={false}
-            busy={busy}
-            failed={failed}
-            hideSteps={scope === "all"}
-            showHead={scope === "all"}
-            onTakeover={takeover}
-            onHandback={() => {
-              clearError();
-              setHandbackOpen(true);
-            }}
-            onClose={() => {
-              clearError();
-              setCloseOpen(true);
-            }}
-            onSend={send}
-            onRetry={retry}
-          />
-        ) : (
-          <main className="wb-chat">
-            <div className="wb-chat-empty">
-              {segment === "default" && aiCount > 0 ? (
-                <>
-                  <p>暂无待接管或接待中会话</p>
-                  <p className="wb-empty-sub">AI 正在托管 {aiCount} 条会话</p>
-                  <button
-                    type="button"
-                    className="wb-btn primary"
-                    onClick={() => setSegment("ai")}
-                  >
-                    查看 AI 托管
-                  </button>
-                </>
-              ) : (
-                "选择一条会话开始"
-              )}
-            </div>
-          </main>
-        )}
-        {detail ? (
-          <CasePanel
-            detail={detail}
-            onOpenTicket={setTicketId}
-            actions={
-              <>
-                <button
-                  type="button"
-                  className="wb-btn primary"
-                  disabled={detail.tickets.length === 0}
-                  onClick={() => detail.tickets[0] && setTicketId(detail.tickets[0].id)}
-                >
-                  打开工单
-                </button>
-                {detail.handling_mode !== "closed" ? (
-                  <button
-                    type="button"
-                    className="wb-btn quiet"
-                    onClick={() => {
-                      clearError();
-                      setCloseOpen(true);
-                    }}
-                  >
-                    关闭会话
-                  </button>
-                ) : null}
-              </>
-            }
-          />
-        ) : (
-          <aside className="wb-case">
-            <div className="wb-case-body">
-              <p className="wb-empty">暂无会话信息</p>
-            </div>
-          </aside>
-        )}
+      <div className="wb-frame">
+        <Rail
+          user={user}
+          items={items}
+          visible={visible}
+          selectedId={selectedId}
+          onSelect={select}
+          filter={filter}
+          onFilter={setFilter}
+          segment={segment}
+          onSegment={setSegment}
+          supervisor={false}
+          groupBy="status"
+          onGroupBy={() => undefined}
+          onStatus={
+            onStatus
+              ? (next) => {
+                  setPreviewStatus(next);
+                  onStatus(next);
+                }
+              : undefined
+          }
+          status={previewStatus}
+          onLogout={onLogout}
+          loading={loading}
+        />
+        <div className="wb-workspace">
+          {detailLoading && !detail ? (
+            <main className="wb-chat">
+              {statusNode}
+              <div className="wb-messages">
+                <Skeleton className="wb-skel-msg" h={54} />
+                <Skeleton className="wb-skel-msg short" h={54} />
+                <Skeleton className="wb-skel-msg" h={54} />
+              </div>
+            </main>
+          ) : detail ? (
+            <MessageStream
+              detail={detail}
+              readOnly={readOnly}
+              busy={busy}
+              failed={failed}
+              hideSteps={scope === "all"}
+              showHead
+              onTakeover={takeover}
+              onHandback={() => {
+                clearError();
+                void handback();
+              }}
+              onSend={send}
+              onRetry={retry}
+              onRetryTurn={retryAgentTurn}
+              status={statusNode}
+              onReport={() => setFeedbackOpen(true)}
+            />
+          ) : (
+            <main className="wb-chat">
+              {statusNode}
+              <div className="wb-chat-empty">
+                {segment === "default" && aiCount > 0 ? (
+                  <>
+                    <p>暂无待处理或接待中会话</p>
+                    <p className="wb-empty-sub">AI 正在托管 {aiCount} 条会话</p>
+                    <button
+                      type="button"
+                      className="wb-btn primary"
+                      onClick={() => setSegment("ai")}
+                    >
+                      查看 AI 托管
+                    </button>
+                  </>
+                ) : (
+                  "选择一条会话开始"
+                )}
+              </div>
+            </main>
+          )}
+          {detail ? (
+            <CasePanel
+              detail={detail}
+              onOpenTicket={setTicketId}
+              onOpenOrder={setOrderNo}
+              actions={
+                !readOnly && detail.handling_mode !== "closed" ? (
+                  <>
+                    <button
+                      type="button"
+                      className="wb-btn"
+                      disabled={busy}
+                      onClick={() => {
+                        clearError();
+                        setReassignOpen(true);
+                      }}
+                    >
+                      转接
+                    </button>
+                    <button
+                      type="button"
+                      className="wb-btn danger"
+                      disabled={busy}
+                      onClick={() => {
+                        clearError();
+                        setCloseOpen(true);
+                      }}
+                    >
+                      关闭会话
+                    </button>
+                  </>
+                ) : undefined
+              }
+            />
+          ) : (
+            <aside className="wb-case">
+              <div className="wb-case-body">
+                <p className="wb-empty">暂无会话信息</p>
+              </div>
+            </aside>
+          )}
+        </div>
       </div>
+      <OfflineGate open={connectionLost} onRetry={() => void refresh()} />
       <TicketDrawer
         ticketId={ticketId}
         detail={detail}
         canSupervise={false}
         onClose={() => setTicketId(null)}
         onChanged={() => void refresh()}
+      />
+      <OrderDrawer
+        orderNo={orderNo}
+        detail={detail}
+        onClose={() => setOrderNo(null)}
+        onChanged={() => void refresh()}
+      />
+      <FeedbackSubmitDrawer
+        open={feedbackOpen}
+        onClose={() => setFeedbackOpen(false)}
+        source="workbench"
+        user={user}
+        detail={detail}
+        pagePath="/admin/workbench"
+        pageLabel="工作台"
       />
       <CloseDialog
         open={closeOpen}
@@ -230,12 +277,14 @@ export default function AgentWorkbench({ user, onLogout, onStatus, scope = "mine
         onCancel={() => setCloseOpen(false)}
         onConfirm={(reason, conclusion) => void confirmClose(reason, conclusion)}
       />
-      <HandbackDialog
-        open={handbackOpen}
+      <ReassignDialog
+        open={reassignOpen}
         busy={busy}
         error={error}
-        onCancel={() => setHandbackOpen(false)}
-        onConfirm={(reason, commitments) => void confirmHandback(reason, commitments)}
+        agents={agents}
+        currentOwnerId={detail?.owner?.id ?? null}
+        onCancel={() => setReassignOpen(false)}
+        onConfirm={(ownerId) => void confirmReassign(ownerId)}
       />
     </div>
   );

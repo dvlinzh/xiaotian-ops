@@ -1,0 +1,56 @@
+/* ============================================================
+   滚动条 · M3 统一规则
+   一条细胶囊浮在内容上，无轨道底色；悬停加深。
+   全站（含弹层、列表、消息流）共用这一套，不各写各的。
+   回滚：删掉 main.tsx 里对应的 import。
+   ============================================================ */
+
+:root {
+  --sb-size: 10px;
+  --sb-thumb: rgba(31, 31, 31, 0.2);
+  --sb-thumb-hover: rgba(31, 31, 31, 0.38);
+}
+
+/* 只在 Firefox 用标准属性；Chromium 一旦读到 scrollbar-width/color
+   就会忽略下面整套 ::-webkit-scrollbar，退回系统滚动条（带箭头块） */
+@supports (-moz-appearance: none) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--sb-thumb) transparent;
+  }
+}
+
+::-webkit-scrollbar {
+  width: var(--sb-size);
+  height: var(--sb-size);
+}
+
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+/* 自绘滚动条在 Windows 上默认带上下/左右箭头块，全站去掉 */
+::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+/* 两侧留 2px 透明边，露出的是 6px 的胶囊，不顶到内容 */
+::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: var(--shape-full);
+  background: var(--sb-thumb);
+  background-clip: padding-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--sb-thumb-hover);
+  background-clip: padding-box;
+}
+
+::-webkit-scrollbar-thumb:active {
+  background: rgba(31, 31, 31, 0.5);
+  background-clip: padding-box;
+}

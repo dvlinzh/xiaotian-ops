@@ -70,6 +70,8 @@ TASK_KINDS = ("refund", "")
 AUDIT_EVENT_TYPES = frozenset(
     {
         "route_decision",
+        "fast_retrieval",
+        "fast_guard",
         "screening",
         "think_decision",
         "tool_call",

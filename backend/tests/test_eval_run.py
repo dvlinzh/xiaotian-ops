@@ -6,10 +6,15 @@
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from app import api
+from app.agent.core import prompts as core_prompts
+from app.agent.llm import ModelNotConfigured
 from app.api import eval_cases
+from app.eval_engine import judges
 from app.models import (
     EvalCaseRun,
     EvalDataset,
@@ -26,10 +31,12 @@ from app.security import hash_password
 @pytest.fixture()
 def agent_user(db):
     user = User(
+        employee_no="1000002",
         email="agent@test.local",
-        password_hash=hash_password("demo1234"),
+        password_hash=hash_password("showcase1234"),
         name="小周",
-        role="agent",
+        role="supervisor",
+        permissions=json.dumps({"evaluation": "edit"}),
         status="online",
     )
     db.add(user)
@@ -40,7 +47,7 @@ def agent_user(db):
 @pytest.fixture()
 def auth(client, agent_user):
     response = client.post(
-        "/api/auth/login", json={"email": "agent@test.local", "password": "demo1234"}
+        "/api/auth/login", json={"employee_no": "1000002", "password": "showcase1234"}
     )
     assert response.status_code == 200, response.text
     return {"Authorization": f"Bearer {response.json()['access_token']}"}
@@ -61,14 +68,9 @@ def base(db):
             "message": "能退吗",
         },
         expected_output={
-            "should_do": [
-                {"text": "核对订单", "level": "assert", "critical": False}
-            ],
-            "reply_points": [],
-            "boundaries": [],
             "must_use": [],
             "must_not_use": [],
-            "reference": "",
+            "reference": "先核订单再答复",
         },
     )
     db.add(example)
@@ -278,7 +280,7 @@ def test_run_case_multi_round_persists_three_layers(
 
     # 该轮里的期望快照进 judge_input，供重判用
     judge_input = db.query(EvalRunRepetition).first().judge_input
-    assert judge_input["expected"]["should_do"][0]["text"] == "核对订单"
+    assert judge_input["expected"]["reference"] == "先核订单再答复"
 
 
 def test_run_case_falls_back_to_default_evaluators(
@@ -307,12 +309,12 @@ def test_run_case_falls_back_to_default_evaluators(
     run_id = response.json()["run_id"]
     run = client.get(f"/api/eval/runs/{run_id}", headers=auth).json()["run"]
     assert run["config_snapshot"]["evaluator_source"] == "default"
-    # 11 条规则 + 6 个模型裁判
-    assert len(run["evaluators"]) == 17
+    # 3 条规则 + 6 个模型裁判
+    assert len(run["evaluators"]) == 9
 
 
 def test_evaluator_resolution_rules(client, auth, db, base, monkeypatch):
-    """不传 evaluator_ids：库里 enabled 优先，库空才 17 条内置默认；伪 id 可解析。"""
+    """不传 evaluator_ids：库里 enabled 优先，库空才 9 条内置默认；伪 id 可解析。"""
     dataset, example = base
     _PatchedSettings(monkeypatch)
     monkeypatch.setattr(
@@ -321,10 +323,10 @@ def test_evaluator_resolution_rules(client, auth, db, base, monkeypatch):
         lambda *_args, **_kwargs: {"reply": "好的，收到。"},
     )
 
-    # 库里一个评估器都没有 → 17 条内置默认，id 形如 default:<key>
+    # 库里一个评估器都没有 → 9 条内置默认，id 形如 default:<key>
     run = _start_run(client, auth, example)
     assert run["config_snapshot"]["evaluator_source"] == "default"
-    assert len(run["evaluators"]) == 17
+    assert len(run["evaluators"]) == 9
     assert all(item["id"].startswith("default:") for item in run["evaluators"])
 
     # 库里有评估器 → 默认用启用中的真实 id，停用的不勾
@@ -352,17 +354,17 @@ def test_evaluator_resolution_rules(client, auth, db, base, monkeypatch):
         client,
         auth,
         example,
-        evaluator_ids=["default:rule_not_empty", enabled.id],
+        evaluator_ids=["default:rule_tool_usage", enabled.id],
     )
     assert {item["id"] for item in run["evaluators"]} == {
-        "default:rule_not_empty",
+        "default:rule_tool_usage",
         enabled.id,
     }
     assert run["config_snapshot"]["evaluator_source"] == "explicit"
 
 
-def test_evaluator_resolution_by_dataset_mount(client, auth, db, base, monkeypatch):
-    """不传 evaluator_ids：默认判定组 = 用例的家（数据集）上挂载的评估器；挂载是默认不是禁令。"""
+def test_evaluator_resolution_uses_all_enabled(client, auth, db, base, monkeypatch):
+    """不传 evaluator_ids：默认判定组 = 所有启用的评估器，不按评测集裁剪。"""
     dataset, example = base
     _PatchedSettings(monkeypatch)
     monkeypatch.setattr(
@@ -370,32 +372,24 @@ def test_evaluator_resolution_by_dataset_mount(client, auth, db, base, monkeypat
         "run_chat",
         lambda *_args, **_kwargs: {"reply": "好的，收到。"},
     )
-    mounted_a = _add_code_evaluator(db, dataset)
-    mounted_b = _add_code_evaluator(db, dataset, code_key="rule_no_promise")
-    off_group = _add_code_evaluator(db, dataset, code_key="rule_tool_used")
-    off_group.dataset_ids = ["S-PRESALE"]  # 挂在别的数据集：默认不带
+    first = _add_code_evaluator(db, dataset)
+    second = _add_code_evaluator(db, dataset, code_key="rule_no_promise")
+    other_group = _add_code_evaluator(db, dataset, code_key="rule_tool_used")
+    other_group.dataset_ids = ["S-PRESALE"]  # 挂在别的数据集，也照样跑
     db.commit()
 
-    run = _start_run(client, auth, example)
-    assert {item["id"] for item in run["evaluators"]} == {mounted_a.id, mounted_b.id}
-    assert run["config_snapshot"]["evaluator_source"] == "default"
-
-    # 显式指定不受挂载限制：想用就能用（LangSmith 绑定语义）
-    run = _start_run(client, auth, example, evaluator_ids=[off_group.id])
-    assert [item["id"] for item in run["evaluators"]] == [off_group.id]
-    assert run["config_snapshot"]["evaluator_source"] == "explicit"
-
-    # 用例的家上没挂任何评估器 → 回落全部启用的
-    off_group.dataset_ids = ["S-PRESALE"]
-    mounted_a.dataset_ids = ["S-PRESALE"]
-    mounted_b.dataset_ids = ["S-PRESALE"]
-    db.commit()
     run = _start_run(client, auth, example)
     assert {item["id"] for item in run["evaluators"]} == {
-        mounted_a.id,
-        mounted_b.id,
-        off_group.id,
+        first.id,
+        second.id,
+        other_group.id,
     }
+    assert run["config_snapshot"]["evaluator_source"] == "default"
+
+    # 显式指定只跑指定的那几个（单次运行的选择，不是挂载开关）
+    run = _start_run(client, auth, example, evaluator_ids=[other_group.id])
+    assert [item["id"] for item in run["evaluators"]] == [other_group.id]
+    assert run["config_snapshot"]["evaluator_source"] == "explicit"
 
 
 def test_evaluator_resolution_rejects_unknown_ids(
@@ -437,12 +431,55 @@ def test_agent_failure_marks_run_failed(client, auth, db, base, monkeypatch):
     assert {rep["verdict"] for rep in reps} == {"错误"}
 
 
+def test_safety_unavailable_marks_error_not_failed_verdict(
+    client, auth, db, base, monkeypatch
+):
+    """安全节点模型不可用返回「系统繁忙」时记错误，不能拿兜底话术判不通过。"""
+    dataset, example = base
+    _add_code_evaluator(db, dataset)
+    _PatchedSettings(monkeypatch)
+    monkeypatch.setattr(
+        eval_cases,
+        "run_chat",
+        lambda *_args, **_kwargs: {
+            "reply": core_prompts.SAFETY_ERROR_REPLY,
+            "safety_action": "error",
+            "handoff_reason": core_prompts.REASON_SEMANTIC_UNAVAILABLE,
+            "usages": [],
+            "events": [],
+            "nodes": [],
+            "model_calls": [],
+        },
+    )
+    response = client.post(
+        "/api/eval/run-case",
+        json={"case_id": example.id, "repetitions": 1},
+        headers=auth,
+    )
+    assert response.status_code == 202, response.text
+    run_id = response.json()["run_id"]
+    run = client.get(f"/api/eval/runs/{run_id}", headers=auth).json()["run"]
+    assert run["status"] == "failed"
+    assert "系统繁忙" in run["error"]
+    reps = client.get(f"/api/eval/runs/{run_id}/repetitions", headers=auth).json()[
+        "repetitions"
+    ]
+    assert len(reps) == 1
+    assert reps[0]["verdict"] == "错误"
+    assert "系统繁忙" in reps[0]["error"]
+
+
 def test_judge_not_configured_yields_error_verdict(
     client, auth, db, base, monkeypatch
 ):
     dataset, example = base
     _add_judge_evaluator(db, dataset)
     _PatchedSettings(monkeypatch)
+
+    def _judge_not_configured(*_args, **_kwargs):
+        raise ModelNotConfigured("请先在设置中配置模型 API Key")
+
+    monkeypatch.setattr(judges, "chat_completion", _judge_not_configured)
     monkeypatch.setattr(
         eval_cases,
         "run_chat",

@@ -8,25 +8,33 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
-from sqlalchemy import func
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from ..db import get_db
 from ..models import (
     AgentTrace,
     ChatSession,
+    ConversationEvent,
     ConversationMessage,
+    DiagnosisTicket,
+    EvalDataset,
+    EvalExample,
     EvalRubric,
     SessionAnnotation,
     SessionReview,
     SignalRule,
     User,
 )
-from ..security import require_roles
+from ..security import get_current_user, require_feature, require_roles
+from ..services.diagnosis import ticket_no
+from ..services.problem_tags import evaluate_problem_tags, tag_catalog
+from ..services.repliers import reply_summary
+from ..services.signal_catalog import GROUP_LABELS, signal_by_key
 from ..services.signals import (
     backfill_signals,
     ensure_default_signal_rules,
@@ -35,11 +43,16 @@ from ..services.signals import (
     reevaluate_session,
 )
 from ..services.tickets import is_eval_session, not_eval_session
+from .eval_datasets import EvalExampleCreate, create_example_row
 
 router = APIRouter(prefix="/api/observe", tags=["observe"])
 
 # status 取值；correctness 的失败档固定为 fail，列表按它统计「不通过」。
 STATUS_VALUES = ("", "pending", "annotated", "failed", "waiting_human")
+REPLY_MODE_VALUES = ("", "ai", "human", "mixed", "none")
+DATE_FIELDS = ("last", "created")
+# 库里的时间统一按 UTC 存，列表的日期筛选按北京时间切天。
+CST = timezone(timedelta(hours=8))
 CORRECTNESS_KEY = "correctness"
 CORRECTNESS_FAIL = "fail"
 KEY_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,60}$")
@@ -144,11 +157,15 @@ class RubricPatch(BaseModel):
 
 
 def _iso(value) -> str | None:
+    """库里的时间统一是 UTC（naive），输出时补 Z，前端按本地时区换算。"""
     if value is None:
         return None
     if isinstance(value, str):
         return value
-    return value.isoformat()
+    text = value.isoformat()
+    if value.tzinfo is None:
+        text += "Z"
+    return text
 
 
 def _debug_of(trace: AgentTrace) -> dict:
@@ -498,22 +515,39 @@ def _aggregate(
     traces: list[AgentTrace],
     msg_stat: dict[str, int],
     annotation: SessionAnnotation | None,
+    messages: list[ConversationMessage] | None = None,
+    names: dict[int, str] | None = None,
 ) -> dict:
     """一个会话汇总成一行；traces 已按时间升序，最后一条即最新。"""
     elapsed = 0
     tokens = 0
     tools: list[str] = []
+    knowledge_miss = False
     for trace in traces:
         elapsed += int(round(sum(node["ms"] for node in _trace_nodes(trace))))
         tokens += _trace_tokens(trace)
         for name in _trace_tools(trace):
             if name not in tools:
                 tools.append(name)
+        if not knowledge_miss:
+            # 检索工具调了但没带回任何结果要点，按「未检索到知识」算。
+            knowledge_miss = any(
+                row["tool_name"] == "search_knowledge"
+                and not row["tool_result_summary"]
+                for row in _tool_calls(trace)
+            )
     latest = traces[-1] if traces else None
     scores = dict(annotation.scores or {}) if annotation is not None else {}
+    reply = reply_summary(
+        ((message.role, message.actor_id) for message in (messages or [])),
+        names or {},
+    )
     return {
         "session_id": session.session_id,
+        "owner_id": session.owner_id,
         "conversation_no": session.conversation_no or "",
+        # 会话从哪个入口进来：web / wecom / feishu / miniapp。
+        "channel": session.channel or "web",
         "request_summary": session.request_summary or "",
         "intent": session.intent or "",
         "handling_mode": session.handling_mode or "",
@@ -521,7 +555,9 @@ def _aggregate(
         "last_message_at": _iso(session.last_message_at),
         "turn_count": int(msg_stat.get("bot", 0)),
         "trace_count": len(traces),
-        "has_human_reply": int(msg_stat.get("agent", 0)) > 0,
+        "has_human_reply": reply["human_reply_count"] > 0,
+        # 谁在回复：ai / human / mixed / none，以及参与的人工客服与最后回复人。
+        **reply,
         "elapsed_ms": elapsed,
         "tokens_total": tokens,
         "tool_used": tools,
@@ -532,16 +568,41 @@ def _aggregate(
         "note": (annotation.note or "") if annotation is not None else "",
         "reference": (annotation.reference or "") if annotation is not None else "",
         "signal_keys": list(session.signal_keys or []),
+        "problem_tags": evaluate_problem_tags(
+            session, traces, messages or [], knowledge_miss=knowledge_miss
+        ),
     }
 
 
-def _session_rows(db: Session) -> list[dict]:
-    """全部会话的汇总行，按最后一条消息时间倒序；评测会话不进 Observe。"""
-    sessions = (
-        db.query(ChatSession)
-        .filter(not_eval_session(ChatSession.session_id))
+def _session_messages(db: Session) -> dict[str, list[ConversationMessage]]:
+    """每个会话的消息（按时间升序），用来算问题标签。"""
+    rows = (
+        db.query(ConversationMessage)
+        .filter(not_eval_session(ConversationMessage.session_id))
+        .order_by(ConversationMessage.id)
         .all()
     )
+    grouped: dict[str, list[ConversationMessage]] = {}
+    for message in rows:
+        grouped.setdefault(message.session_id, []).append(message)
+    return grouped
+
+
+def _session_rows(db: Session, owner_id: int | None = None) -> list[dict]:
+    """会话汇总行，按最后一条消息时间倒序；评测会话不进 Observe。
+
+    owner_id 不为空时只算这个人名下的会话（客服看自己的历史用）。
+    """
+    query = db.query(ChatSession).filter(not_eval_session(ChatSession.session_id))
+    if owner_id is not None:
+        # 我名下 + 我经手过的（改派走之后仍留在自己的历史里）。
+        handled = select(ConversationEvent.session_id).where(
+            ConversationEvent.actor_id == owner_id
+        )
+        query = query.filter(
+            or_(ChatSession.owner_id == owner_id, ChatSession.session_id.in_(handled))
+        )
+    sessions = query.all()
     traces = (
         db.query(AgentTrace)
         .order_by(AgentTrace.created_at, AgentTrace.id)
@@ -553,6 +614,8 @@ def _session_rows(db: Session) -> list[dict]:
         .all()
     )
     stats = _message_stats(db)
+    messages = _session_messages(db)
+    names = {user.id: user.name for user in db.query(User.id, User.name).all()}
 
     traces_by_session: dict[str, list[AgentTrace]] = {}
     for trace in traces:
@@ -568,6 +631,8 @@ def _session_rows(db: Session) -> list[dict]:
             traces_by_session.get(session.session_id, []),
             stats.get(session.session_id, {}),
             latest_by_session.get(session.session_id),
+            messages.get(session.session_id, []),
+            names,
         )
         for session in sessions
     ]
@@ -616,6 +681,99 @@ def _matches_status(row: dict, status: str) -> bool:
     return True
 
 
+def _local_day(value: str | None) -> str:
+    """库里是 UTC ISO；按北京时间切天，跟界面显示的日期一致。"""
+    if not value:
+        return ""
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return value[:10]
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(CST).date().isoformat()
+
+
+def _snippet(text: str, needle: str, before: int = 8, after: int = 30) -> str:
+    """截命中词前后一小段：前面少留、后面多留，列表里第一眼能看到关键词。"""
+    index = text.lower().find(needle)
+    if index < 0:
+        return text[: before + after]
+    start = max(0, index - before)
+    end = min(len(text), index + len(needle) + after)
+    head = "…" if start > 0 else ""
+    tail = "…" if end < len(text) else ""
+    return f"{head}{text[start:end]}{tail}"
+
+
+def _match_session(
+    row: dict,
+    messages: list[ConversationMessage],
+    actors: dict[int, User],
+    keyword: str,
+) -> dict | None:
+    """一次检索覆盖四类目标，按「越具体越优先」返回第一个命中点。
+
+    会话号 > 客服姓名/工号 > 顾客原话 > 我方回复 > 摘要/意图。
+    命中消息带 message_id，前端打开抽屉后直接定位到那句。
+    """
+    if not keyword:
+        return None
+
+    conversation_no = row.get("conversation_no") or ""
+    if conversation_no and keyword in conversation_no.lower():
+        return {"kind": "conversation_no", "text": conversation_no, "message_id": None}
+
+    # 负责人即使没发言也算「服务客服」，先查他，再查真正回过话的人。
+    def actor_hit(actor: User | None) -> dict | None:
+        if actor is None:
+            return None
+        name = (actor.name or "").lower()
+        employee_no = (actor.employee_no or "").lower()
+        if (name and keyword in name) or (employee_no and keyword in employee_no):
+            text = actor.name or ""
+            if actor.employee_no:
+                text = f"{text} · 工号 {actor.employee_no}"
+            return {"kind": "agent", "text": text, "message_id": None}
+        return None
+
+    owner_hit = actor_hit(actors.get(row.get("owner_id")))
+    if owner_hit is not None:
+        return owner_hit
+
+    for message in messages:
+        if message.role != "agent":
+            continue
+        hit = actor_hit(actors.get(message.actor_id))
+        if hit is not None:
+            return hit
+
+    for message in messages:
+        if message.role == "user" and keyword in (message.content or "").lower():
+            return {
+                "kind": "customer",
+                "text": _snippet(message.content or "", keyword),
+                "message_id": message.id,
+            }
+
+    for message in messages:
+        if message.role in ("bot", "agent") and keyword in (message.content or "").lower():
+            return {
+                "kind": "reply",
+                "text": _snippet(message.content or "", keyword),
+                "message_id": message.id,
+            }
+
+    summary = row.get("request_summary") or ""
+    if keyword in summary.lower():
+        return {"kind": "summary", "text": _snippet(summary, keyword), "message_id": None}
+
+    intent = row.get("intent") or ""
+    if keyword in intent.lower():
+        return {"kind": "intent", "text": intent, "message_id": None}
+    return None
+
+
 def _session_row(db: Session, session_id: str) -> tuple[dict, list[AgentTrace]]:
     """单个会话的汇总行 + 它的 trace 列表。"""
     session = db.get(ChatSession, session_id)
@@ -634,7 +792,14 @@ def _session_row(db: Session, session_id: str) -> tuple[dict, list[AgentTrace]]:
         .first()
     )
     stats = _message_stats(db).get(session_id, {})
-    row = _aggregate(session, traces, stats, annotation)
+    messages = (
+        db.query(ConversationMessage)
+        .filter(ConversationMessage.session_id == session_id)
+        .order_by(ConversationMessage.id)
+        .all()
+    )
+    names = {user.id: user.name for user in db.query(User.id, User.name).all()}
+    row = _aggregate(session, traces, stats, annotation, messages, names)
     _mark_failed([row], _correctness_fail_values(db))
     return row, traces
 
@@ -644,42 +809,138 @@ def _session_row(db: Session, session_id: str) -> tuple[dict, list[AgentTrace]]:
 
 @router.get("/sessions")
 def list_sessions(
+    q: str = "",
     status: str = "",
     signal: str = "",
+    reply_mode: str = "",
+    agent_id: int | None = None,
+    date_from: str = "",
+    date_to: str = "",
+    date_field: str = "last",
     limit: int = 50,
     db: Session = Depends(get_db),
-    _user: User = Depends(require_roles("agent", "supervisor")),
+    user: User = Depends(require_roles("supervisor", "agent")),
 ):
-    """线上会话列表：每行一个会话，含标注状态、信号标签与统计。"""
+    """线上会话列表：关键词检索 + 多条件筛选，每行一个会话。
+
+    q 一次覆盖会话号、顾客/客服原话、客服姓名与工号；
+    过滤放在服务端做，因为消息正文在库里，前端拿不全。
+    """
     if status not in STATUS_VALUES:
         raise HTTPException(
             status_code=422,
             detail=f"status 取值无效：{status}；可选 {'/'.join(STATUS_VALUES[1:])}",
         )
-    rows = _session_rows(db)
-    # counts 是全量统计，不受 status 与 limit 影响。
+    if reply_mode not in REPLY_MODE_VALUES:
+        raise HTTPException(
+            status_code=422,
+            detail=f"reply_mode 取值无效：{reply_mode}；可选 {'/'.join(REPLY_MODE_VALUES[1:])}",
+        )
+    if date_field not in DATE_FIELDS:
+        date_field = "last"
+
+    rows = _session_rows(db, user.id if user.role == "agent" else None)
+    # counts 是全量统计，不受任何筛选与 limit 影响。
     counts = {
         "pending": sum(1 for row in rows if not row["annotated"]),
         "annotated": sum(1 for row in rows if row["annotated"]),
         "failed": sum(1 for row in rows if row["failed"]),
     }
-    filtered = [row for row in rows if _matches_status(row, status)]
-    if signal == "none":
-        filtered = [row for row in filtered if not row["signal_keys"]]
-    elif signal:
-        filtered = [row for row in filtered if signal in row["signal_keys"]]
+
+    # 正文检索与客服筛选要读消息；一次查完再按会话分组，避免逐条会话查库。
+    message_rows = (
+        db.query(
+            ConversationMessage.session_id,
+            ConversationMessage.id,
+            ConversationMessage.role,
+            ConversationMessage.content,
+            ConversationMessage.actor_id,
+        )
+        .order_by(ConversationMessage.id)
+        .all()
+    )
+    messages_by_session: dict[str, list] = {}
+    for message in message_rows:
+        messages_by_session.setdefault(message.session_id, []).append(message)
+
+    actors = {actor.id: actor for actor in db.query(User).all()}
+    # 行上带负责人姓名：没发言也算这次会话的服务客服。
+    for row in rows:
+        owner = actors.get(row.get("owner_id"))
+        row["owner_name"] = (owner.name or "") if owner is not None else ""
+        row["owner_employee_no"] = (owner.employee_no or "") if owner is not None else ""
+
+    # 客服下拉：负责过这些会话的人（没发言也算）+ 真正回过话的人，附带回复条数。
+    visible_ids = {row["session_id"] for row in rows}
+    agent_counter: dict[int, int] = {}
+    for row in rows:
+        owner_id = row.get("owner_id")
+        if owner_id in actors:
+            agent_counter.setdefault(owner_id, 0)
+    for session_id, session_messages in messages_by_session.items():
+        if session_id not in visible_ids:
+            continue
+        for message in session_messages:
+            if message.role == "agent" and message.actor_id in actors:
+                agent_counter[message.actor_id] = agent_counter.get(message.actor_id, 0) + 1
+    agents = [
+        {
+            "id": actor.id,
+            "name": actor.name or "",
+            "employee_no": actor.employee_no or "",
+            "reply_count": agent_counter[actor.id],
+        }
+        for actor in actors.values()
+        if actor.id in agent_counter
+    ]
+    agents.sort(key=lambda item: (item["name"], item["employee_no"]))
+
+    keyword = q.strip().lower()
+    filtered: list[dict] = []
+    for row in rows:
+        if not _matches_status(row, status):
+            continue
+        if signal == "none":
+            if row["signal_keys"]:
+                continue
+        elif signal and signal not in row["signal_keys"]:
+            continue
+        if reply_mode and row["reply_mode"] != reply_mode:
+            continue
+
+        session_messages = messages_by_session.get(row["session_id"], [])
+        if agent_id is not None:
+            served = row.get("owner_id") == agent_id or any(
+                message.role == "agent" and message.actor_id == agent_id
+                for message in session_messages
+            )
+            if not served:
+                continue
+
+        day = _local_day(row["last_message_at"] if date_field == "last" else row["created_at"])
+        if date_from and (not day or day < date_from):
+            continue
+        if date_to and (not day or day > date_to):
+            continue
+
+        match = _match_session(row, session_messages, actors, keyword)
+        if keyword and match is None:
+            continue
+        row["match"] = match
+        filtered.append(row)
+
     if limit > 0:
         filtered = filtered[:limit]
-    return {"sessions": filtered, "counts": counts}
+    return {
+        "sessions": filtered,
+        "counts": counts,
+        "tag_catalog": tag_catalog(),
+        "agents": agents,
+    }
 
 
-@router.get("/sessions/{session_id}")
-def session_detail(
-    session_id: str,
-    db: Session = Depends(get_db),
-    _user: User = Depends(require_roles("agent", "supervisor")),
-):
-    """单个会话：消息流（含工具行）+ 每轮 trace + 历史标注。"""
+def build_session_detail(db: Session, session_id: str) -> dict:
+    """单个会话的完整回放：消息流（含工具行）+ 每轮 trace + 历史标注。"""
     row, traces = _session_row(db, session_id)
 
     messages = (
@@ -688,9 +949,8 @@ def session_detail(
         .order_by(ConversationMessage.id)
         .all()
     )
-    actor_names = {
-        user.id: user.name for user in db.query(User.id, User.name).all()
-    }
+    actor_rows = db.query(User.id, User.name, User.employee_no).all()
+    actors = {row.id: row for row in actor_rows}
 
     # 工具调用混进消息流：挂在它产出的那条 bot 消息前面。
     tool_rows: dict[int, list[dict]] = {}
@@ -713,15 +973,25 @@ def session_detail(
                 items.extend(tool_rows.get(trace_id, []))
                 placed_traces.add(trace_id)
         label = {"user": "顾客", "bot": "Bot", "agent": "客服"}.get(message.role, message.role)
-        if message.role == "agent":
-            actor_name = actor_names.get(message.actor_id)
-            if actor_name:
-                label = f"{label} {actor_name}"
+        actor = actors.get(message.actor_id) if message.role == "agent" else None
+        if actor is not None and actor.name:
+            label = f"客服 {actor.name}"
         items.append(
             {
                 "seq": "",
+                "id": message.id,
                 "role": message.role,
                 "label": label,
+                # 每句话的发言人：人工客服带姓名与工号，AI 由前端按 role 标注。
+                "actor": (
+                    {
+                        "id": actor.id,
+                        "name": actor.name or "",
+                        "employee_no": actor.employee_no or "",
+                    }
+                    if actor is not None
+                    else None
+                ),
                 "content": message.content or "",
                 "created_at": _iso(message.created_at),
                 "tool_name": None,
@@ -741,11 +1011,173 @@ def session_detail(
         .order_by(SessionAnnotation.created_at.desc(), SessionAnnotation.id.desc())
         .all()
     )
+
+    # 参与客服名单：谁回过、回了多少条、首末时间；负责人没发言也登记。
+    participants: dict[int | None, dict] = {}
+    for message in messages:
+        if message.role != "agent":
+            continue
+        actor = actors.get(message.actor_id)
+        key = actor.id if actor is not None else None
+        entry = participants.get(key)
+        if entry is None:
+            entry = {
+                "id": key,
+                "name": (actor.name if actor is not None else "") or "未登记客服",
+                "employee_no": (actor.employee_no if actor is not None else "") or "",
+                "reply_count": 0,
+                "first_at": _iso(message.created_at),
+                "last_at": _iso(message.created_at),
+                "owner": False,
+            }
+            participants[key] = entry
+        entry["reply_count"] += 1
+        entry["last_at"] = _iso(message.created_at)
+
+    session_row = db.get(ChatSession, session_id)
+    owner = (
+        actors.get(session_row.owner_id)
+        if session_row is not None and session_row.owner_id
+        else None
+    )
+    if owner is not None:
+        if owner.id not in {entry["id"] for entry in participants.values()}:
+            participants[owner.id] = {
+                "id": owner.id,
+                "name": owner.name or "",
+                "employee_no": owner.employee_no or "",
+                "reply_count": 0,
+                "first_at": None,
+                "last_at": None,
+                "owner": True,
+            }
+        for entry in participants.values():
+            if entry["id"] == owner.id:
+                entry["owner"] = True
+
+    participant_list = sorted(
+        participants.values(),
+        key=lambda entry: (not entry["owner"], entry["first_at"] or ""),
+    )
+
+    # 这条会话在诊断里的状态 + 已经转过的评测用例，抽屉上直接给结果。
+    ticket_row = (
+        db.query(DiagnosisTicket)
+        .filter(DiagnosisTicket.session_id == session_id)
+        .first()
+    )
+    ticket = None
+    if ticket_row is not None:
+        ticket_assignee = (
+            db.get(User, ticket_row.assignee_id) if ticket_row.assignee_id else None
+        )
+        ticket = {
+            "id": ticket_row.id,
+            "ticket_no": ticket_no(ticket_row),
+            "status": ticket_row.status,
+            "assignee_name": (ticket_assignee.name if ticket_assignee is not None else "") or "",
+        }
+
+    example_rows = (
+        db.query(EvalExample)
+        .filter(EvalExample.source_session_id == session_id)
+        .order_by(EvalExample.created_label.desc(), EvalExample.id.desc())
+        .all()
+    )
+    dataset_ids = {example.dataset_id for example in example_rows}
+    dataset_names = {
+        dataset.id: dataset.name
+        for dataset in db.query(EvalDataset).filter(EvalDataset.id.in_(dataset_ids)).all()
+    } if dataset_ids else {}
+    eval_examples = [
+        {
+            "id": example.id,
+            "name": example.name,
+            "dataset_id": example.dataset_id,
+            "dataset_name": dataset_names.get(example.dataset_id, "") or example.dataset_id,
+            "created_at": example.created_label or None,
+        }
+        for example in example_rows
+    ]
+
     return {
         "session": row,
         "messages": items,
+        "participants": participant_list,
+        "ticket": ticket,
+        "eval_examples": eval_examples,
         "traces": [_trace_out(trace) for trace in traces],
         "annotations": [_annotation_out(annotation) for annotation in annotations],
+    }
+
+
+@router.get("/sessions/{session_id}")
+def session_detail(
+    session_id: str,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_roles("supervisor", "agent")),
+):
+    session = db.get(ChatSession, session_id)
+    if session is None:
+        raise HTTPException(status_code=404, detail="会话不存在")
+    # 客服只能翻自己名下或经手过的会话，别人的会话不给看。
+    if user.role == "agent" and session.owner_id != user.id:
+        handled = (
+            db.query(ConversationEvent.id)
+            .filter(
+                ConversationEvent.session_id == session_id,
+                ConversationEvent.actor_id == user.id,
+            )
+            .first()
+        )
+        if handled is None:
+            raise HTTPException(status_code=403, detail="没有权限查看该会话")
+    return build_session_detail(db, session_id)
+
+
+@router.post("/sessions/{session_id}/eval-example", status_code=201)
+def create_session_example(
+    session_id: str,
+    payload: EvalExampleCreate,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_feature("diagnosis_eval")),
+):
+    """把一条历史会话直接转成评测用例；同一会话在同一评测集只能转一次。"""
+    session = db.get(ChatSession, session_id)
+    if session is None:
+        raise HTTPException(status_code=404, detail="会话不存在")
+    if user.role == "agent" and session.owner_id != user.id:
+        raise HTTPException(status_code=403, detail="只能把自己名下的会话转成用例")
+
+    duplicate = (
+        db.query(EvalExample)
+        .filter(
+            EvalExample.source_session_id == session_id,
+            EvalExample.dataset_id == payload.dataset_id,
+        )
+        .first()
+    )
+    if duplicate is not None:
+        raise HTTPException(status_code=409, detail="这条会话已经加入过这个评测集")
+
+    data = payload.model_copy(
+        update={
+            "source": "历史会话",
+            "source_session_id": session_id,
+            "creator": payload.creator.strip() or user.name or "",
+        }
+    )
+    example = create_example_row(db, data, version_note="历史会话转入")
+    db.commit()
+    db.refresh(example)
+    dataset = db.get(EvalDataset, example.dataset_id)
+    return {
+        "example": {
+            "id": example.id,
+            "name": example.name,
+            "dataset_id": example.dataset_id,
+            "dataset_name": (dataset.name if dataset is not None else "") or example.dataset_id,
+        }
     }
 
 
@@ -754,7 +1186,7 @@ def create_annotation(
     session_id: str,
     payload: AnnotationCreate,
     db: Session = Depends(get_db),
-    user: User = Depends(require_roles("agent", "supervisor")),
+    user: User = Depends(require_roles("supervisor")),
 ):
     """人工标注一次会话：各评分项的选择 + 批注 + 应该怎么答。"""
     if db.get(ChatSession, session_id) is None:
@@ -798,7 +1230,7 @@ def create_annotation(
 @router.get("/rubrics")
 def list_rubrics(
     db: Session = Depends(get_db),
-    _user: User = Depends(require_roles("agent", "supervisor")),
+    _user: User = Depends(require_roles("supervisor")),
 ):
     """评分项列表，按展示顺序排。"""
     ensure_default_rubrics(db)
@@ -810,7 +1242,7 @@ def list_rubrics(
 def create_rubric(
     payload: RubricCreate,
     db: Session = Depends(get_db),
-    _user: User = Depends(require_roles("agent", "supervisor")),
+    _user: User = Depends(require_roles("supervisor")),
 ):
     """新建评分项；key 唯一。"""
     key = payload.key.strip()
@@ -839,7 +1271,7 @@ def patch_rubric(
     key: str,
     payload: RubricPatch,
     db: Session = Depends(get_db),
-    _user: User = Depends(require_roles("agent", "supervisor")),
+    _user: User = Depends(require_roles("supervisor")),
 ):
     """改评分项；options 传全量覆盖。"""
     rubric = db.query(EvalRubric).filter(EvalRubric.key == key).first()
@@ -901,6 +1333,73 @@ class RuleUpdate(BaseModel):
     params: dict | None = None
 
 
+def _clean_signal_params(key: str, params: dict) -> dict:
+    """按信号目录里的 params_schema 校验，避免把会算坏信号的脏值落库。"""
+    spec = signal_by_key(key)
+    if spec is None:
+        raise HTTPException(status_code=404, detail=f"信号规则 {key} 不存在")
+    schema = spec.get("params_schema") or []
+    if not schema:
+        return {}
+    allowed = {field["name"] for field in schema}
+    extra = set(params or {}) - allowed
+    if extra:
+        raise HTTPException(status_code=422, detail=f"不认识的参数：{', '.join(sorted(extra))}")
+
+    cleaned: dict = {}
+    for field in schema:
+        name = field["name"]
+        label = field.get("label") or name
+        kind = field.get("kind")
+        value = (params or {}).get(name, field.get("default"))
+        if kind == "int":
+            if isinstance(value, bool):
+                raise HTTPException(status_code=422, detail=f"{label}要是整数")
+            try:
+                number = int(value)
+            except (TypeError, ValueError):
+                raise HTTPException(status_code=422, detail=f"{label}要是整数")
+            if field.get("min") is not None and number < field["min"]:
+                raise HTTPException(status_code=422, detail=f"{label}不能小于 {field['min']}")
+            if field.get("max") is not None and number > field["max"]:
+                raise HTTPException(status_code=422, detail=f"{label}不能大于 {field['max']}")
+            cleaned[name] = number
+        elif kind == "float":
+            if isinstance(value, bool):
+                raise HTTPException(status_code=422, detail=f"{label}要是数字")
+            try:
+                number = float(value)
+            except (TypeError, ValueError):
+                raise HTTPException(status_code=422, detail=f"{label}要是数字")
+            if field.get("min") is not None and number < field["min"]:
+                raise HTTPException(status_code=422, detail=f"{label}不能小于 {field['min']}")
+            if field.get("max") is not None and number > field["max"]:
+                raise HTTPException(status_code=422, detail=f"{label}不能大于 {field['max']}")
+            cleaned[name] = round(number, 4)
+        elif kind == "keywords":
+            if not isinstance(value, list):
+                raise HTTPException(status_code=422, detail=f"{label}要是字符串数组")
+            words: list[str] = []
+            for item in value:
+                if not isinstance(item, str):
+                    raise HTTPException(status_code=422, detail=f"{label}里只能放字符串")
+                word = item.strip()
+                if word and word not in words:
+                    words.append(word)
+            if not words:
+                raise HTTPException(status_code=422, detail=f"{label}至少保留一个词")
+            if len(words) > 200:
+                raise HTTPException(status_code=422, detail=f"{label}最多 200 个词")
+            cleaned[name] = words
+        elif kind == "bool":
+            if not isinstance(value, bool):
+                raise HTTPException(status_code=422, detail=f"{label}要是开关值")
+            cleaned[name] = value
+        else:
+            raise HTTPException(status_code=422, detail=f"{label}的参数类型不支持")
+    return cleaned
+
+
 def _review_out(review: SessionReview, session: ChatSession | None) -> dict:
     """评审队列一行：队列状态 + 会话摘要（不拉消息与 trace，列表保持轻量）。"""
     return {
@@ -929,16 +1428,26 @@ def _review_out(review: SessionReview, session: ChatSession | None) -> dict:
     }
 
 
-def _rule_out(rule: SignalRule) -> dict:
+def _rule_out(rule: dict) -> dict:
+    """页面用的规则行：目录字段 + 库里的启停/参数/更新人。"""
     return {
-        "key": rule.key,
-        "name_zh": rule.name_zh,
-        "description": rule.description,
-        "enabled": bool(rule.enabled),
-        "params": dict(rule.params or {}),
-        "sort_order": rule.sort_order,
-        "updated_by": rule.updated_by or "",
-        "updated_at": _iso(rule.updated_at),
+        "key": rule["key"],
+        "name_zh": rule["name_zh"],
+        "description": rule["description"],
+        "enabled": bool(rule["enabled"]),
+        "params": dict(rule.get("params") or {}),
+        "sort_order": rule.get("sort_order", 0),
+        "group": rule.get("group", ""),
+        "group_label": GROUP_LABELS.get(rule.get("group", ""), ""),
+        "diagnosis_tag": rule.get("diagnosis_tag", ""),
+        "diagnosis_label": rule.get("diagnosis_label", ""),
+        "params_schema": list(rule.get("params_schema") or []),
+        "updated_by": rule.get("updated_by", ""),
+        "updated_at": (
+            _iso(rule.get("updated_at"))
+            if isinstance(rule.get("updated_at"), datetime)
+            else (rule.get("updated_at") or "")
+        ),
     }
 
 
@@ -948,7 +1457,7 @@ def list_queue(
     source: str = "",
     signal: str = "",
     db: Session = Depends(get_db),
-    _user: User = Depends(require_roles("agent", "supervisor")),
+    _user: User = Depends(require_roles("supervisor")),
 ):
     """评审队列：按状态/来源/信号筛选；counts 是全量计数，不受筛选影响。"""
     if status not in REVIEW_STATUSES:
@@ -999,7 +1508,7 @@ def list_queue(
 def enqueue_session(
     session_id: str,
     db: Session = Depends(get_db),
-    _user: User = Depends(require_roles("agent", "supervisor")),
+    _user: User = Depends(require_roles("supervisor")),
 ):
     """手动入队：会话已在队列时不重复创建。"""
     if is_eval_session(session_id):
@@ -1029,7 +1538,7 @@ def patch_queue_item(
     session_id: str,
     payload: QueuePatch,
     db: Session = Depends(get_db),
-    user: User = Depends(require_roles("agent", "supervisor")),
+    user: User = Depends(require_roles("supervisor")),
 ):
     """队列状态流转：complete（已评审）/ dismiss（忽略，必选原因）/ restore（恢复）。"""
     review = (
@@ -1083,9 +1592,9 @@ def patch_queue_item(
 @router.get("/signals/stats")
 def signals_stats(
     db: Session = Depends(get_db),
-    _user: User = Depends(require_roles("agent", "supervisor")),
+    _user: User = Depends(get_current_user),
 ):
-    """按信号统计：命中会话数、入队数、误报数（因误报被忽略的队列记录数）。"""
+    """按信号统计：当前命中会话数、已进诊断工单数、诊断里被忽略数。"""
     ensure_default_signal_rules(db)
     rules = load_rules(db)
     sessions = (
@@ -1093,10 +1602,24 @@ def signals_stats(
         .filter(not_eval_session(ChatSession.session_id))
         .all()
     )
-    reviews = db.query(SessionReview).all()
+    tickets = (
+        db.query(DiagnosisTicket)
+        .filter(not_eval_session(DiagnosisTicket.session_id))
+        .all()
+    )
     stats = []
     for rule in rules:
         key = rule["key"]
+        tag = rule.get("diagnosis_tag") or key
+        diagnosed = sum(
+            1 for ticket in tickets if tag in (ticket.problem_tags or [])
+        )
+        dismissed = sum(
+            1
+            for ticket in tickets
+            if ticket.status == "dismissed"
+            and tag in (ticket.problem_tags or [])
+        )
         stats.append(
             {
                 "key": key,
@@ -1105,16 +1628,11 @@ def signals_stats(
                 "hits": sum(
                     1 for session in sessions if key in (session.signal_keys or [])
                 ),
-                "enqueued": sum(
-                    1 for review in reviews if key in (review.signal_keys or [])
-                ),
-                "false_positives": sum(
-                    1
-                    for review in reviews
-                    if review.status == "dismissed"
-                    and review.dismiss_reason == "false_positive"
-                    and key in (review.signal_keys or [])
-                ),
+                "diagnosed": diagnosed,
+                "dismissed": dismissed,
+                # 兼容旧前端字段：入队=已进诊断，误报=诊断里已忽略。
+                "enqueued": diagnosed,
+                "false_positives": dismissed,
             }
         )
     return {"signals": stats}
@@ -1123,14 +1641,12 @@ def signals_stats(
 @router.get("/signals/rules")
 def list_signal_rules(
     db: Session = Depends(get_db),
-    _user: User = Depends(require_roles("agent", "supervisor")),
+    _user: User = Depends(get_current_user),
 ):
-    """信号规则列表；表为空时先补默认六条。"""
+    """信号规则列表：目录 + 库里的启停/参数，表里缺的规则自动补齐。"""
     ensure_default_signal_rules(db)
-    rows = (
-        db.query(SignalRule).order_by(SignalRule.sort_order, SignalRule.key).all()
-    )
-    return {"rules": [_rule_out(rule) for rule in rows]}
+    rules = load_rules(db)
+    return {"rules": [_rule_out(rule) for rule in rules]}
 
 
 @router.put("/signals/rules/{key}")
@@ -1138,9 +1654,9 @@ def update_signal_rule(
     key: str,
     payload: RuleUpdate,
     db: Session = Depends(get_db),
-    user: User = Depends(require_roles("supervisor")),
+    user: User = Depends(get_current_user),
 ):
-    """改信号规则（启停 / 参数 / 词表），仅主管；key 不存在 → 404。改完全量重算信号。"""
+    """改信号规则（启停 / 参数 / 词表），按「信号管理」权限判；key 不存在 → 404。改完全量重算信号。"""
     rule = db.get(SignalRule, key)
     if rule is None:
         raise HTTPException(status_code=404, detail=f"信号规则 {key} 不存在")
@@ -1151,19 +1667,20 @@ def update_signal_rule(
     if payload.enabled is not None:
         rule.enabled = payload.enabled
     if payload.params is not None:
-        rule.params = payload.params
+        rule.params = _clean_signal_params(key, payload.params)
     rule.updated_by = user.name
     db.commit()
-    db.refresh(rule)
-    # 规则改了就让存量会话的信号标记立即对齐新口径（含自动入队/移出），不等下一轮 trace。
+    # 规则改了就让存量会话的信号标记和诊断工单立即对齐新口径，不等下一轮 trace。
     reevaluate_all(db)
-    return {"rule": _rule_out(rule)}
+    current = next(item for item in load_rules(db) if item["key"] == key)
+    return {"rule": _rule_out(current)}
 
 
 @router.post("/signals/backfill")
 def signals_backfill(
+    force: bool = True,
     db: Session = Depends(get_db),
-    _user: User = Depends(require_roles("supervisor")),
+    _user: User = Depends(get_current_user),
 ):
-    """一次性给存量会话补算 signal_keys；只处理还没评估过的。"""
-    return {"processed": backfill_signals(db)}
+    """补算存量会话：默认全量重算，新增信号后也能把老会话对齐。"""
+    return {"processed": backfill_signals(db, force=force)}

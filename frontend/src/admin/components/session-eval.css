@@ -1,0 +1,394 @@
+/* 历史会话 → 新建评测用例。
+ * 统一浮层：白卡、16 圆角、无描边、无阴影；用面色和留白分层。
+ * 左侧只读会话，右侧共用 ExampleForm。
+ */
+
+.admin-shell.admin-pro .ops-page .sed {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+}
+
+.admin-shell.admin-pro .ops-page .sed__mask {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: rgba(16, 24, 40, 0.38);
+  cursor: default;
+}
+
+.admin-shell.admin-pro .ops-page .sed__card {
+  position: relative;
+  width: min(1120px, calc(100vw - 48px));
+  height: min(820px, calc(100vh - 48px));
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--c-surface);
+  border-radius: var(--r-lg);
+}
+
+.admin-shell.admin-pro .ops-page .sed__head {
+  flex: none;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--sp-4);
+  padding: 22px 24px 14px;
+}
+
+.admin-shell.admin-pro .ops-page .sed__heading {
+  min-width: 0;
+}
+
+.admin-shell.admin-pro .ops-page .sed__eyebrow {
+  display: block;
+  margin-bottom: 4px;
+  font-size: var(--fs-11);
+  line-height: 1.4;
+  letter-spacing: 0.08em;
+  color: var(--c-ink-3);
+}
+
+.admin-shell.admin-pro .ops-page .sed__head h2 {
+  margin: 0;
+  font-size: var(--fs-17);
+  line-height: 1.4;
+  font-weight: 600;
+  color: var(--c-ink);
+}
+
+.admin-shell.admin-pro .ops-page .sed__sub {
+  margin: 4px 0 0;
+  font-size: var(--fs-12);
+  line-height: 1.6;
+  color: var(--c-ink-3);
+}
+
+.admin-shell.admin-pro .ops-page .sed__close {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--c-ink-3);
+  cursor: pointer;
+}
+
+.admin-shell.admin-pro .ops-page .sed__close:hover {
+  background: var(--c-surface-2);
+  color: var(--c-ink);
+}
+
+.admin-shell.admin-pro .ops-page .sed__close svg {
+  width: 16px;
+  height: 16px;
+}
+
+.admin-shell.admin-pro .ops-page .sed__body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 340px minmax(0, 1fr);
+  gap: 24px;
+  padding: 4px 24px 20px;
+  overflow: hidden;
+}
+
+/* ---------- 左：会话原文 ---------- */
+
+.admin-shell.admin-pro .ops-page .sed__source {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  border-radius: var(--r-lg);
+  background: var(--c-surface-2);
+}
+
+.admin-shell.admin-pro .ops-page .sed__source-head {
+  flex: none;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.admin-shell.admin-pro .ops-page .sed__source-head h3,
+.admin-shell.admin-pro .ops-page .sed__form-head h3 {
+  margin: 0;
+  font-size: var(--fs-13);
+  line-height: 1.5;
+  font-weight: 600;
+  color: var(--c-ink);
+}
+
+.admin-shell.admin-pro .ops-page .sed__source-head p,
+.admin-shell.admin-pro .ops-page .sed__form-head p {
+  margin: 2px 0 0;
+  font-size: var(--fs-11);
+  line-height: 1.5;
+  color: var(--c-ink-3);
+}
+
+.admin-shell.admin-pro .ops-page .sed__source-tools {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.admin-shell.admin-pro .ops-page .sed__textbtn {
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: var(--c-ink-3);
+  font: inherit;
+  font-size: var(--fs-11);
+  cursor: pointer;
+}
+
+.admin-shell.admin-pro .ops-page .sed__textbtn:hover {
+  color: var(--c-accent-deep);
+}
+
+.admin-shell.admin-pro .ops-page .sed__source .ftip-host {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.admin-shell.admin-pro .ops-page .sed__transcript {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding-right: 4px;
+  scrollbar-width: thin;
+}
+
+.admin-shell.admin-pro .ops-page .sed__transcript::-webkit-scrollbar {
+  width: 6px;
+}
+
+.admin-shell.admin-pro .ops-page .sed__transcript::-webkit-scrollbar-thumb {
+  border-radius: var(--r-pill);
+  background: var(--c-line-strong);
+}
+
+.admin-shell.admin-pro .ops-page .sed__transcript::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.admin-shell.admin-pro .ops-page .sed__line {
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: start;
+}
+
+.admin-shell.admin-pro .ops-page .sed__speaker {
+  padding-top: 1px;
+  font-size: 10px;
+  line-height: 1.6;
+  font-weight: 600;
+  color: var(--c-ink-3);
+  white-space: nowrap;
+}
+
+.admin-shell.admin-pro .ops-page .sed__line p {
+  grid-column: 2;
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.7;
+  color: var(--c-ink-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.admin-shell.admin-pro .ops-page .sed__line.is-current {
+  margin: 0 -10px;
+  padding: 8px 10px;
+  border-radius: var(--r-md);
+  background: var(--c-surface);
+}
+
+.admin-shell.admin-pro .ops-page .sed__line.is-current p {
+  color: var(--c-ink);
+}
+
+.admin-shell.admin-pro .ops-page .sed__current {
+  grid-column: 3;
+  padding-top: 2px;
+  font-size: 10px;
+  line-height: 1.5;
+  color: var(--c-accent-deep);
+  white-space: nowrap;
+}
+
+.admin-shell.admin-pro .ops-page .sed__editor {
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 0;
+  padding: 12px;
+  resize: none;
+  border: 1px solid transparent;
+  border-radius: var(--r-md);
+  background: var(--c-surface);
+  color: var(--c-ink-2);
+  font: inherit;
+  font-size: 12.5px;
+  line-height: 1.75;
+  outline: none;
+}
+
+.admin-shell.admin-pro .ops-page .sed__editor:focus {
+  border-color: var(--c-accent-tint);
+  box-shadow: 0 0 0 3px var(--c-focus);
+}
+
+.admin-shell.admin-pro .ops-page .sed__source-foot {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 10.5px;
+  line-height: 1.5;
+  color: var(--c-ink-4);
+}
+
+.admin-shell.admin-pro .ops-page .sed__source-foot span + span::before {
+  content: "·";
+  margin-right: 12px;
+  color: var(--c-line-strong);
+}
+
+/* ---------- 右：用例表单 ---------- */
+
+.admin-shell.admin-pro .ops-page .sed__form {
+  min-height: 0;
+  overflow-y: auto;
+  padding: 16px 4px 16px 0;
+  scrollbar-width: thin;
+}
+
+.admin-shell.admin-pro .ops-page .sed__form-head {
+  margin-bottom: 14px;
+}
+
+.admin-shell.admin-pro .ops-page .sed__form .exf {
+  gap: 14px;
+}
+
+.admin-shell.admin-pro .ops-page .sed__form .exf-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px 16px;
+}
+
+.admin-shell.admin-pro .ops-page .sed__form .exf-field__label {
+  font-size: var(--fs-11);
+  color: var(--c-ink-3);
+}
+
+.admin-shell.admin-pro .ops-page .sed__form .exf-field__label em {
+  font-size: var(--fs-11);
+  color: var(--c-ink-4);
+}
+
+.admin-shell.admin-pro .ops-page .sed__form .exf-field__hint {
+  font-size: var(--fs-11);
+  line-height: 1.5;
+}
+
+.admin-shell.admin-pro .ops-page .sed__form .exf-check__title {
+  color: var(--c-ink-2);
+}
+
+.admin-shell.admin-pro .ops-page .sed__foot {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-4);
+  padding: 0 24px 22px;
+}
+
+.admin-shell.admin-pro .ops-page .sed__foot-note {
+  min-width: 0;
+  margin: 0;
+  font-size: var(--fs-11);
+  line-height: 1.5;
+  color: var(--c-ink-3);
+}
+
+.admin-shell.admin-pro .ops-page .sed__foot-note.is-error {
+  color: var(--c-danger);
+}
+
+.admin-shell.admin-pro .ops-page .sed__actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+@media (max-width: 1080px) {
+  .admin-shell.admin-pro .ops-page .sed {
+    padding: 16px;
+  }
+
+  .admin-shell.admin-pro .ops-page .sed__card {
+    width: calc(100vw - 32px);
+    height: calc(100vh - 32px);
+  }
+
+  .admin-shell.admin-pro .ops-page .sed__body {
+    grid-template-columns: 300px minmax(0, 1fr);
+    gap: 16px;
+    padding-right: 16px;
+    padding-left: 16px;
+  }
+
+  .admin-shell.admin-pro .ops-page .sed__head,
+  .admin-shell.admin-pro .ops-page .sed__foot {
+    padding-right: 16px;
+    padding-left: 16px;
+  }
+}
+
+@media (max-width: 860px) {
+  .admin-shell.admin-pro .ops-page .sed__body {
+    grid-template-columns: minmax(0, 1fr);
+    overflow-y: auto;
+  }
+
+  .admin-shell.admin-pro .ops-page .sed__source {
+    min-height: 300px;
+    max-height: 360px;
+  }
+
+  .admin-shell.admin-pro .ops-page .sed__form {
+    overflow: visible;
+    padding-right: 0;
+  }
+
+  .admin-shell.admin-pro .ops-page .sed__form .exf-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

@@ -1,6 +1,6 @@
 # 合作联系方式
 
-> 示例联系方式 · 非真实数据，仅用于 demo。
+> 示例联系方式 · 非真实数据，仅用于 showcase。
 
 - 项目组邮箱：partner@ttzm.example.com
 - 项目组微信：ttzm-partner

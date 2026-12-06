@@ -23,7 +23,7 @@ class ConversationRulesIn(BaseModel):
 def get_conversation_rules(
     db: Session = Depends(get_db),
     # 客服可读（只读展示），只有主管能改阈值。
-    user: User = Depends(require_roles("agent", "supervisor")),
+    user: User = Depends(require_roles("supervisor")),
 ):
     return rules_service.rules_out(db)
 

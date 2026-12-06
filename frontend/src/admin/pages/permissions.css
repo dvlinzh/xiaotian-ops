@@ -1,379 +1,48 @@
-/* 权限页：权限矩阵 / 成员管理 / 操作审计从上到下平铺。
-   白底、1px 边、8px 圆角、无阴影；表格 12.5px、单元格紧凑。 */
+/* 操作审计页：只写审计表的列与状态，面板/工具条/分页由 ListManager 提供。 */
 
 .admin-shell .adm-page.permissions-page {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 14px;
 }
 
-.admin-shell .permissions-page .perm-tag {
-  padding: 1px 7px;
-  border-radius: 5px;
-  background: #f2f4f7;
-  color: var(--ink-3);
-  font-size: 11.5px;
+.admin-shell .adm-page.permissions-page > .adm-page-head--rule {
+  margin-bottom: 0;
 }
 
-.admin-shell .permissions-page .adm-page-head {
-  margin: 0;
-  justify-content: flex-start;
-}
-
-.admin-shell .perm-edit-hint {
-  font-size: 11.5px;
-  color: var(--ink-3);
-}
-
-/* 三个平铺面板 */
-.admin-shell .perm-panel {
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: #fff;
-  overflow: hidden;
-}
-
-.admin-shell .perm-panel__head {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 9px 14px;
-  border-bottom: 1px solid var(--line);
-}
-
-.admin-shell .perm-panel__head h2 {
-  margin: 0;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--ink);
-}
-
-.admin-shell .perm-panel__hint {
-  font-size: 11.5px;
-  color: var(--ink-3);
-}
-
-.admin-shell .perm-panel__actions {
-  margin-left: auto;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-/* ---------- 权限矩阵 ---------- */
-.admin-shell .perm-matrix {
-  table-layout: fixed;
-  font-size: 12.5px;
-}
-
-.admin-shell .perm-matrix th,
-.admin-shell .perm-matrix td {
-  text-align: center;
+.admin-shell .perm-audit th,
+.admin-shell .perm-audit td {
   vertical-align: middle;
 }
 
-.admin-shell .perm-matrix thead th {
-  padding: 7px 10px;
-  font-size: 11.5px;
-  font-weight: 500;
-  color: var(--ink-3);
-  background: #fafbfc;
-  border-bottom: 1px solid var(--line);
-  white-space: nowrap;
-}
-
-.admin-shell .perm-matrix thead th:first-child {
-  text-align: left;
-  padding-left: 14px;
-}
-
-.admin-shell .perm-matrix tbody td {
-  padding: 4px 10px;
-  border-bottom: 1px solid var(--line-soft);
-}
-
-.admin-shell .perm-matrix tbody tr:last-child td,
-.admin-shell .perm-matrix tbody tr:last-child th {
-  border-bottom: 0;
-}
-
-.admin-shell .perm-matrix .perm-who {
-  padding: 6px 14px;
-  text-align: left;
-  font-size: 12.5px;
-  font-weight: 500;
-  color: var(--ink);
-  white-space: nowrap;
-}
-
-.admin-shell .perm-who__role {
-  margin-left: 8px;
-  font-size: 11.5px;
-  font-weight: 400;
-  color: var(--ink-3);
-}
-
-.admin-shell .perm-row--sup .perm-who,
-.admin-shell .perm-row--sup td {
-  background: #fafbfc;
-}
-
-.admin-shell .perm-level {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 22px;
-  height: 22px;
-  padding: 0;
-  border: 0;
-  border-radius: 5px;
-  background: transparent;
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 1;
-  color: var(--ink-3);
-}
-
-.admin-shell .perm-level--edit {
-  color: var(--accent-deep);
-}
-
-.admin-shell .perm-level--read {
-  font-size: 7px;
-  color: var(--ink-3);
-}
-
-.admin-shell .perm-level--none {
-  color: var(--ink-4);
-}
-
-/* 编辑态：单元格是可点击按钮，给出可点的边界与 hover */
-.admin-shell .perm-cell--editable .perm-level {
-  border: 1px solid var(--line);
-  background: #fff;
-  cursor: pointer;
-}
-
-.admin-shell .perm-cell--editable .perm-level:hover {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-  color: var(--accent-deep);
-}
-
-.admin-shell .perm-legend {
-  margin: 0;
-  padding: 6px 14px 10px;
-  font-size: 11.5px;
-  color: var(--ink-3);
-}
-
-/* ---------- 成员管理 ---------- */
-.admin-shell .perm-members {
-  font-size: 12.5px;
-}
-
-.admin-shell .perm-members thead th {
-  padding: 7px 14px;
-  font-size: 11.5px;
-  font-weight: 500;
-  color: var(--ink-3);
-  background: #fafbfc;
-  border-bottom: 1px solid var(--line);
-  white-space: nowrap;
-}
-
-.admin-shell .perm-members tbody td {
-  padding: 6px 14px;
-  font-size: 12.5px;
-  line-height: 1.45;
-  border-bottom: 1px solid var(--line-soft);
-  vertical-align: middle;
-}
-
-.admin-shell .perm-members tbody tr:last-child td {
-  border-bottom: 0;
-}
-
-.admin-shell .perm-members tbody tr:hover td {
-  background: #fafbfc;
-}
-
-.admin-shell .perm-person {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 10px;
-  min-width: 0;
-}
-
-.admin-shell .perm-person__name {
-  color: var(--ink);
-  font-weight: 500;
-  white-space: nowrap;
-}
-
-.admin-shell .perm-person__mail {
-  font-size: 11.5px;
-  color: var(--ink-3);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.admin-shell .perm-role {
-  color: var(--ink-2);
-}
-
-.admin-shell .perm-member-active {
-  color: var(--ink-3);
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-
-.admin-shell .perm-member-actions {
-  text-align: right;
-  white-space: nowrap;
-}
-
-.admin-shell .perm-member-actions .adm-btn {
-  height: 24px;
-  padding: 0 8px;
-  font-size: 12px;
-}
-
-.admin-shell .perm-member-actions .adm-btn + .adm-btn {
-  margin-left: 4px;
-}
-
-.admin-shell .perm-btn-danger {
-  color: var(--danger) !important;
-}
-
-.admin-shell .perm-add-cell {
-  display: flex;
-  gap: 8px;
-}
-
-.admin-shell .perm-add-cell .adm-input {
-  height: 28px;
-  width: 130px;
-}
-
-.admin-shell .perm-add-select {
-  height: 28px;
-  width: 84px;
-}
-
-/* ---------- 操作审计 ---------- */
+/* 结果列：表头与单元格同一右基线，否则表头看着像贴在中缝 */
 .admin-shell .perm-audit {
-  font-size: 12.5px;
+  table-layout: fixed;
+  width: 100%;
 }
-
-.admin-shell .perm-audit thead th {
-  padding: 7px 14px;
-  font-size: 11.5px;
-  font-weight: 500;
-  color: var(--ink-3);
-  background: #fafbfc;
-  border-bottom: 1px solid var(--line);
-  white-space: nowrap;
-}
-
-.admin-shell .perm-audit tbody td {
-  padding: 6px 14px;
-  font-size: 12.5px;
-  line-height: 1.45;
-  border-bottom: 1px solid var(--line-soft);
-  vertical-align: middle;
-}
-
-.admin-shell .perm-audit tbody tr:last-child td {
-  border-bottom: 0;
+.admin-shell.admin-pro .perm-audit thead th:last-child,
+.admin-shell.admin-pro .perm-audit tbody td:last-child {
+  text-align: right !important;
 }
 
 .admin-shell .perm-audit-time {
-  color: var(--ink-3);
+  color: var(--muted);
+  font-size: 12px;
   white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-
-.admin-shell .perm-audit tbody td:nth-child(2),
-.admin-shell .perm-audit tbody td:nth-child(3) {
-  white-space: nowrap;
-  color: var(--ink-2);
 }
 
 .admin-shell .perm-audit-target {
-  color: var(--ink-2);
-}
-
-.admin-shell .perm-audit .num {
-  text-align: right;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .admin-shell .perm-audit-note {
-  font-size: 11.5px;
-  color: var(--ink-3);
-}
-
-/* ---------- 分页条（审计面板底栏） ---------- */
-.admin-shell .perm-pager {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 8px 14px;
-  border-top: 1px solid var(--line);
+  color: var(--muted);
   font-size: 12px;
-  color: var(--ink-3);
 }
 
-.admin-shell .perm-pager__btns {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.admin-shell .perm-pager__nav {
-  height: 26px;
-  padding: 0 10px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: #fff;
-  color: var(--ink-2);
-  font-size: 12px;
-  cursor: pointer;
-}
-
-.admin-shell .perm-pager__nav:hover:not(:disabled) {
-  background: var(--line-soft);
-  color: var(--ink);
-}
-
-.admin-shell .perm-pager__nav:disabled {
-  opacity: 0.45;
-  cursor: default;
-}
-
-.admin-shell .perm-pager__num {
-  min-width: 26px;
-  height: 26px;
-  padding: 0 6px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--ink-2);
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-  cursor: pointer;
-}
-
-.admin-shell .perm-pager__num:hover {
-  background: var(--line-soft);
-}
-
-.admin-shell .perm-pager__num.is-active {
-  background: var(--accent-soft);
-  color: var(--accent-deep);
-  font-weight: 600;
+.admin-shell .perm-audit-row--fail td {
+  background: var(--c-danger-soft);
 }

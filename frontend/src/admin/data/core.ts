@@ -28,7 +28,7 @@ export const HOURLY_SHAPE = [
 
 /** 日历热力色阶阈值与填充色 */
 export const LEVEL_MAX = [240, 270, 300, 340];
-export const LEVEL_FILL = ["#dfe9f4", "#c3d8ec", "#9dbfdf", "#6e9bc7", "#3b6ea8"];
+export const LEVEL_FILL = ["#eef3f8", "#d9e5f1", "#bcd2e6", "#8fb0cd", "#2f5c8f"];
 
 function mulberry32(seed: number) {
   let a = seed >>> 0;

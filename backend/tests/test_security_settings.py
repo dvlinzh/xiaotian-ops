@@ -13,13 +13,15 @@ from app.security import (
 )
 from app.services import settings as settings_service
 
+pytestmark = pytest.mark.key
+
 
 def test_password_hash_and_verify():
-    hashed = hash_password("demo1234")
-    assert hashed != "demo1234"
-    assert verify_password("demo1234", hashed) is True
+    hashed = hash_password("showcase1234")
+    assert hashed != "showcase1234"
+    assert verify_password("showcase1234", hashed) is True
     assert verify_password("wrong", hashed) is False
-    assert verify_password("demo1234", "not-a-bcrypt-hash") is False
+    assert verify_password("showcase1234", "not-a-bcrypt-hash") is False
 
 
 def test_jwt_roundtrip(seeded):
@@ -51,7 +53,7 @@ def test_save_model_config_masks_and_encrypts(db, seeded, monkeypatch):
     payload = ModelSettingsIn(
         provider="openai-compatible",
         base_url="https://api.example.com/v1",
-        model="demo-model",
+        model="showcase-model",
         api_key="sk-test-5678",
         temperature=0.3,
     )
@@ -59,7 +61,7 @@ def test_save_model_config_masks_and_encrypts(db, seeded, monkeypatch):
 
     out = settings_service.settings_out(db)
     assert out["base_url"] == "https://api.example.com/v1"
-    assert out["model"] == "demo-model"
+    assert out["model"] == "showcase-model"
     assert out["temperature"] == 0.3
     assert out["api_key_set"] is True
     assert out["api_key_last4"] == "5678"
@@ -84,7 +86,7 @@ def test_test_model_success_with_stub(db, seeded, monkeypatch):
         ModelSettingsIn(
             provider="openai-compatible",
             base_url="https://api.example.com/v1",
-            model="demo-model",
+            model="showcase-model",
             api_key="sk-test-5678",
         ),
         seeded.supervisor,

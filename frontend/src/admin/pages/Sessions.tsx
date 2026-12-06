@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { api, loadUser } from "../../api";
+import { SkeletonTable } from "../../components/ui/Skeleton";
 import type {
   ConversationListItem,
   ConversationRule,
@@ -49,8 +50,8 @@ const fmtTime = (iso: string): string => {
 };
 
 export default function Sessions() {
-  // 后端规则接口只开给主管；非主管只读，并禁用阈值输入与开关。
-  const canEdit = loadUser()?.role === "supervisor";
+  // 会话规则管理按「会话规则」这一项权限判断：查看能进，编辑才能改。
+  const canEdit = loadUser()?.permissions?.sessions === "edit";
 
   const [rules, setRules] = useState<ConversationRule[]>([]);
   const [draft, setDraft] = useState<Draft>(EMPTY_DRAFT);
@@ -254,43 +255,86 @@ export default function Sessions() {
 
   return (
     <div className="adm-page sessions-page">
-      <header className="adm-page-head sessions-head">
-        <div className="sessions-head__text">
-          <h1 className="adm-page-title">会话管理</h1>
-          <p className="adm-page-sub">按规则自动收敛会话，避免堆积</p>
-        </div>
-        <div className="adm-page-actions">
-          {canEdit ? null : <span className="sessions-rolehint">仅主管可修改</span>}
-          <button
-            type="button"
-            className="adm-btn adm-btn--sm"
-            disabled={dirty}
-            title={dirty ? "有未保存的改动，先保存或放弃" : "重新拉取规则与会话状态"}
-            onClick={() => {
-              void loadRules();
-              void loadList();
-            }}
-          >
-            刷新
-          </button>
-        </div>
+      <header className="adm-page-head adm-page-head--rule">
+        <h1 className="adm-page-title">会话规则管理</h1>
       </header>
 
       {flash ? <p className={`sessions-flash is-${flash.tone}`}>{flash.text}</p> : null}
+
+      {/* ---------- 执行情况 ---------- */}
+      <section className="sessions-panel" aria-label="执行情况">
+        <header className="sessions-panel__head">
+          <h2>执行情况</h2>
+          <span className="sessions-panel__hint">
+            统计口径：{canEdit ? `最近 ${LIST_LIMIT} 条会话` : "我的会话"}（按最后一条消息排序）
+          </span>
+          <div className="sessions-panel__actions">
+            <button
+              type="button"
+              className="adm-btn adm-btn--sm adm-btn--primary"
+              disabled={running || !canEdit}
+              title={canEdit ? "按当前阈值扫一遍全部未关闭会话" : "仅管理员可执行"}
+              onClick={() => void runOnce()}
+            >
+              {running ? "执行中…" : "立即执行一次"}
+            </button>
+          </div>
+        </header>
+
+        <div className="sessions-stats">
+          {(
+            [
+              { key: "open", label: "当前未关闭", value: stats.open },
+              { key: "waiting", label: "待接管", value: stats.waiting },
+              { key: "human", label: "人工接待中", value: stats.human },
+              { key: "silent", label: "静默", value: stats.silent },
+              { key: "autoClosed", label: "已自动关闭", value: stats.autoClosed },
+            ] as const
+          ).map((item) => (
+            <div className="sessions-stat" key={item.key}>
+              <span className="sessions-stat__label">{item.label}</span>
+              <span className="sessions-stat__val">{item.value}</span>
+            </div>
+          ))}
+        </div>
+
+        {listError ? <p className="sessions-empty">会话列表加载失败：{listError}</p> : null}
+
+        {runResult ? (
+          <p className="sessions-runline">
+            本次扫描 {runResult.scanned} 条会话，处理 {runResult.processed} 条
+            {Object.keys(runResult.by_rule).length
+              ? ` · 按规则：${Object.entries(runResult.by_rule)
+                  .map(([code, count]) => `${ruleNameByCode[code] ?? code} ${count} 条`)
+                  .join(" / ")}`
+              : " · 没有命中任何规则"}
+          </p>
+        ) : null}
+      </section>
 
       {/* ---------- 规则表 ---------- */}
       <section className="sessions-panel" aria-label="会话生命周期规则">
         <header className="sessions-panel__head">
           <h2>生命周期规则</h2>
-          <span className="sessions-panel__hint">
-            改完阈值点「保存阈值」或直接失焦保存；关闭静默、回收队列这类规则会批量流转会话，保存前会再确认一次。
-          </span>
+          <div className="sessions-panel__actions">
+            {canEdit ? null : <span className="adm-badge">仅管理员可修改</span>}
+            <button
+              type="button"
+              className="adm-btn adm-btn--sm"
+              disabled={dirty}
+              title={dirty ? "有未保存的改动，先保存或放弃" : "重新拉取规则与会话状态"}
+              onClick={() => {
+                void loadRules();
+                void loadList();
+              }}
+            >
+              刷新
+            </button>
+          </div>
         </header>
 
         {canEdit ? null : (
-          <p className="sessions-notice">
-            当前身份不是主管：阈值输入框与开关已禁用，规则清单仅供查看。
-          </p>
+          <p className="sessions-notice">只读模式</p>
         )}
 
         {dirty ? (
@@ -318,11 +362,11 @@ export default function Sessions() {
         ) : null}
 
         {loading ? (
-          <p className="sessions-empty">正在加载规则…</p>
+          <SkeletonTable rows={6} cols={5} />
         ) : loadError ? (
           <p className="sessions-empty">
             规则加载失败：{loadError}
-            {canEdit ? null : "（该接口只对主管开放）"}
+            {canEdit ? null : "（该接口只对管理员开放）"}
           </p>
         ) : (
           <div className="adm-table-wrap">
@@ -425,64 +469,11 @@ export default function Sessions() {
         )}
       </section>
 
-      {/* ---------- 执行情况 ---------- */}
-      <section className="sessions-panel" aria-label="执行情况">
-        <header className="sessions-panel__head">
-          <h2>执行情况</h2>
-          <span className="sessions-panel__hint">
-            统计口径：{canEdit ? `最近 ${LIST_LIMIT} 条会话` : "我的会话"}（按最后一条消息排序）
-          </span>
-          <div className="sessions-panel__actions">
-            <button
-              type="button"
-              className="adm-btn adm-btn--sm adm-btn--primary"
-              disabled={running || !canEdit}
-              title={canEdit ? "按当前阈值扫一遍全部未关闭会话" : "仅主管可执行"}
-              onClick={() => void runOnce()}
-            >
-              {running ? "执行中…" : "立即执行一次"}
-            </button>
-          </div>
-        </header>
-
-        <div className="sessions-stats">
-          {(
-            [
-              { key: "open", label: "当前未关闭", value: stats.open },
-              { key: "waiting", label: "待接管", value: stats.waiting },
-              { key: "human", label: "人工接待中", value: stats.human },
-              { key: "silent", label: "静默", value: stats.silent },
-              { key: "autoClosed", label: "已自动关闭", value: stats.autoClosed },
-            ] as const
-          ).map((item) => (
-            <div className="sessions-stat" key={item.key}>
-              <span className="sessions-stat__label">{item.label}</span>
-              <span className="sessions-stat__val">{item.value}</span>
-            </div>
-          ))}
-        </div>
-
-        {listError ? <p className="sessions-empty">会话列表加载失败：{listError}</p> : null}
-
-        {runResult ? (
-          <p className="sessions-runline">
-            本次扫描 {runResult.scanned} 条会话，处理 {runResult.processed} 条
-            {Object.keys(runResult.by_rule).length
-              ? ` · 按规则：${Object.entries(runResult.by_rule)
-                  .map(([code, count]) => `${ruleNameByCode[code] ?? code} ${count} 条`)
-                  .join(" / ")}`
-              : " · 没有命中任何规则"}
-          </p>
-        ) : null}
-      </section>
-
       {/* ---------- 近期自动处理 ---------- */}
       <section className="sessions-panel" aria-label="近期自动处理">
         <header className="sessions-panel__head">
           <h2>近期自动处理</h2>
-          <span className="sessions-panel__hint">
-            后端只返回最近一次扫描的结果，这里汇总本页触发过的扫描记录。
-          </span>
+          <span className="sessions-panel__hint">最近一次扫描结果</span>
         </header>
         {history.length === 0 ? (
           <p className="sessions-empty">

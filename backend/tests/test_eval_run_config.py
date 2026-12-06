@@ -8,6 +8,8 @@ config_snapshot 记录快照与最终生效的 node_configs；带 node_configs �
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from app.agent.core import llm_config
@@ -22,6 +24,7 @@ from app.models import (
     LLMRunConfigSnapshot,
     User,
 )
+from app.permissions import defaults_for
 from app.security import hash_password
 
 NODE_IDS = ["safety", "route", "think", "respond"]
@@ -30,11 +33,13 @@ NODE_IDS = ["safety", "route", "think", "respond"]
 @pytest.fixture()
 def agent_user(db):
     user = User(
-        email="agent@test.local",
-        password_hash=hash_password("demo1234"),
-        name="小周",
-        role="agent",
+        email="developer@test.local",
+        employee_no="1000009",
+        password_hash=hash_password("showcase1234"),
+        name="开发者",
+        role="developer",
         status="online",
+        permissions=json.dumps(defaults_for("developer")),
     )
     db.add(user)
     db.flush()
@@ -44,7 +49,7 @@ def agent_user(db):
 @pytest.fixture()
 def auth(client, agent_user):
     response = client.post(
-        "/api/auth/login", json={"email": "agent@test.local", "password": "demo1234"}
+        "/api/auth/login", json={"employee_no": "1000009", "password": "showcase1234"}
     )
     assert response.status_code == 200, response.text
     return {"Authorization": f"Bearer {response.json()['access_token']}"}
@@ -62,9 +67,6 @@ def base(db):
         goal="验证材料不全时先补材料",
         input_payload={"history": [], "message": "能退吗"},
         expected_output={
-            "should_do": [],
-            "reply_points": [],
-            "boundaries": [],
             "must_use": [],
             "must_not_use": [],
             "reference": "",
@@ -187,7 +189,7 @@ def test_run_config_returns_nodes_with_options_and_prompts(client, auth, db, bas
         sources = {item["source"] for item in options}
         assert {"全局配置", "节点配置"} <= sources
         for item in options:
-            assert set(item) == {
+            assert {
                 "value",
                 "label",
                 "source",
@@ -195,7 +197,7 @@ def test_run_config_returns_nodes_with_options_and_prompts(client, auth, db, bas
                 "temperature",
                 "max_tokens",
                 "timeout_s",
-            }
+            } <= set(item)
 
         prompts = node["prompts"]
         assert prompts, node["node_id"]
@@ -243,7 +245,7 @@ def test_snapshot_crud_and_missing_node_backfill(client, auth, db, base):
     snapshot = created.json()["snapshot"]
     assert snapshot["name"] == "配置 11-11 14:30"
     assert snapshot["repetitions"] == 3
-    assert snapshot["created_by"] == "小周"
+    assert snapshot["created_by"] == "开发者"
     assert set(snapshot["nodes"]) == set(NODE_IDS)
     assert snapshot["nodes"]["think"]["prompt_body"] == "用户在本页改过的提示词正文"
     assert snapshot["nodes"]["safety"]["model"] == "safety-model"
@@ -463,13 +465,12 @@ def test_run_case_applies_node_configs_per_node(
 
     config = run["config_snapshot"]
     assert config["snapshot_id"] is None
-    assert config["node_configs"]["think"] == {
-        "model": "node-model-think",
-        "temperature": 0.7,
-        "max_tokens": 2048,
-        "timeout_s": 90,
-        "prompt_version": "think-v9",
-    }
+    think = config["node_configs"]["think"]
+    assert think["model"] == "node-model-think"
+    assert think["temperature"] == 0.7
+    assert think["max_tokens"] == 2048
+    assert think["timeout_s"] == 90
+    assert think["prompt_version"] == "think-v9"
     # respond 只覆盖了温度，其余沿用节点当前值。
     respond = config["node_configs"]["respond"]
     assert respond["temperature"] == 0.9

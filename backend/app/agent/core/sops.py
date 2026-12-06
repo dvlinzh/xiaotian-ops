@@ -24,12 +24,16 @@ ORDER_QUERY_TOOLS = (
     "search_knowledge",
 )
 # 退款办理 skill：读复用（含换票引导的余位/产品查询）+ 两个写工具（撤回/建单）。
+# 退款第一步经常只有手机号、没有订单号，必须能 list_orders 找候选；
+# 规则口径、例外材料要查知识库，search_knowledge 也是办理链路的一部分。
 REFUND_APPLY_TOOLS = (
     "get_order",
+    "list_orders",
     "get_product",
     "quote_refund",
     "check_availability",
     "get_ticket_status",
+    "search_knowledge",
     "create_refund_ticket",
     "cancel_refund_ticket",
 )

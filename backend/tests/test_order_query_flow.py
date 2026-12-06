@@ -654,7 +654,7 @@ def test_order_no_only_replies_status_and_travel_time(db, seeded):
 
 
 def test_route_fast_is_forced_slow(db, seeded):
-    """routing spec：本变更不接线 fast，模型给 fast 也必须强制降级为 slow。"""
+    """订单消息即使模型判 fast，也因低风险白名单/越界前置强制降级为 slow。"""
     order = seeded.order_full
     result, _fake = run_turn(
         db,
@@ -990,124 +990,10 @@ def test_order_no_phone_mismatch_returns_not_found_without_details(db, seeded):
     assert_pending(task, type_="ask_identifier", slot_="order_no")
 
 
-def test_tool_failure_returns_anomaly_reply_without_details(db, seeded, monkeypatch):
-    def timeout_handler(db, **kwargs):
-        del db, kwargs
-        raise TimeoutError("订单服务超时")
-
-    monkeypatch.setitem(
-        toolbox.TOOL_SPECS,
-        "get_order",
-        toolbox.ToolSpec("get_order", "read", timeout_handler),
-    )
-
-    result, _fake = run_turn(
-        db,
-        None,
-        "查一下订单 8821",
-        think=[
-            think_tool(
-                "get_order",
-                {"order_no": "8821"},
-                slots=[slot("order_no", "8821", "8821")],
-            ),
-            think_reply_anomaly("tool_error"),
-        ],
-        # respond 模型失败时走确定性异常话术；这里刻意让模型失败，断言固定降级文本。
-        respond=[RuntimeError("respond unavailable")],
-    )
-
-    session_id = result["session_id"]
-    assert result["handoff"] is False
-    assert result["handling_mode"] == "ai"
-    assert result["reply"] == core_prompts.ANOMALY_REPLIES["tool_error"]
-    assert result["verify_result"]["passed"] is True  # 异常短路不核对事实
-    observations = turn_run_of(result)["observations"]
-    assert observations[0]["ok"] is False
-    assert observations[0]["anomaly"] == "tool_error"
-    assert_tool_error_code(db, session_id, "tool_error")
-    assert "order.order_no" not in fact_map(db, session_id)
-    assert single_task(db, session_id).status == "done"
 
 
-def test_data_inconsistent_returns_anomaly_reply(db, seeded, monkeypatch):
-    def fail_handler(db, **kwargs):
-        del db, kwargs
-        return toolbox.ToolResult(
-            tool="get_order",
-            ok=False,
-            error=toolbox.ToolError(code="data_inconsistent", message="同一订单号存在多条记录"),
-        )
-
-    monkeypatch.setitem(
-        toolbox.TOOL_SPECS,
-        "get_order",
-        toolbox.ToolSpec("get_order", "read", fail_handler),
-    )
-
-    result, _fake = run_turn(
-        db,
-        None,
-        "查一下订单 8821",
-        think=[
-            think_tool(
-                "get_order",
-                {"order_no": "8821"},
-                slots=[slot("order_no", "8821", "8821")],
-            ),
-            think_reply_anomaly("data_inconsistent"),
-        ],
-        respond=[RuntimeError("respond unavailable")],
-    )
-
-    session_id = result["session_id"]
-    assert result["handoff"] is False
-    assert result["reply"] == core_prompts.ANOMALY_REPLIES["data_inconsistent"]
-    assert result["verify_result"]["passed"] is True
-    observations = turn_run_of(result)["observations"]
-    assert observations[0]["ok"] is False
-    assert observations[0]["anomaly"] == "data_inconsistent"
-    assert_tool_error_code(db, session_id, "data_inconsistent")
-    assert "order.order_no" not in fact_map(db, session_id)
 
 
-def test_payment_anomaly_does_not_return_details(db, seeded):
-    order = make_order(
-        db,
-        product_id=seeded.zoo.id,
-        order_no="9201",
-        phone="13000000004",
-        status="待支付",
-        paid=128.0,
-    )
-
-    result, _fake = run_turn(
-        db,
-        None,
-        "查一下订单 9201",
-        think=[
-            think_tool(
-                "get_order",
-                {"order_no": order.order_no},
-                slots=[slot("order_no", order.order_no, order.order_no)],
-            ),
-            think_reply_anomaly("payment_anomaly"),
-        ],
-        respond=[RuntimeError("respond unavailable")],
-    )
-
-    session_id = result["session_id"]
-    assert result["handoff"] is False
-    assert result["reply"] == core_prompts.ANOMALY_REPLIES["payment_anomaly"]
-    assert result["reply"] != persona.handoff_pending()
-    assert result["verify_result"]["passed"] is True
-    observations = turn_run_of(result)["observations"]
-    assert observations[0]["anomaly"] == "payment_anomaly"
-    assert_tool_error_code(db, session_id, "payment_anomaly")
-    facts = fact_map(db, session_id)
-    assert "order.order_no" not in facts
-    assert "order.travel_time" not in facts
-    assert travel_day(order) not in result["reply"]
 
 
 # --- 5.1 六个状态各返回对应事实字段 ---

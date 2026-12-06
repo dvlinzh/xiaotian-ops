@@ -1,548 +1,882 @@
-/* ===== 顾客端预览：LangSmith 式平铺工作台 =====
-   左：执行流程 + 本轮事件（真实 debug 轨迹）；右：真实顾客会话。
-   全部平铺白面、1px #e4e7ec 边框、8px 圆角，无渐变/玻璃/阴影。 */
+/* 顾客端 · 与客服工作台同一套三栏骨架
+   白面 + 1px 分线，栏宽、行高、气泡、卡片一律照 workbench.css 的口径走，
+   不再用「三块灰面」那套独立配色。 */
 
 .admin-shell .sfp-page {
+  --sfp-rail: 296px;
+  --sfp-side: 460px;
   display: flex;
-  flex-direction: column;
+  width: 100%;
   height: 100%;
   min-width: 0;
   min-height: 0;
-  background: var(--canvas);
-}
-
-/* ---------- 顶栏已移除，标题由后台外壳的页面标题承担 ---------- */
-
-.admin-shell .sfp-title {
   margin: 0;
-  font-size: 14px;
-  font-weight: 600;
-  line-height: 1.4;
-  color: var(--ink);
+  padding: 0;
+  background: var(--c-surface);
 }
 
-/* ---------- 两栏工作区：左会话、右 trace（流程 + 事件） ---------- */
-
-.admin-shell .sfp-page {
-  /* 左右留白由后台外壳统一给（15%），这里只留上下呼吸 */
-  padding: 18px 0 28px;
-}
-.admin-shell .sfp-head {
-  display: flex;
-  align-items: baseline;
-  gap: 12px;
-  margin: 0 0 14px;
+/* 页面名在二级导航里已经高亮，内容槽不再重复一条页头；只给读屏留一个 h1 */
+.admin-shell .sfp-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
 }
 
 .admin-shell .sfp-main {
   flex: 1 1 auto;
-  min-width: 0;
-  min-height: 0;
   display: grid;
-  /* 右栏（执行流程+事件）节点多，比会话栏略宽 */
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
-  gap: 12px;
-  padding: 0;
-}
-/* 会话在左、trace 在右：用 grid 定位，不移动 DOM */
-.admin-shell .sfp-main > .sfp-chat {
-  grid-column: 1;
-  grid-row: 1;
-}
-.admin-shell .sfp-main > .sfp-left {
-  grid-column: 2;
-  grid-row: 1;
-}
-
-.admin-shell .sfp-left {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
+  grid-template-columns: var(--sfp-rail) minmax(0, 1fr) var(--sfp-side);
+  gap: 0;
   min-width: 0;
   min-height: 0;
 }
 
-/* ---------- 平铺面板 ---------- */
-
-.admin-shell .adm-card.sfp-panel {
-  padding: 12px 14px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: #fff;
-  box-shadow: none;
-}
-
-.admin-shell .sfp-panel.sfp-flow {
-  flex: none;
-}
-
-.admin-shell .sfp-panel.sfp-events {
-  /* 高度跟内容走（列表超长时内部滚动），不再强行撑满整列 */
-  flex: 0 1 auto;
-  min-height: 0;
+/* ---------- 面板：白面，栏与栏之间只用一条分线（同工作台） ---------- */
+.admin-shell .sfp-pane {
   display: flex;
   flex-direction: column;
-  overflow: hidden;
-}
-
-.admin-shell .sfp-panel.sfp-chat {
-  display: flex;
-  flex-direction: column;
+  min-width: 0;
   min-height: 0;
+  border: 0;
+  border-radius: 0;
+  background: var(--c-surface);
   overflow: hidden;
 }
+.admin-shell .sfp-sessions {
+  border-right: 1px solid var(--c-line);
+}
+.admin-shell .sfp-flow {
+  border-left: 1px solid var(--c-line);
+}
+.admin-shell .sfp-chat {
+  position: relative;
+  background: var(--c-surface);
+}
 
-.admin-shell .sfp-panel-head {
+/* ---------- 面板头：64 高，和 M3 顶栏同一条基线 ---------- */
+.admin-shell .sfp-pane__head {
   flex: none;
   display: flex;
   align-items: center;
-  gap: 8px;
-  min-height: 20px;
-  margin-bottom: 10px;
+  gap: var(--sp-2);
+  height: var(--m3-h-head);
+  padding: 0 var(--sp-5);
 }
-
-.admin-shell .sfp-panel-title {
+.admin-shell .sfp-pane__title {
   margin: 0;
-  font-size: 13px;
-  font-weight: 600;
+  font-size: var(--fs-13);
   line-height: 1.4;
-  color: var(--ink);
-}
-
-.admin-shell .sfp-panel-meta {
-  font-size: 11.5px;
-  color: var(--ink-3);
+  font-weight: 600;
+  letter-spacing: 0;
+  color: var(--c-ink);
   white-space: nowrap;
 }
-
-.admin-shell .sfp-panel-meta--right {
-  margin-left: auto;
+.admin-shell .sfp-pane__count,
+.admin-shell .sfp-pane__meta {
+  font-size: var(--type-label-m);
+  line-height: var(--type-label-m-lh);
+  color: var(--c-ink-4);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
+.admin-shell .sfp-pane__meta { margin-left: auto; }
 
-.admin-shell .sfp-filter {
-  height: 20px;
-  padding: 0 6px;
-  border: 1px solid var(--line);
-  border-radius: 5px;
-  background: var(--accent-soft);
-  color: var(--accent-deep);
+/* ---------- 通用：空态 / 图标 ---------- */
+.admin-shell .sfp-empty {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  margin: 0;
+  padding: var(--sp-4);
+  font-size: var(--type-body-s);
+  line-height: var(--type-body-s-lh);
+  color: var(--c-ink-3);
+}
+.admin-shell .sfp-empty b {
+  font-size: var(--type-title-s);
+  line-height: var(--type-title-s-lh);
+  font-weight: var(--type-w-medium);
+  color: var(--c-ink);
+}
+.admin-shell .sfp-empty--inline { padding: var(--sp-2) 0; }
+.admin-shell .sfp-icon { display: block; flex: none; }
+
+/* ---------- 按钮：M3 40 高胶囊，两种语气 ---------- */
+.admin-shell .sfp-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-1);
+  height: var(--m3-h-btn);
+  padding: 0 var(--sp-4);
+  border: 1px solid var(--c-line);
+  border-radius: var(--shape-full);
+  background: transparent;
+  color: var(--c-ink-2);
   font-family: inherit;
-  font-size: 11.5px;
+  font-size: var(--type-label-l);
   line-height: 1;
+  font-weight: var(--type-w-medium);
   white-space: nowrap;
   cursor: pointer;
+  transition:
+    background var(--dur) var(--ease),
+    border-color var(--dur) var(--ease),
+    color var(--dur) var(--ease);
 }
-
-.admin-shell .sfp-filter:hover {
-  border-color: var(--accent);
+.admin-shell .sfp-btn:hover:not(:disabled) {
+  background: var(--c-surface-2);
+  border-color: var(--c-line-strong);
+  color: var(--c-ink);
 }
+.admin-shell .sfp-btn:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--c-accent);
+}
+.admin-shell .sfp-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+/* 演示：filled tonal，和主按钮区分开 */
+.admin-shell .sfp-btn--tonal {
+  border-color: transparent;
+  background: var(--c-accent-soft);
+  color: var(--c-accent-deep);
+}
+.admin-shell .sfp-btn--tonal:hover:not(:disabled) {
+  background: var(--c-accent-tint);
+  border-color: transparent;
+  color: var(--c-accent-deep);
+}
+.admin-shell .sfp-showcase-btn .sfp-icon { transition: transform var(--dur) var(--ease); }
+.admin-shell .sfp-showcase-btn[aria-expanded="true"] .sfp-icon { transform: rotate(180deg); }
 
-/* ---------- 执行流程（DAG） ---------- */
-
-.admin-shell .sfp-flow__row {
+/* ---------- 我的会话：分隔线列表，选中的那条才换底色（同工作台队列） ---------- */
+.admin-shell .sfp-sessions__list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   display: flex;
-  align-items: stretch;
-  gap: 6px;
+  flex-direction: column;
+  gap: 0;
+  padding: 0;
 }
-
-.admin-shell .sfp-flow__arrow {
-  flex: none;
-  align-self: center;
-  font-size: 11.5px;
-  line-height: 1;
-  color: var(--ink-4);
-}
-
-.admin-shell .sfp-flow__end {
-  flex: none;
-  align-self: center;
-  padding: 0 2px;
-  font-size: 11.5px;
-  color: var(--ink-3);
-  white-space: nowrap;
-}
-
-.admin-shell .sfp-flow__branches {
+.admin-shell .sfp-session {
   display: flex;
-  gap: 6px;
-  margin-top: 6px;
+  align-items: flex-start;
+  border-bottom: 1px solid var(--c-line-soft);
+  border-radius: 0;
+  background: transparent;
+  transition: background var(--dur) var(--ease);
 }
-
-.admin-shell .sfp-node {
-  flex: 1 1 0;
+.admin-shell .sfp-session:hover { background: var(--c-surface-2); }
+.admin-shell .sfp-session.is-active { background: var(--c-surface-3); }
+.admin-shell .sfp-session__open {
+  flex: 1 1 auto;
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 1px;
-  padding: 6px 8px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: #fff;
+  gap: var(--sp-1);
+  padding: var(--sp-3) var(--sp-5);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
   font-family: inherit;
   text-align: left;
   cursor: pointer;
-  transition: border-color 0.12s ease, background 0.12s ease;
 }
-
-.admin-shell .sfp-node:hover {
-  border-color: #d0d5dd;
-  background: #fafbfc;
+.admin-shell .sfp-session__open:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--c-accent);
 }
-
-.admin-shell .sfp-node.is-active {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-}
-
-.admin-shell .sfp-node__name {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 0 5px;
+.admin-shell .sfp-session__title {
   min-width: 0;
-  font-size: 12px;
-  font-weight: 600;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: var(--fs-13);
   line-height: 1.4;
-  color: var(--ink);
-}
-
-.admin-shell .sfp-node__name em {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-style: normal;
-  font-size: 11.5px;
-  font-weight: 400;
-  color: var(--ink-4);
-}
-
-.admin-shell .sfp-node__dot {
-  flex: none;
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: var(--ink-4);
-}
-
-.admin-shell .sfp-node.is-ran .sfp-node__dot {
-  background: var(--accent);
-}
-
-.admin-shell .sfp-node.is-active .sfp-node__dot {
-  background: var(--accent-deep);
-}
-
-.admin-shell .sfp-node--branch {
-  flex-direction: row;
-  align-items: center;
-  gap: 8px;
-}
-
-.admin-shell .sfp-node--branch .sfp-node__name {
-  flex: none;
-  flex-wrap: nowrap;
-  white-space: nowrap;
-}
-
-/* 窄屏（侧栏展开的常见笔记本宽度）下节点变窄：收起英文节点标识，保持单行 */
-@media (max-width: 1520px) {
-  .admin-shell .sfp-flow__row .sfp-node__name em {
-    display: none;
-  }
-}
-
-/* ---------- 本轮事件 ---------- */
-
-.admin-shell .sfp-events__list {
-  flex: 1 1 auto;
-  min-height: 0;
-  max-height: 420px;
-  overflow-y: auto;
-  margin: 0 -14px;
-}
-
-.admin-shell .sfp-ev {
-  display: grid;
-  grid-template-columns: 62px minmax(0, 1fr) auto;
-  column-gap: 10px;
-  align-items: start;
-  padding: 6px 14px;
-  border-bottom: 1px solid var(--line-soft);
-}
-
-.admin-shell .sfp-ev:last-child {
-  border-bottom: 0;
-}
-
-.admin-shell .sfp-ev:hover,
-.admin-shell .sfp-ev.is-open {
-  background: #fafbfc;
-}
-
-.admin-shell .sfp-ev__time {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 11.5px;
-  line-height: 1.7;
-  color: var(--ink-4);
-  white-space: nowrap;
-}
-
-.admin-shell .sfp-ev__body {
-  min-width: 0;
-}
-
-.admin-shell .sfp-ev__head {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 4px 8px;
-}
-
-.admin-shell .sfp-ev__head b {
-  font-size: 12px;
   font-weight: 600;
-  color: var(--ink);
+  color: var(--c-ink);
 }
-
-.admin-shell .sfp-ev__tag {
-  padding: 0 5px;
-  border-radius: 4px;
-  background: var(--line-soft);
-  color: var(--ink-3);
-  font-size: 11.5px;
-  line-height: 16px;
+.admin-shell .sfp-session__meta {
+  font-size: var(--fs-12);
+  line-height: 1.4;
+  color: var(--c-ink-3);
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-
-.admin-shell .sfp-ev__summary {
-  margin: 1px 0 0;
-  font-size: 12px;
-  line-height: 1.5;
-  color: var(--ink-2);
-  overflow-wrap: anywhere;
-}
-
-.admin-shell .sfp-ev__payload {
-  margin: 6px 0 2px;
-  padding: 8px 10px;
-  max-height: 220px;
-  overflow: auto;
-  border: 1px solid var(--line-soft);
-  border-radius: 6px;
-  background: #f9fafb;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 11.5px;
-  line-height: 1.5;
-  color: var(--ink-2);
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-
-.admin-shell .sfp-ev__more {
+/* 删除只在悬停 / 聚焦时出现，平时不抢视线 */
+.admin-shell .sfp-session__del {
   flex: none;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  margin: var(--sp-2) var(--sp-2) 0 0;
   padding: 0;
   border: 0;
+  border-radius: var(--shape-full);
   background: transparent;
-  color: var(--accent-deep);
-  font-family: inherit;
-  font-size: 11.5px;
-  line-height: 1.7;
-  white-space: nowrap;
+  color: var(--c-ink-4);
   cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    opacity var(--dur) var(--ease),
+    background var(--dur) var(--ease),
+    color var(--dur) var(--ease);
 }
-
-.admin-shell .sfp-ev__more:hover {
-  text-decoration: underline;
+.admin-shell .sfp-session:hover .sfp-session__del,
+.admin-shell .sfp-session__del:focus-visible { opacity: 1; pointer-events: auto; }
+.admin-shell .sfp-session__del:hover {
+  background: var(--c-danger-soft);
+  color: var(--c-danger);
 }
-
-.admin-shell .sfp-events__foot {
+.admin-shell .sfp-session__del:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--c-danger);
+}
+.admin-shell .sfp-sessions__foot {
   flex: none;
-  margin-top: 8px;
-  padding-top: 8px;
-  border-top: 1px solid var(--line-soft);
-  font-size: 11.5px;
-  color: var(--ink-3);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.admin-shell .sfp-empty {
   margin: 0;
-  padding: 12px 14px;
-  font-size: 12px;
-  color: var(--ink-3);
+  padding: var(--sp-3) var(--sp-5);
+  font-size: var(--type-label-s);
+  line-height: var(--type-label-s-lh);
+  color: var(--c-ink-4);
 }
 
-/* ---------- 顾客会话 ---------- */
-
+/* ---------- 顾客会话：白顶栏 + 白对话面（同工作台会话区） ---------- */
+.admin-shell .sfp-chat__head {
+  gap: var(--sp-3);
+  background: var(--c-surface);
+  border-bottom: 1px solid var(--c-line-soft);
+}
+.admin-shell .sfp-chat__avatar {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  border-radius: var(--r-circle);
+  background: var(--c-surface-3);
+  color: var(--c-ink-2);
+  font-size: var(--fs-12);
+  font-weight: 600;
+}
+.admin-shell .sfp-chat .sfp-pane__title {
+  font-size: var(--fs-15);
+  line-height: 1.35;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
 .admin-shell .sfp-chat__actions {
-  position: relative;
   margin-left: auto;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--sp-2);
+}
+/* 顶栏动作跟工作台一样是 30 高的文字按钮，不做 40 高胶囊 */
+.admin-shell .sfp-chat__actions .sfp-btn {
+  height: 30px;
+  padding: 0 var(--sp-3);
+  font-size: var(--fs-12);
 }
 
-.admin-shell .sfp-menu-wrap {
-  position: relative;
-}
-
+/* 演示场景：白页上白底会飘走，用灰面浮层，菜单项悬停回白 */
+.admin-shell .sfp-menu-wrap { position: relative; }
 .admin-shell .sfp-menu {
   position: absolute;
-  top: calc(100% + 4px);
+  top: calc(100% + var(--sp-2));
   right: 0;
   z-index: 40;
   display: none;
-  width: 240px;
-  padding: 4px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: #fff;
+  width: 300px;
+  padding: var(--sp-2);
+  border: 1px solid var(--c-line);
+  border-radius: var(--shape-base);
+  background: var(--c-surface-2);
 }
-
-.admin-shell .sfp-menu.is-open {
-  display: block;
-}
-
+.admin-shell .sfp-menu.is-open { display: block; }
 .admin-shell .sfp-menu__title {
-  padding: 4px 8px 6px;
-  font-size: 11.5px;
-  color: var(--ink-3);
+  padding: var(--sp-1) var(--sp-3) var(--sp-2);
+  font-size: var(--type-label-s);
+  line-height: var(--type-label-s-lh);
+  color: var(--c-ink-4);
 }
-
 .admin-shell .sfp-menu__item {
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 2px;
   width: 100%;
-  padding: 6px 8px;
+  padding: var(--sp-2) var(--sp-3);
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--shape-base);
   background: transparent;
   font-family: inherit;
   text-align: left;
   cursor: pointer;
+  transition: background var(--dur) var(--ease);
 }
-
-.admin-shell .sfp-menu__item:hover {
-  background: var(--line-soft);
+.admin-shell .sfp-menu__item:hover { background: var(--c-surface); }
+.admin-shell .sfp-menu__item:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--c-accent);
 }
-
 .admin-shell .sfp-menu__item span {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--ink);
+  font-size: var(--type-title-s);
+  line-height: var(--type-title-s-lh);
+  font-weight: var(--type-w-medium);
+  color: var(--c-ink);
 }
-
 .admin-shell .sfp-menu__item em {
   font-style: normal;
-  font-size: 11.5px;
-  line-height: 1.4;
-  color: var(--ink-3);
+  font-size: var(--type-body-s);
+  line-height: var(--type-body-s-lh);
+  color: var(--c-ink-3);
 }
 
+/* 对话面留白，气泡靠描边和底色分层（同工作台 .wb-bubble） */
 .admin-shell .sfp-msgs {
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding-right: 4px;
+  gap: var(--sp-2);
+  padding: var(--sp-5) var(--sp-6) var(--sp-5);
+  background: var(--c-surface);
 }
-
 .admin-shell .sfp-msg {
-  max-width: 86%;
-  padding: 8px 10px;
-  border-radius: 8px;
-  font-size: 12.5px;
+  max-width: 74%;
+  padding: var(--sp-2) var(--sp-4);
+  border: 1px solid transparent;
+  border-radius: var(--r-md);
+  font-size: var(--fs-14);
   line-height: 1.55;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-
 .admin-shell .sfp-msg--agent {
   align-self: flex-start;
-  background: #f9fafb;
-  border: 1px solid var(--line-soft);
-  color: var(--ink);
+  background: var(--c-surface);
+  border-color: var(--c-line);
+  color: var(--c-ink);
 }
-
+/* 顾客发的：和工作台同一支 incoming 气泡色，不用整块主色 */
 .admin-shell .sfp-msg--customer {
   align-self: flex-end;
-  background: var(--accent);
-  border: 1px solid var(--accent);
-  color: #fff;
+  background: var(--c-bubble-in);
+  border-color: var(--c-bubble-in);
+  color: var(--c-bubble-in-ink);
 }
-
 .admin-shell .sfp-msg a {
   color: inherit;
   text-decoration: underline;
   text-underline-offset: 2px;
 }
-
 .admin-shell .sfp-msg--typing {
-  color: var(--ink-3);
-  font-style: italic;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  color: var(--c-ink-3);
 }
-
+.admin-shell .sfp-dots { display: inline-flex; gap: var(--sp-1); }
+.admin-shell .sfp-dots i {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--r-circle);
+  background: var(--c-ink-4);
+  animation: sfp-pulse 1.2s infinite ease-in-out;
+}
+.admin-shell .sfp-dots i:nth-child(2) { animation-delay: 0.16s; }
+.admin-shell .sfp-dots i:nth-child(3) { animation-delay: 0.32s; }
+@keyframes sfp-pulse {
+  0%, 80%, 100% { opacity: 0.3; transform: scale(0.85); }
+  40% { opacity: 1; transform: scale(1); }
+}
 .admin-shell .sfp-error {
-  align-self: flex-start;
+  align-self: stretch;
   margin: 0;
-  padding: 6px 8px;
-  border: 1px solid #fecdca;
-  border-radius: 6px;
-  background: #fef3f2;
-  color: #b42318;
-  font-size: 11.5px;
+  padding: var(--sp-3) var(--sp-4);
+  border-radius: var(--shape-base);
+  background: var(--c-danger-soft);
+  color: var(--c-danger-text);
+  font-size: var(--type-body-s);
+  line-height: var(--type-body-s-lh);
 }
 
+/* 输入区：描边输入框 + 34 发送键，同工作台 .wb-sender */
 .admin-shell .sfp-composer {
   flex: none;
-  margin-top: 10px;
-  padding-top: 10px;
-  border-top: 1px solid var(--line-soft);
+  padding: var(--sp-3) var(--sp-6) var(--sp-4);
+  background: var(--c-surface);
+  border-top: 1px solid var(--c-line-soft);
 }
-
+.admin-shell .sfp-composer__inner {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  width: 100%;
+  max-width: none;
+  margin: 0;
+}
 .admin-shell .sfp-suggests {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
-  margin-bottom: 8px;
+  gap: var(--sp-2);
 }
-
 .admin-shell .sfp-suggest {
-  padding: 2px 8px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: #fff;
-  color: var(--ink-2);
+  display: inline-flex;
+  align-items: center;
+  height: 32px;
+  padding: 0 var(--sp-3);
+  border: 1px solid var(--c-line);
+  border-radius: var(--shape-full);
+  background: transparent;
+  color: var(--c-ink-2);
   font-family: inherit;
-  font-size: 11.5px;
-  line-height: 18px;
+  font-size: var(--type-label-m);
+  line-height: 1;
   cursor: pointer;
+  transition:
+    background var(--dur) var(--ease),
+    border-color var(--dur) var(--ease),
+    color var(--dur) var(--ease);
 }
-
-.admin-shell .sfp-suggest:hover {
-  background: var(--line-soft);
-  border-color: #d0d5dd;
+.admin-shell .sfp-suggest:hover:not(:disabled) {
+  background: var(--c-surface-2);
+  border-color: var(--c-line-strong);
+  color: var(--c-ink);
 }
+.admin-shell .sfp-suggest:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--c-accent);
+}
+.admin-shell .sfp-suggest:disabled { opacity: 0.45; cursor: not-allowed; }
 
-.admin-shell .sfp-suggest:disabled {
-  opacity: 0.55;
+.admin-shell .sfp-field {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  height: 46px;
+  padding: 0 var(--sp-1) 0 var(--sp-4);
+  border: 1px solid var(--c-line);
+  border-radius: var(--r-md);
+  background: var(--c-surface);
+  transition: border-color var(--dur) var(--ease), box-shadow var(--dur) var(--ease);
+}
+.admin-shell .sfp-field:focus-within {
+  border-color: var(--c-accent);
+  background: var(--c-surface);
+  box-shadow: 0 0 0 3px var(--c-focus);
+}
+.admin-shell .sfp-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--c-ink);
+  font-family: inherit;
+  font-size: var(--type-body-m);
+  line-height: 1;
+  outline: none;
+}
+.admin-shell .sfp-input::placeholder { color: var(--c-ink-4); }
+.admin-shell .sfp-input:disabled { color: var(--c-ink-4); cursor: not-allowed; }
+.admin-shell .sfp-send {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-md);
+  background: var(--c-accent);
+  color: var(--c-on-accent);
+  cursor: pointer;
+  transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
+}
+.admin-shell .sfp-send:hover:not(:disabled) { background: var(--c-accent-hover); }
+.admin-shell .sfp-send:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--c-surface), inset 0 0 0 4px var(--c-accent);
+}
+.admin-shell .sfp-send:disabled {
+  background: var(--c-surface-3);
+  color: var(--c-ink-4);
   cursor: not-allowed;
 }
 
-.admin-shell .sfp-send {
+/* ---------- 执行流程：右栏两张灰卡（同工作台右栏 .wb-case-card） ---------- */
+.admin-shell .sfp-kpis {
+  flex: none;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--sp-2);
+  padding: var(--sp-4) var(--sp-4) var(--sp-2);
+}
+.admin-shell .sfp-kpi {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  min-width: 0;
+  padding: var(--sp-3) var(--sp-4);
+  border: 1px solid var(--c-line-soft);
+  border-radius: var(--shape-base);
+  background: var(--c-surface-2);
+}
+.admin-shell .sfp-kpi__k {
+  font-size: var(--type-label-s);
+  line-height: var(--type-label-s-lh);
+  color: var(--c-ink-3);
+  white-space: nowrap;
+}
+.admin-shell .sfp-kpi__v {
+  display: flex;
+  align-items: baseline;
+  gap: 2px;
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--type-headline-m);
+  line-height: var(--type-headline-m-lh);
+  font-weight: var(--type-w-medium);
+  letter-spacing: -0.02em;
+  color: var(--c-ink);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.admin-shell .sfp-kpi__v i {
+  font-style: normal;
+  font-size: var(--type-label-m);
+  font-weight: var(--type-w-regular);
+  letter-spacing: 0;
+  color: var(--c-ink-4);
+}
+.admin-shell .sfp-kpi__sub {
+  font-size: var(--type-label-s);
+  line-height: var(--type-label-s-lh);
+  color: var(--c-ink-4);
+}
+/* 执行流程卡：标题、轨迹、脚注都在同一张灰卡里（同工作台右栏卡片） */
+.admin-shell .sfp-flow__card {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  margin: 0 var(--sp-4) var(--sp-4);
+  border: 1px solid var(--c-line-soft);
+  border-radius: var(--shape-base);
+  background: var(--c-surface-2);
+  overflow: hidden;
+}
+.admin-shell .sfp-flow__head {
+  height: 56px;
+  padding: 0 var(--sp-4);
+  border-bottom: 1px solid var(--c-line-soft);
+}
+.admin-shell .sfp-flow__list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--sp-1) var(--sp-3) var(--sp-2);
+}
+
+/* 每一步：左边一颗圆点，右边一行节点；连线画在圆点中轴上 */
+.admin-shell .sfp-step {
+  position: relative;
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr);
+  align-items: start;
+}
+.admin-shell .sfp-step::before {
+  content: "";
+  position: absolute;
+  left: 15px;
+  top: 32px;
+  bottom: 0;
+  width: 2px;
+  border-radius: var(--shape-full);
+  background: var(--c-line);
+}
+.admin-shell .sfp-step__body { min-width: 0; }
+.admin-shell .sfp-dot {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  margin: var(--sp-2) 0 0 var(--sp-1);
+  border-radius: var(--r-circle);
+  background: var(--c-surface-3);
+  color: var(--c-ink-4);
+  font-size: var(--type-label-s);
+  line-height: 1;
+  font-weight: var(--type-w-medium);
+  font-variant-numeric: tabular-nums;
+}
+.admin-shell .sfp-dot.is-ran {
+  background: var(--c-accent-soft);
+  color: var(--c-accent-deep);
+}
+.admin-shell .sfp-dot.is-active {
+  background: var(--c-accent);
+  color: var(--c-on-accent);
+}
+
+.admin-shell .sfp-node {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
+  width: 100%;
+  min-height: 40px;
+  padding: var(--sp-1) var(--sp-2);
+  border: 0;
+  border-radius: var(--shape-base);
+  background: transparent;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--dur) var(--ease);
 }
-
-.admin-shell .sfp-send .adm-input {
+.admin-shell .sfp-node:hover { background: var(--c-surface); }
+.admin-shell .sfp-node.is-active {
+  background: var(--c-accent-soft);
+  box-shadow: none;
+}
+.admin-shell .sfp-node:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--c-accent);
+}
+.admin-shell .sfp-node__text {
   flex: 1 1 auto;
   min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-2);
+}
+.admin-shell .sfp-node__zh {
+  font-size: var(--type-title-s);
+  line-height: var(--type-title-s-lh);
+  font-weight: var(--type-w-medium);
+  color: var(--c-ink-3);
+  white-space: nowrap;
+  transition: color var(--dur) var(--ease);
+}
+/* 没跑过的节点压成灰的，跑过才变墨色 */
+.admin-shell .sfp-node.is-ran .sfp-node__zh,
+.admin-shell .sfp-node:hover .sfp-node__zh { color: var(--c-ink); }
+.admin-shell .sfp-node.is-active .sfp-node__zh { color: var(--c-accent-deep); }
+.admin-shell .sfp-node__en {
+  font-family: var(--font-mono);
+  font-size: var(--type-label-s);
+  line-height: var(--type-label-s-lh);
+  color: var(--c-ink-4);
+}
+.admin-shell .sfp-node__ms {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: var(--type-label-s);
+  line-height: var(--type-label-s-lh);
+  color: var(--c-ink-4);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
-.admin-shell .sfp-send .adm-btn {
+/* 分支：圆点压在主轴上，文字往里缩一级，形成从上垂下来的支线 */
+.admin-shell .sfp-branch {
+  position: relative;
+  margin: 0 0 var(--sp-1);
+  padding: var(--sp-1) 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.admin-shell .sfp-branch::before {
+  content: "";
+  position: absolute;
+  left: 15px;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  border-radius: var(--shape-full);
+  background: var(--c-line);
+}
+.admin-shell .sfp-branch__row {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr);
+  align-items: start;
+}
+.admin-shell .sfp-branch__body { min-width: 0; }
+/* 分支行只缩文字，不缩背景，选中块和主线对齐 */
+.admin-shell .sfp-branch__body .sfp-node { padding-left: var(--sp-6); }
+.admin-shell .sfp-dot--branch {
+  width: 12px;
+  height: 12px;
+  margin: var(--sp-3) 0 0 10px;
+  border: 2px solid var(--c-line-strong);
+  background: var(--c-surface);
+}
+.admin-shell .sfp-dot--branch.is-ran { border-color: var(--c-accent); }
+.admin-shell .sfp-dot--branch.is-active {
+  border-color: var(--c-accent);
+  background: var(--c-accent);
+}
+.admin-shell .sfp-step--end { margin-top: 0; }
+/* 终点和上一步之间补一段线，轨迹不断头 */
+.admin-shell .sfp-step--end::before {
+  content: "";
+  display: block;
+  top: 0;
+  bottom: auto;
+  height: 18px;
+}
+.admin-shell .sfp-dot--end {
+  width: 12px;
+  height: 12px;
+  margin: var(--sp-3) 0 0 10px;
+  border: 2px solid var(--c-line-strong);
+  background: var(--c-surface);
+}
+.admin-shell .sfp-step__end {
+  display: flex;
+  align-items: center;
+  min-height: 40px;
+  padding: 0 var(--sp-2);
+  font-size: var(--type-body-s);
+  line-height: var(--type-body-s-lh);
+  color: var(--c-ink-4);
+}
+
+/* 展开的事件：一张白色小面板，不再是第二层卡 */
+.admin-shell .sfp-expand {
+  margin: var(--sp-1) 0 var(--sp-3);
+  padding: var(--sp-3);
+  border-radius: var(--shape-base);
+  background: var(--c-surface);
+}
+.admin-shell .sfp-ev {
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr) auto;
+  column-gap: var(--sp-2);
+  align-items: start;
+  padding: var(--sp-2) 0;
+}
+.admin-shell .sfp-ev + .sfp-ev { border-top: 1px solid var(--c-line-soft); }
+.admin-shell .sfp-ev__time {
+  font-family: var(--font-mono);
+  font-size: var(--type-label-s);
+  line-height: var(--type-body-s-lh);
+  color: var(--c-ink-4);
+  white-space: nowrap;
+}
+.admin-shell .sfp-ev__body { min-width: 0; }
+.admin-shell .sfp-ev__head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0 var(--sp-2);
+}
+.admin-shell .sfp-ev__head b {
+  font-size: var(--type-body-s);
+  line-height: var(--type-body-s-lh);
+  font-weight: var(--type-w-medium);
+  color: var(--c-ink);
+}
+.admin-shell .sfp-ev__tag {
+  font-size: var(--type-label-s);
+  line-height: var(--type-body-s-lh);
+  color: var(--c-ink-4);
+  white-space: nowrap;
+}
+.admin-shell .sfp-ev__summary {
+  margin: 2px 0 0;
+  font-size: var(--type-body-s);
+  line-height: var(--type-body-s-lh);
+  color: var(--c-ink-2);
+  overflow-wrap: anywhere;
+}
+.admin-shell .sfp-ev__payload {
+  grid-column: 2 / -1;
+  margin: var(--sp-2) 0 0;
+  padding: var(--sp-3);
+  max-height: 240px;
+  overflow: auto;
+  border-radius: var(--shape-base);
+  background: var(--c-surface-2);
+  font-family: var(--font-mono);
+  font-size: var(--type-body-s);
+  line-height: 1.5;
+  color: var(--c-ink-2);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.admin-shell .sfp-ev__more {
   flex: none;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--c-accent);
+  font-family: inherit;
+  font-size: var(--type-label-m);
+  line-height: var(--type-body-s-lh);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.admin-shell .sfp-ev__more:hover { color: var(--c-accent-deep); text-decoration: underline; }
+.admin-shell .sfp-ev__more:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--c-accent);
+}
+.admin-shell .sfp-events__foot {
+  flex: none;
+  padding: var(--sp-2) var(--sp-4);
+  border-top: 1px solid var(--c-line-soft);
+  font-size: var(--type-label-s);
+  line-height: var(--type-label-s-lh);
+  color: var(--c-ink-4);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ---------- 窄屏：栏宽跟着内容槽收，和 workbench 的断点同拍 ---------- */
+@media (max-width: 1600px) {
+  .admin-shell .sfp-page { --sfp-rail: 280px; --sfp-side: 420px; }
+}
+@media (max-width: 1440px) {
+  .admin-shell .sfp-page { --sfp-rail: 232px; --sfp-side: 360px; }
+  .admin-shell .sfp-node__en { display: none; }
+}
+@media (max-width: 1280px) {
+  .admin-shell .sfp-page { --sfp-rail: 216px; --sfp-side: 320px; }
+  .admin-shell .sfp-pane__head { padding: 0 var(--sp-4); }
+  .admin-shell .sfp-msgs { padding: var(--sp-4); }
+  .admin-shell .sfp-composer { padding: var(--sp-2) var(--sp-4) var(--sp-3); }
+  .admin-shell .sfp-kpis { padding: var(--sp-3) var(--sp-3) var(--sp-2); }
+  .admin-shell .sfp-flow__head { padding: 0 var(--sp-3); }
+  .admin-shell .sfp-flow__list { padding: var(--sp-1) var(--sp-2) var(--sp-3); }
+}
+@media (max-width: 1200px) {
+  /* 对话栏窄到 300 以下时，演示菜单不能比面板还宽 */
+  .admin-shell .sfp-menu { width: 260px; }
+}
+@media (max-width: 1100px) {
+  .admin-shell .sfp-page { --sfp-rail: 200px; --sfp-side: 300px; }
+  .admin-shell .sfp-kpi { padding: var(--sp-3); }
+  .admin-shell .sfp-msg { max-width: 82%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .admin-shell .sfp-dots i { animation: none; opacity: 0.6; }
+  .admin-shell .sfp-showcase-btn .sfp-icon { transition: none; }
 }

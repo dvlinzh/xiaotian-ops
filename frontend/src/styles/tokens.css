@@ -1,0 +1,530 @@
+/* 天天周末 · 设计令牌
+   唯一视觉来源：颜色、字阶、间距、圆角、阴影、动效。
+   页面 CSS 只消费变量，不再写死色值与字号。
+   方向：扁平 + 纸感画布 + 单一墨蓝。玻璃、光斑、渐变不使用。 */
+
+:root {
+  /* 表面：画布暖灰、内容纯白、浮层白 */
+  --c-canvas: #f7f6f3;
+  --c-canvas-sunken: #f1efe9;
+  --c-surface: #ffffff;
+  --c-surface-2: #fbfaf7;
+  --c-surface-3: #f5f3ee;
+  /* 工作台左栏底色：纸感让它贴着画布，冷白让它成一张卡 */
+  --c-rail-bg: transparent;
+
+  /* 墨色：正文 / 次级 / 辅助 / 失效 */
+  --c-ink: #1f2933;
+  --c-ink-2: #55606a;
+  --c-ink-3: #7c868f;
+  --c-ink-4: #a6aeb5;
+
+  /* 描边 */
+  --c-line: #e3e0d8;
+  --c-line-soft: #efebe3;
+  --c-line-strong: #d3cec4;
+
+  /* 主色与状态：全站只有一个品牌蓝 */
+  --c-accent: #2f5c8f;
+  --c-accent-deep: #244a75;
+  --c-accent-soft: #e8eff7;
+  --c-accent-tint: #dce7f2;
+  --c-success: #2f6b4a;
+  --c-success-soft: #eaf3ed;
+  --c-warn: #97621f;
+  --c-warn-soft: #fbf1e6;
+  --c-warn-line: #e8d3b8;
+  --c-danger: #b0524a;
+  --c-danger-soft: #fbf0ee;
+  --c-danger-line: #e8c9c5;
+  --c-focus: rgba(47, 92, 143, 0.32);
+
+  /* 字阶：8 档，正文不低于 13 */
+  --fs-10: 10px;
+  --fs-11: 11px;
+  --fs-12: 12px;
+  --fs-13: 13px;
+  --fs-14: 14px;
+  --fs-15: 15px;
+  --fs-17: 17px;
+  --fs-20: 20px;
+  --fs-28: 28px;
+
+  /* 行高 */
+  --lh-tight: 1.3;
+  --lh-body: 1.6;
+  --lh-table: 1.45;
+
+  /* 间距：8pt 基线 */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 24px;
+  --sp-6: 32px;
+  --sp-7: 48px;
+
+  /* 密集界面（工作台）的 2px 栅格：页面级布局仍用 --sp-*，组件内部用小格 */
+  --sp-d1: 2px;
+  --sp-d2: 4px;
+  --sp-d3: 6px;
+  --sp-d4: 8px;
+  --sp-d5: 10px;
+  --sp-d6: 12px;
+  --sp-d7: 14px;
+  --sp-d8: 16px;
+  --sp-d9: 20px;
+  --sp-d10: 24px;
+  --sp-d11: 28px;
+  --sp-d12: 32px;
+
+  /* 后台外壳：一级图标条 + 二级页面列表，几何只在这里定 */
+  --adp-rail-w: 56px;
+  --adp-sub-w: 200px;
+  --adp-icon: 22px;
+  --adp-icon-sm: 18px;
+  --adp-tile: 34px;
+  --adp-row-h: 36px;
+  --adp-head-h: 44px;
+
+  /* 工作台：三栏共用一条头部基线，页签行也由这里定 */
+  --wb-head-h: 56px;
+  --wb-tabs-h: 40px;
+  /* 支持栏底色：队列比白面退后一档，阅读区仍是纯白 */
+  --c-panel-tint: #fbfaf7;
+
+  /* 圆角：唯一真源。全站只有一个方圆角值，容器/输入框/标签/行/卡片/大面全走它。
+     要整体变钝或变锐，只改 --shape-base 这一行，全站跟着走。
+     --shape-full 是“形状”而不是档位：药丸按钮、选中药丸、头像圈。 */
+  --shape-base: 16px;
+  --shape-full: 999px;       /* 药丸：按钮、选中药丸、头像圈 */
+
+  --r-xs: var(--shape-base);
+  --r-sm: var(--shape-base);
+  --r-md: var(--shape-base);
+  --r-lg: var(--shape-base);
+  --r-pill: var(--shape-full);
+  --r-circle: 50%;
+
+  /* 语义角色：登录卡、工作台面板、抽屉这些“大面”只认这一个值，换肤只改它 */
+  --r-surface: var(--shape-base);
+
+  /* 阴影：只有浮层 */
+  --sh-overlay: 0 16px 40px -20px rgba(31, 41, 51, 0.32), 0 2px 6px rgba(31, 41, 51, 0.06);
+
+  /* 动效 */
+  --dur: 160ms;
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  /* 骨架屏：全站唯一来源。底色从墨与面派生，动画时长也只在这里改。
+     页面不再写 #e2e8f3 / 1.2s / 6px 这类死值。 */
+  --skel-base: color-mix(in srgb, var(--c-ink) 7%, var(--c-surface-3));
+  --skel-sheen: color-mix(in srgb, var(--c-surface) 70%, transparent);
+  --skel-duration: 1.4s;
+  --skel-radius: var(--shape-base);
+  --skel-line-radius: var(--shape-full);
+
+  /* 字体与控件尺寸 */
+  --font-sans: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", system-ui,
+    -apple-system, sans-serif;
+  --font-mono: "Cascadia Code", ui-monospace, SFMono-Regular, Consolas, monospace;
+  --ctl-sm: 28px;
+  --ctl-md: 32px;
+  --ctl-lg: 36px;
+
+  /* 外壳带与顶栏厚度：内容面四周的带子。抽屉从这里取位置，页面不写死偏移 */
+  --shell-gutter: 16px;
+  --shell-gutter-end: 8px;
+  --shell-titlebar-h: 40px;
+  --shell-gutter-top: 8px;
+
+  /* 抽屉：全站只有两档宽度、一个遮罩色。宽档给评测集、知识库这类多列内容 */
+  --drawer-w: 560px;
+  --drawer-w-wide: 920px;
+  --drawer-scrim: rgba(18, 28, 42, 0.18);
+}
+
+/* 旧变量名 → 令牌（顾客端、登录、设置沿用 styles.css 的命名）
+   皮肤作用域也声明一遍：自定义属性在声明它的元素上就完成替换，
+   只覆盖 --c-* 不会让 :root 上算好的旧名字跟着变。 */
+:root,
+html[data-skin] .login-page {
+  --bg: var(--c-canvas);
+  --surface: var(--c-surface);
+  --surface-2: var(--c-surface-2);
+  --border: var(--c-line);
+  --border-strong: var(--c-line-strong);
+  --text: var(--c-ink);
+  --muted: var(--c-ink-3);
+  --accent: var(--c-accent);
+  --accent-soft: var(--c-accent-soft);
+  --success: var(--c-success);
+  --success-soft: var(--c-success-soft);
+  --warn: var(--c-warn);
+  --warn-soft: var(--c-warn-soft);
+  --danger: var(--c-danger);
+  --danger-soft: var(--c-danger-soft);
+  --blue: var(--c-accent);
+  --blue-soft: var(--c-accent-soft);
+  --slate: var(--c-ink-2);
+  --slate-soft: var(--c-surface-3);
+  --violet: var(--c-ink-2);
+  --violet-soft: var(--c-surface-3);
+  --indigo: var(--c-accent-deep);
+  --indigo-soft: var(--c-accent-soft);
+  --radius: var(--r-md);
+  --shadow: none;
+}
+
+/* 管理后台：旧变量名 → 令牌 */
+.admin-shell {
+  --canvas: var(--c-canvas);
+  --canvas-2: var(--c-canvas-sunken);
+  --surface: var(--c-surface);
+  --surface-2: var(--c-surface-2);
+  --surface-3: var(--c-surface-3);
+  --solid: var(--c-surface);
+  --line: var(--c-line);
+  --line-soft: var(--c-line-soft);
+  --ink: var(--c-ink);
+  --ink-2: var(--c-ink-2);
+  --ink-3: var(--c-ink-3);
+  --ink-4: var(--c-ink-4);
+  --accent: var(--c-accent);
+  --accent-deep: var(--c-accent-deep);
+  --accent-soft: var(--c-accent-soft);
+  --accent-tint: var(--c-accent-tint);
+  --warn: var(--c-warn);
+  --warn-soft: var(--c-warn-soft);
+  --danger: var(--c-danger);
+  --danger-soft: var(--c-danger-soft);
+  --sh: none;
+  --sh-sm: none;
+  --sh-btn: none;
+  --blur: none;
+  --font: var(--font-sans);
+}
+
+/* 工作台：纸面变量 → 令牌 */
+.wb-app,
+.wb-drawer-root {  --wb-canvas: var(--c-canvas);
+  --wb-surface: var(--c-surface);
+  --wb-rail: var(--c-surface-2);
+  --wb-ink: var(--c-ink);
+  --wb-text-2: var(--c-ink-2);
+  --wb-muted: var(--c-ink-3);
+  --wb-faint: var(--c-ink-4);
+  --wb-line: var(--c-line);
+  --wb-line-soft: var(--c-line-soft);
+  --wb-blue: var(--c-accent);
+  --wb-blue-strong: var(--c-accent-deep);
+  --wb-blue-soft: var(--c-accent-soft);
+  --wb-blue-line: var(--c-accent-tint);
+  --wb-orange: var(--c-warn);
+  --wb-orange-soft: var(--c-warn-soft);
+  --wb-red: var(--c-danger);
+  --wb-red-soft: var(--c-danger-soft);
+  --wb-focus: var(--c-focus);
+  --wb-mono: var(--font-mono);
+}
+
+/* ============================================================
+   语义槽位：两套皮肤共用同一批名字，值只出现在各自的块里。
+   页面 CSS 只写 var(--…)，不再出现十六进制、px 圆角或阴影字面量。
+   ============================================================ */
+
+:root {
+  /* 主色的交互三态：默认 / 悬停 / 按下 */
+  --c-accent-hover: #1c46b4;
+  --c-accent-press: #163a94;
+  --c-on-accent: #ffffff;
+
+  /* 输入与悬停 */
+  --c-placeholder: #a6aeb5;
+  --c-hover: #f7f9fc;
+  --c-segment-bg: #f0f3f8;
+
+  /* 提示条：中性提示 */
+  --c-info-soft: #eef4fb;
+  --c-info-line: #d6e3f3;
+  --c-info-text: #2a5b8c;
+
+  /* 状态文字：浅底上的深字 */
+  --c-danger-text: #7a1c12;
+
+  /* 顾客气泡：纸感是深底反白，冷白换成浅底深字 */
+  --c-bubble-in: #232b34;
+  --c-bubble-in-ink: #ffffff;
+
+  /* 弹层遮罩 */
+  --c-scrim: rgba(31, 41, 51, 0.32);
+
+  /* 光谱与氛围光：纸感皮肤不用，值是空 */
+  --g-spectrum: none;
+  --g-auth-wash: none;
+
+  /* 抬升：sh-1 小件（选中片、行内浮起），sh-2 大面（卡片、抽屉） */
+  --sh-1: 0 1px 3px rgba(31, 41, 51, 0.12);
+  --sh-2: 0 8px 30px rgba(31, 41, 51, 0.08);
+
+  /* 登录页尺寸：纸感的取值 */
+  --auth-card-w: 400px;
+  --auth-card-pad: 28px;
+  --auth-card-r: var(--r-surface);
+  --auth-card-line: var(--c-line);
+  --auth-title-size: 20px;
+  --auth-gap: 14px;
+  --auth-seg-r: 10px;
+  --auth-seg-btn-r: 8px;
+  --auth-seg-btn-h: 34px;
+  --auth-ctl-h: 40px;
+  --auth-ctl-r: 8px;
+  --auth-ctl-bg: var(--c-surface);
+  --auth-ctl-bg-focus: var(--c-surface);
+  --auth-ctl-line: var(--c-line-strong);
+  --auth-btn-h: 38px;
+  --auth-btn-r: 8px;
+  --auth-note-r: 8px;
+  --auth-row-r: 10px;
+  --auth-avatar: 30px;
+  --auth-hover-line: var(--c-accent);
+  --auth-hover-bg: transparent;
+}
+
+/* ---------- 冷白皮肤（Gemini 风格）· 只换值，不换结构 ---------- */
+
+html[data-skin="gemini"] .login-page {
+  /* 冷白的“大面”统一 24，工作台面板同值 */
+  /* 大面圆角只由 :root 一处决定，换肤不改几何 */
+  /* 面 */
+  --c-canvas: #f8fafd;
+  --c-canvas-sunken: #eef2f9;
+  --c-surface: #ffffff;
+
+  /* 字 */
+  --c-ink: #1f1f1f;
+  --c-ink-2: #444746;
+  --c-ink-3: #5f6368;
+  --c-ink-4: #8e918f;
+
+  /* 线 */
+  --c-line: #e1e5ea;
+  --c-line-soft: #eef1f5;
+  --c-line-strong: #d4dae2;
+
+  /* 主色与三态 */
+  --c-accent: #1a73e8;
+  --c-accent-deep: #174ea6;
+  --c-accent-soft: #e8f0fe;
+  --c-accent-tint: #d2e3fc;
+  --c-accent-hover: #1765cc;
+  --c-accent-press: #1557b0;
+  --c-on-accent: #ffffff;
+  --c-focus: rgba(26, 115, 232, 0.16);
+
+  /* 输入与悬停 */
+  --c-placeholder: #6b7075;
+  --c-hover: var(--c-surface-2);
+  --c-segment-bg: #f0f4f9;
+
+  /* 提示与状态文字 */
+  --c-info-soft: #e8f0fe;
+  --c-info-line: #d2e3fc;
+  --c-info-text: #174ea6;
+  --c-danger-text: #a50e0e;
+  --c-danger-line: transparent;
+  --danger-soft: #fce8e6;
+
+  /* 光谱：只在星芒、生成中、氛围光三处出现 */
+  --g-spectrum: linear-gradient(
+    102deg,
+    #4285f4 0%,
+    #9b72cb 45%,
+    #d96570 72%,
+    #f9ab00 100%
+  );
+  --g-auth-wash: radial-gradient(
+    118% 78% at 50% 112%,
+    rgba(66, 133, 244, 0.2) 0%,
+    rgba(155, 114, 203, 0.13) 34%,
+    rgba(217, 101, 112, 0.06) 56%,
+    rgba(248, 250, 253, 0) 78%
+  );
+
+  /* 抬升：比纸感更薄，靠色差分层 */
+  --sh-1: 0 1px 2px rgba(60, 64, 67, 0.1);
+  --sh-2: 0 1px 2px rgba(60, 64, 67, 0.06), 0 18px 44px -22px rgba(60, 64, 67, 0.32);
+
+  /* 登录页尺寸：冷白的取值 */
+  --auth-card-w: 440px;
+  --auth-card-pad: 36px;
+  --auth-card-r: var(--r-surface);
+  --auth-card-line: transparent;
+  --auth-title-size: 32px;
+  --auth-gap: 20px;
+  --auth-seg-r: 999px;
+  --auth-seg-btn-r: 999px;
+  --auth-seg-btn-h: 38px;
+  --auth-ctl-h: 46px;
+  --auth-ctl-r: 14px;
+  /* 填色输入：Gemini 的输入靠面色，不靠边框 */
+  --auth-ctl-bg: var(--c-surface-2);
+  --auth-ctl-bg-focus: var(--c-surface);
+  --auth-ctl-line: transparent;
+  --auth-btn-h: 48px;
+  --auth-btn-r: 999px;
+  --auth-note-r: 12px;
+  --auth-row-r: 14px;
+  --auth-avatar: 34px;
+  --auth-hover-line: var(--c-accent-tint);
+  --auth-hover-bg: var(--c-canvas);
+}
+
+/* ---------- 冷白皮肤 · 工作台与抽屉 ----------
+   和工作台自己那套 --wb-* 别名同元素声明，别名就地重算；
+   只换值，不改任何布局尺寸。 */
+
+html[data-skin="gemini"] .app-shell.bare,
+html[data-skin="gemini"] .admin-shell,
+html[data-skin="gemini"] .wb-app,
+html[data-skin="gemini"] .wb-drawer-root {
+  /* 大面圆角只由 :root 一处决定，换肤不改几何 */
+  /* 面 */
+  --c-canvas: #f8fafd;
+  --c-canvas-sunken: #eef2f9;
+  --c-surface: #ffffff;
+  --c-rail-bg: var(--c-surface);
+
+  /* 字：ink-4 比登录页深一档，工作台的元信息全靠它 */
+  --c-ink: #1f1f1f;
+  --c-ink-2: #444746;
+  --c-ink-3: #5f6368;
+  --c-ink-4: #7a7f84;
+
+  /* 线 */
+  --c-line: #e1e5ea;
+  --c-line-soft: #eef1f5;
+  --c-line-strong: #d4dae2;
+
+  /* 主色与状态 */
+  --c-accent: #1a73e8;
+  --c-accent-deep: #174ea6;
+  --c-accent-soft: #e8f0fe;
+  --c-accent-tint: #d2e3fc;
+  --c-accent-hover: #1765cc;
+  --c-accent-press: #1557b0;
+  --c-on-accent: #ffffff;
+  --c-focus: rgba(26, 115, 232, 0.16);
+  --c-success: #1e8e3e;
+  --c-success-soft: #e6f4ea;
+  --c-warn: #b06000;
+  --c-warn-soft: #fef7e0;
+  --c-warn-line: #f5d78e;
+  --c-danger: #c5221f;
+  --c-danger-soft: #fce8e6;
+  --c-danger-line: #f2b8b5;
+
+  /* 输入与悬停 */
+  --c-placeholder: #6b7075;
+  --c-hover: #f0f4f9;
+  --c-segment-bg: #f0f4f9;
+
+  /* 提示与气泡 */
+  --c-info-soft: #e8f0fe;
+  --c-info-line: #d2e3fc;
+  --c-info-text: #174ea6;
+  --c-danger-text: #a50e0e;
+  --c-bubble-in: var(--c-surface-2);
+  --c-bubble-in-ink: var(--c-ink);
+  --c-scrim: rgba(32, 33, 36, 0.32);
+  /* 工作台支持栏：白面上退后一档的冷灰 */
+  --c-panel-tint: #f7f9fd;
+
+  /* 骨架屏跟随冷白皮肤重算一次，避免继承 :root 的暖灰 */
+  --skel-base: color-mix(in srgb, var(--c-ink) 7%, var(--c-surface-3));
+  --skel-sheen: color-mix(in srgb, var(--c-surface) 70%, transparent);
+
+  /* 抬升 */
+  --sh-1: 0 1px 2px rgba(60, 64, 67, 0.1);
+  --sh-2: 0 1px 2px rgba(60, 64, 67, 0.06), 0 18px 44px -22px rgba(60, 64, 67, 0.32);
+  --sh-overlay: 0 18px 44px -22px rgba(60, 64, 67, 0.32), 0 2px 6px rgba(60, 64, 67, 0.06);
+}
+
+
+
+/* ============================================================
+   M3 Expressive · 冷白皮肤第三层取值
+   只在 html[data-skin="gemini"] 下覆盖；纸感不受影响。
+   字号照 Material 3 基线 15 级里挑的 9 个角色，行高按中文
+   （language height = medium，约 +7%）放宽，不再一处一个数字。
+   ============================================================ */
+html[data-skin="gemini"] {
+  /* ---- 字：M3 角色 ---- */
+  --type-headline-m: 28px;   --type-headline-m-lh: 38px;  /* 实付这类大数字 */
+  --type-title-l: 22px;      --type-title-l-lh: 30px;     /* 会话名、诉求正文 */
+  --type-title-m: 16px;      --type-title-m-lh: 26px;     /* 区块标题、订单名 */
+  --type-title-s: 14px;      --type-title-s-lh: 22px;     /* 队列行名 */
+  --type-body-l: 16px;       --type-body-l-lh: 26px;
+  --type-body-m: 14px;       --type-body-m-lh: 22px;      /* 消息正文 */
+  --type-body-s: 12px;       --type-body-s-lh: 18px;      /* 摘要行、次要信息 */
+  --type-label-l: 14px;      --type-label-l-lh: 20px;     /* 按钮、二级导航 */
+  --type-label-m: 12px;      --type-label-m-lh: 16px;     /* 页签、状态药丸 */
+  --type-label-s: 11px;      --type-label-s-lh: 16px;     /* 字段名、脚注 */
+
+  --type-w-regular: 400;
+  --type-w-medium: 500;
+
+  /* ---- 面：全站一套，登录页和后台共用这一个定义 ----
+     内容面是白，内容面里的块只比白深一点点，别压成灰。 */
+  --c-surface: #ffffff;
+  --c-surface-2: #f4f7fb;
+  --c-surface-3: #e9eef6;
+
+  /* ---- 形：圆角六档统一在 :root 定义，这里不再重复 ---- */
+
+  /* ---- 骨架 ---- */
+  --m3-h-head: 64px;
+  --m3-h-avatar: 40px;
+  --m3-h-btn: 40px;
+  --m3-h-field: 40px;
+  --m3-h-tab: 32px;
+  --m3-h-row: 40px;
+  --m3-w-rail: 64px;
+  --m3-w-mode: 40px;
+  --m3-h-mode: 32px;
+  --m3-w-queue: 312px;
+  --m3-w-case: 440px;
+
+  /* ---- 色调分层：面 / 浅面 / 诉求面 ---- */
+  --m3-c-tint: #f2f6fd;
+  --m3-c-frame: #e4ecfa;
+  --m3-c-tint-2: #dde8f9;
+  --m3-c-hero: #eef4ff;
+  --m3-c-hero-ink: #10243f;
+  --m3-c-hero-label: #43608f;
+
+  /* ---- 表面层级：M3 的 surface-container 阶梯 ----
+     同一色相（约 215）只走明度，档与档之间差 12–14 个 tone，肉眼一眼能分开：
+       0 = 外壳带（顶栏 + 一级导航 + 四周带子）  tone 85
+       1 = 外壳内层（保留位，暂未使用）          tone 89
+       2 = 二级导航列表                          tone 94
+       3 = 内容面（唯一纯白）                    tone 100
+     一二级差 9、二级到内容差 6，靠色调就能读出三层，不靠描边。 */
+  --m3-surface-0: #cbd9ec;
+  --m3-surface-1: #dbe6f4;
+  --m3-surface-2: #e4ebf7;
+  --m3-surface-3: #ffffff;
+
+  /* ---- 外壳带与圆角（同心：外壳圆角 = 卡片圆角 + 带子宽） ----
+     带子与顶栏厚度已在 :root 定义，这里只留外壳自己的圆角。 */
+  --card-radius: var(--shape-base);
+  /* 同心：外角 = 内角 + 带子宽，带子一改它自己跟着算 */
+  --shell-radius: calc(var(--shape-base) + var(--shell-gutter));
+
+  /* ---- 页面栏宽：所有页面居中窄栏只认这一个值 ---- */
+  --page-max: 1400px;
+
+  /* 抬升只给“被选中的行” */
+  --m3-sh-row: 0 1px 3px rgba(16, 24, 40, 0.08);
+}
+

@@ -15,12 +15,28 @@ def test_full_refund_outside_window(seeded):
     assert "全额退" in quote.reason
 
 
-def test_fee_inside_window(seeded):
+def test_fee_after_window_deadline(seeded):
     quote = quote_refund(seeded.order_fee, seeded.museum_rule)
     assert quote.eligible is True
     assert quote.refundable_amount == 26.4
     assert quote.fee_amount == 61.6
     assert "手续费" in quote.reason
+
+
+def test_within_window_not_refundable(seeded):
+    order = Order(
+        order_no="8889",
+        product_id=seeded.museum.id,
+        customer_name="临期",
+        customer_phone="13800008889",
+        travel_time=datetime.utcnow() + timedelta(hours=1),
+        paid_amount=88.0,
+    )
+    quote = quote_refund(order, seeded.museum_rule)
+    assert quote.eligible is False
+    assert quote.refundable_amount == 0.0
+    assert quote.fee_amount == 0.0
+    assert "已过退款窗口" in quote.reason
 
 
 def test_no_refund_when_fee_consumes_amount(seeded):

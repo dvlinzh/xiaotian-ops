@@ -29,6 +29,8 @@ from app.services import evidence as evidence_service
 from app.services.tickets import transition_ticket
 from tests.test_core_nodes import _think, _understanding
 
+pytestmark = pytest.mark.key
+
 SAFE_PASS = '{"category": "pass", "confidence": 0.9, "reason": "正常咨询"}'
 ROUTE_SLOW = (
     '{"route": "slow", "confidence": 0.95, "reason": "需要读后台办理退款", '

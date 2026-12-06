@@ -19,6 +19,8 @@ THINK_INTENTS = (
     "cancel_refund",
     "apply_reschedule",
     "presale",
+    "proxy_order",
+    "invoice_query",
     "unknown",
     "multi",
 )
@@ -43,8 +45,13 @@ class AgentState(TypedDict, total=False):
     safety: dict  # 兼容 run_chat 返回字段
 
     # route
-    route: str  # 本变更恒为 slow
+    route: str  # fast / slow
     route_assessment: dict
+
+    # fast path：确定性检索与门禁；只有 route=fast 时写入
+    fast_retrieval: dict
+    fast_guard: dict
+    fast_decision: str  # answer / fallback
 
     # 本轮 ReAct 运行状态：{understanding, plan{steps,current,done}, observations, attempts, ready_to_reply}
     turn_run: dict

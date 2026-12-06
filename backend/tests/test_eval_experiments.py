@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+import time
+
 import pytest
 
 from app.api import eval_cases, eval_experiments
@@ -20,13 +22,32 @@ from app.models import (
 from app.security import hash_password
 
 
+def test_skip_is_not_unsure_in_experiment_verdict():
+    assert eval_experiments._aggregate_verdict(["跳过", "跳过"]) == "跳过"
+    assert eval_experiments._aggregate_verdict(["通过", "跳过"]) == "通过"
+    assert eval_experiments._aggregate_verdict(["不通过", "跳过"]) == "不通过"
+    assert eval_experiments._delta_by_verdict("跳过", "通过") == "新增"
+    assert eval_experiments._delta_by_verdict("不通过", "跳过") == "缺失"
+
+
+def test_key_stats_excludes_skip_from_pass_rate():
+    stats = eval_experiments._key_stats(
+        [{"key_verdicts": {"k": {"rounds": ["通过", "跳过", "不通过"]}}}]
+    )["k"]
+    assert stats["跳过"] == 1
+    assert stats["scored"] == 2
+    assert stats["pass_rate"] == 0.5
+
+
 @pytest.fixture()
 def agent_user(db):
     user = User(
+        employee_no="2000011",
         email="agent@test.local",
-        password_hash=hash_password("demo1234"),
+        password_hash=hash_password("showcase1234"),
         name="小周",
-        role="agent",
+        role="supervisor",
+        permissions='{"evaluation": "edit", "config": "edit"}',
         status="online",
     )
     db.add(user)
@@ -37,7 +58,7 @@ def agent_user(db):
 @pytest.fixture()
 def auth(client, agent_user):
     response = client.post(
-        "/api/auth/login", json={"email": "agent@test.local", "password": "demo1234"}
+        "/api/auth/login", json={"employee_no": "2000011", "password": "showcase1234"}
     )
     assert response.status_code == 200, response.text
     return {"Authorization": f"Bearer {response.json()['access_token']}"}
@@ -59,9 +80,6 @@ def base(db):
                     "message": "能退吗",
                 },
                 expected_output={
-                    "should_do": [{"text": "核对订单", "level": "assert", "critical": False}],
-                    "reply_points": [],
-                    "boundaries": [],
                     "must_use": [],
                     "must_not_use": [],
                     "reference": "",
@@ -102,6 +120,19 @@ def _fake_agent(monkeypatch):
     )
 
 
+def _wait_experiment(client, auth, experiment_id: int, timeout: float = 10.0) -> dict:
+    """批跑进了单机队列：轮询到终态再断言。"""
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        detail = client.get(
+            f"/api/eval/experiments/{experiment_id}", headers=auth
+        ).json()
+        if detail["experiment"]["status"] in ("done", "failed"):
+            return detail
+        time.sleep(0.05)
+    raise AssertionError(f"experiment {experiment_id} 没有在 {timeout}s 内跑完")
+
+
 def _add_code_evaluator(db, dataset):
     from app.models import EvalEvaluator
 
@@ -139,9 +170,7 @@ def test_experiment_runs_all_cases_and_summarizes(
     assert response.status_code == 202, response.text
     experiment_id = response.json()["experiment_id"]
 
-    detail = client.get(
-        f"/api/eval/experiments/{experiment_id}", headers=auth
-    ).json()
+    detail = _wait_experiment(client, auth, experiment_id)
     experiment = detail["experiment"]
     assert experiment["status"] == "done"
     assert experiment["name"] == "退款提示词 v2"
@@ -214,6 +243,107 @@ def _seed_experiment(db, name, dataset_id, cases):
         )
     db.flush()
     return experiment
+
+
+def test_pass_stats_excludes_unsure_and_error_from_denominator(db, base):
+    """整体通过率的分母只算通过 + 不通过；不确定 / 错误单列。"""
+    experiment = _seed_experiment(
+        db,
+        "v1",
+        "S-REFUND",
+        [
+            ("R-001", "通过"),
+            ("R-002", "不确定"),
+        ],
+    )
+    members = [
+        (run, db.query(EvalRunRepetition).filter(EvalRunRepetition.run_id == run.id).all())
+        for run in db.query(EvalCaseRun)
+        .filter(EvalCaseRun.experiment_id == experiment.id)
+        .order_by(EvalCaseRun.id)
+        .all()
+    ]
+    buckets, _reviewed = eval_experiments._pass_stats(db, members)
+    assert buckets["overall"] == {
+        "passed": 1,
+        "total": 2,
+        "failed": 0,
+        "unsure": 1,
+        "error": 0,
+        "skipped": 0,
+        "scored": 1,
+        "rate": 1.0,
+    }
+
+
+def _add_fact_feedback(db, experiment, case_id: str, checks: list[dict]) -> None:
+    run = (
+        db.query(EvalCaseRun)
+        .filter(
+            EvalCaseRun.experiment_id == experiment.id,
+            EvalCaseRun.case_id == case_id,
+        )
+        .one()
+    )
+    rep = (
+        db.query(EvalRunRepetition)
+        .filter(EvalRunRepetition.run_id == run.id)
+        .one()
+    )
+    db.add(
+        EvalFeedback(
+            run_id=run.id,
+            repetition_id=rep.id,
+            feedback_key="eval_fact",
+            value="不通过",
+            checks=checks,
+            batch=rep.latest_feedback_batch,
+        )
+    )
+
+
+def test_compare_reports_fact_point_accuracy(client, auth, db, base):
+    """事实准确率按事实点算：对 ÷（对 + 错），不确定单列、不进分母。"""
+    base_exp = _seed_experiment(db, "v1", "S-REFUND", [("R-001", "通过")])
+    target_exp = _seed_experiment(db, "v2", "S-REFUND", [("R-001", "通过")])
+    _add_fact_feedback(
+        db,
+        base_exp,
+        "R-001",
+        [
+            {"class": "FACTUAL", "result": "pass"},
+            {"class": "FACTUAL", "result": "fail"},
+            {"class": "FACTUAL", "result": "unsure"},
+        ],
+    )
+    _add_fact_feedback(
+        db,
+        target_exp,
+        "R-001",
+        [
+            {"class": "FACTUAL", "result": "pass"},
+            {"class": "FACTUAL", "result": "pass"},
+        ],
+    )
+    db.commit()
+
+    response = client.get(
+        f"/api/eval/experiments/{target_exp.id}/compare?baseline={base_exp.id}",
+        headers=auth,
+    )
+    assert response.status_code == 200, response.text
+    facts = response.json()["fact_stats"]
+    assert facts["base"] == {
+        "total": 3,
+        "correct": 1,
+        "wrong": 1,
+        "unsure": 1,
+        "scored": 2,
+        "rate": 0.5,
+    }
+    assert facts["target"]["total"] == 2
+    assert facts["target"]["correct"] == 2
+    assert facts["target"]["rate"] == 1.0
 
 
 def test_compare_deltas(client, auth, db, base):
@@ -303,6 +433,86 @@ def test_delete_experiment_cascades(client, auth, db):
     assert db.query(EvalExperiment).count() == 0
 
 
+def test_cancel_queued_experiment_marks_members_cancelled(client, auth, db):
+    """排队中的批跑可以直接取消：实验转 cancelled，没跑完的成员一起收成 cancelled。"""
+    experiment = _seed_experiment(db, "排队中", "S-REFUND", [("R-001", "通过")])
+    experiment.status = "queued"
+    experiment.progress = {"done_cases": 0, "total": 2, "current_case": ""}
+    member = db.query(EvalCaseRun).filter(EvalCaseRun.experiment_id == experiment.id).one()
+    member.status = "queued"
+    db.commit()
+
+    response = client.post(f"/api/eval/experiments/{experiment.id}/cancel", headers=auth)
+    assert response.status_code == 200, response.text
+    assert response.json()["status"] == "cancelled"
+
+    db.refresh(experiment)
+    db.refresh(member)
+    assert experiment.status == "cancelled"
+    assert experiment.finished_at is not None
+    assert experiment.progress["cancel_requested"] is True
+    assert member.status == "cancelled"
+    assert member.stage == "done"
+    assert member.reason == "任务已取消"
+
+
+def test_cancel_finished_experiment_is_rejected(client, auth, db):
+    """已经跑完的实验不再给取消，避免把历史结果改成已取消。"""
+    experiment = _seed_experiment(db, "v1", "S-REFUND", [("R-001", "通过")])
+    db.commit()
+
+    response = client.post(f"/api/eval/experiments/{experiment.id}/cancel", headers=auth)
+    assert response.status_code == 400, response.text
+
+
+def test_retry_failed_experiment_keeps_finished_cases(client, auth, db, monkeypatch):
+    """服务重启导致的失败可以原地重试：跑完的题保留，没跑完的清掉重建。"""
+    experiment = _seed_experiment(
+        db, "中断", "S-REFUND", [("R-001", "通过"), ("R-002", "不通过")]
+    )
+    kept, broken = (
+        db.query(EvalCaseRun)
+        .filter(EvalCaseRun.experiment_id == experiment.id)
+        .order_by(EvalCaseRun.id.asc())
+        .all()
+    )
+    kept_id, broken_id = kept.id, broken.id
+    broken.status = "failed"
+    broken.stage = "done"
+    broken.reason = "服务重启，任务中断（可直接重新发起）"
+    experiment.status = "failed"
+    db.commit()
+    monkeypatch.setattr(
+        eval_experiments, "_enqueue_experiments", lambda ids, engine: None
+    )
+
+    response = client.post(f"/api/eval/experiments/{experiment.id}/retry", headers=auth)
+    assert response.status_code == 200, response.text
+    assert response.json() == {
+        "experiment_id": experiment.id,
+        "status": "queued",
+        "kept_cases": 1,
+        "retry_cases": 1,
+    }
+
+    db.expire_all()
+    assert db.get(EvalCaseRun, kept_id) is not None
+    assert db.get(EvalCaseRun, broken_id) is None
+    experiment = db.get(EvalExperiment, experiment.id)
+    assert experiment.status == "queued"
+    assert experiment.finished_at is None
+    assert experiment.progress["done_cases"] == 1
+
+
+def test_retry_done_experiment_is_rejected(client, auth, db):
+    """已经跑完的实验没有可补的题，不给重试。"""
+    experiment = _seed_experiment(db, "v1", "S-REFUND", [("R-001", "通过")])
+    db.commit()
+
+    response = client.post(f"/api/eval/experiments/{experiment.id}/retry", headers=auth)
+    assert response.status_code == 400, response.text
+
+
 # ---------------------------------------------------------------------------
 # 批跑用的配置与评估器（LangSmith：experiment = 一次配置 × 一个数据集）
 # ---------------------------------------------------------------------------
@@ -340,7 +550,7 @@ def test_experiment_snapshots_requested_config_and_evaluators(
     assert response.status_code == 202, response.text
     experiment_id = response.json()["experiment_id"]
 
-    detail = client.get(f"/api/eval/experiments/{experiment_id}", headers=auth).json()
+    detail = _wait_experiment(client, auth, experiment_id)
     config = detail["experiment"]["config"]
     assert config["model"] == "fake-model"
     assert config["prompt_versions"]["respond"] == "respond-v9"
@@ -381,7 +591,7 @@ def _add_feedback(db, experiment, case_id, feedback_key, value, repetition=1):
 
 
 def test_experiment_detail_returns_key_matrix(client, auth, db, base):
-    """结果页的一行 = 一条用例 × 每个反馈键的结论；实验层再按键聚合通过率。"""
+    """结果页的一行 = 一条用例 × 每个指标的结论；实验层再按键聚合通过率。"""
     experiment = _seed_experiment(
         db, "v1", "S-REFUND", [("R-001", "通过"), ("R-002", "不通过")]
     )
@@ -403,7 +613,7 @@ def test_experiment_detail_returns_key_matrix(client, auth, db, base):
 
 
 def test_compare_reports_key_deltas(client, auth, db, base):
-    """逐反馈键各比各的：一个键变好不影响另一个键。"""
+    """逐指标各比各的：一个键变好不影响另一个键。"""
     base_exp = _seed_experiment(db, "v1", "S-REFUND", [("R-001", "通过")])
     target_exp = _seed_experiment(db, "v2", "S-REFUND", [("R-001", "通过")])
     _add_feedback(db, base_exp, "R-001", "eval_fact", "不通过")
@@ -453,3 +663,101 @@ def test_set_experiment_baseline(client, auth, db, base):
         headers=auth,
     )
     assert cross.status_code == 400
+
+
+def test_prompt_ab_runs_batch_with_note_and_isolated_prompt(
+    client, auth, db, base, monkeypatch
+):
+    """Prompt A/B：4 个节点打包成批次，A 线上 / B 草稿，其余同一套题。"""
+    from app.models import LLMNodePromptDraft
+
+    _patch_model_config(monkeypatch)
+    _fake_agent(monkeypatch)
+    db.add(
+        LLMNodePromptDraft(
+            node_id="respond",
+            body="你是退款客服。先共情，再给结论。",
+            base_version="respond-v1",
+            updated_by="林主管",
+        )
+    )
+    db.commit()
+
+    response = client.post(
+        "/api/eval/prompt-ab",
+        json={"dataset_id": base.id},
+        headers=auth,
+    )
+    assert response.status_code == 202, response.text
+    body = response.json()
+    assert body["status"] == "queued"
+    assert body["node_count"] == 4
+    assert body["changed_nodes"] == ["respond"]
+    assert body["batch_no"] >= 1
+    assert len(body["prompt_batch"]["nodes"]) == 4
+
+    deadline = time.time() + 45
+    latest = None
+    while time.time() < deadline:
+        latest = client.get("/api/eval/prompt-ab/latest", headers=auth).json()
+        if latest["status"] in ("done", "failed"):
+            break
+        time.sleep(0.05)
+    assert latest is not None
+    assert latest["status"] == "done", {
+        "status": latest.get("status"),
+        "a": (latest.get("a") or {}).get("status"),
+        "a_progress": (latest.get("a") or {}).get("progress"),
+        "b": (latest.get("b") or {}).get("status"),
+        "b_progress": (latest.get("b") or {}).get("progress"),
+    }
+    assert latest["a"]["id"] == body["a_experiment_id"]
+    assert latest["b"]["id"] == body["b_experiment_id"]
+    assert latest["batch_no"] == body["batch_no"]
+    assert len(latest["batch_nodes"]) == 4
+    assert {node["node_id"] for node in latest["batch_nodes"]} == {
+        "safety",
+        "route",
+        "think",
+        "respond",
+    }
+    assert {node["node_id"] for node in latest["batch_nodes"] if node["changed"]} == {
+        "respond"
+    }
+    assert latest["a"]["config"]["prompt_versions"]["respond"] != latest["b"][
+        "config"
+    ]["prompt_versions"]["respond"]
+    assert latest["b"]["config"]["prompt_versions"]["respond"].endswith("草稿")
+    # A/B 两侧都记录完整 4 个节点，不能只记录被改的那个。
+    assert latest["a"]["config"]["prompt_versions"].keys() == latest["b"]["config"][
+        "prompt_versions"
+    ].keys()
+    assert len(latest["a"]["config"]["prompt_versions"]) == 4
+    # 除提示词外，检索参数与评估器也必须是同一份快照。
+    assert latest["a"]["config"]["retrieval"] == latest["b"]["config"]["retrieval"]
+    assert latest["a"]["config"]["retrieval"]["params"]
+    assert latest["a"]["config"]["evaluator_ids"] == latest["b"]["config"]["evaluator_ids"]
+    assert latest["note"] == "Prompt A/B 测试"
+    assert latest["compare"] is not None
+
+    runs = client.get("/api/eval/experiments", headers=auth).json()["experiments"]
+    pair = [row for row in runs if row["ab_group"] == body["group"]]
+    assert len(pair) == 2
+    assert {row["note"] for row in pair} == {"Prompt A/B 测试"}
+    assert {row["ab_node"] for row in pair} == {"batch"}
+    assert {row["ab_batch_no"] for row in pair} == {body["batch_no"]}
+
+    # 只测提示词，不落正式版本：版本表里不应出现「草稿」版本。
+    from app.models import LLMNodePrompt
+
+    assert (
+        db.query(LLMNodePrompt)
+        .filter(
+            LLMNodePrompt.node_id == "respond",
+            LLMNodePrompt.version.like("%草稿%"),
+        )
+        .count()
+        == 0
+    )
+
+

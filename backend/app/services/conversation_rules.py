@@ -436,6 +436,7 @@ def _apply_silent_close(
     session: ChatSession,
     now: datetime,
     outbound_at: datetime | None,
+    customer_spoke_last: bool,
     open_tickets: int,
     minutes: int,
 ) -> dict | None:
@@ -444,8 +445,8 @@ def _apply_silent_close(
         return None
     if outbound_at is None:
         return None
-    # 顾客比外发消息更晚发过言：球在客服侧，不属于顾客静默。
-    if session.last_message_at and session.last_message_at > outbound_at:
+    # 最后一条是顾客消息：球在客服侧，不属于顾客静默。
+    if customer_spoke_last:
         return None
     if now - outbound_at < timedelta(minutes=minutes):
         return None
@@ -698,12 +699,15 @@ def sweep(
     # R5：bot/客服外发后顾客超时未回复，自动暂时关闭（有未完成工单则不关）。
     if cfg["silent_close"]["enabled"]:
         outbound = conversation_service._last_role_at(db, ids, ("bot", "agent"))
+        last_messages = conversation_service._last_messages(db, ids)
         for session in sessions:
+            last_message = last_messages.get(session.session_id)
             action = _apply_silent_close(
                 db,
                 session,
                 now,
                 outbound.get(session.session_id),
+                bool(last_message is not None and last_message.role == "user"),
                 open_tickets.get(session.session_id, 0),
                 cfg["silent_close"]["minutes"],
             )

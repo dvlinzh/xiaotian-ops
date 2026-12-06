@@ -25,7 +25,7 @@ const ACTION_LABELS: Record<string, string> = {
 
 function actorLabel(role: string): string {
   if (role === "agent") return "客服";
-  if (role === "supervisor") return "主管";
+  if (role === "supervisor") return "管理员";
   if (role === "system") return "系统";
   return role;
 }

@@ -1,0 +1,261 @@
+/* ============================================================
+   右侧抽屉 · 全站唯一一条规范
+   ------------------------------------------------------------
+   所有抽屉都从「内容面」的内边缘长出来：
+   上 = 顶栏 40 + 外壳带 8，右 16，下 16，四角 16。
+   靠遮罩分层：不用阴影、不用描边、不用毛玻璃。
+   宽度只有两档：560（标准）/ 920（宽），用 data-width="wide" 切档。
+
+   页面 CSS 不许再写抽屉的定位、宽度、阴影、遮罩、底色、圆角、描边。
+   新抽屉用 admin/components/Drawer.tsx，结构由它自带。
+   回滚：删掉 main.tsx 里对应 import。
+   ============================================================ */
+
+/* 1. 根：fixed 全屏，遮罩与面板都相对它定位 */
+.adm-drawer-root {
+  position: fixed;
+  inset: 0;
+  z-index: 300;
+}
+
+/* 2. 遮罩：只压暗，不吃毛玻璃 */
+.adm-drawer-mask {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: var(--drawer-scrim);
+  backdrop-filter: none;
+  cursor: default;
+  animation: adm-drawer-mask-in 180ms var(--ease) both;
+}
+
+@keyframes adm-drawer-mask-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* 3. 面板：位置、圆角、底色、宽度全走令牌 */
+.adm-drawer {
+  position: absolute;
+  top: calc(var(--shell-titlebar-h) + var(--shell-gutter-top));
+  right: var(--shell-gutter-end);
+  bottom: var(--shell-gutter-end);
+  left: auto;
+  width: var(--drawer-w);
+  max-width: calc(100vw - var(--shell-gutter) - var(--shell-gutter-end));
+  display: flex;
+  flex-direction: column;
+  background: var(--c-surface);
+  border: 0;
+  border-radius: var(--shape-base);
+  box-shadow: none;
+  overflow: hidden;
+  animation: adm-drawer-in 240ms var(--ease) both;
+}
+
+.adm-drawer[data-width="wide"] {
+  width: var(--drawer-w-wide);
+}
+
+@keyframes adm-drawer-in {
+  from {
+    transform: translateX(24px);
+    opacity: 0.4;
+  }
+  to {
+    transform: translateX(0);
+    opacity: 1;
+  }
+}
+
+/* 4. 头：标题区 + 动作区，关闭按钮永远在最右 */
+.adm-drawer__head {
+  display: flex;
+  flex: none;
+  align-items: flex-start;
+  gap: var(--sp-3);
+  padding: var(--sp-4) var(--sp-5);
+  border-bottom: 1px solid var(--c-line-soft);
+}
+
+.adm-drawer__titles {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--sp-1);
+  min-width: 0;
+}
+
+.adm-drawer__eyebrow {
+  margin: 0;
+  font-size: var(--fs-12);
+  line-height: 18px;
+  color: var(--c-ink-3);
+}
+
+.adm-drawer__titleline {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+.adm-drawer__title {
+  margin: 0;
+  font-size: var(--fs-17);
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--c-ink);
+}
+
+.adm-drawer__sub {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  margin: 0;
+  font-size: var(--fs-13);
+  line-height: 20px;
+  color: var(--c-ink-3);
+}
+
+.adm-drawer__sub p {
+  margin: 0;
+}
+
+.adm-drawer__head-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+/* 头与正文之间的固定条：不跟着正文滚 */
+.adm-drawer__subhead {
+  flex: none;
+}
+
+.adm-drawer__close {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--shape-base);
+  background: none;
+  color: var(--c-ink-3);
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.adm-drawer__close:hover {
+  background: var(--c-surface-3);
+  color: var(--c-ink);
+}
+
+/* 5. 正文：自己滚，头和底栏不动 */
+.adm-drawer__body {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: var(--sp-4) var(--sp-5) var(--sp-5);
+  overflow-y: auto;
+}
+
+/* 通栏正文：内容自己铺满、自己滚（会话回放、分栏这类） */
+.adm-drawer__body.is-flush {
+  padding: 0;
+}
+
+/* 6. 底栏：动作区，默认靠右 */
+.adm-drawer__foot {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--sp-3);
+  padding: var(--sp-4) var(--sp-5);
+  border-top: 1px solid var(--c-line-soft);
+}
+
+/* 7. antd 抽屉（订单 / 工单 / 备注）：同一条内缘、同一档宽度、同一套遮罩 */
+.wb-drawer-root .ant-drawer-content-wrapper {
+  top: calc(var(--shell-titlebar-h) + var(--shell-gutter-top));
+  right: var(--shell-gutter-end);
+  bottom: var(--shell-gutter-end);
+  height: auto;
+  overflow: hidden;
+  border-radius: var(--shape-base);
+  box-shadow: none;
+}
+
+.wb-drawer-root .ant-drawer-content {
+  border-radius: var(--shape-base);
+  box-shadow: none;
+  /* antd 的 content 只管布局，底色默认透明；不给底就透出下面整页 */
+  background: var(--c-surface);
+}
+
+.wb-drawer-root .ant-drawer-mask {
+  background: var(--drawer-scrim);
+  backdrop-filter: none;
+}
+
+/* antd 的头、标题、正文跟着同一套边距与字阶，页面不再各写一份 */
+.wb-drawer-root .ant-drawer-header {
+  padding: var(--sp-4) var(--sp-5);
+  border-bottom: 1px solid var(--c-line-soft);
+}
+
+.wb-drawer-root .ant-drawer-title {
+  font-size: var(--fs-17);
+  font-weight: 600;
+  color: var(--c-ink);
+}
+
+.wb-drawer-root .ant-drawer-body {
+  padding: var(--sp-4) var(--sp-5) var(--sp-5);
+}
+
+/* antd 的关闭按钮默认在标题左边；挪到最右，和自绘抽屉同一个位置、同一个尺寸 */
+.wb-drawer-root .ant-drawer-header-title {
+  flex-direction: row-reverse;
+}
+
+.wb-drawer-root .ant-drawer-close {
+  width: 32px;
+  height: 32px;
+  margin: 0;
+  border-radius: var(--shape-base);
+  color: var(--c-ink-3);
+}
+
+.wb-drawer-root .ant-drawer-close:hover {
+  background: var(--c-surface-3);
+  color: var(--c-ink);
+}
+
+/* antd 的滑入动画靠 rAF 推进，headless / 低帧率下会停在起始帧：
+   wrapper 停在 opacity .7、mask 停在 0，抽屉既半透明又不压暗。
+   打开态直接把两帧钉成终态，抽屉不靠动画也存在 */
+.wb-drawer-root.ant-drawer-open .ant-drawer-content-wrapper {
+  transform: none;
+  opacity: 1;
+}
+
+.wb-drawer-root.ant-drawer-open .ant-drawer-mask {
+  opacity: 1;
+}
+
+/* 冻结位移的同时，把 antd 起始帧的透明度也钉住，否则内容会半透明 */
+.wb-drawer-root.ant-drawer-open .ant-drawer-content {
+  opacity: 1;
+}

@@ -203,6 +203,25 @@ def _normalize_understanding(raw: object) -> dict | None:
     if not isinstance(raw, dict):
         return None
     intent = str(raw.get("intent") or "").strip()
+    aliases = {
+        "order_status": "order_query",
+        "order_detail": "order_query",
+        "order_inquiry": "order_query",
+        "invoice": "invoice_query",
+        "refund_status": "after_sales_info",
+        "refund_query": "after_sales_info",
+        "reschedule": "apply_reschedule",
+        "refund": "apply_refund",
+    }
+    intent = aliases.get(intent, intent)
+    if "invoice" in intent or "billing" in intent:
+        intent = "invoice_query"
+    if "refund" in intent and intent not in THINK_INTENTS:
+        intent = "after_sales_info"
+    if ("reschedul" in intent or "change_date" in intent) and intent not in THINK_INTENTS:
+        intent = "apply_reschedule"
+    if "order" in intent and intent not in THINK_INTENTS:
+        intent = "order_query"
     if intent not in THINK_INTENTS:
         return None
     goal = str(raw.get("goal") or "").strip()

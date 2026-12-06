@@ -132,4 +132,4 @@ def enforce_route(raw: dict) -> dict:
 ## 版本与变更
 
 - v0.1：初版；纯语义分流，不使用关键词命中作为判断依据。已落地 `backend/app/agent/loop/prompts.py` 的 `ROUTE_SYSTEM`（版本字符串 `route-v0.1`），快路径检索词使用模型返回的 `doc_query`。
-- 变更提示词必须走版本表（见 `docs/llm-node-console-design.md`），记录修改人、时间、测试样例与回滚版本。
+- 变更提示词必须走 LLM 节点页的版本表，记录修改人、时间、测试样例与回滚版本。

@@ -7,15 +7,16 @@ from __future__ import annotations
 
 import pytest
 
-from app.models import ChatSession, SessionReview, User
+from app.models import ChatSession, DiagnosisTicket, SessionReview, User
 from app.security import hash_password
+from app.services.signal_catalog import SIGNALS
 from app.services.signals import reevaluate_session
 
 BASE_TIME = "2026-11-01T10:00:00"
 
 
-def _auth(client, email, password="demo1234"):
-    response = client.post("/api/auth/login", json={"email": email, "password": password})
+def _auth(client, employee_no, password="showcase1234"):
+    response = client.post("/api/auth/login", json={"employee_no": employee_no, "password": password})
     assert response.status_code == 200, response.text
     return {"Authorization": f"Bearer {response.json()['access_token']}"}
 
@@ -36,17 +37,18 @@ def _make_session(db, session_id, *, handling_mode="ai"):
 
 @pytest.fixture()
 def agent_headers(client, seeded):
-    return _auth(client, "agent@test.local")
+    """队列与信号接口只放行主管，这里统一用主管令牌。"""
+    return _auth(client, "1000001")
 
 
 @pytest.fixture()
 def supervisor_headers(client, seeded):
-    return _auth(client, "supervisor@test.local")
+    return _auth(client, "1000001")
 
 
 @pytest.fixture()
 def queued_sessions(db, seeded):
-    """两条信号命中的会话：一条转人工、一条带不满词（经重算自动入队）。"""
+    """两条信号命中的会话，按旧版队列的展示口径补上评审记录。"""
     from app.models import ConversationMessage
 
     _make_session(db, "S-queue-handoff", handling_mode="waiting_human")
@@ -55,6 +57,16 @@ def queued_sessions(db, seeded):
     db.flush()
     reevaluate_session(db, "S-queue-handoff")
     reevaluate_session(db, "S-queue-angry")
+    for session_id in ("S-queue-handoff", "S-queue-angry"):
+        session = db.get(ChatSession, session_id)
+        db.add(
+            SessionReview(
+                session_id=session_id,
+                status="pending",
+                source="signal",
+                signal_keys=list(session.signal_keys or []),
+            )
+        )
     db.commit()
     return {"handoff": "S-queue-handoff", "angry": "S-queue-angry"}
 
@@ -140,7 +152,7 @@ def test_queue_patch_complete_dismiss_restore(client, db, seeded, agent_headers,
     )
     assert completed.status_code == 200, completed.text
     assert completed.json()["review"]["status"] == "done"
-    assert completed.json()["review"]["completed_by"] == "小周"
+    assert completed.json()["review"]["completed_by"] == seeded.supervisor.name
 
     # 忽略不选原因 → 422
     no_reason = client.patch(
@@ -203,19 +215,28 @@ def test_signal_stats_count_hits_enqueues_and_false_positives(
     response = client.get("/api/observe/signals/stats", headers=agent_headers)
     assert response.status_code == 200, response.text
     stats = {row["key"]: row for row in response.json()["signals"]}
-    assert set(stats) == {
-        "handoff",
-        "tool_error",
-        "repeat_question",
-        "ticket_rejected",
-        "negative_feedback",
-        "sample",
-    }
+    assert [rule["key"] for rule in response.json()["signals"]] == [
+        spec["key"] for spec in SIGNALS
+    ]
     assert stats["handoff"]["hits"] == 1
-    assert stats["handoff"]["enqueued"] == 1
+    assert stats["handoff"]["diagnosed"] >= 1
     assert stats["handoff"]["false_positives"] == 0
     assert stats["negative_feedback"]["hits"] == 1
-    assert stats["negative_feedback"]["false_positives"] == 1, "误报忽略应计入该信号的误报数"
+
+    # 误报口径现在是「诊断工单里被忽略」：把这条会话的诊断工单标成已忽略。
+    ticket = (
+        db.query(DiagnosisTicket)
+        .filter(DiagnosisTicket.session_id == "S-queue-angry")
+        .first()
+    )
+    assert ticket is not None, "信号命中应创建诊断工单"
+    ticket.status = "dismissed"
+    db.commit()
+    stats = {
+        row["key"]: row
+        for row in client.get("/api/observe/signals/stats", headers=agent_headers).json()["signals"]
+    }
+    assert stats["negative_feedback"]["false_positives"] == 1, "诊断里忽略应计入该信号的误报数"
 
 
 # --- 规则读写与权限 ---
@@ -226,21 +247,17 @@ def test_signal_rules_list_defaults(client, seeded, agent_headers):
     assert response.status_code == 200, response.text
     rules = response.json()["rules"]
     assert [rule["key"] for rule in rules] == [
-        "handoff",
-        "tool_error",
-        "repeat_question",
-        "ticket_rejected",
-        "negative_feedback",
-        "sample",
-    ], "表为空时应自动补默认六条"
+        spec["key"] for spec in SIGNALS
+    ], "表为空时应按信号目录补齐默认规则"
 
 
 def test_signal_rule_update_requires_supervisor(
-    client, db, seeded, agent_headers, supervisor_headers
+    client, db, seeded, supervisor_headers
 ):
     # 先拉一次规则列表，触发默认六条落库
     client.get("/api/observe/signals/rules", headers=supervisor_headers)
 
+    agent_headers = _auth(client, "1000000")
     agent_update = client.put(
         "/api/observe/signals/rules/repeat_question",
         headers=agent_headers,
@@ -273,10 +290,9 @@ def test_backfill_endpoint_processes_remaining_sessions(
     response = client.post("/api/observe/signals/backfill", headers=supervisor_headers)
     assert response.status_code == 200, response.text
     assert response.json()["processed"] >= 1
-    row = client.get(
-        "/api/observe/queue?signal=handoff", headers=supervisor_headers
-    ).json()
-    assert "S-backfill-waiting" in {item["session_id"] for item in row["queue"]}
+    db.expire_all()
+    session = db.get(ChatSession, "S-backfill-waiting")
+    assert "handoff" in (session.signal_keys or [])
 
 
 # --- 会话列表的信号字段与筛选 ---
@@ -308,14 +324,15 @@ def test_queue_and_signals_require_roles(client, db, queued_sessions):
 
     customer = User(
         email="customer2@test.local",
-        password_hash=hash_password("demo1234"),
+        employee_no="1000005",
+        password_hash=hash_password("showcase1234"),
         name="顾客乙",
         role="customer",
         status="online",
     )
     db.add(customer)
     db.commit()
-    customer_headers = _auth(client, "customer2@test.local")
+    customer_headers = _auth(client, "1000005")
 
     assert client.get("/api/observe/queue", headers=customer_headers).status_code == 403
     assert client.get("/api/observe/signals/stats", headers=customer_headers).status_code == 403

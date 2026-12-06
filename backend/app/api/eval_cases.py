@@ -21,6 +21,7 @@ import uuid
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import Engine, func
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session, sessionmaker
 
 from ..agent.core import llm_config
@@ -29,7 +30,8 @@ from ..agent.graph import run_chat
 from ..agent.llm import ModelNotConfigured
 from ..db import get_db
 from ..eval_engine import aggregate, compose, judges, rules
-from ..eval_engine.contracts import CRITERIA_VERSION, default_evaluators
+from ..eval_engine.contracts import CRITERIA_VERSION, JUDGE_CONTEXT_FIELDS, default_evaluators
+from ..rag import settings as rag_settings
 from ..models import (
     ConversationMessage,
     EvalCaseRun,
@@ -40,25 +42,27 @@ from ..models import (
     EvalRunRepetition,
     LLMNodePrompt,
     LLMRunConfigSnapshot,
+    ScreeningEvent,
     User,
 )
 from ..security import require_roles
 from ..services import conversations as conversation_service
-from ..services.settings import get_model_config, set_model_override
+from ..services.settings import get_judge_model, get_model_config, set_model_override
 from .chat import _debug_turns
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/eval", tags=["eval"])
 
 # 跑批并行度：全局同时最多多少条用例在跑（批跑线程池与单条测试共用这道闸门）。
-# SQLite 开了 WAL + busy_timeout 后短写会自动排队，模型调用才是大头，可以放心并行。
-# 上限用环境变量 EVAL_MAX_CONCURRENCY 调（1–8，默认 4），按模型服务商的并发限额定。
+# 默认 1：单机 SQLite 一写多读，并行跑批时 agent 侧整段事务会长时间占写锁，
+# 出现过 `database is locked` 把用例打成「错误」。串行最稳，只是慢一些；
+# 换到独立库或 Postgres 后可以用环境变量 EVAL_MAX_CONCURRENCY 放开（1–8）。
 def eval_max_concurrency() -> int:
-    raw = os.getenv("EVAL_MAX_CONCURRENCY", "4")
+    raw = os.getenv("EVAL_MAX_CONCURRENCY", "1")
     try:
         value = int(raw)
     except ValueError:
-        return 4
+        return 1
     return max(1, min(8, value))
 
 
@@ -70,9 +74,14 @@ class EvalNodeVarsIn(BaseModel):
     """一个节点的运行变量；prompt_body 只随配置快照留档，运行期只认版本。"""
 
     model: str | None = None
+    model_profile_id: int | None = None
+    model_snapshot: dict | None = None
     temperature: float | None = None
     max_tokens: int | None = None
     timeout_s: int | None = None
+    context_window: int | None = None
+    top_k: int | None = None
+    reasoning_effort: str | None = None
     prompt_version: str | None = None
     prompt_body: str | None = None
 
@@ -114,8 +123,17 @@ CORRECT_VERDICTS = {"通过": "pass", "不通过": "fail", "不确定": "unsure"
 # ---------------------------------------------------------------------------
 
 
-def _snapshot_from_model(row: EvalEvaluator) -> dict:
+def _snapshot_from_model(row: EvalEvaluator, db: Session) -> dict:
     """评估器完整快照：运行记录里存这一份，评估器后来改过也能复现当时判法。"""
+    judge_cfg = get_judge_model(db)
+    is_llm = row.type == "llm_judge"
+    resolved_model = ""
+    context_fields: list[str] = []
+    if is_llm:
+        resolved_model = str(row.judge_model or "").strip() or str(
+            judge_cfg.get("effective_model") or ""
+        )
+        context_fields = list(JUDGE_CONTEXT_FIELDS.get(str(row.dimension or ""), ()))
     return {
         "id": row.id,
         "key": row.key,
@@ -123,23 +141,43 @@ def _snapshot_from_model(row: EvalEvaluator) -> dict:
         "type": row.type,
         "feedback_key": row.feedback_key,
         "dimension": row.dimension or "",
+        "level": row.level or "assert",
+        "critical": bool(row.critical),
         "version": row.version or 1,
         "rubric": row.rubric or "",
         "criteria": list(row.criteria or []),
         "judge_model": row.judge_model or "",
+        "judge_model_profile_id": row.judge_model_profile_id,
+        "resolved_judge_model": resolved_model,
         "judge_temperature": row.judge_temperature or 0.0,
         "judge_max_tokens": row.judge_max_tokens or 2500,
+        "judge_context_window": row.judge_context_window,
+        "judge_top_k": row.judge_top_k,
+        "judge_reasoning_effort": row.judge_reasoning_effort,
         "few_shot": list(row.few_shot or []),
         "code_key": row.code_key or "",
+        "context_fields": context_fields,
         "criteria_version": CRITERIA_VERSION,
     }
 
 
-def _default_snapshots() -> list[dict]:
-    return [
-        {**item, "id": f"default:{item['key']}", "criteria_version": CRITERIA_VERSION}
-        for item in default_evaluators()
-    ]
+def _default_snapshots(db: Session) -> list[dict]:
+    judge_cfg = get_judge_model(db)
+    items: list[dict] = []
+    for item in default_evaluators():
+        snapshot = {
+            **item,
+            "id": f"default:{item['key']}",
+            "criteria_version": CRITERIA_VERSION,
+        }
+        if str(item.get("type") or "") == "llm_judge":
+            snapshot["resolved_judge_model"] = (
+                str(item.get("judge_model") or "").strip()
+                or str(judge_cfg.get("effective_model") or "")
+            )
+            snapshot.setdefault("context_fields", [])
+        items.append(snapshot)
+    return items
 
 
 def _library_evaluator_rows(db: Session) -> list[EvalEvaluator]:
@@ -151,26 +189,21 @@ def _library_evaluator_rows(db: Session) -> list[EvalEvaluator]:
 
 
 def _default_evaluator_rows(db: Session, dataset_id: str | None) -> list[EvalEvaluator]:
-    """默认判定组：用例的家（数据集）上挂载（且启用）的评估器；没挂的回落全部启用的。
+    """默认判定组：所有启用的评估器。判分是全量口径，不按评测集裁剪。
 
-    LangSmith 绑定语义：挂载是「默认带上」不是禁令，显式指定评估器时不受挂载限制。
+    场景差异由评估器自己用「不适用 → skip」处理；dataset_id 仅保留参数兼容。
     """
-    enabled = [row for row in _library_evaluator_rows(db) if row.enabled]
-    if dataset_id:
-        mounted = [row for row in enabled if dataset_id in set(row.dataset_ids or [])]
-        if mounted:
-            return mounted
-    return enabled
+    return [row for row in _library_evaluator_rows(db) if row.enabled]
 
 
 def _resolve_evaluators(
     db: Session, requested_ids: list[str], dataset_id: str | None = None
 ) -> tuple[list[dict], str]:
-    """选评估器：显式 id 优先；否则用例的家（数据集）挂载的启用评估器；库空才用内置默认。
+    """选评估器：显式 id 优先；否则全部启用的评估器；库空才用内置默认。
 
     显式 id 支持库里真实 id（ev-xxx）与内置默认伪 id（default:<key>），可混传。
-    没传时库里一个评估器都没有（新库/未 seed 的测试库）才回退 17 条内置默认；
-    source 取 "explicit"（显式）或 "default"（挂载默认 / 库里默认勾选 / 内置默认）。
+    没传时库里一个评估器都没有（新库/未 seed 的测试库）才回退内置默认评估器；
+    source 取 "explicit"（显式）或 "default"（全量启用 / 库里默认勾选 / 内置默认）。
     """
     if requested_ids:
         rows = (
@@ -180,6 +213,7 @@ def _resolve_evaluators(
         )
         by_id = {row.id: row for row in rows}
         # 内置默认评估器没有库行，用 default:<key> 指名；两类的混合请求也支持。
+        judge_cfg = get_judge_model(db)
         defaults = {
             f"default:{item['key']}": item
             for item in default_evaluators()
@@ -189,7 +223,7 @@ def _resolve_evaluators(
         for evaluator_id in requested_ids:
             row = by_id.get(evaluator_id)
             if row is not None:
-                snapshots.append(_snapshot_from_model(row))
+                snapshots.append(_snapshot_from_model(row, db))
                 continue
             default_item = defaults.get(evaluator_id)
             if default_item is not None:
@@ -197,6 +231,12 @@ def _resolve_evaluators(
                     {
                         **default_item,
                         "id": evaluator_id,
+                        "resolved_judge_model": (
+                            str(default_item.get("judge_model") or "").strip()
+                            or str(judge_cfg.get("effective_model") or "")
+                        )
+                        if default_item.get("type") == "llm_judge"
+                        else "",
                         "criteria_version": CRITERIA_VERSION,
                     }
                 )
@@ -214,9 +254,9 @@ def _resolve_evaluators(
     rows = _library_evaluator_rows(db)
     if rows:
         return [
-            _snapshot_from_model(row) for row in _default_evaluator_rows(db, dataset_id)
+            _snapshot_from_model(row, db) for row in _default_evaluator_rows(db, dataset_id)
         ], "default"
-    return _default_snapshots(), "default"
+    return _default_snapshots(db), "default"
 
 
 def _current_prompt_versions(db: Session, overrides: dict[str, str]) -> dict[str, str]:
@@ -232,7 +272,18 @@ def _current_prompt_versions(db: Session, overrides: dict[str, str]) -> dict[str
 # ---------------------------------------------------------------------------
 
 NODE_NAMES = {"safety": "安全", "route": "分流", "think": "思考", "respond": "回复"}
-NODE_VAR_FIELDS = ("model", "temperature", "max_tokens", "timeout_s", "prompt_version")
+NODE_VAR_FIELDS = (
+    "model",
+    "temperature",
+    "max_tokens",
+    "timeout_s",
+    "context_window",
+    "top_k",
+    "reasoning_effort",
+    "model_profile_id",
+    "model_snapshot",
+    "prompt_version",
+)
 
 
 def _iso(value) -> str | None:
@@ -248,6 +299,11 @@ def _node_current_vars(db: Session, node_id: str, global_model: str) -> dict:
         "temperature": cfg["temperature"],
         "max_tokens": cfg["max_tokens"],
         "timeout_s": cfg["timeout_s"],
+        "context_window": cfg.get("context_window"),
+        "top_k": cfg.get("top_k"),
+        "reasoning_effort": cfg.get("reasoning_effort"),
+        "model_profile_id": cfg.get("model_profile_id"),
+        "model_snapshot": cfg.get("model_snapshot"),
         "prompt_version": version,
     }
 
@@ -343,8 +399,22 @@ def _model_options(
         temperature: float,
         max_tokens: int,
         timeout_s: int,
+        context_window: int | None = None,
+        top_k: int | None = None,
+        reasoning_effort: str | None = None,
+        model_profile_id: int | None = None,
+        model_snapshot: dict | None = None,
     ) -> None:
-        key = (str(model), round(float(temperature), 4), int(max_tokens), int(timeout_s))
+        key = (
+            str(model),
+            int(model_profile_id or 0),
+            round(float(temperature), 4),
+            int(max_tokens),
+            int(timeout_s),
+            int(context_window or 0),
+            int(top_k or 0),
+            str(reasoning_effort or ""),
+        )
         if key in seen:
             return
         seen.add(key)
@@ -357,6 +427,11 @@ def _model_options(
                 "temperature": float(temperature),
                 "max_tokens": int(max_tokens),
                 "timeout_s": int(timeout_s),
+                "context_window": int(context_window) if context_window else None,
+                "top_k": int(top_k) if top_k else None,
+                "reasoning_effort": str(reasoning_effort or "") or None,
+                "model_profile_id": model_profile_id,
+                "model_snapshot": model_snapshot,
             }
         )
 
@@ -371,6 +446,9 @@ def _model_options(
         global_cfg["temperature"],
         node_cfg["max_tokens"],
         node_cfg["timeout_s"],
+        global_cfg.get("context_window"),
+        global_cfg.get("top_k"),
+        global_cfg.get("reasoning_effort"),
     )
     add(
         "node",
@@ -380,7 +458,40 @@ def _model_options(
         node_cfg["temperature"],
         node_cfg["max_tokens"],
         node_cfg["timeout_s"],
+        node_cfg.get("context_window"),
+        node_cfg.get("top_k"),
+        node_cfg.get("reasoning_effort"),
+        node_cfg.get("model_profile_id"),
+        node_cfg.get("model_snapshot"),
     )
+    from ..models import ModelProfile, ModelProvider
+    from ..services.model_profiles import snapshot_of
+
+    rows = (
+        db.query(ModelProfile)
+        .join(ModelProvider, ModelProvider.id == ModelProfile.provider_id)
+        .filter(ModelProfile.enabled.is_(True), ModelProvider.enabled.is_(True))
+        .order_by(ModelProvider.sort_order, ModelProfile.sort_order, ModelProfile.id)
+        .all()
+    )
+    for profile in rows:
+        provider = db.get(ModelProvider, profile.provider_id)
+        if provider is None:
+            continue
+        add(
+            f"profile:{profile.id}",
+            f"模型库 · {profile.name or profile.model}",
+            "模型配置",
+            profile.model,
+            node_cfg["temperature"],
+            node_cfg["max_tokens"],
+            node_cfg["timeout_s"],
+            llm_config.parse_context_window(profile.context_window),
+            profile.top_k,
+            profile.reasoning_effort,
+            profile.id,
+            snapshot_of(profile, provider),
+        )
     for snapshot in snapshots:
         values = snapshot["nodes"][node_id]
         add(
@@ -391,6 +502,11 @@ def _model_options(
             values["temperature"],
             values["max_tokens"],
             values["timeout_s"],
+            values.get("context_window"),
+            values.get("top_k"),
+            values.get("reasoning_effort"),
+            values.get("model_profile_id"),
+            values.get("model_snapshot"),
         )
     return options
 
@@ -418,6 +534,23 @@ def _validate_snapshot_nodes(nodes: dict[str, EvalNodeVarsIn]) -> dict[str, dict
             raise HTTPException(
                 status_code=400, detail=f"{node_id}.timeout_s 必须在 5 到 300 之间"
             )
+        context_window = item.context_window
+        if context_window is not None and not 0 <= int(context_window) <= 10_000_000:
+            raise HTTPException(
+                status_code=400,
+                detail=f"{node_id}.context_window 必须在 0 到 10000000 之间",
+            )
+        top_k = item.top_k
+        if top_k is not None and not 0 <= int(top_k) <= 1000:
+            raise HTTPException(
+                status_code=400, detail=f"{node_id}.top_k 必须在 0 到 1000 之间"
+            )
+        reasoning_effort = (item.reasoning_effort or "").strip()
+        if reasoning_effort and reasoning_effort not in llm_config.REASONING_EFFORTS:
+            raise HTTPException(
+                status_code=400,
+                detail=f"{node_id}.reasoning_effort 必须是 off / low / medium / high",
+            )
         if item.prompt_version is None:
             raise HTTPException(
                 status_code=400, detail=f"{node_id}.prompt_version 必填"
@@ -427,6 +560,9 @@ def _validate_snapshot_nodes(nodes: dict[str, EvalNodeVarsIn]) -> dict[str, dict
             "temperature": float(item.temperature),
             "max_tokens": int(item.max_tokens),
             "timeout_s": int(item.timeout_s),
+            "context_window": int(context_window) if context_window else None,
+            "top_k": int(top_k) if top_k else None,
+            "reasoning_effort": reasoning_effort or None,
             "prompt_version": item.prompt_version,
         }
         if isinstance(item.prompt_body, str) and item.prompt_body.strip():
@@ -514,6 +650,31 @@ def _effective_node_configs(
                 if override.get("timeout_s") is not None
                 else base["timeout_s"]
             ),
+            "context_window": (
+                override["context_window"]
+                if override.get("context_window") is not None
+                else base.get("context_window")
+            ),
+            "top_k": (
+                override["top_k"]
+                if override.get("top_k") is not None
+                else base.get("top_k")
+            ),
+            "reasoning_effort": (
+                override["reasoning_effort"]
+                if override.get("reasoning_effort") is not None
+                else base.get("reasoning_effort")
+            ),
+            "model_profile_id": (
+                override["model_profile_id"]
+                if override.get("model_profile_id") is not None
+                else base.get("model_profile_id")
+            ),
+            "model_snapshot": (
+                override["model_snapshot"]
+                if override.get("model_snapshot") is not None
+                else base.get("model_snapshot")
+            ),
             "prompt_version": prompt_versions.get(node_id) or base["prompt_version"],
         }
     return effective
@@ -522,6 +683,16 @@ def _effective_node_configs(
 # ---------------------------------------------------------------------------
 # 序列化
 # ---------------------------------------------------------------------------
+
+
+def _feedback_skipped(checks: object) -> bool:
+    for check in checks or []:
+        if not isinstance(check, dict):
+            continue
+        evidence = check.get("evidence")
+        if isinstance(evidence, dict) and evidence.get("skipped"):
+            return True
+    return False
 
 
 def _feedback_out(row: EvalFeedback) -> dict:
@@ -535,6 +706,7 @@ def _feedback_out(row: EvalFeedback) -> dict:
         "value": row.value,
         "comment": row.comment or "",
         "checks": list(row.checks or []),
+        "skipped": _feedback_skipped(row.checks),
         "critical_hit": bool(row.critical_hit),
         "source": row.source or "evaluator",
         "reviewer": row.reviewer or "",
@@ -587,6 +759,8 @@ def _summarize(repetitions: list[EvalRunRepetition]) -> dict | None:
             {
                 "verdict": rep.verdict or "",
                 "critical_hit": bool(rep.critical_hit),
+                "agent_ms": rep.agent_ms or 0,
+                "judge_ms": rep.judge_ms or 0,
                 "checks": list(rep.checks or []),
             }
             for rep in repetitions
@@ -615,15 +789,25 @@ def _run_out(run: EvalCaseRun, repetitions: list[EvalRunRepetition]) -> dict:
             "temperature": config.get("temperature"),
             "repetitions": config.get("repetitions") or run.repetitions or 1,
             "evaluator_source": config.get("evaluator_source") or "default",
+            "judge_model": config.get("judge_model") or "",
+            "judge_model_inherited": bool(config.get("judge_model_inherited")),
             "node_configs": config.get("node_configs") or {},
             "snapshot_id": config.get("snapshot_id"),
         },
         "criteria_version": run.criteria_version or "",
         "dataset_revision": run.dataset_revision or 0,
         "latest_batch": latest_batch,
+        # 空 = 单次运行；有值 = 属于某次批量运行，列表里并进那一行
+        "experiment_id": run.experiment_id,
         "progress": run.progress or {},
         "summary": _summarize(repetitions) if run.status == "done" else None,
         "error": (run.reason or "") if run.status == "failed" else None,
+        "review": {
+            "status": run.review_status or "",
+            "note": run.review_note or "",
+            "reviewer": run.reviewer or "",
+            "reviewed_at": run.reviewed_at.isoformat() if run.reviewed_at else None,
+        },
     }
 
 
@@ -678,23 +862,72 @@ def _bind_history(db: Session, session_id: str, history: list[dict]) -> None:
 
 
 def _tool_events_from(events: list) -> list[dict]:
+    """把轨迹里的 tool_call / tool_result 合成裁判可读的调用记录。
+
+    结果按 step 挂回对应的调用：裁判要按工具返回核对回复里的订单号、金额、
+    排队信息；只给参数等于让它凭空判断「有没有依据」。
+    结果事件一定排在调用事件后面，所以先整体收一遍结果，再按顺序拼调用。
+    """
+    rows = [event for event in events or [] if isinstance(event, dict)]
+    result_by_step: dict[int, dict] = {}
+    for event in rows:
+        if event.get("type") != "tool_result":
+            continue
+        payload = event.get("payload") or {}
+        step = payload.get("step")
+        if isinstance(step, int):
+            result_by_step[step] = {
+                "ok": payload.get("ok"),
+                "error": payload.get("error"),
+                "anomaly": payload.get("anomaly"),
+                "data": payload.get("data"),
+                "facts": payload.get("fact_details") or [],
+                "citations": payload.get("citations"),
+            }
     tool_events: list[dict] = []
-    for event in events or []:
-        if not isinstance(event, dict) or event.get("type") != "tool_call":
+    for event in rows:
+        if event.get("type") != "tool_call":
             continue
         payload = event.get("payload") or {}
         tool = str(payload.get("tool") or "")
         if not tool:
             continue
         args = payload.get("args")
+        act_count = payload.get("act_count")
+        result = result_by_step.get(act_count) if isinstance(act_count, int) else None
         tool_events.append(
             {
                 "tool": tool,
                 "args": args if isinstance(args, dict) else {},
-                "act_count": payload.get("act_count"),
+                "act_count": act_count,
+                "citations": (result or {}).get("citations") or [],
+                "result": result or {},
             }
         )
     return tool_events
+
+
+def _intent_info_from_events(events: list) -> dict:
+    """从运行轨迹的 think_decision 事件里取意图理解；没有就返回空。"""
+    for event in reversed(events or []):
+        if not isinstance(event, dict) or event.get("type") != "think_decision":
+            continue
+        payload = event.get("payload")
+        if not isinstance(payload, dict):
+            payload = event
+        intent = str(payload.get("intent") or "").strip()
+        understanding = payload.get("understanding")
+        if not intent and not isinstance(understanding, dict):
+            continue
+        capabilities = payload.get("capabilities_needed")
+        if capabilities is None and isinstance(understanding, dict):
+            capabilities = understanding.get("capabilities_needed")
+        return {
+            "intent": intent or str((understanding or {}).get("intent") or "").strip(),
+            "capabilities_needed": capabilities or [],
+            "understanding": understanding if isinstance(understanding, dict) else {},
+        }
+    return {}
 
 
 def _evaluate(
@@ -716,6 +949,21 @@ def _error_comment(feedbacks: list[dict]) -> str:
         if feedback.get("value") == "错误":
             return str(feedback.get("comment") or "工程异常")
     return ""
+
+
+def _safe_commit(db: Session) -> bool:
+    """进度类提交：数据库忙时只丢掉这次进度，不把整条用例判成「错误」。
+
+    判定结论本身在内存里，进度只是轮询展示；为了写一行 progress 把用例打挂，
+    会把「数据库锁」混进通过率里，污染评测结论。
+    """
+    try:
+        db.commit()
+        return True
+    except OperationalError:
+        db.rollback()
+        logger.warning("eval progress commit skipped: database busy", exc_info=True)
+        return False
 
 
 def _execute_round(
@@ -745,7 +993,10 @@ def _execute_round(
     db.commit()
 
     prompt_versions = options.get("prompt_versions") or {}
+    prompt_bodies = options.get("prompt_bodies") or {}
     node_overrides = options.get("node_overrides") or {}
+    retrieval_params = options.get("retrieval_params") or None
+    index_version_id = options.get("index_version_id") or None
     try:
         if options.get("model"):
             set_model_override({"model": options["model"]})
@@ -753,8 +1004,14 @@ def _execute_round(
             llm_config.set_run_override({"temperature": options["temperature"]})
         if node_overrides:
             llm_config.set_node_overrides(node_overrides)
+        if prompt_bodies:
+            core_prompts.set_prompt_body_overrides(prompt_bodies)
         if prompt_versions:
             core_prompts.set_prompt_overrides(prompt_versions)
+        if retrieval_params:
+            rag_settings.set_retrieval_override(retrieval_params)
+        if index_version_id:
+            rag_settings.set_index_override(index_version_id)
         started = time.perf_counter()
         result = run_chat(db, session_id, message)
         agent_ms = round((time.perf_counter() - started) * 1000)
@@ -762,7 +1019,10 @@ def _execute_round(
         set_model_override(None)
         llm_config.clear_run_override()
         llm_config.clear_node_overrides()
+        core_prompts.clear_prompt_body_overrides()
         core_prompts.clear_prompt_overrides()
+        rag_settings.clear_retrieval_override()
+        rag_settings.clear_index_override()
 
     # 节点/模型调用/用量/事件只在 agent_traces 的 debug 里，run_chat 返回值不含。
     turns = _debug_turns(db, session_id, 1)
@@ -787,9 +1047,52 @@ def _execute_round(
         if isinstance(call, dict)
     ]
     tool_events = _tool_events_from(events)
+    intent_info = _intent_info_from_events(events)
     reply = str(result.get("reply") or "")
+    blocked = bool(
+        result.get("blocked")
+        or (result.get("screening") or {}).get("action") == "block"
+    )
+    # 系统繁忙 / 安全节点模型调用失败属于基础设施失败，不能拿固定兜底话术去判「不通过」；
+    # 直接记为「错误」，不计入通过率，重试时会重新跑这一题。
+    safety_action = str(
+        result.get("safety_action")
+        or (result.get("safety") or {}).get("action")
+        or (result.get("screening") or {}).get("action")
+        or ""
+    )
+    if not blocked and (
+        reply == core_prompts.SAFETY_ERROR_REPLY
+        or safety_action == "error"
+        or str(result.get("handoff_reason") or "")
+        == core_prompts.REASON_SEMANTIC_UNAVAILABLE
+    ):
+        reason = "系统繁忙：模型调用失败，未正常进入业务节点"
+        run.stage = "done"
+        run.reply = reply
+        run.progress = {
+            "round": repetition,
+            "evaluators_done": 0,
+            "evaluators_total": len(snapshots),
+            "phase": "done",
+        }
+        db.add(
+            EvalRunRepetition(
+                run_id=run.id,
+                repetition=repetition,
+                verdict="错误",
+                error=reason,
+                agent_ms=agent_ms,
+                criteria_version=CRITERIA_VERSION,
+            )
+        )
+        db.commit()
+        return
 
-    expected = example.expected_output or {}
+    expected = dict(example.expected_output or {})
+    # 用例级可选校验项：关键词 / 引用制度，交给规则裁判逐条判。
+    expected["keywords"] = [str(item) for item in (example.keywords or [])]
+    expected["cited_policies"] = [str(item) for item in (example.cited_policies or [])]
     few_shot = list(example.few_shot or [])
     ctx = {
         "reply": reply,
@@ -800,11 +1103,14 @@ def _execute_round(
             if isinstance(turn, dict)
         ],
         "expected": expected,
+        "goal": str(example.goal or ""),
+        "intent_info": intent_info,
         "few_shot": few_shot,
         "tool_events": tool_events,
         "nodes": nodes,
         "model_calls": model_calls,
         "events": events,
+        "blocked": blocked,
     }
 
     feedbacks: list[dict] = []
@@ -817,7 +1123,7 @@ def _execute_round(
         "evaluators_total": len(snapshots),
         "phase": "rules",
     }
-    db.commit()
+    _safe_commit(db)
     for snapshot in snapshots:
         feedback, rule_ms, judge_ms = _evaluate(db, snapshot, ctx)
         feedbacks.append(feedback)
@@ -832,7 +1138,7 @@ def _execute_round(
             "evaluators_total": len(snapshots),
             "phase": phase,
         }
-        db.commit()
+        _safe_commit(db)
     run.stage = "aggregate"
     run.progress = {
         "round": repetition,
@@ -840,7 +1146,7 @@ def _execute_round(
         "evaluators_total": len(snapshots),
         "phase": "aggregate",
     }
-    db.commit()
+    _safe_commit(db)
     composed = compose.compose_round(feedbacks)
 
     error = _error_comment(feedbacks) if composed["verdict"] == "错误" else ""
@@ -879,6 +1185,8 @@ def _execute_round(
             "nodes": nodes,
             "model_calls": model_calls,
             "events": events,
+            "intent_info": intent_info,
+            "blocked": blocked,
         },
         prompt_tokens=prompt_tokens,
         completion_tokens=completion_tokens,
@@ -935,7 +1243,7 @@ def _execute_run(run_id: int, options: dict, engine: Engine) -> None:
             try:
                 for index in range(1, (run.repetitions or 1) + 1):
                     run.stage = "agent"
-                    db.commit()
+                    _safe_commit(db)
                     try:
                         _execute_round(db, run, example, snapshots, options, index)
                     except ModelNotConfigured as exc:
@@ -1022,7 +1330,7 @@ def run_case(
     payload: EvalRunRequest,
     background: BackgroundTasks,
     db: Session = Depends(get_db),
-    _user: User = Depends(require_roles("agent", "supervisor")),
+    _user: User = Depends(require_roles("supervisor")),
 ):
     """建一次运行并立即返回；后台逐轮真实执行 + 判分。"""
     example = db.get(EvalExample, payload.case_id)
@@ -1067,6 +1375,7 @@ def run_case(
     node_overrides = {
         node_id: values for node_id, values in node_overrides.items() if values
     }
+    judge_cfg = get_judge_model(db)
     run = EvalCaseRun(
         case_id=example.id,
         case_name=example.name,
@@ -1080,6 +1389,8 @@ def run_case(
             "temperature": temperature,
             "repetitions": repetitions,
             "evaluator_source": source,
+            "judge_model": judge_cfg.get("effective_model") or "",
+            "judge_model_inherited": bool(judge_cfg.get("inherited")),
             # 这次跑的是哪份配置：逐节点最终生效值 + 用了哪份快照。
             "node_configs": _effective_node_configs(db, node_configs, prompt_versions),
             "snapshot_id": snapshot_id,
@@ -1112,7 +1423,7 @@ def get_run_config(
     case_id: str | None = None,
     dataset_id: str | None = None,
     db: Session = Depends(get_db),
-    _user: User = Depends(require_roles("agent", "supervisor")),
+    _user: User = Depends(require_roles("supervisor")),
 ):
     """单次测试配置层的默认值：当前生效模型/温度/提示词版本 + 可选评估器 + 逐节点配置。
 
@@ -1120,7 +1431,7 @@ def get_run_config(
     """
     cfg = get_model_config(db)
     versions = _current_prompt_versions(db, {})
-    # 默认勾选与 run-case 同口径：用例（或数据集）挂载的启用评估器并集；库空时是 17 条内置默认。
+    # 默认勾选与 run-case 同口径：用例（或数据集）挂载的启用评估器并集；库空时用内置默认。
     example = db.get(EvalExample, case_id) if case_id else None
     case_dataset_id = (
         str(example.dataset_id or "") if example is not None else (dataset_id or None)
@@ -1141,7 +1452,7 @@ def get_run_config(
             for row in rows
         ]
     else:
-        defaults = _default_snapshots()
+        defaults = _default_snapshots(db)
         evaluator_ids = [str(item.get("id")) for item in defaults]
         options = [
             {
@@ -1198,7 +1509,7 @@ def get_run_config(
 @router.get("/run-config/snapshots")
 def list_run_config_snapshots(
     db: Session = Depends(get_db),
-    _user: User = Depends(require_roles("agent", "supervisor")),
+    _user: User = Depends(require_roles("supervisor")),
 ):
     """已有的运行配置快照，新的在前。"""
     cfg = get_model_config(db)
@@ -1214,7 +1525,7 @@ def list_run_config_snapshots(
 def create_run_config_snapshot(
     payload: RunConfigSnapshotIn,
     db: Session = Depends(get_db),
-    user: User = Depends(require_roles("agent", "supervisor")),
+    user: User = Depends(require_roles("supervisor")),
 ):
     """把 4 个节点的全部变量存成一份快照；快照只作评测预设，不改全局配置。"""
     name = payload.name.strip()
@@ -1241,7 +1552,7 @@ def create_run_config_snapshot(
 def delete_run_config_snapshot(
     snapshot_id: int,
     db: Session = Depends(get_db),
-    _user: User = Depends(require_roles("agent", "supervisor")),
+    _user: User = Depends(require_roles("supervisor")),
 ):
     row = db.get(LLMRunConfigSnapshot, snapshot_id)
     if row is None:
@@ -1255,7 +1566,7 @@ def delete_run_config_snapshot(
 def get_run(
     run_id: int,
     db: Session = Depends(get_db),
-    _user: User = Depends(require_roles("agent", "supervisor")),
+    _user: User = Depends(require_roles("supervisor")),
 ):
     """某次运行的当前状态、进度与多轮汇总（前端轮询用）。"""
     run = db.get(EvalCaseRun, run_id)
@@ -1269,7 +1580,7 @@ def get_run(
 def list_run_repetitions(
     run_id: int,
     db: Session = Depends(get_db),
-    _user: User = Depends(require_roles("agent", "supervisor")),
+    _user: User = Depends(require_roles("supervisor")),
 ):
     """逐轮明细：执行结果 + 每轮各评估器反馈（含历史批次）。"""
     run = db.get(EvalCaseRun, run_id)
@@ -1289,7 +1600,7 @@ def get_run_trace(
     run_id: int,
     repetition: int,
     db: Session = Depends(get_db),
-    _user: User = Depends(require_roles("agent", "supervisor")),
+    _user: User = Depends(require_roles("supervisor")),
 ):
     """某轮的完整 trace，数据来自该轮保留的 EVAL- 会话。"""
     rep = (
@@ -1320,7 +1631,7 @@ def get_run_trace(
 def delete_run(
     run_id: int,
     db: Session = Depends(get_db),
-    _user: User = Depends(require_roles("agent", "supervisor")),
+    _user: User = Depends(require_roles("supervisor")),
 ):
     """删除一次运行：连同它的全部轮次与反馈（含重判历史批次）一起删。"""
     run = db.get(EvalCaseRun, run_id)
@@ -1342,7 +1653,7 @@ def rescore_repetition(
     repetition_id: int,
     payload: RescoreRequest,
     db: Session = Depends(get_db),
-    _user: User = Depends(require_roles("agent", "supervisor")),
+    _user: User = Depends(require_roles("supervisor")),
 ):
     """按轮重判：不重跑 agent，只重新判分；新增一批反馈，不覆盖历史。"""
     rep = db.get(EvalRunRepetition, repetition_id)
@@ -1360,7 +1671,7 @@ def rescore_repetition(
                 continue
             row = db.get(EvalEvaluator, evaluator_id)
             if row is not None:
-                by_id[evaluator_id] = _snapshot_from_model(row)
+                by_id[evaluator_id] = _snapshot_from_model(row, db)
         snapshots = [by_id[item] for item in requested if item in by_id]
         if not snapshots:
             raise HTTPException(status_code=400, detail="指定的评估器都不存在")
@@ -1368,21 +1679,41 @@ def rescore_repetition(
         snapshots = all_snapshots
 
     judge_input = rep.judge_input or {}
-    # few-shot 用当前用例的（纠错会持续攒），老运行没有快照时回落 judge_input。
+    # few-shot / goal / expected 用当前用例的：改完用例再重判，应该按新口径判，
+    # 否则重判仍拿旧快照，怎么改都过不了。老运行没有用例时回落 judge_input。
     rescore_example = db.get(EvalExample, run.case_id) if run.case_id else None
     few_shot = list(rescore_example.few_shot or []) if rescore_example is not None else []
     if not few_shot:
         few_shot = list(judge_input.get("few_shot") or [])
+    current_expected = dict(rescore_example.expected_output or {}) if rescore_example is not None else {}
+    if current_expected:
+        current_expected["keywords"] = [str(item) for item in (rescore_example.keywords or [])]
+        current_expected["cited_policies"] = [str(item) for item in (rescore_example.cited_policies or [])]
+    blocked = judge_input.get("blocked")
+    if blocked is None:
+        # 老运行的重判输入没有 blocked，回到筛查审计里确认这一轮是不是被词表拦下。
+        blocked = (
+            db.query(ScreeningEvent)
+            .filter(
+                ScreeningEvent.session_id == rep.session_id,
+                ScreeningEvent.action == "blocked",
+            )
+            .first()
+            is not None
+        )
     ctx = {
         "reply": str(judge_input.get("reply") or rep.reply or ""),
         "message": str(judge_input.get("message") or ""),
         "history": judge_input.get("history") or [],
-        "expected": judge_input.get("expected") or {},
+        "goal": str((rescore_example.goal if rescore_example is not None else judge_input.get("goal")) or ""),
+        "expected": current_expected or (judge_input.get("expected") or {}),
         "few_shot": few_shot,
         "tool_events": judge_input.get("tool_events") or rep.tool_events or [],
         "nodes": judge_input.get("nodes") or rep.nodes or [],
         "model_calls": judge_input.get("model_calls") or rep.model_calls or [],
         "events": judge_input.get("events") or [],
+        "intent_info": judge_input.get("intent_info") or {},
+        "blocked": bool(blocked),
     }
     previous = (
         db.query(EvalFeedback)
@@ -1454,7 +1785,7 @@ def correct_feedback(
     feedback_id: int,
     payload: CorrectRequest,
     db: Session = Depends(get_db),
-    user: User = Depends(require_roles("agent", "supervisor")),
+    user: User = Depends(require_roles("supervisor")),
 ):
     """人工纠错：新增一条 human 反馈（新批次），并把这条判例攒进所属用例的参考示例。"""
     original = db.get(EvalFeedback, feedback_id)
@@ -1524,7 +1855,7 @@ def correct_feedback(
 def list_recent_runs(
     limit: int = 50,
     db: Session = Depends(get_db),
-    _user: User = Depends(require_roles("agent", "supervisor")),
+    _user: User = Depends(require_roles("supervisor")),
 ):
     """最近的运行记录（跨用例），带各自的多轮汇总。"""
     safe_limit = max(1, min(int(limit or 50), 200))
@@ -1543,7 +1874,7 @@ def list_case_runs(
     case_id: str,
     limit: int = 20,
     db: Session = Depends(get_db),
-    _user: User = Depends(require_roles("agent", "supervisor")),
+    _user: User = Depends(require_roles("supervisor")),
 ):
     """某道用例的运行历史（与 Dataset 页 Runs 页签同源）。"""
     safe_limit = max(1, min(int(limit or 20), 100))
@@ -1564,7 +1895,7 @@ def list_case_runs(
 @router.get("/cases/latest")
 def latest_case_runs(
     db: Session = Depends(get_db),
-    _user: User = Depends(require_roles("agent", "supervisor")),
+    _user: User = Depends(require_roles("supervisor")),
 ):
     """每道用例最近一次运行（没跑过的不返回），用于评测集总览。"""
     latest_ids = db.query(func.max(EvalCaseRun.id)).group_by(EvalCaseRun.case_id)

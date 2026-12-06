@@ -1,0 +1,459 @@
+/* 知识库：书架 + 右侧抽屉 + 差异查看。
+   书架是页面唯一的视觉重量，其余按设计规范用 1px 线与五档间距。 */
+
+.kb-page {
+  padding-bottom: var(--sp-7, 48px);
+}
+
+/* ---------- 页头 ---------- */
+/* 标题栏外观走 ui.css 的 .adm-page-head--rule，这里只放右侧统计 */
+.kb-head__stat {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  font-size: 13px;
+  color: var(--c-ink-3);
+  white-space: nowrap;
+}
+.kb-head__unread {
+  color: var(--c-danger);
+}
+.kb-head__unread::before {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: var(--c-danger);
+  vertical-align: 1px;
+}
+.kb-head__read {
+  color: var(--c-success);
+}
+
+/* ---------- 筛选 ---------- */
+/* 行布局在 ui.css 的 .adm-toolbar，这里只定搜索框宽度 */
+.kb-search {
+  flex: 0 0 240px;
+  width: 240px;
+}
+
+/* ---------- 书架 ---------- */
+
+/* ---------- 一本书 ---------- */
+/* 书脊：左侧一条压深的窄边 */
+/* 书页：右侧几根细线，像合上的书口 */
+
+/* ---------- 抽屉 ----------
+   位置、宽度、圆角、遮罩、底色、头、底栏都由 styles/drawers.css + components/Drawer.tsx 提供，
+   这里只留抽屉内部的内容样式。 */
+.kb-drawer__loading {
+  margin: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  font-size: var(--fs-13);
+  color: var(--c-ink-3);
+}
+
+.kb-drawer__meta span + span::before {
+  content: '·';
+  margin: 0 9px;
+  color: var(--c-ink-4);
+}
+.kb-drawer__meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 0;
+  font-size: 12px;
+  color: var(--c-ink-3);
+}
+.kb-state {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 7px;
+  border-radius: var(--shape-base);
+  font-size: 11px;
+  font-style: normal;
+}
+.kb-state--active {
+  background: var(--c-success-soft);
+  color: var(--c-success);
+}
+.kb-state--pending {
+  background: var(--c-warn-soft);
+  color: var(--c-warn);
+}
+.kb-state--expired {
+  background: var(--c-surface-3);
+  color: var(--c-ink-3);
+}
+.kb-drawer__tools {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 10px 24px;
+  border-bottom: 1px solid var(--c-line-soft);
+  background: var(--c-surface-2);
+}
+.kb-drawer__hint {
+  font-size: 12px;
+  color: var(--c-ink-3);
+}
+
+/* 正文分两栏：左边原文自己滚，右边改动清单跟着走 */
+.kb-drawer__body {
+  display: flex;
+}
+.kb-drawer__main {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  padding: 22px 30px 40px;
+}
+/* 只有开了 Diff、右边真站了一列改动清单，正文才收窄限行宽；否则吃满整条抽屉 */
+.kb-drawer.is-diff .kb-drawer__main {
+  max-width: 788px;
+}
+
+/* ---------- 概述与正文 ---------- */
+.kb-summary {
+  padding: 12px 14px;
+  border-left: 3px solid var(--c-line-strong);
+  border-radius: 0 var(--r-sm) var(--r-sm) 0;
+  background: var(--c-surface-3);
+  margin-bottom: 20px;
+}
+.kb-summary__label {
+  display: block;
+  font-size: 12px;
+  letter-spacing: 0.06em;
+  color: var(--c-ink-3);
+  margin-bottom: 4px;
+}
+.kb-summary p {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.75;
+  color: var(--c-ink-2);
+}
+
+.kb-doc h2 {
+  margin: 24px 0 8px;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--c-ink);
+}
+.kb-doc h2:first-child {
+  margin-top: 0;
+}
+.kb-doc h3 {
+  margin: 18px 0 6px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--c-ink);
+}
+.kb-doc p {
+  margin: 0 0 10px;
+  font-size: 14px;
+  line-height: 1.85;
+  color: var(--c-ink-2);
+}
+.kb-doc ol,
+.kb-doc ul {
+  margin: 0 0 12px;
+  padding-left: 20px;
+}
+.kb-doc li {
+  margin-bottom: 4px;
+  font-size: 14px;
+  line-height: 1.8;
+  color: var(--c-ink-2);
+}
+.kb-doc strong {
+  color: var(--c-ink);
+}
+
+.kb-table {
+  width: 100%;
+  margin: 8px 0 16px;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.kb-table th {
+  padding: 8px 10px;
+  text-align: left;
+  font-weight: 600;
+  color: var(--c-ink-3);
+  background: var(--c-surface-3);
+  border-bottom: 1px solid var(--c-line);
+}
+.kb-table td {
+  padding: 8px 10px;
+  color: var(--c-ink-2);
+  border-bottom: 1px solid var(--c-line-soft);
+}
+.kb-table th:first-child,
+.kb-table td:first-child {
+  padding-left: 12px;
+}
+
+.kb-note {
+  margin: 22px 0 0;
+  padding: 10px 12px;
+  border: 1px solid var(--c-line);
+  border-radius: var(--r-sm);
+  font-size: var(--fs-12);
+  line-height: 1.7;
+  color: var(--c-ink-2);
+  background: var(--c-surface-2);
+}
+.kb-doc__foot {
+  margin: 12px 0 0;
+  font-size: 12px;
+  color: var(--c-ink-4);
+}
+
+/* ---------- Diff ---------- */
+.kb-diff__same > h2:first-child {
+  margin-top: 0;
+}
+.kb-diff__block {
+  margin: 0 0 12px;
+  padding-left: 10px;
+  border-left: 3px solid var(--c-warn);
+}
+.kb-diff__new {
+  margin: 0;
+  padding: 5px 8px;
+  border-radius: var(--shape-base);
+  background: var(--c-warn-soft);
+  font-size: var(--fs-13);
+  line-height: 1.8;
+  color: var(--c-ink);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.kb-diff__new mark {
+  background: var(--c-accent-tint);
+  color: var(--c-ink);
+  padding: 0 1px;
+  border-radius: var(--shape-base);
+}
+.kb-diff__old {
+  margin-top: 4px;
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--c-ink-4);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.kb-diff__old del {
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
+}
+
+.kb-diff__block.is-active {
+  box-shadow: 0 0 0 2px rgba(47, 92, 143, 0.3);
+  border-radius: var(--shape-base);
+  transition: box-shadow 160ms var(--ease);
+}
+.kb-diff-table tr.is-active td,
+.kb-diff-table tr.is-active th {
+  box-shadow: inset 0 0 0 2px rgba(47, 92, 143, 0.3);
+}
+
+/* Diff 里的表格：只给改动的行标色，结构不拆 */
+.kb-diff-table {
+  margin: 10px 0 16px;
+}
+.kb-diff-table tr.is-new th,
+.kb-diff-table tr.is-new td {
+  background: var(--c-warn-soft);
+  color: var(--c-ink);
+}
+.kb-diff-table tr.is-new mark {
+  background: var(--c-accent-tint);
+  padding: 0 2px;
+  border-radius: var(--shape-base);
+}
+.kb-diff-table tr.is-old th,
+.kb-diff-table tr.is-old td {
+  background: transparent;
+  color: var(--c-ink-4);
+  text-decoration: line-through;
+  border-bottom-style: dashed;
+}
+
+/* ---------- 改动清单 ---------- */
+.kb-changes {
+  flex: 0 0 300px;
+  width: 300px;
+  padding: 16px 16px 24px;
+  border-left: 1px solid var(--c-line);
+  background: var(--c-surface-2);
+  overflow-y: auto;
+}
+.kb-changes__head {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--c-ink);
+}
+.kb-changes__sub {
+  margin-top: 2px;
+  margin-bottom: 10px;
+  font-size: 12px;
+  color: var(--c-ink-4);
+}
+.kb-changes ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.kb-change {
+  display: flex;
+  gap: 8px;
+  padding: 10px 4px;
+  border-top: 1px solid var(--c-line-soft);
+  cursor: pointer;
+  border-radius: var(--shape-base);
+}
+.kb-change:hover {
+  background: var(--c-surface-3);
+}
+.kb-change__no {
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--c-line);
+  border-radius: 50%;
+  background: var(--c-surface);
+  font-size: 11px;
+  color: var(--c-ink-3);
+}
+.kb-change__text {
+  min-width: 0;
+}
+.kb-change__old,
+.kb-change__new {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.65;
+}
+.kb-change__line {
+  display: block;
+}
+.kb-change__old {
+  color: var(--c-ink-4);
+  text-decoration: line-through;
+  text-decoration-color: rgba(31, 41, 51, 0.35);
+  text-decoration-thickness: 1px;
+}
+.kb-change__new {
+  margin-top: 5px;
+  padding: 3px 6px;
+  border-radius: var(--shape-base);
+  background: var(--c-warn-soft);
+  color: var(--c-ink);
+}
+
+/* ---------- 窄屏 ---------- */
+@media (max-width: 900px) {
+  .adm-toolbar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+  .kb-search {
+    margin-left: 0;
+    width: 100%;
+  }
+  .kb-drawer.is-diff .kb-drawer__body {
+    flex-direction: column;
+  }
+  .kb-changes {
+    flex: 0 0 auto;
+    width: auto;
+    max-height: 240px;
+    border-left: 0;
+    border-top: 1px solid var(--c-line);
+  }
+  .kb-grid {
+    grid-template-columns: repeat(auto-fill, minmax(128px, 1fr));
+    gap: 24px 16px;
+  }
+}
+
+/* ---------- 新增制度（书架第一格） ---------- */
+
+/* ---------- Diff 开关（小胶囊） ---------- */
+.kb-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 26px;
+  padding: 0 10px 0 7px;
+  border: 1px solid var(--c-line);
+  border-radius: var(--shape-full);
+  background: var(--c-surface);
+  color: var(--c-ink-3);
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 150ms var(--ease), background 150ms var(--ease), color 150ms var(--ease);
+}
+.kb-toggle:hover:not(:disabled) {
+  border-color: var(--c-line-strong);
+  color: var(--c-ink-2);
+}
+.kb-toggle:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.kb-toggle__track {
+  position: relative;
+  width: 26px;
+  height: 14px;
+  border-radius: var(--shape-full);
+  background: var(--c-line-strong);
+  transition: background 150ms var(--ease);
+}
+.kb-toggle__thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(31, 41, 51, 0.25);
+  transition: transform 150ms var(--ease);
+}
+.kb-toggle.is-on {
+  border-color: var(--c-accent);
+  background: var(--c-accent-soft, #eef2f7);
+  color: var(--c-accent);
+}
+.kb-toggle.is-on .kb-toggle__track {
+  background: var(--c-accent);
+}
+.kb-toggle.is-on .kb-toggle__thumb {
+  transform: translateX(12px);
+}
+
+/* ---------- 正文配图 ---------- */
+.kb-figure {
+  margin: 14px 0;
+}
+.kb-figure img {
+  display: block;
+  max-width: 100%;
+  border: 1px solid var(--c-line);
+  border-radius: var(--r-sm);
+}

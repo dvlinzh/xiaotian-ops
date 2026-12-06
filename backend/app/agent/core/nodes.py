@@ -14,6 +14,7 @@ import json
 import math
 import re
 from datetime import datetime
+from pathlib import Path
 
 from sqlalchemy.orm import Session
 
@@ -21,8 +22,9 @@ from ...config import settings
 from ...models import ChatSession, ConversationTask, Order, Ticket, User
 from ...services import conversation_state as cs
 from .. import screening
+from ..knowledge import get_knowledge_source
 from ..toolbox import ORDER_ANOMALY_CODES, call_tool, is_read_tool
-from . import contracts, prompts
+from . import contracts, prompts, think_schema
 from .llm_config import NodeDisabled
 from .sops import (
     ORDER_QUERY_STATUS_ENTRY_KEYS,
@@ -416,9 +418,54 @@ def safety_node(state: AgentState, db: Session, complete) -> AgentState:
 
 # --- route ---
 
+# 快路径 v1 只覆盖低风险主题：命中提示词才允许快答；出现订单、资金、办理词一律慢路径。
+FAST_TOPIC_HINTS = (
+    "营业时间",
+    "开放时间",
+    "几点",
+    "发票",
+    "开票",
+    "入园",
+    "入场",
+    "怎么进",
+    "停车",
+    "地址",
+    "在哪",
+    "交通",
+    "地铁",
+    "公交",
+    "儿童",
+    "身高",
+    "免票",
+    "寄存",
+    "餐饮",
+    "厕所",
+)
+FAST_TOPIC_BLOCKERS = (
+    "退款",
+    "退票",
+    "退钱",
+    "退费",
+    "退",
+    "改期",
+    "改签",
+    "改",
+    "订单",
+    "金额",
+    "多少钱",
+    "价格",
+    "票价",
+    "预约",
+    "下单",
+    "购买",
+    "订票",
+    "投诉",
+    "人工",
+)
+
 
 def route_node(state: AgentState, db: Session, complete) -> AgentState:
-    """按能力分流；本阶段一律输出 slow，模型判 fast 只记强制降级审计。"""
+    """按能力分流；模型判 fast 且满足门槛时走快路径，否则回慢路径。"""
     session_id = state["session_id"]
     loaded = _load(db, state)
     open_tasks = [
@@ -456,13 +503,32 @@ def route_node(state: AgentState, db: Session, complete) -> AgentState:
     except Exception as exc:  # noqa: BLE001 - 快路径是可选优化，失败按 slow
         reason = f"route_error:{type(exc).__name__}"
 
-    # 本阶段 fast 不接线：模型给 fast 也强制按 slow，只记审计供后续接入准备。
-    forced_slow = model_route == "fast"
+    enabled = bool(settings.fast_path_enabled)
+    topic_text = f"{doc_query} {state.get('message') or ''}"
+    topic_ok = any(hint in topic_text for hint in FAST_TOPIC_HINTS) and not any(
+        blocker in topic_text for blocker in FAST_TOPIC_BLOCKERS
+    )
+    fast_ok = (
+        enabled
+        and topic_ok
+        and not open_tasks
+        and model_route == "fast"
+        and confidence is not None
+        and confidence >= settings.fast_confidence_min
+        and not risk_flags
+        and bool(doc_query.strip())
+    )
+    route = "fast" if fast_ok else "slow"
+    # 模型判 fast 但没走成：记审计，方便回看是开关关了、主题不在白名单还是置信度不够。
+    forced_slow = model_route == "fast" and route == "slow"
     assessment = {
         "confidence": confidence,
         "reason": reason,
         "risk_flags": risk_flags,
         "doc_query": doc_query,
+        "enabled": enabled,
+        "topic_ok": topic_ok,
+        "open_tasks": len(open_tasks),
         "forced_slow": forced_slow,
     }
     cs.record_event(
@@ -470,19 +536,307 @@ def route_node(state: AgentState, db: Session, complete) -> AgentState:
         session_id=session_id,
         task_id=state.get("task_id"),
         type="route_decision",
-        summary=f"route=slow（模型：{model_route or 'unavailable'}）",
+        summary=f"route={route}（模型：{model_route or 'unavailable'}）",
         payload={
-            "route": "slow",
+            "route": route,
             "confidence": confidence,
             "reason": reason,
             "risk_flags": risk_flags,
             "doc_query": doc_query,
+            "enabled": enabled,
+            "topic_ok": topic_ok,
+            "open_tasks": len(open_tasks),
             "forced_slow": forced_slow,
         },
     )
     return _result(
-        state, _task_by_id(db, state.get("task_id")), route="slow", route_assessment=assessment
+        state, _task_by_id(db, state.get("task_id")), route=route, route_assessment=assessment
     )
+
+
+# --- fast path ---
+
+
+def route_route(state: AgentState) -> str:
+    """路由后的去向：fast 进检索，slow 进 think。"""
+    return "fast_retrieve" if state.get("route") == "fast" else "think"
+
+
+def _fast_session_state(state: AgentState) -> dict:
+    """快路径是独立文档问答，不继承上一轮任务的 task_id / mode。"""
+    data = dict(state.get("session_state") or {})
+    data.pop("task_id", None)
+    data["mode"] = None
+    return data
+
+
+def _fast_chunk_strong(chunk) -> bool:
+    """强命中：关键词命中，或语义分达到阈值；Markdown 源两个信号都没有。"""
+    return chunk.keyword_rank is not None or chunk.semantic_score >= 0.16
+
+
+def _fast_row(chunk) -> dict:
+    return {
+        "doc_id": chunk.doc_id,
+        "doc_no": chunk.doc_no,
+        "title": chunk.title,
+        "version": chunk.version,
+        "section_path": chunk.section_path,
+        "layer": chunk.layer,
+        "score": chunk.score,
+        "keyword_rank": chunk.keyword_rank,
+        "semantic_score": chunk.semantic_score,
+        "char_len": len(chunk.text or ""),
+    }
+
+
+def fast_retrieve_node(state: AgentState, db: Session) -> AgentState:
+    """快路径检索：确定性取 1–2 段强命中，压成 doc.answer 素材包；不调模型。"""
+    query = str((state.get("route_assessment") or {}).get("doc_query") or "").strip()
+    if not query:
+        query = str(state.get("message") or "").strip()
+    if not query:
+        return _result(
+            state,
+            None,
+            route="fast",
+            fast_retrieval={"query": "", "results": [], "answer": "", "reason": "empty_query"},
+            material_pack={},
+            fast_decision="pending",
+            task_id=None,
+            active_task_id=None,
+            mode=None,
+            session_state=_fast_session_state(state),
+        )
+
+    source = get_knowledge_source(db)
+    try:
+        chunks = source.search(query, limit=max(1, settings.fast_top_k))
+    except Exception as exc:  # noqa: BLE001 - 检索失败降级慢路径，不影响本轮回复
+        return _result(
+            state,
+            None,
+            route="fast",
+            fast_retrieval={
+                "query": query,
+                "results": [],
+                "answer": "",
+                "reason": f"retrieval_error:{type(exc).__name__}",
+            },
+            material_pack={},
+            fast_decision="pending",
+            task_id=None,
+            active_task_id=None,
+            mode=None,
+            session_state=_fast_session_state(state),
+        )
+    candidates = [_fast_row(chunk) for chunk in chunks]
+    # 第一关只认检索第一名：top1 不强就直接降级；top2 只在 top1 已成立时补充。
+    selected = []
+    top = chunks[0] if chunks else None
+    if top is not None and _fast_chunk_strong(top) and top.score >= settings.fast_min_score:
+        selected.append(top)
+        for chunk in chunks[1:]:
+            if len(selected) >= 2:
+                break
+            if not (_fast_chunk_strong(chunk) and chunk.score >= settings.fast_min_score):
+                continue
+            # 两段正文互相包含时只留第一段，避免同一句话重复两遍。
+            first_text = str(selected[0].text or "").strip()
+            chunk_text = str(chunk.text or "").strip()
+            if first_text and chunk_text and (
+                chunk_text in first_text or first_text in chunk_text
+            ):
+                continue
+            selected.append(chunk)
+    if selected:
+        reason = ""
+    elif not chunks:
+        reason = "no_candidate"
+    else:
+        reason = "top1_not_strong"
+
+    answer_parts: list[str] = []
+    total = 0
+    for chunk in selected:
+        text = str(chunk.text or "").strip()
+        if not text:
+            continue
+        header = f"《{chunk.title}》"
+        if chunk.section_path:
+            header += f"（{chunk.section_path}）"
+        piece = f"{header}：{text}"
+        if answer_parts and total + len(piece) > settings.fast_max_chars:
+            break
+        if not answer_parts and len(piece) > settings.fast_max_chars:
+            piece = piece[: settings.fast_max_chars]
+        answer_parts.append(piece)
+        total += len(piece)
+
+    answer = "\n".join(answer_parts).strip()
+    retrieval = {
+        "query": query,
+        "results": candidates,
+        "selected": [_fast_row(chunk) for chunk in selected],
+        "answer": answer,
+        "answer_chars": len(answer),
+        "max_chars": settings.fast_max_chars,
+        "reason": reason,
+    }
+    _audit(
+        db,
+        state,
+        "fast_retrieval",
+        summary=f"命中 {len(selected)} 段（候选 {len(candidates)} 段）",
+        payload={
+            "query": query,
+            "candidate_count": len(candidates),
+            "selected": retrieval["selected"],
+            "answer_chars": len(answer),
+        },
+    )
+    material_pack = (
+        {
+            "reply_intent": {"order_no": None, "fields": ["doc.answer"]},
+            "facts": {"doc.answer": answer},
+            "anomaly": None,
+            "task": None,
+            "allowed_fields": ["doc.answer"],
+        }
+        if answer
+        else {}
+    )
+    return _result(
+        state,
+        None,
+        route="fast",
+        fast_retrieval=retrieval,
+        material_pack=material_pack,
+        fast_decision="pending",
+        task_id=None,
+        active_task_id=None,
+        mode=None,
+        session_state=_fast_session_state(state),
+    )
+
+
+def fast_guard_node(state: AgentState, db: Session) -> AgentState:
+    """快路径门禁：只看相关性、版本、长度；任一不过就清空素材回慢路径。"""
+    retrieval = state.get("fast_retrieval") or {}
+    selected = retrieval.get("selected") or []
+    answer = str(
+        ((state.get("material_pack") or {}).get("facts") or {}).get("doc.answer") or ""
+    )
+    reasons: list[str] = []
+    checks: dict = {}
+
+    enabled = bool(settings.fast_path_enabled)
+    checks["enabled"] = {"ok": enabled, "value": enabled}
+    if not enabled:
+        reasons.append("fast_path_disabled")
+
+    top = selected[0] if selected else None
+    strong = bool(
+        top
+        and (
+            top.get("keyword_rank") is not None
+            or float(top.get("semantic_score") or 0.0) >= 0.16
+        )
+    )
+    score_ok = bool(top and float(top.get("score") or 0.0) >= settings.fast_min_score)
+    checks["relevance"] = {
+        "ok": bool(top and strong and score_ok),
+        "strong": strong,
+        "score": float(top.get("score") or 0.0) if top else 0.0,
+        "min_score": settings.fast_min_score,
+    }
+    if not top:
+        reasons.append(
+            "top1_not_strong" if retrieval.get("reason") == "top1_not_strong" else "no_candidate"
+        )
+    elif not strong:
+        reasons.append("weak_hit")
+    elif not score_ok:
+        reasons.append("score_below_floor")
+
+    versions_ok = bool(selected) and all(
+        str(item.get("version") or "").strip() for item in selected
+    )
+    checks["version"] = {
+        "ok": versions_ok,
+        "versions": [str(item.get("version") or "") for item in selected],
+    }
+    if not versions_ok:
+        reasons.append("version_missing")
+
+    length_ok = 0 < len(answer) <= settings.fast_max_chars
+    checks["length"] = {
+        "ok": length_ok,
+        "chars": len(answer),
+        "max_chars": settings.fast_max_chars,
+    }
+    if not length_ok:
+        reasons.append("answer_length")
+
+    guard = {"passed": not reasons, "checks": checks, "reasons": reasons}
+    if reasons:
+        _audit(
+            db,
+            state,
+            "fast_guard",
+            summary="降级：" + "、".join(reasons),
+            payload={**guard, "query": retrieval.get("query") or ""},
+        )
+        return _result(
+            state,
+            None,
+            route="slow",
+            fast_guard=guard,
+            fast_decision="fallback",
+            material_pack={},
+            verify_passed=False,
+            task_id=None,
+            active_task_id=None,
+            mode=None,
+            session_state=_fast_session_state(state),
+        )
+
+    # 只有门禁通过才把知识片段写进事实本；降级时不留半成品。
+    top_chunk_id = str(top.get("doc_id") or "")
+    cs.upsert_fact(
+        db,
+        state["session_id"],
+        "doc.answer",
+        answer,
+        source_type="document",
+        source_ref=top_chunk_id,
+        quote=str(top.get("title") or "")[:200],
+        task_id=None,
+    )
+    _audit(
+        db,
+        state,
+        "fast_guard",
+        summary="通过",
+        payload={**guard, "query": retrieval.get("query") or ""},
+    )
+    return _result(
+        state,
+        None,
+        route="fast",
+        fast_guard=guard,
+        fast_decision="answer",
+        verify_passed=True,
+        task_id=None,
+        active_task_id=None,
+        mode=None,
+        session_state=_fast_session_state(state),
+    )
+
+
+def fast_route(state: AgentState) -> str:
+    """快路径门禁后的去向：通过进回复，否则回慢路径。"""
+    return "respond" if state.get("fast_decision") == "answer" else "think"
 
 
 # --- think ---
@@ -600,6 +954,10 @@ def _resolve_tool_args(
         return resolved
     if tool == "search_knowledge":
         query = str(args.get("query") or "").strip()
+        if not query:
+            product = str(facts.get("product.product_name") or "").strip()
+            goal = str(getattr(task, "goal", "") or "").strip()
+            query = f"{product} 退票规则" if product else goal
         return {"query": query} if query else {}
     return {}
 
@@ -631,6 +989,35 @@ def _candidate_reply_kind(state: AgentState, facts: dict) -> str | None:
     if any(word in message for word in CANDIDATE_POSITIVE_WORDS):
         return "confirm"
     return None
+
+
+def _candidate_from_message(state: AgentState, facts: dict) -> str:
+    """顾客明确点中的候选订单号：先认订单号，再认「第几个」。"""
+    message = str(state.get("message") or "")
+    candidates = _candidates(facts)
+    for item in candidates:
+        order_no = str(item.get("order_no") or "").strip()
+        if order_no and order_no in message:
+            return order_no
+    ordinals = (
+        ("第一", 0),
+        ("第1", 0),
+        ("头一", 0),
+        ("第二", 1),
+        ("第2", 1),
+        ("第三", 2),
+        ("第3", 2),
+        ("第四", 3),
+        ("第4", 3),
+        ("第五", 4),
+        ("第5", 4),
+    )
+    for word, index in ordinals:
+        if word in message and index < len(candidates):
+            return str(candidates[index].get("order_no") or "").strip()
+    if len(candidates) == 1:
+        return str(candidates[0].get("order_no") or "").strip()
+    return ""
 
 
 def _candidate_batch(facts: dict, cursor: int, limit: int) -> tuple[list[dict], int]:
@@ -923,6 +1310,23 @@ def _queue_snapshot(db: Session) -> dict:
     }
 
 
+_CITY_NAMES: list[str] = []
+
+
+def _city_in_text(db: Session, text: str) -> str:
+    """从顾客原话里认出城市名；清单取自产品库，避免写死。"""
+    global _CITY_NAMES
+    if not _CITY_NAMES:
+        from app.models import Product
+
+        rows = db.query(Product.city).distinct().all()
+        _CITY_NAMES = [str(row[0]) for row in rows if row[0]]
+    for name in _CITY_NAMES:
+        if name and name in text:
+            return name
+    return ""
+
+
 def _merge_plan(old: object, model_plan: dict) -> dict:
     """合并模型给出的计划与本轮已执行进度：模型可修订 steps，已执行 done 保留。"""
     old = old if isinstance(old, dict) else {}
@@ -999,13 +1403,16 @@ def think_node(state: AgentState, db: Session, complete) -> AgentState:
         "turn_run": _turn_run_prompt(turn_run),
     }
     decision = None
-    think_prompt, _ = prompts.get_system_prompt(db, "think")
-    for _attempt in range(2):
+    # 已经确定技能时只注入那一册；首轮没有技能，只给骨架 + 判断摘要，不读全部分册。
+    think_prompt, _ = prompts.compose_think_prompt(
+        db, getattr(task, "sop", None) or None
+    )
+    for _attempt in range(3):
         try:
             text = complete(
                 db,
                 _messages(think_prompt, payload),
-                response_format={"type": "json_object"},
+                response_format=think_schema.think_response_format(),
             )
         except NodeDisabled:
             return _think_handoff(
@@ -1020,9 +1427,12 @@ def think_node(state: AgentState, db: Session, complete) -> AgentState:
                 f"think 调用失败：{type(exc).__name__}",
             )
         if contracts.extract_json(text) is None:
-            # 只有「抽不出 JSON」才重试；合法 JSON 但语义不合契约直接转人工。
+            # 抽不出 JSON：重试一次。
             continue
         decision = contracts.parse_think_decision(text)
+        if decision is None:
+            # 合法 JSON 但语义不合契约：重试，避免单次格式漂移直接转人工。
+            continue
         break
     if decision is None:
         return _think_handoff(
@@ -1055,6 +1465,44 @@ def _apply_think(
     capabilities = list(understanding.get("capabilities_needed") or [])
     intent = understanding.get("intent")
     missing = list(understanding.get("missing") or [])
+
+    # 候选已列出、顾客明确点了某一笔：模型若还在追问或调错工具，代码直接推进 get_order。
+    if (
+        pending.get("type") == "confirm_candidate"
+        and not str(facts.get("order.order_no") or "").strip()
+        and _candidate_reply_kind(state, facts) == "confirm"
+    ):
+        chosen = _candidate_from_message(state, facts)
+        if chosen:
+            if intent in ("greeting", "unknown"):
+                intent = "order_query"
+                understanding["intent"] = intent
+            if "order_query" not in capabilities:
+                capabilities.append("order_query")
+                understanding["capabilities_needed"] = capabilities
+            raw_slots = list(raw.get("slots") or [])
+            if not any(
+                isinstance(item, dict) and item.get("slot") == "order_no"
+                for item in raw_slots
+            ):
+                raw_slots.insert(
+                    0,
+                    {
+                        "slot": "order_no",
+                        "value": chosen,
+                        "quote": str(state.get("message") or "")[:200],
+                    },
+                )
+            plan_step = {"tool": "get_order", "args": {"order_no": chosen}}
+            action = "tool"
+            tool = "get_order"
+            raw = {
+                **raw,
+                "action": "tool",
+                "plan_step": plan_step,
+                "slots": raw_slots,
+                "ready_to_reply": False,
+            }
     plan = _merge_plan(turn_run.get("plan"), model_plan)
     turn_run["understanding"] = understanding
     turn_run["plan"] = plan
@@ -1138,16 +1586,9 @@ def _apply_think(
             except (TypeError, ValueError):
                 current = 0
             remaining = steps[current:]
-            presale_capable = "presale_recommend" in capabilities or (
-                task is not None and task.sop == "presale_recommend"
-            )
-            # 售前只读：模型回复时主动跳过计划里的可选查询（如 check_availability），
-            # 按修订计划放行；写流程仍严格执行计划。
-            if not (
-                presale_capable
-                and remaining
-                and all(is_read_tool(step) for step in remaining)
-            ):
+            # 只读查询是可选补充：模型认为信息够用、主动回复时，跳过剩余只读步骤；
+            # 写流程（create/cancel/apply）仍严格执行计划。
+            if not (remaining and all(is_read_tool(step) for step in remaining)):
                 return handoff(
                     prompts.REASON_INVALID_THINK,
                     f"计划未完成却要求回复：{plan.get('steps')}",
@@ -1250,6 +1691,19 @@ def _apply_think(
         ask_slot = "candidate"
     elif ask_type == "ask_need":
         ask_slot = "intent"
+    ask_slot = {
+        "order_identifier": "order_no",
+        "order_id": "order_no",
+        "order": "order_no",
+        "order_no_or_phone": "order_no",
+        "order_or_phone": "order_no",
+        "identifier": "order_no",
+        "phone_number": "phone",
+        "mobile": "phone",
+        "apply": "apply_confirm",
+    }.get(ask_slot, ask_slot)
+    if ask_type in ("ask_order", "ask_order_identifier"):
+        ask_type = "ask_identifier"
     # 售前追问允许模型用 ask_city/ask_people 等语义类型，统一归到 ask_slot。
     if (
         ask_type.startswith("ask_")
@@ -1281,11 +1735,42 @@ def _apply_think(
         for item in (state.get("problems") or [])
         if isinstance(item, dict)
     }
-    if action == "reply" and problem_codes & {
-        "order_no_no_customer_source",
-        "fact_missing",
-    }:
-        return handoff(prompts.REASON_INVALID_THINK, "verify 打回项禁止继续 reply")
+    if action == "reply" and "order_no_no_customer_source" in problem_codes:
+        # 上一轮 verify 可能因为候选确认时把订单号记成 fact_reuse 而打回；
+        # 只要任务槽位与事实本里的订单号一致，就说明这笔订单已经被顾客确认过，
+        # 不应让旧问题把后续正常回复一直卡成转人工。
+        slot_order_no = str((task.slots or {}).get("order_no") or "") if task else ""
+        fact_order_no = str(facts.get("order.order_no") or "")
+        if not slot_order_no or slot_order_no != fact_order_no:
+            return handoff(prompts.REASON_INVALID_THINK, "verify 打回项禁止继续 reply")
+    if action == "reply" and "fact_missing" in problem_codes:
+        # 上一轮 verify 说字段没事实：本轮工具补齐后可以 reply，只有仍然缺事实才打回。
+        pending_fields = [
+            str(field)
+            for field in ((raw.get("reply_intent") or {}).get("fields") or [])
+            if isinstance(field, str) and str(field).strip()
+        ]
+        if any(field not in facts or facts.get(field) in (None, "") for field in pending_fields):
+            return handoff(prompts.REASON_INVALID_THINK, "verify 打回项禁止继续 reply")
+
+    # 售前守卫：顾客说了城市、本轮还没查过产品时，不许直接追问，先把候选搜出来。
+    if (
+        action == "ask"
+        and intent == "presale"
+        and "presale_recommend" in capabilities
+        and not facts.get("product.candidates")
+    ):
+        guard_city = _city_in_text(db, str(state.get("message") or ""))
+        if guard_city:
+            action = "tool"
+            tool = "search_products"
+            plan_step = {"tool": "search_products", "args": {"city": guard_city, "limit": 5}}
+            raw = {
+                **raw,
+                "action": "tool",
+                "plan_step": plan_step,
+                "ready_to_reply": False,
+            }
 
     # 任务创建：意图清楚且需要能力才建；ask_need / 零能力不建任务。
     request_capability = bool(capabilities) and intent not in ("greeting", "unknown")
@@ -1434,7 +1919,23 @@ def _apply_think(
             message=str(state.get("message") or ""),
         )
         if not resolved_args:
-            return handoff(prompts.REASON_INVALID_THINK, f"工具参数不足：{tool}")
+            # 售前余位查询是可选步骤：模型没给全 product_id/date 时，退回直接推荐候选，不转人工。
+            if (
+                "presale_recommend" in capabilities
+                and tool == "check_availability"
+                and _candidates(facts)
+            ):
+                action = "reply"
+                ready = True
+                tool = ""
+                raw = {
+                    **raw,
+                    "action": "reply",
+                    "ready_to_reply": True,
+                    "reply_intent": {"fields": ["product.candidates"]},
+                }
+            else:
+                return handoff(prompts.REASON_INVALID_THINK, f"工具参数不足：{tool}")
 
     decision: AgentState = {}
     if action == "tool":
@@ -1520,6 +2021,32 @@ def _apply_think(
         ]
         anomaly = str(reply_raw.get("anomaly") or "").strip() or None
         order_no = str(reply_raw.get("order_no") or "").strip() or None
+        # 模型偶尔只写 fields 漏 order_no：任务槽位/事实本已有唯一订单号时直接补上，
+        # 不要因为一个可推导字段把正常回复打成 invalid_think 转人工。
+        if not order_no and task is not None:
+            order_no = str((task.slots or {}).get("order_no") or "").strip() or None
+        if not order_no:
+            order_no = str(facts.get("order.order_no") or "").strip() or None
+        # 退款办理的最终回复必须带报价金额与手续费，模型漏选时由代码补进素材包。
+        if intent == "apply_refund":
+            for key in ("refund.refundable_amount", "refund.fee_amount"):
+                if key in facts and facts.get(key) is not None and key not in fields:
+                    fields.append(key)
+        if intent == "order_query":
+            for key in (
+                "order.order_no",
+                "order.product_name",
+                "order.ticket_count",
+                "order.paid_amount",
+                "order.travel_time",
+                "order.status",
+            ):
+                if (
+                    key in facts
+                    and facts.get(key) not in (None, "")
+                    and key not in fields
+                ):
+                    fields.append(key)
         sop = get_sop(task.sop) if task is not None else None
         if anomaly is not None:
             if anomaly not in ORDER_ANOMALY_CODES:
@@ -1529,7 +2056,7 @@ def _apply_think(
                     prompts.REASON_INVALID_THINK, "异常码回复不得带订单详情"
                 )
         else:
-            if not fields:
+            if not fields and intent != "proxy_order":
                 return handoff(prompts.REASON_INVALID_THINK, "reply_intent.fields 为空")
             doc_fields = tuple(getattr(sop, "document_fields", ()) or ())
             narrative_only = not order_no and bool(fields) and all(
@@ -1538,7 +2065,7 @@ def _apply_think(
             presale_task = (
                 task is not None
                 and not getattr(get_sop(task.sop), "requires_order", True)
-            ) or intent == "presale"
+            ) or intent in ("presale", "proxy_order")
             if not order_no and not narrative_only and not presale_task:
                 return handoff(
                     prompts.REASON_INVALID_THINK, "reply_intent.order_no 缺失"
@@ -1651,6 +2178,7 @@ def act_node(state: AgentState, db: Session) -> AgentState:
             error=ToolError(code="tool_error", message=f"工具异常：{type(exc).__name__}"),
         )
     facts_written: list[str] = []
+    fact_details: list[dict] = []
     if result.ok:
         if tool == "list_orders":
             # 候选摘要只写订单号、产品名、状态，供追问渲染；候选详情不进事实本。
@@ -1673,6 +2201,7 @@ def act_node(state: AgentState, db: Session) -> AgentState:
                 task_id=task.id if task is not None else None,
             )
             facts_written.append("order.candidates")
+            fact_details.append({"key": "order.candidates", "value": value})
         else:
             for fact in result.facts:
                 cs.upsert_fact(
@@ -1686,9 +2215,43 @@ def act_node(state: AgentState, db: Session) -> AgentState:
                     task_id=task.id if task is not None else None,
                 )
                 facts_written.append(fact["key"])
+                fact_details.append(
+                    {"key": fact["key"], "value": fact.get("value")}
+                )
         data = result.data
-        if tool == "list_orders":
-            summary = {"candidate_count": len(data or [])}
+        if tool == "search_knowledge" and isinstance(data, list):
+            summary = {
+                "hit_count": len(data),
+                "citations": [
+                    {
+                        "doc_no": str(item.get("doc_no") or ""),
+                        "title": str(item.get("title") or ""),
+                        "version": str(item.get("version") or ""),
+                        "section_path": str(item.get("section_path") or ""),
+                        "layer": str(item.get("layer") or ""),
+                        "score": item.get("score"),
+                        # 命中正文要留档：评测的事实裁判靠它核对回复里的政策口径。
+                        "text": str(item.get("text") or "")[:800],
+                    }
+                    for item in data
+                    if isinstance(item, dict)
+                ],
+            }
+        elif tool == "list_orders":
+            # 候选明细要留档：只留条数，裁判核对不了「列出的订单号是不是编的」。
+            candidates = [
+                {
+                    "order_no": str(item.get("order_no") or ""),
+                    "product_name": str(item.get("product_name") or ""),
+                    "status": str(item.get("status") or ""),
+                }
+                for item in (data or [])
+                if isinstance(item, dict)
+            ]
+            summary = {
+                "candidate_count": len(candidates),
+                "candidates": candidates[:15],
+            }
         elif isinstance(data, dict):
             summary = {
                 key: data[key]
@@ -1717,6 +2280,7 @@ def act_node(state: AgentState, db: Session) -> AgentState:
             "anomaly": None,
             "data": summary,
             "facts": facts_written,
+            "fact_details": fact_details,
             "act_count": act_count,
         }
     else:
@@ -1730,6 +2294,7 @@ def act_node(state: AgentState, db: Session) -> AgentState:
             "anomaly": anomaly,
             "data": {},
             "facts": [],
+            "fact_details": [],
             "act_count": act_count,
         }
     observation = {
@@ -1768,9 +2333,16 @@ def act_node(state: AgentState, db: Session) -> AgentState:
             "error": tool_result["error"],
             "anomaly": tool_result["anomaly"],
             "facts": facts_written,
+            "fact_details": fact_details,
+            # 工具返回留档：评测的事实裁判要按「工具返回」核对回复，不能只看参数。
+            "data": tool_result["data"],
             "step": act_count,
             "plan": plan,
             "attempts": turn_run["attempts"],
+            # 检索命中的制度留在 trace 里，评测的「引用制度」规则据此核对。
+            "citations": (tool_result["data"] or {}).get("citations")
+            if tool_result["ok"] and isinstance(tool_result["data"], dict)
+            else None,
         },
     )
     return _result(
@@ -1952,6 +2524,52 @@ def _verify_impl(state: AgentState, db: Session) -> AgentState:
     sop = get_sop(task.sop) if task is not None else None
     checks_log: list[dict] = []
     problems: list[dict] = []
+
+    # 代订/代付拒绝是纯行为回复，不引用订单/产品事实，不需要走订单字段核对。
+    understanding = state.get("understanding") or {}
+    if (
+        understanding.get("intent") == "proxy_order"
+        and not order_no
+        and not fields
+        and anomaly is None
+    ):
+        material_pack = {
+            "reply_intent": {"order_no": None, "fields": []},
+            "facts": {},
+            "anomaly": None,
+            "task": (
+                {"id": task.id, "sop": task.sop, "stage": task.stage}
+                if task is not None
+                else None
+            ),
+            "allowed_fields": [],
+            "intent": "proxy_order",
+        }
+        verify_result = {
+            "passed": True,
+            "checks": [
+                {"name": "proxy_order_refusal", "ok": True, "detail": "纯行为拒绝"}
+            ],
+            "problems": [],
+            "bounce_count": bounce_count,
+        }
+        _audit(
+            db,
+            state,
+            "verify",
+            task_id=task.id if task is not None else None,
+            summary="代订/代付拒绝：跳过订单字段核对",
+            payload=verify_result,
+        )
+        return _result(
+            state,
+            task,
+            verify_result=verify_result,
+            verify_passed=True,
+            problems=[],
+            material_pack=material_pack,
+            verify_bounces=bounce_count,
+        )
 
     # SOP 配置缺失：不猜着放行，直接转人工。
     if (
@@ -2247,9 +2865,19 @@ def _material_reply(state: AgentState, db: Session, complete) -> str:
     return _fallback_reply(material_pack)
 
 
+_PHONE_RE = re.compile(r"(?<!\d)(1[3-9]\d{9})(?!\d)")
+
+
+def _mask_phone_numbers(text: str) -> str:
+    """对客回复统一脱敏手机号：138****8821。"""
+    return _PHONE_RE.sub(
+        lambda match: f"{match.group(1)[:3]}****{match.group(1)[-4:]}", text
+    )
+
+
 def _ensure_presale_links(reply: str, facts: dict) -> str:
-    """售前回复兜底：模型漏写链接/价格时，按候选事实补齐，不编造。"""
-    if "http" in reply:
+    """售前回复兜底：只在顾客/回复明确要链接但模型漏写 URL 时补齐，不主动堆链接。"""
+    if "http" in reply or "链接" not in reply:
         return reply
     candidates = facts.get("product.candidates") or []
     lines = []
@@ -2278,6 +2906,7 @@ def respond_node(state: AgentState, db: Session, complete) -> AgentState:
         reply, mode = _material_reply(state, db, complete), "reply"
         if task is not None and task.sop == "presale_recommend":
             reply = _ensure_presale_links(reply, _fact_map(_load(db, state)))
+    reply = _mask_phone_numbers(reply)
     if (
         mode == "reply"
         and task is not None

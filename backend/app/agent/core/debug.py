@@ -1,6 +1,6 @@
 """过程轨迹采集：一轮对话内的节点耗时、模型调用与关键快照。
 
-设计见 openspec/changes/demo-debug-console/design.md：
+设计见 openspec/changes/showcase-debug-console/design.md：
 - ``TurnRecorder`` 保存 ``nodes`` / ``model_calls`` / ``snapshots``；
 - ``run_chat`` 在一轮开始时 ``new_turn_recorder()`` 并设置 contextvar，图执行完
   由 ``run_chat`` 汇总写入 ``agent_traces.reply_meta["debug"]``；

@@ -1,0 +1,602 @@
+/* 统一视觉层
+   ────────────────────────────────────────────────────────────
+   本文件是「唯一的按钮 / 卡片 / 间距来源」，统一定义后台控件外观；页面 CSS 只写内容列。
+   规则：
+     1. 间距只用 --sp-1..7（4/8/12/16/24/32/48），不写 6px / 10px / 14px。
+     2. 圆角只用 --r-sm(8) / --r-md(12) / --r-lg(16) / --r-pill。
+     3. 按钮只有一套：.btn / .adm-btn（等价）＋ primary / ghost / danger ＋ sm。
+     4. 页面 CSS 只允许写布局（display / grid / width），不再定义按钮外观与卡片内边距。
+   ──────────────────────────────────────────────────────────── */
+
+/* ── 1. 卡片：内边距 24，圆角 12 ───────────────────────────── */
+/* 内容不顶边：所有页面收在 --page-max 以内居中，两侧留白随窗口增长。 */
+.admin-shell.admin-pro .adm-page {
+  max-width: var(--page-max);
+  margin: 0 auto;
+}
+
+.admin-shell.admin-pro .adm-card {
+  padding: var(--sp-5);
+  border-radius: var(--r-md);
+}
+.admin-shell.admin-pro .adm-card--tight {
+  padding: var(--sp-4);
+}
+.admin-shell.admin-pro .adm-card-head {
+  margin-bottom: var(--sp-4);
+}
+
+/* ── 2. 模块间距：20 ─────────────────────────────────────── */
+.admin-shell .adm-grid,
+.admin-shell .adm-stack {
+  gap: var(--sp-5);
+}
+
+/* ── 3. 按钮：唯一一套 ──────────────────────────────────── */
+.admin-shell .btn,
+.admin-shell .adm-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-1);
+  height: var(--ctl-md); /* 32 */
+  padding: 0 var(--sp-3);
+  border: 1px solid var(--c-line);
+  border-radius: var(--r-sm);
+  background: var(--c-surface);
+  color: var(--c-ink-2);
+  font-family: inherit;
+  font-size: var(--fs-13);
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: none;
+  transition:
+    background var(--dur) var(--ease),
+    border-color var(--dur) var(--ease),
+    color var(--dur) var(--ease);
+}
+
+.admin-shell .btn:hover:not(:disabled):not(.is-disabled),
+.admin-shell .adm-btn:hover:not(:disabled):not(.is-disabled) {
+  background: var(--c-surface-2);
+  border-color: var(--c-line-strong);
+  color: var(--c-ink);
+}
+
+.admin-shell .btn:focus-visible,
+.admin-shell .adm-btn:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--c-focus);
+}
+
+/* primary：全站唯一的实心蓝 */
+.admin-shell .btn--primary,
+.admin-shell .adm-btn--primary {
+  border-color: var(--c-accent);
+  background: var(--c-accent);
+  color: #fff;
+}
+.admin-shell .btn--primary:hover:not(:disabled):not(.is-disabled),
+.admin-shell .adm-btn--primary:hover:not(:disabled):not(.is-disabled) {
+  border-color: var(--c-accent-deep);
+  background: var(--c-accent-deep);
+  color: #fff;
+}
+
+/* ghost：无边框，用于次要动作 */
+.admin-shell .btn--ghost,
+.admin-shell .adm-btn--ghost {
+  border-color: transparent;
+  background: transparent;
+  color: var(--c-ink-3);
+}
+.admin-shell .btn--ghost:hover:not(:disabled):not(.is-disabled),
+.admin-shell .adm-btn--ghost:hover:not(:disabled):not(.is-disabled) {
+  background: var(--c-surface-3);
+  border-color: transparent;
+  color: var(--c-ink);
+}
+
+/* danger：删除类，只在确认场景 */
+.admin-shell .btn--danger,
+.admin-shell .adm-btn--danger {
+  border-color: var(--c-danger-line, var(--c-danger));
+  background: var(--c-surface);
+  color: var(--c-danger);
+}
+.admin-shell .btn--danger:hover:not(:disabled):not(.is-disabled),
+.admin-shell .adm-btn--danger:hover:not(:disabled):not(.is-disabled) {
+  background: var(--c-danger-soft);
+  border-color: var(--c-danger);
+  color: var(--c-danger);
+}
+
+/* sm：表格行内、工具栏 */
+.admin-shell .btn--sm,
+.admin-shell .adm-btn--sm {
+  height: 26px;
+  padding: 0 var(--sp-2);
+  border-radius: var(--shape-base);
+  font-size: var(--fs-12);
+}
+
+.admin-shell .btn--block,
+.admin-shell .adm-btn--block {
+  width: 100%;
+}
+
+.admin-shell .btn:disabled,
+.admin-shell .adm-btn:disabled,
+.admin-shell .btn.is-disabled,
+.admin-shell .adm-btn.is-disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+/* 表单提交按钮（登录 / 新建用户）沿用同一套 */
+.admin-shell .primary-button {
+  height: var(--ctl-md);
+  padding: 0 var(--sp-4);
+  border: 1px solid var(--c-accent);
+  border-radius: var(--r-sm);
+  background: var(--c-accent);
+  color: #fff;
+  font-family: inherit;
+  font-size: var(--fs-13);
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  transition: background var(--dur) var(--ease), border-color var(--dur) var(--ease);
+}
+.admin-shell .primary-button:hover:not(:disabled) {
+  border-color: var(--c-accent-deep);
+  background: var(--c-accent-deep);
+}
+.admin-shell .primary-button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* 文字链接型动作 */
+.admin-shell .link-button {
+  border: 0;
+  background: none;
+  padding: 0;
+  color: var(--c-accent);
+  font: inherit;
+  font-size: var(--fs-13);
+  cursor: pointer;
+}
+.admin-shell .link-button:hover {
+  color: var(--c-accent-deep);
+  text-decoration: underline;
+}
+
+/* ── 4. 输入框：与按钮同高 ──────────────────────────────── */
+.admin-shell .adm-input,
+.admin-shell .adm-select,
+.admin-shell .adm-textarea {
+  border: 1px solid var(--c-line);
+  border-radius: var(--r-sm);
+  background: var(--c-surface);
+  color: var(--c-ink);
+  font-family: inherit;
+  font-size: var(--fs-13);
+  transition: border-color var(--dur) var(--ease), box-shadow var(--dur) var(--ease);
+}
+.admin-shell .adm-input:not(textarea),
+.admin-shell .adm-select {
+  height: var(--ctl-md);
+  padding: 0 var(--sp-3);
+}
+.admin-shell textarea.adm-input {
+  padding: var(--sp-2) var(--sp-3);
+  line-height: var(--lh-body);
+  resize: vertical;
+}
+.admin-shell .adm-textarea {
+  padding: var(--sp-2) var(--sp-3);
+  line-height: var(--lh-body);
+  resize: vertical;
+}
+.admin-shell .adm-input:focus,
+.admin-shell .adm-select:focus,
+.admin-shell .adm-textarea:focus {
+  outline: none;
+  border-color: var(--c-accent);
+  box-shadow: 0 0 0 3px var(--c-focus);
+}
+
+/* ── 5. 表格：最小行高 44，行内 12 留白 ─────────────────── */
+.admin-shell .adm-table th,
+.admin-shell .adm-table td {
+  padding: var(--sp-3);
+}
+.admin-shell .adm-table th {
+  font-size: var(--fs-12);
+  font-weight: 500;
+  color: var(--c-ink-3);
+}
+
+
+/* ── 6. 筛选用胶囊（分类 / 状态）───────────────────────────── */
+/* 规格沿用知识库原有那版：透明底、无边框，选中才浮出淡蓝底。 */
+.admin-shell .adm-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 var(--sp-3);
+  border: 1px solid transparent;
+  border-radius: var(--r-pill);
+  background: transparent;
+  color: var(--c-ink-2);
+  font-family: inherit;
+  font-size: var(--fs-12);
+  line-height: 1;
+  white-space: nowrap;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
+}
+.admin-shell .adm-chip:hover {
+  background: var(--c-surface-3);
+  color: var(--c-ink);
+}
+.admin-shell .adm-chip span {
+  font-size: var(--fs-11);
+  color: var(--c-ink-4);
+  font-variant-numeric: tabular-nums;
+}
+.admin-shell .adm-chip.is-active {
+  border-color: var(--c-accent-tint);
+  background: var(--c-accent-soft);
+  color: var(--c-accent-deep);
+}
+.admin-shell .adm-chip.is-active span {
+  color: var(--c-accent);
+}
+
+/* ── 7. 搜索框（与输入框同规格，宽一点）──────────────────── */
+.admin-shell .adm-search {
+  height: var(--ctl-md);
+  padding: 0 var(--sp-3);
+  border: 1px solid var(--c-line);
+  border-radius: var(--r-sm);
+  background: var(--c-surface);
+  color: var(--c-ink);
+  font-family: inherit;
+  font-size: var(--fs-12);
+  outline: none;
+  transition: border-color var(--dur) var(--ease), box-shadow var(--dur) var(--ease);
+}
+.admin-shell .adm-search:focus {
+  border-color: var(--c-accent);
+  box-shadow: 0 0 0 3px var(--c-focus);
+}
+
+/* ── 8. 状态徽章：一处定义，全站复用 ─────────────────────── */
+.admin-shell .adm-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: var(--shape-base);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  line-height: 1;
+  white-space: nowrap;
+  background: var(--c-surface-3);
+  color: var(--c-ink-3);
+}
+.admin-shell .adm-badge--ok {
+  background: var(--c-success-soft);
+  color: var(--c-success);
+}
+.admin-shell .adm-badge--draft {
+  background: var(--c-warn-soft);
+  color: var(--c-warn);
+}
+.admin-shell .adm-badge--info {
+  background: var(--c-accent-soft);
+  color: var(--c-accent);
+}
+.admin-shell .adm-badge--danger {
+  background: var(--c-danger-soft);
+  color: var(--c-danger);
+}
+.admin-shell .adm-badge--muted {
+  background: var(--c-surface-3);
+  color: var(--c-ink-3);
+}
+
+/* 胶囊容器 */
+.admin-shell .adm-chips {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-1);
+}
+
+/* 确认类动作（发布 / 上线）唯一一处绿色 */
+.admin-shell .adm-btn--ok {
+  border-color: var(--c-success);
+  background: var(--c-success);
+  color: #fff;
+}
+.admin-shell .adm-btn--ok:hover:not(:disabled):not(.is-disabled) {
+  border-color: #275a3e;
+  background: #275a3e;
+  color: #fff;
+}
+
+/* ── 9. 页面骨架：标题栏规范（标题 20 / 副标题 12 / 底边 1px）──
+   知识库与知识库管理已按此统一；其他页面逐步套用同一个类。 */
+.admin-shell .adm-page-head.adm-page-head--rule {
+  display: block;
+  margin: 0 0 var(--sp-4);
+  padding: var(--sp-6) 0 var(--sp-4);
+  border-bottom: 1px solid var(--c-line);
+}
+.admin-shell .adm-page-head--rule .adm-page-title {
+  margin: 0;
+  font-size: var(--fs-20);
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+  color: var(--c-ink);
+}
+.admin-shell .adm-page-head--rule .adm-page-sub {
+  margin: var(--sp-1) 0 0;
+  max-width: 760px;
+  font-size: var(--fs-12);
+  line-height: 1.6;
+  color: var(--c-ink-3);
+}
+.admin-shell .adm-page-head--rule > .adm-page-actions,
+.admin-shell .adm-page-head--rule > .adm-btn {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+.admin-shell .adm-page-head--rule > .adm-page-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+/* ── 10. 工具栏：筛选 + 右侧动作 ─────────────────────────── */
+.admin-shell .adm-toolbar {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+  margin: 0 0 var(--sp-5);
+}
+.admin-shell .adm-toolbar__end {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  flex-shrink: 0;
+}
+
+/* ══════════════════════════════════════════════════════════
+   11. 卡片：全站唯一外观
+   ──────────────────────────────────────────────────────────
+   原来是「一页一个样」：8 / 12 / 16 三种圆角、玻璃边、重投影混着用。
+   这里收成一条：白底 + 1px 弱边（--c-line-soft）+ 12 圆角 + 几乎看不见的投影。
+   页面上任何「装内容的白盒子」都必须命中下面这份名单，新页面直接套 .adm-card。
+   ══════════════════════════════════════════════════════════ */
+.admin-shell.admin-pro :is(
+  .adm-card,
+  .card,
+  .acc-card,
+  .sessions-panel,
+  .ord-panel,
+  .adm-lm,
+  .kba-card,
+  .kba-pending,
+  .evc-card,
+  .evc-rcard,
+  .cfg-panel,
+  .ev-panel,
+  .evs-rail,
+  .ops-panel,
+  .sigrule,
+  .perm-panel,
+  .rel-panel,
+  .mdl-table,
+  .ov-metrics,
+  .ov-foot,
+  .ov-sub,
+  .ov-now__col,
+  .ov-model,
+  .sfp-panel,
+  .kb-changes,
+  .wb-rail,
+  .wb-chat,
+  .wb-case
+) {
+  border: 1px solid var(--c-line-soft);
+  border-radius: var(--r-md);
+  background: var(--c-surface);
+  box-shadow: 0 1px 2px rgba(31, 41, 51, 0.035);
+  backdrop-filter: none;
+}
+
+/* 卡片里再套一层的小块：只降一级圆角，不再换边色 */
+.admin-shell.admin-pro :is(
+  .wb-case-block,
+  .sfp-node,
+  .sfp-msg,
+  .kb-summary,
+  .cfg-res__row,
+  .ops-tgroup,
+  .ops-call
+) {
+  border-radius: var(--r-sm);
+}
+
+/* ══════════════════════════════════════════════════════════
+   12. 列表：一张卡装「工具条 + 表头 + 行 + 分页」
+   ══════════════════════════════════════════════════════════ */
+.admin-shell.admin-pro .adm-listcard {
+  border: 1px solid var(--c-line-soft);
+  border-radius: var(--r-md);
+  background: var(--c-surface);
+  box-shadow: 0 1px 2px rgba(31, 41, 51, 0.035);
+  overflow: hidden;
+}
+
+.adm-listcard__head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-3) var(--sp-4);
+  border-bottom: 1px solid var(--c-line-soft);
+}
+
+.adm-listcard__title {
+  margin: 0;
+  font-size: var(--fs-14);
+  font-weight: 600;
+  color: var(--c-ink);
+}
+
+.adm-listcard__count {
+  font-size: var(--fs-12);
+  color: var(--c-ink-3);
+  font-weight: 400;
+}
+
+.adm-listcard__tool {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-3) var(--sp-4);
+  border-bottom: 1px solid var(--c-line-soft);
+}
+
+/* 表格：表头浅底、行细线、悬停给一点点米色 */
+.admin-shell.admin-pro :is(.adm-table, .ord-table, .acc-table, .sessions-table, .mdl-table table) {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--fs-13);
+}
+
+.admin-shell.admin-pro :is(.adm-table, .ord-table, .acc-table, .sessions-table, .mdl-table table) thead th {
+  padding: var(--sp-2) var(--sp-4);
+  background: var(--c-surface-3);
+  border-bottom: 1px solid var(--c-line-soft);
+  font-size: var(--fs-12);
+  font-weight: 500;
+  color: var(--c-ink-3);
+  text-align: left;
+  white-space: nowrap;
+}
+
+/* 首列贴到卡片内边距上，不再顶格；末列靠右 */
+.admin-shell.admin-pro :is(.adm-table, .ord-table, .acc-table, .sessions-table, .mdl-table table) :is(thead th, tbody td):first-child {
+  padding-left: var(--sp-5);
+}
+
+.admin-shell.admin-pro :is(.adm-table, .ord-table, .acc-table, .sessions-table, .mdl-table table) :is(thead th, tbody td):last-child {
+  padding-right: var(--sp-5);
+}
+
+.admin-shell.admin-pro :is(.adm-table, .ord-table, .acc-table, .sessions-table, .mdl-table table) tbody td {
+  padding: var(--sp-3) var(--sp-4);
+  border-bottom: 1px solid var(--c-line-soft);
+  color: var(--c-ink-2);
+  vertical-align: middle;
+}
+
+.admin-shell.admin-pro :is(.adm-table, .ord-table, .acc-table, .sessions-table, .mdl-table table) tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.admin-shell.admin-pro :is(.adm-table, .ord-table, .acc-table, .sessions-table, .mdl-table table) tbody tr:hover td {
+  background: var(--c-surface-2);
+}
+
+/* ══════════════════════════════════════════════════════════
+   13. 抽屉
+   ──────────────────────────────────────────────────────────
+   抽屉的全部外观已收敛到 styles/drawers.css（位置、宽度、圆角、遮罩、
+   底色、头、正文、底栏），结构由 admin/components/Drawer.tsx 提供。
+   这里不再保留任何抽屉声明，避免同一个类在两处各定义一次。
+   ══════════════════════════════════════════════════════════ */
+
+/* ══════════════════════════════════════════════════════════
+   14. 列表页：统一由 ListManager 提供
+   ──────────────────────────────────────────────────────────
+   记录列表（订单 / 会话历史 / 会话问题诊断 / 操作审计 / 员工管理）
+   统一使用 admin/components/ListManager.tsx：面板、工具条、搜索框、
+   选择器、状态胶囊、每页 12 条与底栏分页都在组件里定义。
+   这里只保留通用工具条里搜索框的宽度，不再维护页面级分页写法。
+   ══════════════════════════════════════════════════════════ */
+.admin-shell .adm-toolbar > .adm-search {
+  width: 260px;
+  flex: none;
+}
+
+.admin-shell .adm-listbar {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-3) var(--sp-5);
+  border-bottom: 1px solid var(--c-line-soft);
+}
+
+.admin-shell .adm-listbar__count {
+  font-size: var(--fs-12);
+  color: var(--c-ink-3);
+  white-space: nowrap;
+}
+
+.admin-shell .adm-listbar__end {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+/* 演示数据提示：页面内统一一条，不另做页面级样式 */
+.admin-shell .adm-showcase-note {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin-bottom: var(--sp-4);
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px dashed var(--c-line);
+  border-radius: var(--r-sm);
+  background: var(--c-surface-2);
+  color: var(--c-ink-3);
+  font-size: var(--fs-12);
+  line-height: 1.5;
+}
+
+.admin-shell .adm-showcase-note.is-compact {
+  margin-bottom: var(--sp-3);
+  padding: 6px var(--sp-2);
+}
+
+.admin-shell .adm-showcase-note__label {
+  flex: none;
+  padding: 1px 7px;
+  border: 1px solid var(--c-line);
+  border-radius: var(--r-pill);
+  background: var(--c-surface);
+  color: var(--c-ink-2);
+  font-size: var(--fs-11);
+  line-height: 1.6;
+}
+
+.admin-shell .adm-showcase-note__text {
+  min-width: 0;
+}
+
+

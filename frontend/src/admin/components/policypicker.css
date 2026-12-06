@@ -1,0 +1,203 @@
+/* 引用制度选择器：32 高控件 + 多选胶囊 + 筛选下拉。
+ * 控件跟 .adm-input 同高同圆角；下拉是浮层，用 --sh-overlay。
+ */
+
+.pol-pick {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.pol-pick__control {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-height: var(--ctl-md);
+  padding: 3px 8px;
+  border: 1px solid var(--c-line);
+  border-radius: var(--r-sm);
+  background: var(--c-surface);
+  cursor: text;
+  transition: border-color var(--dur) var(--ease), box-shadow var(--dur) var(--ease);
+}
+
+.pol-pick__control:hover {
+  border-color: var(--c-line-strong);
+}
+
+.pol-pick.is-open .pol-pick__control {
+  border-color: var(--c-accent);
+  box-shadow: 0 0 0 3px var(--c-focus);
+}
+
+.pol-pick.is-disabled .pol-pick__control {
+  background: var(--c-surface-3);
+  cursor: not-allowed;
+  opacity: 0.7;
+}
+
+/* 已选制度：淡蓝胶囊，标题过长时省略 */
+.pol-pick__chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  max-width: 100%;
+  min-height: 22px;
+  padding: 1px 2px 1px 8px;
+  border-radius: var(--r-pill);
+  background: var(--c-accent-soft);
+  color: var(--c-accent-deep);
+  font-size: var(--fs-12);
+  line-height: 1.4;
+}
+
+.pol-pick__chip-text {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.pol-pick__chip-x {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--c-accent-deep);
+  font: inherit;
+  font-size: var(--fs-14);
+  line-height: 1;
+  opacity: 0.65;
+  cursor: pointer;
+}
+
+.pol-pick__chip-x:hover {
+  background: rgba(47, 92, 143, 0.14);
+  opacity: 1;
+}
+
+.pol-pick__input {
+  flex: 1 1 88px;
+  min-width: 88px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--c-ink);
+  font: inherit;
+  font-size: var(--fs-13);
+}
+
+.pol-pick__input::placeholder {
+  color: var(--c-ink-4);
+}
+
+.pol-pick__input:disabled {
+  cursor: not-allowed;
+}
+
+/* 右侧小箭头：提示这是个下拉 */
+.pol-pick__caret {
+  flex: none;
+  margin-left: auto;
+  color: var(--c-ink-4);
+  font-size: 10px;
+  line-height: 1;
+  transition: transform var(--dur) var(--ease);
+}
+
+.pol-pick.is-open .pol-pick__caret {
+  transform: rotate(180deg);
+}
+
+/* 下拉：跟在控件下面占位，抽屉里滚动也不会被裁掉 */
+.pol-pick__menu {
+  max-height: 236px;
+  padding: 4px;
+  overflow-y: auto;
+  border: 1px solid var(--c-line);
+  border-radius: var(--r-md);
+  background: var(--c-surface);
+  box-shadow: var(--sh-overlay);
+}
+
+.pol-pick__opt,
+.pol-pick__create {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 8px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--c-ink);
+  font: inherit;
+  font-size: var(--fs-13);
+  line-height: 1.4;
+  text-align: left;
+  cursor: pointer;
+}
+
+.pol-pick__opt.is-active,
+.pol-pick__create.is-active {
+  background: var(--c-surface-3);
+}
+
+.pol-pick__opt.is-selected .pol-pick__opttitle {
+  color: var(--c-accent-deep);
+  font-weight: 600;
+}
+
+.pol-pick__check {
+  flex: none;
+  width: 14px;
+  color: var(--c-accent);
+  font-size: var(--fs-12);
+  line-height: 1.5;
+}
+
+.pol-pick__optbody {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.pol-pick__opttitle {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.pol-pick__optmeta {
+  color: var(--c-ink-3);
+  font-size: var(--fs-11);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 自由输入：库里没有的制度名也能引用 */
+.pol-pick__create {
+  align-items: center;
+  color: var(--c-accent-deep);
+}
+
+.pol-pick__create:hover {
+  background: var(--c-surface-3);
+}
+
+.pol-pick__state {
+  margin: 0;
+  padding: 8px;
+  color: var(--c-ink-3);
+  font-size: var(--fs-12);
+  line-height: 1.5;
+}
+
+.pol-pick__state--bad {
+  color: var(--c-danger);
+}

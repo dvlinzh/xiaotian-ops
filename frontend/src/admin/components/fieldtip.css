@@ -1,0 +1,93 @@
+/* 表单提示卡片：缺项时在控件下面长出一张小卡，占一行，不压别的字。
+ * 卡片只读、不抢焦点；改了这个字段，卡就收回去。
+ */
+
+.ftip-host {
+  display: block;
+  min-width: 0;
+}
+
+/* 缺东西的控件：描边转暖红，但不铺底色 */
+.ftip-host.is-invalid .adm-input,
+.ftip-host.is-invalid > input,
+.ftip-host.is-invalid > select,
+.ftip-host.is-invalid > textarea {
+  border-color: var(--c-danger-line);
+}
+
+.ftip-host.is-invalid .adm-input:focus,
+.ftip-host.is-invalid > input:focus,
+.ftip-host.is-invalid > select:focus,
+.ftip-host.is-invalid > textarea:focus {
+  border-color: var(--c-danger);
+  box-shadow: 0 0 0 3px var(--c-danger-soft);
+}
+
+.ftip {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  width: fit-content;
+  max-width: 100%;
+  margin-top: 9px;
+  padding: 8px 12px;
+  border: 1px solid var(--c-danger-line);
+  border-radius: var(--r-md);
+  background: var(--c-surface);
+  box-shadow: 0 10px 24px -18px rgba(31, 41, 51, 0.35);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--c-ink);
+  animation: ftip-in 140ms var(--ease);
+}
+
+.ftip--info {
+  border-color: var(--c-accent-tint);
+}
+
+.ftip__dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin-top: 6px;
+  border-radius: var(--r-pill);
+  background: var(--c-danger);
+}
+
+.ftip--info .ftip__dot {
+  background: var(--c-accent);
+}
+
+.ftip__text {
+  min-width: 0;
+}
+
+/* 朝上的小尖，指着出问题的控件 */
+.ftip__arrow {
+  position: absolute;
+  top: -5px;
+  left: 20px;
+  width: 8px;
+  height: 8px;
+  background: var(--c-surface);
+  border-left: 1px solid var(--c-danger-line);
+  border-top: 1px solid var(--c-danger-line);
+  transform: rotate(45deg);
+}
+
+.ftip--info .ftip__arrow {
+  border-color: var(--c-accent-tint);
+}
+
+@keyframes ftip-in {
+  from {
+    opacity: 0;
+    transform: translateY(-2px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}

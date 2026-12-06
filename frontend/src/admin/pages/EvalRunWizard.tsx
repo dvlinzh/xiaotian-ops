@@ -5,6 +5,7 @@
 // 打开时默认用「上次跑这份用例的配置」铺底（前端内存，不落库）。
 import { Fragment, useEffect, useRef, useState } from "react";
 import { api } from "../../api";
+import { SkeletonForm } from "../../components/ui/Skeleton";
 import type {
   EvalConfigNodeVars,
   EvalConfigSnapshot,
@@ -54,12 +55,20 @@ const normalizeNodes = (config: EvalRunConfig | null): EvalRunConfigNode[] =>
         temperature: option.temperature ?? 0,
         max_tokens: option.max_tokens ?? 0,
         timeout_s: option.timeout_s ?? 0,
+        context_window: option.context_window ?? null,
+        top_k: option.top_k ?? null,
+        reasoning_effort: option.reasoning_effort ?? null,
+        model_profile_id: option.model_profile_id ?? null,
+        model_snapshot: option.model_snapshot ?? null,
       })),
       current: {
         model: node.current?.model ?? "",
         temperature: node.current?.temperature ?? 0,
         max_tokens: node.current?.max_tokens ?? 0,
         timeout_s: node.current?.timeout_s ?? 0,
+        context_window: node.current?.context_window ?? null,
+        top_k: node.current?.top_k ?? null,
+        reasoning_effort: node.current?.reasoning_effort ?? null,
         enabled: node.current?.enabled ?? true,
       },
       prompts: (node.prompts ?? []).map((prompt) => ({
@@ -80,6 +89,9 @@ type NodeDraft = {
   temperature: string;
   max_tokens: string;
   timeout_s: string;
+  context_window: string;
+  top_k: string;
+  reasoning_effort: string;
   promptVersion: string;
   promptBody: string;
 };
@@ -91,7 +103,9 @@ const pickModelOption = (node: EvalRunConfigNode): EvalNodeModelOption | null =>
       option.model === node.current.model &&
       option.temperature === node.current.temperature &&
       option.max_tokens === node.current.max_tokens &&
-      option.timeout_s === node.current.timeout_s,
+      option.timeout_s === node.current.timeout_s &&
+      (option.context_window ?? null) === (node.current.context_window ?? null) &&
+      (option.top_k ?? null) === (node.current.top_k ?? null),
   );
   return exact ?? node.model_options.find((option) => option.value === "node") ?? node.model_options[0];
 };
@@ -109,6 +123,11 @@ const draftFromNode = (node: EvalRunConfigNode): NodeDraft => {
     temperature: String(option?.temperature ?? node.current.temperature ?? ""),
     max_tokens: String(option?.max_tokens ?? node.current.max_tokens ?? ""),
     timeout_s: String(option?.timeout_s ?? node.current.timeout_s ?? ""),
+    context_window: String(option?.context_window ?? node.current.context_window ?? ""),
+    top_k: String(option?.top_k ?? node.current.top_k ?? ""),
+    reasoning_effort: String(
+      option?.reasoning_effort ?? node.current.reasoning_effort ?? "",
+    ),
     promptVersion: prompt?.version ?? "",
     promptBody: prompt?.body ?? "",
   };
@@ -198,7 +217,9 @@ const applyRemembered = (
           option.model === vars.model &&
           option.temperature === vars.temperature &&
           option.max_tokens === vars.max_tokens &&
-          option.timeout_s === vars.timeout_s,
+          option.timeout_s === vars.timeout_s &&
+          (option.context_window ?? null) === (vars.context_window ?? null) &&
+          (option.top_k ?? null) === (vars.top_k ?? null),
       ) ?? node.model_options.find((option) => option.model === vars.model);
     const promptVersion =
       vars.prompt_version || remembered.promptVersions[node.node_id] || draft.promptVersion;
@@ -224,6 +245,9 @@ const applyRemembered = (
       temperature: String(vars.temperature ?? draft.temperature),
       max_tokens: String(vars.max_tokens ?? draft.max_tokens),
       timeout_s: String(vars.timeout_s ?? draft.timeout_s),
+      context_window: String(vars.context_window ?? draft.context_window),
+      top_k: String(vars.top_k ?? draft.top_k),
+      reasoning_effort: String(vars.reasoning_effort ?? draft.reasoning_effort),
       promptVersion: body != null ? promptVersion : draft.promptVersion,
       promptBody: body ?? draft.promptBody,
     };
@@ -403,6 +427,9 @@ export default function EvalRunWizard({
         temperature: node.current.temperature,
         max_tokens: node.current.max_tokens,
         timeout_s: node.current.timeout_s,
+        context_window: node.current.context_window ?? null,
+        top_k: node.current.top_k ?? null,
+        reasoning_effort: node.current.reasoning_effort ?? null,
         prompt_version: node.current_prompt_version,
       };
     }
@@ -412,6 +439,18 @@ export default function EvalRunWizard({
       temperature: numOr(draft.temperature, option?.temperature ?? node.current.temperature),
       max_tokens: numOr(draft.max_tokens, option?.max_tokens ?? node.current.max_tokens),
       timeout_s: numOr(draft.timeout_s, option?.timeout_s ?? node.current.timeout_s),
+      context_window: draft.context_window.trim()
+        ? Number(draft.context_window)
+        : (option?.context_window ?? node.current.context_window ?? null),
+      top_k: draft.top_k.trim()
+        ? Number(draft.top_k)
+        : (option?.top_k ?? node.current.top_k ?? null),
+      reasoning_effort: (draft.reasoning_effort ||
+        option?.reasoning_effort ||
+        node.current.reasoning_effort ||
+        null) as EvalConfigNodeVars["reasoning_effort"],
+      model_profile_id: option?.model_profile_id ?? null,
+      model_snapshot: option?.model_snapshot ?? null,
       prompt_version: draft.promptVersion || node.current_prompt_version,
     };
     const prompt = (localPrompts[node.node_id] ?? []).find((item) => item.version === draft.promptVersion);
@@ -537,6 +576,9 @@ export default function EvalRunWizard({
       vars.temperature !== node.current.temperature ||
       vars.max_tokens !== node.current.max_tokens ||
       vars.timeout_s !== node.current.timeout_s ||
+      (vars.context_window ?? null) !== (node.current.context_window ?? null) ||
+      (vars.top_k ?? null) !== (node.current.top_k ?? null) ||
+      (vars.reasoning_effort ?? null) !== (node.current.reasoning_effort ?? null) ||
       promptChanged
     );
   };
@@ -552,6 +594,11 @@ export default function EvalRunWizard({
       temperature: String(option?.temperature ?? node.current.temperature ?? ""),
       max_tokens: String(option?.max_tokens ?? node.current.max_tokens ?? ""),
       timeout_s: String(option?.timeout_s ?? node.current.timeout_s ?? ""),
+      context_window: String(option?.context_window ?? node.current.context_window ?? ""),
+      top_k: String(option?.top_k ?? node.current.top_k ?? ""),
+      reasoning_effort: String(
+        option?.reasoning_effort ?? node.current.reasoning_effort ?? "",
+      ),
     });
   };
 
@@ -711,7 +758,7 @@ export default function EvalRunWizard({
         </header>
 
         <div className="evc-modal__body">
-          {initializing ? <p className="evc-muted">读取配置…</p> : null}
+          {initializing ? <SkeletonForm rows={5} label="读取配置" /> : null}
           {error ? <p className="evc-error">{error}</p> : null}
           {wizardError ? <p className="evc-error">{wizardError}</p> : null}
           {!loading && !config ? (
@@ -910,6 +957,54 @@ export default function EvalRunWizard({
                           }
                         />
                       </label>
+                      <label className="evc-pick">
+                        <span>上下文窗口</span>
+                        <input
+                          className="adm-input"
+                          type="number"
+                          min="0"
+                          step="1000"
+                          placeholder="留空跟随配置"
+                          value={nodeDraft.context_window}
+                          onChange={(event) =>
+                            updateDraft(nodeStep.node_id, {
+                              context_window: event.target.value,
+                            })
+                          }
+                        />
+                      </label>
+                      <label className="evc-pick">
+                        <span>top_k</span>
+                        <input
+                          className="adm-input"
+                          type="number"
+                          min="0"
+                          max="1000"
+                          placeholder="留空默认"
+                          value={nodeDraft.top_k}
+                          onChange={(event) =>
+                            updateDraft(nodeStep.node_id, { top_k: event.target.value })
+                          }
+                        />
+                      </label>
+                      <label className="evc-pick">
+                        <span>思考强度</span>
+                        <select
+                          className="adm-input"
+                          value={nodeDraft.reasoning_effort}
+                          onChange={(event) =>
+                            updateDraft(nodeStep.node_id, {
+                              reasoning_effort: event.target.value,
+                            })
+                          }
+                        >
+                          <option value="">跟随配置</option>
+                          <option value="off">关闭</option>
+                          <option value="low">低</option>
+                          <option value="medium">中</option>
+                          <option value="high">高</option>
+                        </select>
+                      </label>
                     </div>
                   </section>
 
@@ -919,11 +1014,11 @@ export default function EvalRunWizard({
                       <span className="evc-spacer" />
                       <a
                         className="evc-linkbtn"
-                        href={`/admin/config/llm/${nodeStep.node_id}`}
+                        href="/admin/developer/model"
                         target="_blank"
                         rel="noreferrer"
                       >
-                        在「配置 · LLM 节点」里编辑 ↗
+                        在「开发 · 模型配置」里编辑 ↗
                       </a>
                     </div>
                     <div className="evc-wz__promptbar">
