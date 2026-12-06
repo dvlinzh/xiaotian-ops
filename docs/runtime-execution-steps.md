@@ -40,9 +40,10 @@
 
 1. 输入：当前消息、最近对话、`pending_question`、未结/已结束任务、`kb_topics`。
 2. 能力只分五类：查文档、读后台、写后台、追问澄清、人工介入；只有「查文档」可以 fast，其余一律 slow，不确定时 slow。
-3. **本阶段只接线慢路径**：模型输出 fast 也按 slow 处理并记审计；fast 文档路径随文档问答变更补上。
-4. 模型不可用、超时或 JSON 解析失败：一律 slow。
-5. 审计：`route_decision` 事件记录 route、confidence、reason、risk_flags、doc_query。
+3. 快路径已接线：开关开启、模型判 fast、confidence ≥ 0.8、risk_flags 为空、doc_query 非空、主题在低风险白名单（营业时间、发票、入园方式等）、且没有未结任务时走 fast；否则 slow。
+4. fast 分支：`fast_retrieve` 检索 1–2 段并打包 `doc.answer`；`fast_guard` 只查相关性、版本、长度，任一不过回 slow；通过直接进 `respond`，不进 `think`/`verify`。
+5. 模型不可用、超时或 JSON 解析失败：一律 slow。
+6. 审计：`route_decision` 记录 route、confidence、reason、risk_flags、doc_query、enabled、topic_ok、open_tasks、forced_slow；`fast_retrieval`、`fast_guard` 另记事件。
 
 约束：慢路径是安全默认；route 不做业务意图判断。
 

@@ -1,6 +1,6 @@
 # 核心术语
 
-> 从 `docs/refund-chain-design.md` 提炼。每个术语给出中文、English 与一句话定义。新增术语先改这里，再改设计文档。
+> 从 `docs/design-intent.md` 与当前实现提炼。每个术语给出中文、English 与一句话定义。新增术语先改这里，再改设计文档。
 
 | 中文 | English | 一句话定义 |
 |---|---|---|
@@ -13,7 +13,6 @@
 | 提示词筛查 | Prompt Screening | 在模型处理前拦截注入、敏感与越界请求的输入护栏；词表命中直接拦，LLM 语义高置信拦，低置信澄清一次后转人工。 |
 | 语义筛查 | Semantic Screening | 用 LLM 判断输入是否含敏感内容；高置信拦截，低置信澄清一次后转人工。 |
 | 原话理解 | Direct Utterance Understanding | 不做独立语言重写；think 直接读顾客原话与完整对话，再判断诉求与下一步。 |
-| 改写节点 | Rewrite Node | 已删除；旧图中的语言重写步骤，不再作为当前实现。 |
 | 意图识别 | Intent Recognition | 判断用户这句话属于退款、改期、查询、投诉还是闲聊。 |
 | 混合路由 | Hybrid Routing | 确定性流程处理退款主链路，LLM 处理闲聊与开放表达，投诉与低置信度转人工。 |
 | 权限分级 | Permission Ladder | L0 只读、L1 可逆写、L2 核验与备料、L3 人工专属的四级权限；v1 只实现 L2/L3。 |
@@ -103,14 +102,14 @@
 | 客服人设 | Reply Persona | 所有对客回复共用的版本化口吻来源（`PERSONA_VERSION`，当前 `2026-10-26-persona-3`）：简短口语、以「您」为主、不承诺、不用内部称谓、先查后台、信息不全补问。模型回复与确定性模板都遵守它。 |
 | 人设渲染器 | Persona Renderer | `backend/app/agent/persona.py` 中按语用分类的确定性文案函数（问候、追问、报价、确认、建单、材料、转人工等）；业务处理函数只传事实，不写整句口吻。 |
 | 措辞层 | Wording Layer | 在不改订单号、金额、规则与确认选项的前提下，按顾客原话选择不同说法的回复层。 |
-| 评测机 | Evaluation System | 已迁回产品后台「评测体系」组：评测集（用例库，一条用例一条 Example）、评估器（判分规则）、单次测试（用例 × 配置 × N 轮真实运行）、运行配置（提示词版本与节点参数）、Observe（线上会话回溯与人工标注）；接口前缀 `/api/eval`。兄弟仓库 ttzmchatbot-eval 是上一代形态，只作参考。 |
+| 评测机 | Evaluation System | 已迁回产品后台「运营工作空间」：Dataset（用例库，一条用例一条 Example）、Studio（评测实验与跑批）、Evaluator（评估器）、LLM 节点（提示词版本与节点参数）；会话历史在客服工作空间；接口前缀 `/api/eval`。兄弟仓库 ttzmchatbot-eval 是上一代形态，只作参考。 |
 | badcase | Bad Case | 评测或生产中发现的失败用例，可加入测试集防止回归。 |
-| 评估器 | Evaluator | 一条可复用的判分单元（一个反馈键 + 一段裁判提示词 + 一个裁判：模型裁判或内置规则），不按分组预设；单次测试时在向导的评估器页勾选本次要用的评估器，产出的反馈按反馈键（`feedback_key`）聚合。 |
+| 评估器 | Evaluator | 一条可复用的判分单元（一个指标 + 一段裁判提示词 + 一个裁判：模型裁判或内置规则），不按分组预设；单次测试时在向导的评估器页勾选本次要用的评估器，产出的反馈按指标（`feedback_key`）聚合。 |
 | 评测数据集 | Eval Dataset | 一组评测用例的集合，页面上叫 Dataset；用例可同时属于多个分组（Split）。 |
-| 评测实验 | Eval Experiment | 把一个评测数据集整批跑一遍的结果，用于出成绩单与跟基线对比；v1 未实现，页面留空态。 |
-| 评测反馈 | Eval Feedback | 一次轮次 × 一个评估器上的一条判分结论，含反馈键、结论（通过 / 不通过 / 不确定 / 错误）与一句理由；机器与人工的反馈同表存放，重判新增批次不覆盖历史。 |
+| 评测实验 | Eval Experiment | 把一个评测数据集整批跑一遍，用于出成绩单与跟基线对比；页面在 Studio。 |
+| 评测反馈 | Eval Feedback | 一次轮次 × 一个评估器上的一条判分结论，含指标、结论（通过 / 不通过 / 不确定 / 错误）与一句理由；机器与人工的反馈同表存放，重判新增批次不覆盖历史。 |
 | 单次测试 | Single Case Run | 一条用例按一份配置（提示词版本 + 模型 + 温度 + 评估器集合）真实执行 N 轮并逐轮判分；判定粒度是轮次，测试层只给多轮汇总，不给单一整体判定与分数。 |
-| 运行配置 | Run Config | 评测体系组下集中管理全局生效的提示词版本（按节点 safety / route / think / respond）与节点模型参数的页面。 |
+| 运行配置 | Run Config | 运营工作空间 → LLM 节点，集中管理全局生效的提示词版本（按节点 safety / route / think / respond）与节点模型参数。 |
 | 提示词版本 | Prompt Version | 按节点存进 `llm_node_prompts` 的提示词正文版本；agent 读库优先、回落代码常量，`agent_traces.prompt_version` 记录实际版本。 |
 | FastAPI | FastAPI | Python Web 框架，提供后端 JSON API 与 OpenAPI 文档。 |
 | LangGraph | LangGraph | 用图编排对话状态与工具调用的 Agent 框架；当前为单一主链（safety → route → think ⇄ act → verify → respond，另有追问与 handoff 出口）。 |
@@ -118,7 +117,4 @@
 | 模型设置 | Model Settings | 主管配置 provider、Base URL、模型名与 API Key 的页面；Key 加密、脱敏。 |
 | 工单持久化 | Ticket Persistence | 工单、状态与审计事件写入 SQLite，刷新和重启不丢。 |
 | 角色 | Role | customer（顾客）、agent（客服）、supervisor（主管）三种权限身份。 |
-| 信号 | Signal | 会话命中的观察标记（转人工、工具异常、重复追问、工单驳回、顾客不满、抽样），存在 `chat_sessions.signal_keys`；命中即自动进入评审队列。 |
-| 评审队列 | Review Queue | 待人工评审的会话队列（`session_reviews`），来源为信号命中、手动入队或抽样兜底；状态只有待处理、已评审、已忽略。 |
-| 评审台 | Review Workbench | 评测体系组的人工评审页面（`/admin/review`）：左队列、中回溯、右评分标注；评审三出口 = 快速通过、完整评审、忽略。 |
-| 误报 | False Positive | 信号规则判错（把不该评审的会话送进了队列）；忽略时选「误报」会按信号计数，用来调阈值与词表。 |
+| 信号 | Signal | 会话命中的观察标记（转人工、工具异常、重复追问、工单驳回、顾客不满、抽样），存在 `chat_sessions.signal_keys`；用于会话历史列表标签与问题定位。 |
