@@ -17,6 +17,7 @@ from ..models import (
     ChatSession,
     ConversationMessage,
     ConversationTask,
+    User,
 )
 from ..schemas import (
     ChatPollOut,
@@ -31,6 +32,7 @@ from ..services import evidence as evidence_service
 from ..services.conversation_state import OPEN_TASK_STATUSES
 from ..services.evidence import EvidenceError
 from ..services.tickets import OPEN_STATUSES, transition_ticket
+from ..security import get_current_user
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/chat", tags=["chat"])
@@ -88,7 +90,11 @@ def _debug_turns(db: Session, session_id: str, limit: int) -> list[dict]:
 
 
 @router.post("", response_model=ChatResponse)
-def chat(payload: ChatRequest, db: Session = Depends(get_db)):
+def chat(
+    payload: ChatRequest,
+    db: Session = Depends(get_db),
+    _user: User = Depends(get_current_user),
+):
     try:
         result = run_chat(db, payload.session_id, payload.message)
         return ChatResponse(**result)
@@ -108,6 +114,7 @@ def debug_trace(
     session_id: str,
     limit: int = DEBUG_DEFAULT_LIMIT,
     db: Session = Depends(get_db),
+    _user: User = Depends(get_current_user),
 ):
     """过程轨迹：默认对所有会话开放；DEBUG_CONSOLE=0 时整体关闭。
 
@@ -130,6 +137,7 @@ def history(
     session_id: str,
     after_id: int | None = None,
     db: Session = Depends(get_db),
+    _user: User = Depends(get_current_user),
 ):
     session = db.get(ChatSession, session_id)
     if session is None:
@@ -199,6 +207,7 @@ async def upload_evidence(
     session_id: str,
     file: UploadFile = File(...),
     db: Session = Depends(get_db),
+    _user: User = Depends(get_current_user),
 ):
     """顾客发证明材料：视觉模型转文字；建单前按 session 暂存，建单时再绑定工单。"""
     session = db.get(ChatSession, session_id)

@@ -67,12 +67,14 @@ def quote_refund(
     if hours <= 0:
         return result(False, 0.0, 0.0, "已过出行时间，按规则不可退")
 
-    if hours >= window:
+    # 规则表只有一个退款窗口：窗口内可退，窗口外不可退；可退时按费率扣手续费。
+    # 「出行前 2 小时内不可退」这类更细的截止点暂未单独建模，后续需要再补字段。
+    if hours < window:
         return result(
-            True,
-            paid,
+            False,
             0.0,
-            f"距出行 {hours:.1f} 小时，超过 {window} 小时窗口，可全额退",
+            0.0,
+            f"距出行不足 {window} 小时，已过退款窗口，按规则不可退",
         )
 
     fee = paid * float(rule.fee_rate or 0)
@@ -82,13 +84,20 @@ def quote_refund(
             False,
             0.0,
             fee,
-            f"距出行不足 {window} 小时，扣费后无可退金额",
+            f"按规则收取 {fee:.2f} 元手续费后无可退金额",
+        )
+    if fee <= 0:
+        return result(
+            True,
+            refundable,
+            fee,
+            f"距出行 {hours:.1f} 小时，按规则可全额退",
         )
     return result(
         True,
         refundable,
         fee,
-        f"距出行不足 {window} 小时，按规则收取 {fee:.2f} 元手续费",
+        f"距出行 {hours:.1f} 小时，按规则收取 {fee:.2f} 元手续费",
     )
 
 

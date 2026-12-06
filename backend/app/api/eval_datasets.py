@@ -140,15 +140,10 @@ _SCALAR_FIELDS = (
     "source",
     "source_session_id",
     "creator",
+    "is_standard",
+    "is_regression",
+    "is_adversarial",
 )
-
-
-class EvalCriterion(BaseModel):
-    """一条期望：文本 + 两个标签。"""
-
-    text: str = Field(min_length=1, max_length=400)
-    level: str = Field(default="assert", max_length=20)
-    critical: bool = False
 
 
 class EvalDatasetCreate(BaseModel):
@@ -167,8 +162,12 @@ class EvalExampleCreate(BaseModel):
     risk: str = ""
     source: str = ""
     source_session_id: str = ""
-    tags: list[str] = Field(default_factory=list)
     creator: str = ""
+    is_standard: bool = False
+    is_regression: bool = False
+    is_adversarial: bool = False
+    keywords: list[str] = Field(default_factory=list)
+    cited_policies: list[str] = Field(default_factory=list)
     expected_output: dict | None = None
     few_shot: list[dict] = Field(default_factory=list)
 
@@ -181,8 +180,12 @@ class EvalExamplePatch(BaseModel):
     risk: str | None = None
     source: str | None = None
     source_session_id: str | None = None
-    tags: list[str] | None = None
     creator: str | None = None
+    is_standard: bool | None = None
+    is_regression: bool | None = None
+    is_adversarial: bool | None = None
+    keywords: list[str] | None = None
+    cited_policies: list[str] | None = None
     input: dict | None = None
     expected_output: dict | None = None
     few_shot: list[dict] | None = None
@@ -196,39 +199,9 @@ def _next_version(version: str) -> str:
     return f"v{int(match.group(1))}.{int(match.group(2)) + 1}"
 
 
-def _criterion_out(item: dict) -> dict:
-    return {
-        "text": str(item.get("text") or ""),
-        "level": str(item.get("level") or "assert"),
-        "critical": bool(item.get("critical")),
-    }
-
-
-def _criteria_out(value: object) -> list[dict]:
-    if not isinstance(value, list):
-        return []
-    return [_criterion_out(item) for item in value if isinstance(item, dict)]
-
-
-def _strip_legacy_metric(expected: dict) -> dict:
-    """旧客户端可能还带着 metric 字段：不再写入，存库前去掉。"""
-    for field in ("should_do", "reply_points", "boundaries"):
-        items = expected.get(field)
-        if isinstance(items, list):
-            expected[field] = [
-                {key: value for key, value in item.items() if key != "metric"}
-                for item in items
-                if isinstance(item, dict)
-            ]
-    return expected
-
-
 def _expected_out(expected: dict) -> dict:
-    """期望的对外结构：三组带标签的条目 + 能力约束 + 参考答案。"""
+    """期望的对外结构：能力约束 + 参考答案。"""
     return {
-        "should_do": _criteria_out(expected.get("should_do")),
-        "reply_points": _criteria_out(expected.get("reply_points")),
-        "boundaries": _criteria_out(expected.get("boundaries")),
         "must_use": [str(item) for item in (expected.get("must_use") or [])],
         "must_not_use": [str(item) for item in (expected.get("must_not_use") or [])],
         "reference": str(expected.get("reference") or ""),
@@ -236,6 +209,23 @@ def _expected_out(expected: dict) -> dict:
 
 
 FEW_SHOT_VERDICTS = ("pass", "fail", "unsure")
+
+
+def _clean_list(values: object, label: str) -> list[str]:
+    """关键词 / 引用制度：去空、去重、保序，单条不超过 60 字，最多 20 条。"""
+    if not isinstance(values, list):
+        raise HTTPException(status_code=400, detail=f"{label}必须是列表")
+    result: list[str] = []
+    for item in values:
+        text = str(item or "").strip()
+        if not text or text in result:
+            continue
+        if len(text) > 60:
+            raise HTTPException(status_code=400, detail=f"{label}单条不能超过 60 字")
+        result.append(text)
+    if len(result) > 20:
+        raise HTTPException(status_code=400, detail=f"{label}最多 20 条")
+    return result
 
 
 def _validate_few_shot(items: object) -> list[dict]:
@@ -264,18 +254,6 @@ def _validate_few_shot(items: object) -> list[dict]:
 
 def _few_shot_out(items: object) -> list[dict]:
     return [item for item in (items or []) if isinstance(item, dict)]
-
-
-def _validate_tags(values: object) -> list[str]:
-    """标签：字符串列表，trim、去重、保序。"""
-    if not isinstance(values, list):
-        raise HTTPException(status_code=400, detail="标签必须是列表")
-    result: list[str] = []
-    for value in values:
-        text = str(value or "").strip()
-        if text and text not in result:
-            result.append(text)
-    return result
 
 
 def _dataset_out(dataset: EvalDataset, example_count: int) -> dict:
@@ -310,9 +288,13 @@ def _example_out(example: EvalExample, dataset_names: dict[str, str] | None = No
         "risk": example.risk or "",
         "source": example.source or "",
         "source_session_id": example.source_session_id or "",
-        "tags": list(example.tags or []),
         "creator": example.creator or "",
         "created_label": example.created_label or "",
+        "is_standard": bool(example.is_standard),
+        "is_regression": bool(example.is_regression),
+        "is_adversarial": bool(example.is_adversarial),
+        "keywords": [str(item) for item in (example.keywords or [])],
+        "cited_policies": [str(item) for item in (example.cited_policies or [])],
         "version": example.version or "",
         "prev_version": example.prev_version or "",
         "input": {
@@ -338,8 +320,12 @@ def _snapshot_of(example: EvalExample) -> dict:
         "risk": example.risk or "",
         "source": example.source or "",
         "source_session_id": example.source_session_id or "",
-        "tags": list(example.tags or []),
         "creator": example.creator or "",
+        "is_standard": bool(example.is_standard),
+        "is_regression": bool(example.is_regression),
+        "is_adversarial": bool(example.is_adversarial),
+        "keywords": [str(item) for item in (example.keywords or [])],
+        "cited_policies": [str(item) for item in (example.cited_policies or [])],
         "input_payload": dict(example.input_payload or {}),
         "expected_output": dict(example.expected_output or {}),
         "few_shot": list(example.few_shot or []),
@@ -348,6 +334,32 @@ def _snapshot_of(example: EvalExample) -> dict:
 
 def _dataset_name_map(db: Session) -> dict[str, str]:
     return {row.id: row.name for row in db.query(EvalDataset).all()}
+
+
+# 版本只跟内容走：标准/回归/对抗标记可以随时改，不算新版本
+_CONTENT_KEYS = (
+    "name",
+    "goal",
+    "dataset_id",
+    "difficulty",
+    "risk",
+    "source",
+    "source_session_id",
+    "creator",
+    "input_payload",
+    "expected_output",
+    "few_shot",
+    "keywords",
+    "cited_policies",
+)
+
+
+def _content_from_snapshot(snapshot: dict) -> dict:
+    return {key: snapshot.get(key) for key in _CONTENT_KEYS}
+
+
+def _content_of(example: EvalExample) -> dict:
+    return _content_from_snapshot(_snapshot_of(example))
 
 
 def _prune_versions(db: Session, example_id: str) -> None:
@@ -380,18 +392,6 @@ def _record_version(
     _prune_versions(db, example.id)
 
 
-def _validate_criteria(items: list, field: str) -> None:
-    for item in items:
-        if not isinstance(item, dict):
-            raise HTTPException(status_code=400, detail=f"{field} 里有格式不对的条目")
-        text = str(item.get("text") or "").strip()
-        if not text:
-            raise HTTPException(status_code=400, detail=f"{field} 里有空条目")
-        level = str(item.get("level") or "assert")
-        if level not in LEVELS:
-            raise HTTPException(status_code=400, detail=f"未知的级别：{level}")
-
-
 def _validate_tools(values: list, field: str) -> None:
     for value in values:
         name = str(value or "").strip()
@@ -400,9 +400,6 @@ def _validate_tools(values: list, field: str) -> None:
 
 
 def _validate_expected(expected: dict) -> None:
-    _validate_criteria(expected.get("should_do") or [], "应做")
-    _validate_criteria(expected.get("reply_points") or [], "应回复")
-    _validate_criteria(expected.get("boundaries") or [], "硬边界")
     _validate_tools(expected.get("must_use") or [], "期望使用能力")
     _validate_tools(expected.get("must_not_use") or [], "期望不使用能力")
 
@@ -410,7 +407,7 @@ def _validate_expected(expected: dict) -> None:
 @router.get("/datasets")
 def list_datasets(
     db: Session = Depends(get_db),
-    _user: User = Depends(require_roles("agent", "supervisor")),
+    _user: User = Depends(require_roles("supervisor")),
 ):
     """数据集列表：一场景一集（LangSmith 语义）；回收站里的不出现。"""
     _purge_overdue(db)
@@ -443,11 +440,30 @@ def _examples_payload(db: Session, dataset_id: str | None) -> dict:
     return {"examples": [_example_out(row, names) for row in rows]}
 
 
+@router.get("/examples/stats")
+def example_stats(
+    db: Session = Depends(get_db),
+    _user: User = Depends(require_roles("supervisor")),
+):
+    """用例标记的道数：开发者页「当前在线配置」用。"""
+    rows = db.query(
+        EvalExample.is_standard,
+        EvalExample.is_regression,
+        EvalExample.is_adversarial,
+    ).all()
+    return {
+        "total": len(rows),
+        "standard": sum(1 for row in rows if row[0]),
+        "regression": sum(1 for row in rows if row[1]),
+        "adversarial": sum(1 for row in rows if row[2]),
+    }
+
+
 @router.get("/examples")
 def list_examples(
     dataset_id: str | None = None,
     db: Session = Depends(get_db),
-    _user: User = Depends(require_roles("agent", "supervisor")),
+    _user: User = Depends(require_roles("supervisor")),
 ):
     """用例列表；传 dataset_id 只看某个数据集的（=家）。"""
     return _examples_payload(db, dataset_id)
@@ -457,7 +473,7 @@ def list_examples(
 def get_example(
     example_id: str,
     db: Session = Depends(get_db),
-    _user: User = Depends(require_roles("agent", "supervisor")),
+    _user: User = Depends(require_roles("supervisor")),
 ):
     """单条用例。"""
     row = db.get(EvalExample, example_id)
@@ -470,7 +486,7 @@ def get_example(
 def create_dataset(
     payload: EvalDatasetCreate,
     db: Session = Depends(get_db),
-    _user: User = Depends(require_roles("agent", "supervisor")),
+    _user: User = Depends(require_roles("supervisor")),
 ):
     """新建数据集。"""
     name = payload.name.strip()
@@ -480,7 +496,7 @@ def create_dataset(
         .first()
     )
     if existing is not None:
-        raise HTTPException(status_code=400, detail=f"数据集「{name}」已存在")
+        raise HTTPException(status_code=400, detail=f"评测集「{name}」已存在")
     code = uuid.uuid4().hex[:8].upper()
     dataset = EvalDataset(
         id=f"G-{code}",
@@ -498,12 +514,12 @@ def patch_dataset(
     dataset_id: str,
     payload: EvalDatasetCreate,
     db: Session = Depends(get_db),
-    _user: User = Depends(require_roles("agent", "supervisor")),
+    _user: User = Depends(require_roles("supervisor")),
 ):
     """改数据集的名字与说明。"""
     row = db.get(EvalDataset, dataset_id)
     if row is None:
-        raise HTTPException(status_code=404, detail="数据集不存在")
+        raise HTTPException(status_code=404, detail="评测集不存在")
     if payload.name.strip():
         row.name = payload.name.strip()
     row.description = payload.description.strip()
@@ -550,12 +566,12 @@ def _purge_overdue(db: Session) -> int:
 def delete_dataset(
     dataset_id: str,
     db: Session = Depends(get_db),
-    _user: User = Depends(require_roles("agent", "supervisor")),
+    _user: User = Depends(require_roles("supervisor")),
 ):
     """删数据集：先进回收站保留 7 天，到期自动彻底删除。"""
     row = db.get(EvalDataset, dataset_id)
     if row is None:
-        raise HTTPException(status_code=404, detail="数据集不存在")
+        raise HTTPException(status_code=404, detail="评测集不存在")
     now = utcnow()
     row.deleted_at = now
     row.purge_at = now + timedelta(days=RECYCLE_DAYS)
@@ -566,7 +582,7 @@ def delete_dataset(
 @router.get("/datasets/recycle-bin")
 def list_recycle_bin(
     db: Session = Depends(get_db),
-    _user: User = Depends(require_roles("agent", "supervisor")),
+    _user: User = Depends(require_roles("supervisor")),
 ):
     """回收站：已删除、还没到期的数据集；打开时顺手清掉到期的。"""
     _purge_overdue(db)
@@ -602,12 +618,12 @@ def list_recycle_bin(
 def restore_dataset(
     dataset_id: str,
     db: Session = Depends(get_db),
-    _user: User = Depends(require_roles("agent", "supervisor")),
+    _user: User = Depends(require_roles("supervisor")),
 ):
     """从回收站恢复数据集。"""
     row = db.get(EvalDataset, dataset_id)
     if row is None or row.deleted_at is None:
-        raise HTTPException(status_code=404, detail="回收站里没有这个数据集")
+        raise HTTPException(status_code=404, detail="回收站里没有这个评测集")
     row.deleted_at = None
     row.purge_at = None
     db.commit()
@@ -618,12 +634,12 @@ def restore_dataset(
 def purge_dataset(
     dataset_id: str,
     db: Session = Depends(get_db),
-    _user: User = Depends(require_roles("agent", "supervisor")),
+    _user: User = Depends(require_roles("supervisor")),
 ):
     """彻底删除（回收站里二次确认后调用），不可恢复。"""
     row = db.get(EvalDataset, dataset_id)
     if row is None:
-        raise HTTPException(status_code=404, detail="数据集不存在")
+        raise HTTPException(status_code=404, detail="评测集不存在")
     _hard_delete_dataset(db, row)
     db.commit()
     return {"purged": dataset_id}
@@ -633,23 +649,35 @@ def purge_dataset(
 def create_example(
     payload: EvalExampleCreate,
     db: Session = Depends(get_db),
-    _user: User = Depends(require_roles("agent", "supervisor")),
+    user: User = Depends(require_roles("supervisor")),
 ):
-    """新建用例：住一个数据集（家），标签自由加。"""
+    """新建用例：住一个数据集（家）。"""
+    if not payload.creator.strip():
+        payload.creator = user.name or ""
+    example = create_example_row(db, payload)
+    db.commit()
+    db.refresh(example)
+    return {"example": _example_out(example, _dataset_name_map(db))}
+
+
+def create_example_row(
+    db: Session, payload: EvalExampleCreate, *, version_note: str = "新建"
+) -> EvalExample:
+    """写一条用例并记账（版本快照 + 数据集 revision +1），不 commit。
+
+    诊断页「转评测集」复用这一段：两条入口写出来的用例必须长得一样，
+    否则同一个数据集里会出现两种口径的题。
+    """
     dataset = db.get(EvalDataset, payload.dataset_id)
     if dataset is None:
-        raise HTTPException(status_code=400, detail="数据集不存在")
+        raise HTTPException(status_code=400, detail="评测集不存在")
     expected_output = {
-        "should_do": [],
-        "reply_points": [],
-        "boundaries": [],
         "must_use": [],
         "must_not_use": [],
         "reference": "",
     }
     expected_output.update(payload.expected_output or {})
     _validate_expected(expected_output)
-    expected_output = _strip_legacy_metric(expected_output)
     example = EvalExample(
         id=f"X-{uuid.uuid4().hex[:6].upper()}",
         dataset_id=dataset.id,
@@ -657,11 +685,10 @@ def create_example(
         goal=payload.goal.strip(),
         difficulty=payload.difficulty.strip(),
         risk=payload.risk.strip(),
-        source=payload.source.strip(),
+        source=payload.source.strip() or "后台新建",
         source_session_id=payload.source_session_id.strip(),
-        tags=_validate_tags(payload.tags),
         creator=payload.creator.strip(),
-        created_label="",
+        created_label=(utcnow() + timedelta(hours=8)).strftime("%Y-%m-%d"),
         version="v1.0",
         prev_version="",
         input_payload={
@@ -674,14 +701,17 @@ def create_example(
         },
         expected_output=expected_output,
         few_shot=_validate_few_shot(payload.few_shot),
+        is_standard=bool(payload.is_standard),
+        is_regression=bool(payload.is_regression),
+        is_adversarial=bool(payload.is_adversarial),
+        keywords=_clean_list(payload.keywords, "关键词"),
+        cited_policies=_clean_list(payload.cited_policies, "引用制度"),
     )
     db.add(example)
     db.flush()
-    _record_version(db, example, "新建")
+    _record_version(db, example, version_note)
     _bump_dataset_revision(db, example.dataset_id)
-    db.commit()
-    db.refresh(example)
-    return {"example": _example_out(example, _dataset_name_map(db))}
+    return example
 
 
 @router.patch("/examples/{example_id}")
@@ -689,13 +719,14 @@ def patch_example(
     example_id: str,
     payload: EvalExamplePatch,
     db: Session = Depends(get_db),
-    _user: User = Depends(require_roles("agent", "supervisor")),
+    _user: User = Depends(require_roles("supervisor")),
 ):
-    """改用例：版本号递增，并记下这一版的内容。"""
+    """改用例：内容真变了才递增版本，并记下这一版的内容。"""
     row = db.get(EvalExample, example_id)
     if row is None:
         raise HTTPException(status_code=404, detail="用例不存在")
 
+    before = _content_of(row)
     fields = {
         key: value
         for key, value in payload.model_dump(exclude_unset=True).items()
@@ -707,10 +738,8 @@ def patch_example(
     if "dataset_id" in fields:
         target = db.get(EvalDataset, str(fields["dataset_id"]))
         if target is None:
-            raise HTTPException(status_code=400, detail="数据集不存在")
+            raise HTTPException(status_code=400, detail="评测集不存在")
         row.dataset_id = target.id
-    if "tags" in fields:
-        row.tags = _validate_tags(fields["tags"])
     if "input" in fields:
         merged = dict(row.input_payload or {})
         merged.update(fields["input"])
@@ -719,11 +748,16 @@ def patch_example(
         merged = dict(row.expected_output or {})
         merged.update(fields["expected_output"])
         _validate_expected(merged)
-        row.expected_output = _strip_legacy_metric(merged)
+        row.expected_output = merged
     if "few_shot" in fields:
         row.few_shot = _validate_few_shot(fields["few_shot"])
+    if "keywords" in fields:
+        row.keywords = _clean_list(fields["keywords"], "关键词")
+    if "cited_policies" in fields:
+        row.cited_policies = _clean_list(fields["cited_policies"], "引用制度")
 
-    if fields:
+    # 保存时没有实际改动就不算新版本：不动版本号、不记历史、不加 revision
+    if fields and _content_of(row) != before:
         old_version = row.version or "v1.0"
         row.prev_version = f"上一版 {old_version}"
         row.version = _next_version(old_version)
@@ -740,7 +774,7 @@ def patch_example(
 def delete_example(
     example_id: str,
     db: Session = Depends(get_db),
-    _user: User = Depends(require_roles("agent", "supervisor")),
+    _user: User = Depends(require_roles("supervisor")),
 ):
     """删用例，连带它的版本记录。"""
     row = db.get(EvalExample, example_id)
@@ -759,9 +793,9 @@ def delete_example(
 def list_versions(
     example_id: str,
     db: Session = Depends(get_db),
-    _user: User = Depends(require_roles("agent", "supervisor")),
+    _user: User = Depends(require_roles("supervisor")),
 ):
-    """这条用例的历史版本（最新在前）。"""
+    """这条用例的历史版本（最新在前）。只改标记的版本不占位置。"""
     if db.get(EvalExample, example_id) is None:
         raise HTTPException(status_code=404, detail="用例不存在")
     rows = (
@@ -770,6 +804,13 @@ def list_versions(
         .order_by(EvalExampleVersion.id.desc())
         .all()
     )
+    kept: list[EvalExampleVersion] = []
+    for row in rows:
+        if kept and _content_from_snapshot(row.snapshot or {}) == _content_from_snapshot(
+            kept[-1].snapshot or {}
+        ):
+            continue
+        kept.append(row)
     return {
         "versions": [
             {
@@ -779,7 +820,7 @@ def list_versions(
                 "snapshot": row.snapshot or {},
                 "created_at": row.created_at.isoformat() if row.created_at else None,
             }
-            for row in rows
+            for row in kept
         ]
     }
 
@@ -789,7 +830,7 @@ def rollback_example(
     example_id: str,
     version: str,
     db: Session = Depends(get_db),
-    _user: User = Depends(require_roles("agent", "supervisor")),
+    _user: User = Depends(require_roles("supervisor")),
 ):
     """回滚到某个历史版本：把那一版的内容写成新的一版，历史不丢。"""
     row = db.get(EvalExample, example_id)
@@ -817,7 +858,6 @@ def rollback_example(
     row.risk = str(snapshot.get("risk") or "")
     row.source = str(snapshot.get("source") or "")
     row.source_session_id = str(snapshot.get("source_session_id") or "")
-    row.tags = list(snapshot.get("tags") or [])
     row.creator = str(snapshot.get("creator") or "")
     row.input_payload = dict(snapshot.get("input_payload") or {})
     row.expected_output = dict(snapshot.get("expected_output") or {})
@@ -838,7 +878,7 @@ def rollback_example(
 
 @router.get("/tools")
 def list_tools(
-    _user: User = Depends(require_roles("agent", "supervisor")),
+    _user: User = Depends(require_roles("supervisor")),
 ):
     """能力约束可选的能力清单（技能 + 工具），以及级别取值。"""
     return {

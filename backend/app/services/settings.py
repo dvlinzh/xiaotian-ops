@@ -65,28 +65,139 @@ def set_setting(db: Session, key: str, value: str, user: User | None = None) -> 
         row.updated_by_id = user.id if user else None
 
 
-def get_model_config(db: Session) -> dict:
+def _manual_model_config(db: Session) -> dict:
     saved_key = get_setting(db, "llm_api_key_encrypted")
     api_key = decrypt(saved_key) if saved_key else settings.llm_api_key
     base_url = get_setting(db, "llm_base_url") or settings.llm_base_url
     model = get_setting(db, "llm_model") or settings.llm_model
     provider = get_setting(db, "llm_provider") or settings.llm_provider
     temperature = float(get_setting(db, "llm_temperature") or settings.llm_temperature)
-    source = "settings" if saved_key or get_setting(db, "llm_model") else ("env" if settings.llm_api_key else "none")
-    override = _model_override.get() or {}
-    if override:
-        provider = override.get("provider") or provider
-        base_url = override.get("base_url") or base_url
-        model = override.get("model") or model
-        source = "override"
+    raw_context = get_setting(db, "llm_context_window")
+    raw_top_k = get_setting(db, "llm_top_k")
+    context_window = int(raw_context) if raw_context and raw_context.isdigit() else None
+    top_k = int(raw_top_k) if raw_top_k and raw_top_k.isdigit() else None
+    reasoning_effort = (get_setting(db, "llm_reasoning_effort") or "").strip() or None
+    source = (
+        "settings"
+        if saved_key or get_setting(db, "llm_model")
+        else ("env" if settings.llm_api_key else "none")
+    )
     return {
         "provider": provider,
         "base_url": base_url,
         "model": model,
         "api_key": api_key,
         "temperature": temperature,
+        "context_window": context_window,
+        "top_k": top_k,
+        "reasoning_effort": reasoning_effort,
+        "model_profile_id": None,
+        "model_profile_name": "",
+        "protocol": None,
+        "vendor": None,
+        "retry_policy": None,
         "source": source,
     }
+
+
+def _profile_model_config(db: Session, profile_id: int) -> dict | None:
+    """全局默认选中模型目录：连接信息、密钥、参数都跟随该条目。"""
+    from ..models import ModelProfile, ModelProvider
+
+    profile = db.get(ModelProfile, profile_id)
+    if profile is None or not profile.enabled:
+        return None
+    provider = db.get(ModelProvider, profile.provider_id)
+    if provider is None or not provider.enabled:
+        return None
+    own_key = (
+        decrypt(provider.api_key_encrypted or "")
+        if provider.api_key_encrypted
+        else ""
+    )
+    saved_key = get_setting(db, "llm_api_key_encrypted")
+    fallback_key = decrypt(saved_key) if saved_key else settings.llm_api_key
+    from ..agent.core.llm_config import parse_context_window
+
+    return {
+        "provider": provider.vendor,
+        "base_url": provider.base_url or settings.llm_base_url,
+        "model": profile.model,
+        "api_key": own_key or fallback_key,
+        "temperature": float(
+            get_setting(db, "llm_temperature") or settings.llm_temperature
+        ),
+        "context_window": parse_context_window(profile.context_window),
+        "top_k": profile.top_k,
+        "reasoning_effort": profile.reasoning_effort or None,
+        "model_profile_id": profile.id,
+        "model_profile_name": profile.name or profile.model,
+        "protocol": provider.protocol,
+        "vendor": provider.vendor,
+        "retry_policy": provider.retry_policy,
+        "source": "profile",
+    }
+
+
+def get_model_config(db: Session) -> dict:
+    raw_profile = get_setting(db, "llm_model_profile_id")
+    cfg = None
+    if raw_profile and str(raw_profile).isdigit():
+        cfg = _profile_model_config(db, int(raw_profile))
+    if cfg is None:
+        cfg = _manual_model_config(db)
+    override = _model_override.get() or {}
+    if override:
+        cfg = dict(cfg)
+        cfg["provider"] = override.get("provider") or cfg["provider"]
+        cfg["base_url"] = override.get("base_url") or cfg["base_url"]
+        cfg["model"] = override.get("model") or cfg["model"]
+        cfg["source"] = "override"
+    return cfg
+
+
+def get_judge_model(db: Session) -> dict:
+    """裁判模型：空 = 继承全局；显式值只覆盖裁判，不影响客服 agent。"""
+    configured = str(get_setting(db, "judge_model") or "").strip()
+    profile_id = str(get_setting(db, "judge_model_profile_id") or "").strip()
+    profile = None
+    if profile_id.isdigit():
+        from ..models import ModelProfile
+
+        profile = db.get(ModelProfile, int(profile_id))
+        if profile is not None and not profile.enabled:
+            profile = None
+    global_model = str(
+        get_setting(db, "llm_model") or settings.llm_model or ""
+    ).strip()
+    effective = profile.model if profile is not None else (configured or global_model)
+    return {
+        "model": configured,
+        "model_profile_id": profile.id if profile is not None else None,
+        "model_profile_name": (
+            profile.name or profile.model if profile is not None else ""
+        ),
+        "global_model": global_model,
+        "effective_model": effective,
+        "inherited": not bool(configured) and profile is None,
+    }
+
+
+def save_judge_model(
+    db: Session,
+    model: str,
+    user: User | None = None,
+    model_profile_id: int | None = None,
+) -> dict:
+    set_setting(db, "judge_model", str(model or "").strip(), user)
+    set_setting(
+        db,
+        "judge_model_profile_id",
+        str(model_profile_id or ""),
+        user,
+    )
+    db.commit()
+    return get_judge_model(db)
 
 
 def mask_key(api_key: str) -> str:
@@ -125,10 +236,24 @@ def save_behavior_config(db: Session, payload, user: User) -> None:
 
 
 def save_model_config(db: Session, payload: ModelSettingsIn, user: User) -> None:
+    set_setting(
+        db,
+        "llm_model_profile_id",
+        str(payload.model_profile_id) if payload.model_profile_id else "",
+        user,
+    )
     set_setting(db, "llm_provider", payload.provider, user)
     set_setting(db, "llm_base_url", payload.base_url, user)
     set_setting(db, "llm_model", payload.model, user)
     set_setting(db, "llm_temperature", str(payload.temperature), user)
+    set_setting(
+        db,
+        "llm_context_window",
+        str(payload.context_window) if payload.context_window else "",
+        user,
+    )
+    set_setting(db, "llm_top_k", str(payload.top_k) if payload.top_k else "", user)
+    set_setting(db, "llm_reasoning_effort", payload.reasoning_effort or "", user)
     if payload.api_key:
         set_setting(db, "llm_api_key_encrypted", encrypt(payload.api_key), user)
     db.commit()
@@ -141,6 +266,11 @@ def settings_out(db: Session) -> dict:
         "base_url": cfg["base_url"],
         "model": cfg["model"],
         "temperature": cfg["temperature"],
+        "model_profile_id": cfg.get("model_profile_id"),
+        "model_profile_name": cfg.get("model_profile_name") or "",
+        "context_window": cfg["context_window"],
+        "top_k": cfg["top_k"],
+        "reasoning_effort": cfg["reasoning_effort"],
         "api_key_set": bool(cfg["api_key"]),
         "api_key_last4": mask_key(cfg["api_key"]),
         "source": cfg["source"],

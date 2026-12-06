@@ -1,11 +1,39 @@
 from __future__ import annotations
 
 import os
+import secrets
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 DATA_DIR = BASE_DIR / "data"
 DATA_DIR.mkdir(parents=True, exist_ok=True)
+
+
+def _resolve_jwt_secret() -> str:
+    """签名密钥：环境变量优先，否则生成一个随机密钥落在本机数据目录。
+
+    以前这里是个固定默认串，所有部署共用同一个密钥，等于谁都能自己签一张
+    主管令牌。改成随机落盘后，重启不会踢人，但换机器也不会复用。
+    """
+    from_env = os.getenv("JWT_SECRET", "").strip()
+    if from_env:
+        return from_env
+    path = DATA_DIR / ".jwt_secret"
+    try:
+        if path.exists():
+            stored = path.read_text(encoding="utf-8").strip()
+            if len(stored) >= 32:
+                return stored
+        secret = secrets.token_hex(32)
+        path.write_text(secret, encoding="utf-8")
+        try:
+            os.chmod(path, 0o600)
+        except OSError:
+            pass
+        return secret
+    except OSError:
+        # 磁盘不可写时退回进程内随机：重启后令牌全部失效，但不会共用公开密钥。
+        return secrets.token_hex(32)
 
 
 class Settings:
@@ -15,9 +43,7 @@ class Settings:
     database_url: str = os.getenv(
         "DATABASE_URL", f"sqlite:///{(DATA_DIR / 'app.db').as_posix()}"
     )
-    jwt_secret: str = os.getenv(
-        "JWT_SECRET", "demo-secret-change-me-please-use-32-bytes-minimum"
-    )
+    jwt_secret: str = _resolve_jwt_secret()
     jwt_expire_minutes: int = int(os.getenv("JWT_EXPIRE_MINUTES", "480"))
     cors_origins: list[str] = [
         origin.strip()
@@ -35,11 +61,20 @@ class Settings:
     reply_policy_v2: bool = os.getenv("REPLY_POLICY_V2", "1") == "1"
     # 影子模式：额外生成模型回复并写入 trace，但对客仍发送确定性回复。
     reply_policy_shadow: bool = os.getenv("REPLY_POLICY_SHADOW", "0") == "1"
-    # 知识源：markdown（默认）或 obsidian；两者实现同一接口。
-    knowledge_source: str = os.getenv("KNOWLEDGE_SOURCE", "markdown")
+    # 知识源：db（知识库管理里发布的制度，默认）或 markdown（老的内置文档）。
+    knowledge_source: str = os.getenv("KNOWLEDGE_SOURCE", "db")
     knowledge_dir: Path = Path(
         os.getenv("KNOWLEDGE_DIR", str(BASE_DIR.parent / "knowledge"))
     )
+    # 快路径：默认开启；FAST_PATH_ENABLED=0 可一键回滚到全量慢路径。
+    fast_path_enabled: bool = os.getenv("FAST_PATH_ENABLED", "1") == "1"
+    # 快路径检索条数与素材上限；上限按字符数算，避免把整篇制度塞给回复节点。
+    fast_top_k: int = int(os.getenv("FAST_TOP_K", "3"))
+    fast_max_chars: int = int(os.getenv("FAST_MAX_CHARS", "1200"))
+    # 相关性门槛：检索融合分低于该值不进入快路径；默认保守，可按评测调。
+    fast_min_score: float = float(os.getenv("FAST_MIN_SCORE", "0.2"))
+    # 路由判 fast 的最低置信度；低于该值按 slow 处理。
+    fast_confidence_min: float = float(os.getenv("FAST_CONFIDENCE_MIN", "0.8"))
     # 过程展示（对话轨迹）：默认常驻采集与开放；DEBUG_CONSOLE=0 统一关闭。
     debug_console: bool = os.getenv("DEBUG_CONSOLE", "1") == "1"
     # 模型上下文回显最近 bot 原话的条数；设 0 可回退到不加载 bot 原话。

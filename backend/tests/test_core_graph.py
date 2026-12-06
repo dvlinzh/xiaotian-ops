@@ -14,15 +14,18 @@ import pytest
 from app.agent import persona
 from app.agent.core.graph import build_core_graph
 from app.agent.graph import run_chat
+from app.config import settings
 from app.models import (
     AgentEvent,
     ChatSession,
     ConversationEvent,
     ConversationFact,
     ConversationTask,
+    KnowledgeDoc,
     Order,
     PlatformRule,
     Product,
+    RagChunk,
     ScreeningEvent,
     Ticket,
 )
@@ -176,6 +179,31 @@ def test_run_chat_single_turn_order_query(db, seeded):
     assert fake.calls == ["safety", "route", "think", "think", "respond"]
 
 
+def _seed_kb(db, text: str = "园区营业时间为每天 9:00-18:00，闭园前 30 分钟停止入园。"):
+    doc = KnowledgeDoc(
+        doc_no="TZ-TEST-001",
+        title="园区营业时间",
+        category="general",
+        version="v1.0",
+        status="published",
+        effective_from=datetime.now() - timedelta(days=1),
+    )
+    db.add(doc)
+    db.flush()
+    db.add(
+        RagChunk(
+            doc_id=doc.id,
+            doc_version="v1.0",
+            chunk_no=1,
+            section_path="营业时间",
+            text=text,
+            char_len=len(text),
+        )
+    )
+    db.flush()
+    return doc
+
+
 def test_run_chat_route_fast_is_downgraded_to_slow(db, seeded):
     fake = GraphFake(
         safety=[SAFE_PASS],
@@ -196,6 +224,40 @@ def test_run_chat_route_fast_is_downgraded_to_slow(db, seeded):
     ).one()
     assert event.payload["forced_slow"] is True
     assert event.payload["doc_query"] == "营业时间"
+
+
+def test_run_chat_route_fast_answers_from_knowledge_without_think(
+    db, seeded, monkeypatch
+):
+    monkeypatch.setattr(settings, "fast_path_enabled", True)
+    _seed_kb(db)
+    fake = GraphFake(
+        safety=[SAFE_PASS],
+        route=[ROUTE_FAST],
+        respond=["园区每天 9:00-18:00 开放，闭园前 30 分钟停止入园。"],
+    )
+    result = run_chat(db, "S-fast-ok", "园区营业时间？", complete=fake)
+
+    assert result["route"] == "fast"
+    assert result["reply"] == "园区每天 9:00-18:00 开放，闭园前 30 分钟停止入园。"
+    assert result["handoff"] is False
+    assert fake.calls == ["safety", "route", "respond"]
+
+    facts = _facts(db, "S-fast-ok")
+    assert "9:00" in facts["doc.answer"]
+
+    types = _event_types(db, "S-fast-ok")
+    assert "fast_retrieval" in types
+    assert "fast_guard" in types
+    guard = (
+        db.query(AgentEvent)
+        .filter(
+            AgentEvent.session_id == "S-fast-ok",
+            AgentEvent.type == "fast_guard",
+        )
+        .one()
+    )
+    assert guard.payload["passed"] is True
 
 
 # --- 多轮：缺标识追问 → 补订单号 ---

@@ -178,6 +178,27 @@ def test_pass_at_k_counts_any_pass_even_with_errors():
     assert summary["pass_pow_k"] == 0.0
 
 
+def test_skipped_rounds_are_not_scored():
+    summary = summarize([_rep("通过"), _rep("跳过"), _rep("跳过")])
+    assert summary["scored_rounds"] == 1
+    assert summary["passed"] == 1
+    assert summary["skipped"] == 2
+    assert summary["pass_rate"] == 1.0
+    assert summary["pass_at_k"] == 1.0
+    assert summary["pass_pow_k"] == 1.0
+    assert summary["stability"] is None
+
+
+def test_all_skipped_has_no_ratio():
+    summary = summarize([_rep("跳过"), _rep("跳过")])
+    assert summary["scored_rounds"] == 0
+    assert summary["skipped"] == 2
+    assert summary["pass_rate"] is None
+    assert summary["pass_at_k"] is None
+    assert summary["pass_pow_k"] is None
+    assert summary["stability"] is None
+
+
 def test_failure_top_counts_rounds_and_dedupes_per_round():
     reps = [
         _rep(

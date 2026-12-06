@@ -1,13 +1,31 @@
 from __future__ import annotations
 
+import json
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator
+
+from .permissions import clean_permissions
 
 
 class LoginRequest(BaseModel):
-    email: str
+    employee_no: str
     password: str
+
+
+class QuickLoginRequest(BaseModel):
+    employee_no: str
+
+
+class SendCodeRequest(BaseModel):
+    """手机号验证码：只要 11 位数字。"""
+
+    phone: str = Field(min_length=11, max_length=11, pattern=r"^1\d{10}$")
+
+
+class PhoneLoginRequest(BaseModel):
+    phone: str = Field(min_length=11, max_length=11, pattern=r"^1\d{10}$")
+    code: str = Field(min_length=4, max_length=8)
 
 
 class UserOut(BaseModel):
@@ -15,9 +33,31 @@ class UserOut(BaseModel):
 
     id: int
     email: str
+    employee_no: str | None = None
+    phone: str | None = None
     name: str
     role: str
     status: str
+    enabled: bool = True
+    last_login_at: datetime | None = None
+    hired_at: datetime | None = None
+    permissions: dict[str, str] = Field(default_factory=dict)
+
+    @field_validator("permissions", mode="before")
+    @classmethod
+    def _parse_permissions(cls, value, info: ValidationInfo):
+        if isinstance(value, str):
+            try:
+                parsed = json.loads(value) or {}
+            except ValueError:
+                parsed = {}
+        else:
+            parsed = value or {}
+        if not isinstance(parsed, dict):
+            parsed = {}
+        # 旧账号存下来的权限表可能缺后来新增的锁定功能。
+        # 序列化时按角色补齐，菜单和权限页才不会漏项。
+        return clean_permissions(parsed, info.data.get("role"))
 
 
 class TokenResponse(BaseModel):
@@ -81,8 +121,38 @@ class ConversationCustomerOut(BaseModel):
     history_count: int = 0
 
 
+class OrderRefundQuoteOut(BaseModel):
+    eligible: bool = False
+    manual_allowed: bool = False
+    remaining_quantity: int = 0
+    unit_refundable: float = 0.0
+    unit_paid: float = 0.0
+    suggested_amount: float = 0.0
+    supplier_suggested_amount: float = 0.0
+    max_amount: float = 0.0
+    rule_id: int | None = None
+    rule_version: str = ""
+    policy_text: str = ""
+    reason: str = ""
+    fee_rate: float = 0.0
+    window_hours: int = 0
+
+
+class OrderRefundOut(BaseModel):
+    id: int
+    quantity: int
+    refund_amount: float
+    supplier_amount: float
+    note: str = ""
+    manual: bool = False
+    actor_name: str | None = None
+    created_at: datetime
+
+
 class ConversationOrderOut(BaseModel):
+    id: int = 0
     no: str
+    product_id: int = 0
     product_name: str
     product_url: str = ""
     travel_date: datetime
@@ -91,6 +161,68 @@ class ConversationOrderOut(BaseModel):
     payment_method: str = ""
     ordered_at: datetime
     status: str = ""
+    customer_name: str = ""
+    phone_masked: str = ""
+    id_no_masked: str = ""
+    refunded_quantity: int = 0
+    refunded_amount: float = 0.0
+    mentioned: bool = False
+    quote: OrderRefundQuoteOut | None = None
+    refunds: list[OrderRefundOut] = []
+
+
+class OrderRefundIn(BaseModel):
+    quantity: int = Field(ge=1, le=20)
+    refund_amount: float = Field(ge=0)
+    supplier_amount: float = Field(ge=0)
+    note: str = Field(default="", max_length=500)
+    # 规则判定不可退时，客服填原因后人工退款。
+    override: bool = False
+
+
+class OrderCustomerIn(BaseModel):
+    customer_name: str | None = Field(default=None, max_length=50)
+    customer_phone: str | None = Field(default=None, max_length=20)
+    customer_id_no: str | None = Field(default=None, max_length=30)
+
+
+class OrderNoteOut(BaseModel):
+    id: int
+    kind: str
+    content: str
+    author_name: str = "系统"
+    internal: bool = True
+    created_at: datetime
+    deleted_at: datetime | None = None
+    can_delete: bool = False
+
+
+class OrderNoteIn(BaseModel):
+    kind: str
+    content: str = Field(min_length=1, max_length=500)
+
+
+class AdminOrderOut(ConversationOrderOut):
+    """后台订单页：在会话订单字段上补单价与两类备注。"""
+
+    supplier: str = ""
+    channel: str = ""
+    unit_price: float = 0.0
+    notes: list[OrderNoteOut] = []
+    # 只有详情/编辑场景回填完整联系资料，列表仍然只给脱敏值。
+    customer_phone: str = ""
+    customer_id_no: str = ""
+
+
+class OrderBatchRefundIn(BaseModel):
+    order_nos: list[str] = Field(min_length=1, max_length=50)
+    note: str = Field(default="", max_length=500)
+
+
+class OrderBatchRefundOut(BaseModel):
+    refunded: list[str]
+    total_refund: float = 0.0
+    total_supplier: float = 0.0
 
 
 class ConversationKeyFactOut(BaseModel):
@@ -128,6 +260,7 @@ class ConversationMessageOut(BaseModel):
     id: int
     role: str
     content: str
+    attachments: list[str] = []
     actor_id: int | None = None
     actor_name: str | None = None
     client_message_id: str | None = None
@@ -148,6 +281,8 @@ class ConversationListItem(BaseModel):
     waiting_seconds: int = 0
     wait_timeout_seconds: int = 600
     overdue: bool = False
+    pending: bool = False
+    pending_reason: str = ""
     intent: str = "other"
     unread: int = 0
     closed_at: datetime | None = None
@@ -162,6 +297,48 @@ class ConversationStepOut(BaseModel):
     label: str
     state: str = "done"
     detail: str = ""
+
+
+class AgentWatchStepOut(BaseModel):
+    key: str
+    label: str
+    ms: float = 0
+    runs: int = 0
+    state: str = "todo"
+
+
+class AgentWatchCurrentOut(BaseModel):
+    text: str = ""
+    ms: float = 0
+
+
+class AgentWatchNoteOut(BaseModel):
+    kind: str = "info"
+    title: str = ""
+    text: str = ""
+    hint: str = ""
+
+
+class AgentActivityOut(BaseModel):
+    """工作台观察窗：一轮对话的状态、步骤与可执行动作。"""
+
+    status: str = "empty"
+    mode: str = ""
+    goal: str = ""
+    goal_source: str = "task"
+    scene: str = ""
+    confidence: int | None = None
+    steps: list[AgentWatchStepOut] = []
+    total_steps: int = 0
+    current_index: int = 0
+    elapsed_ms: int = 0
+    waited_seconds: int = 0
+    current: AgentWatchCurrentOut | None = None
+    note: AgentWatchNoteOut | None = None
+    turn_elapsed_text: str = ""
+    can_retry: bool = False
+    can_takeover: bool = False
+    read_only: bool = False
 
 
 class AgentEventOut(BaseModel):
@@ -181,6 +358,7 @@ class ConversationDetail(ConversationListItem):
     progress_summary: str = ""
     customer: ConversationCustomerOut | None = None
     order: ConversationOrderOut | None = None
+    orders: list[ConversationOrderOut] = []
     key_facts: list[ConversationKeyFactOut] = []
     tickets: list[ConversationTicketBriefOut] = []
     history: list[ConversationHistoryOut] = []
@@ -188,6 +366,7 @@ class ConversationDetail(ConversationListItem):
     messages: list[ConversationMessageOut] = []
     steps: list[ConversationStepOut] = []
     agent_events: list[AgentEventOut] = []
+    agent_activity: AgentActivityOut | None = None
 
 
 class ConversationSummaryOut(BaseModel):
@@ -200,8 +379,18 @@ class ConversationSummaryOut(BaseModel):
     today_closed: int
 
 
+class ConversationAttentionOut(BaseModel):
+    """导航角标：需要人工看顾的会话数（待处理 ∪ 有连发未回）。"""
+
+    total: int = 0
+    pending: int = 0
+    unread: int = 0
+
+
 class ConversationMessageIn(BaseModel):
-    content: str = Field(min_length=1, max_length=4000)
+    # 只发图时 content 可以是空串，但不能两者都空
+    content: str = Field(default="", max_length=4000)
+    attachments: list[str] = Field(default_factory=list, max_length=4)
     client_message_id: str = Field(min_length=1, max_length=100)
 
 
@@ -223,6 +412,7 @@ class AgentOut(BaseModel):
     id: int
     name: str
     status: str
+    role: str = "agent"
     open_conversations: int = 0
 
 
@@ -256,6 +446,32 @@ class TicketActionRequest(BaseModel):
 
 class UserStatusRequest(BaseModel):
     status: str = Field(pattern="^(online|busy|away|offline)$")
+
+
+class PasswordChangeRequest(BaseModel):
+    old_password: str = Field(min_length=1, max_length=200)
+    new_password: str = Field(min_length=6, max_length=128)
+
+
+class UserCreateRequest(BaseModel):
+    employee_no: str = Field(min_length=4, max_length=16)
+    name: str = Field(min_length=1, max_length=100)
+    role: str = Field(pattern="^(developer|supervisor|agent)$")
+    password: str = Field(min_length=6, max_length=128)
+    # 手机号可后补；填了就是登录的第二条路（手机号 + 验证码）。
+    phone: str | None = Field(default=None, max_length=20)
+
+
+class PermissionsRequest(BaseModel):
+    """按人配权限：{"workbench": "edit", "sessions": "view"}，不传的功能视为无权限。"""
+    permissions: dict[str, str] = Field(default_factory=dict)
+
+
+class UserPatchRequest(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=100)
+    role: str | None = Field(default=None, pattern="^(developer|supervisor|agent)$")
+    enabled: bool | None = None
+    password: str | None = Field(default=None, min_length=6, max_length=128)
 
 
 class ManualTicketRequest(BaseModel):
@@ -355,6 +571,10 @@ class ModelSettingsIn(BaseModel):
     model: str
     api_key: str | None = None
     temperature: float = 0.2
+    model_profile_id: int | None = None
+    context_window: int | None = Field(default=None, ge=0, le=10_000_000)
+    top_k: int | None = Field(default=None, ge=0, le=1000)
+    reasoning_effort: str | None = None
 
 
 class BehaviorSettingsIn(BaseModel):
@@ -362,25 +582,128 @@ class BehaviorSettingsIn(BaseModel):
     max_reply_chars: int = Field(default=300, ge=40, le=1000)
 
 
+class LLMNodeCustomModelIn(BaseModel):
+    """节点自定义参数模式：用指定提供商的连接 + 手填模型 ID。"""
+
+    provider_id: int
+    model: str = Field(min_length=1, max_length=100)
+    context_window: int | None = Field(default=None, ge=0, le=10_000_000)
+    top_k: int | None = Field(default=None, ge=0, le=1000)
+
+
 class LLMNodeConfigIn(BaseModel):
     """按节点覆盖值；未提供的字段保持原值。"""
 
     model: str | None = None
+    # 选中模型配置：后端把它的参数复制成节点快照；use_global_model 清掉快照回到全局。
+    model_profile_id: int | None = None
+    # 自定义参数模式：不选模型目录，直接指定提供商 + 模型 ID。
+    custom_model: LLMNodeCustomModelIn | None = None
+    use_global_model: bool = False
+    reasoning_effort: str | None = None
+    context_window: int | None = Field(default=None, ge=0, le=10_000_000)
+    top_k: int | None = Field(default=None, ge=0, le=1000)
     temperature: float | None = Field(default=None, ge=0, le=2)
     max_tokens: int | None = Field(default=None, ge=64, le=8192)
     timeout_s: int | None = Field(default=None, ge=5, le=300)
-    enabled: bool | None = None
+    # 降级模型：{model_profile_id | custom_model, reasoning_effort, temperature, ...}；
+    # null = 不启用降级。
+    fallback: dict | None = None
 
 
 class LLMNodeConfigOut(BaseModel):
     node_id: str
     model: str | None = None
+    model_profile_id: int | None = None
+    model_snapshot: dict | None = None
+    fallback: dict | None = None
+    reasoning_effort: str | None = None
+    context_window: int | None = None
+    top_k: int | None = None
     temperature: float
     max_tokens: int
     timeout_s: int
-    enabled: bool
     defaults: dict
     global_model: str = ""
+
+
+class LLMNodeConfigDraftOut(BaseModel):
+    """节点参数草稿：values 是整行覆盖值快照，发布时原样写回生效行。"""
+
+    node_id: str
+    values: dict
+    updated_by: str = ""
+    updated_at: datetime | None = None
+
+
+class ModelEntryIn(BaseModel):
+    id: int | None = None
+    model: str = ""
+    name: str = ""
+    context_window: str = ""
+    max_output_tokens: str = ""
+    top_k: int | None = None
+    input_text: bool = True
+    input_image: bool = False
+    reasoning_effort: str = "off"
+    enabled: bool | None = True
+
+
+class ModelProviderIn(BaseModel):
+    key: str = ""
+    name: str = ""
+    protocol: str = "openai-chat"
+    vendor: str = "openai-compatible"
+    base_url: str = ""
+    retry_policy: str = "default"
+    is_custom: bool = True
+    enabled: bool | None = True
+    # 不传 = 不改密钥；空串 = 清除并跟随全局；其他 = 重新保存。
+    api_key: str | None = None
+    models: list[ModelEntryIn] | None = None
+
+
+class ModelEntryOut(BaseModel):
+    id: int
+    model: str
+    name: str
+    context_window: str = ""
+    max_output_tokens: str = ""
+    top_k: int | None = None
+    input_text: bool = True
+    input_image: bool = False
+    reasoning_effort: str
+    reasoning_label: str = ""
+    enabled: bool
+    sort_order: int = 0
+    used_by_nodes: list[str] = []
+
+
+class ModelProviderOut(BaseModel):
+    id: int
+    key: str
+    name: str
+    protocol: str
+    protocol_label: str = ""
+    vendor: str
+    vendor_label: str = ""
+    base_url: str = ""
+    retry_policy: str = "default"
+    retry_label: str = ""
+    is_custom: bool = True
+    enabled: bool
+    sort_order: int = 0
+    api_key_set: bool
+    api_key_source: str = "none"
+    api_key_last4: str = ""
+    models: list[ModelEntryOut] = []
+    used_by_nodes: list[str] = []
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
+
+
+class ModelTestIn(BaseModel):
+    profile_id: int | None = None
 
 
 class BehaviorSettingsOut(BaseModel):
@@ -393,6 +716,11 @@ class ModelSettingsOut(BaseModel):
     base_url: str
     model: str
     temperature: float
+    model_profile_id: int | None = None
+    model_profile_name: str = ""
+    context_window: int | None = None
+    top_k: int | None = None
+    reasoning_effort: str | None = None
     api_key_set: bool
     api_key_last4: str
     source: str

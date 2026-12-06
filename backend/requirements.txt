@@ -11,3 +11,5 @@ python-multipart
 pyyaml
 pytest
 httpx
+pymupdf
+python-docx

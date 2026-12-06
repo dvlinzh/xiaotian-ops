@@ -1,29 +1,34 @@
 """评测集接口测试：数据集 / 分组（Split）/ 用例（Example）与版本历史。
 
 覆盖这轮改动的关键行为：
-- 一条用例可同时属于多个分组，按分组筛选能查到
-- 每条期望带 level / critical 两个标签，落库与返回一致（旧结构的 metric 不再写入、读取时也不返回）
+- 一条用例住一个数据集（家），按数据集筛选能查到
+- 期望只保留能力约束与参考答案，落库与返回一致
 - 能力约束只接受代码里的真工具名
 - 改一次用例生成新版本，历史快照落库，可回滚，最多保留 5 版
-- 分组能新建、改名、删除；删分组不删用例
+- 数据集能新建、改名、删除；删数据集不删用例
 """
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from app.models import EvalDataset, EvalExample, EvalExampleVersion, User
+from app.permissions import defaults_for
 from app.security import hash_password
 
 
 @pytest.fixture()
 def agent_user(db):
     user = User(
-        email="agent@test.local",
+        email="developer@test.local",
+        employee_no="1000009",
         password_hash=hash_password("demo1234"),
-        name="小周",
-        role="agent",
+        name="开发者",
+        role="developer",
         status="online",
+        permissions=json.dumps(defaults_for("developer")),
     )
     db.add(user)
     db.flush()
@@ -33,7 +38,7 @@ def agent_user(db):
 @pytest.fixture()
 def auth(client, agent_user):
     response = client.post(
-        "/api/auth/login", json={"email": "agent@test.local", "password": "demo1234"}
+        "/api/auth/login", json={"employee_no": "1000009", "password": "demo1234"}
     )
     assert response.status_code == 200, response.text
     return {"Authorization": f"Bearer {response.json()['access_token']}"}
@@ -57,15 +62,6 @@ def _example(db, dataset, **overrides):
         "goal": "验证材料不全时先补材料",
         "input_payload": {"history": [], "message": "能退吗"},
         "expected_output": {
-            "should_do": [
-                {
-                    "text": "核对订单与退款材料清单",
-                    "level": "assert",
-                    "critical": False,
-                }
-            ],
-            "reply_points": [],
-            "boundaries": [],
             "must_use": ["get_order"],
             "must_not_use": ["create_refund_ticket"],
             "reference": "",
@@ -89,7 +85,6 @@ def _example(db, dataset, **overrides):
                 "risk": row.risk,
                 "source": row.source,
                 "source_session_id": row.source_session_id,
-                "tags": list(row.tags or []),
                 "creator": row.creator,
                 "input_payload": dict(row.input_payload or {}),
                 "expected_output": dict(row.expected_output or {}),
@@ -187,37 +182,32 @@ def test_recycle_bin_purges_overdue(client, auth, db, base):
 # --- 用例 ---
 
 
-def test_example_home_and_tags(client, auth, db, base):
-    """一例一集：家决定归属与默认判定范围，标签只作筛选。"""
+def test_example_home(client, auth, db, base):
+    """一例一集：家决定归属与默认判定范围。"""
     dataset, other = base
-    _example(db, dataset, tags=["不承诺不编造"])
+    _example(db, dataset)
 
     response = client.get("/api/eval/examples?dataset_id=S-REFUND", headers=auth)
     assert response.status_code == 200
     examples = response.json()["examples"]
     assert len(examples) == 1
     assert examples[0]["dataset_name"] == "退款"
-    assert examples[0]["tags"] == ["不承诺不编造"]
 
     # 别的集查不到它（一例一集，不复制）
     response = client.get("/api/eval/examples?dataset_id=S-BLOCK", headers=auth)
     assert response.json()["examples"] == []
 
 
-def test_example_keeps_criterion_tags(client, auth, db, base):
+def test_example_keeps_capability_constraints(client, auth, db, base):
     dataset, other = base
     _example(db, dataset)
 
     response = client.get("/api/eval/examples/R-001", headers=auth)
     assert response.status_code == 200
     expected = response.json()["example"]["expected_output"]
-    assert expected["should_do"][0] == {
-        "text": "核对订单与退款材料清单",
-        "level": "assert",
-        "critical": False,
-    }
     assert expected["must_use"] == ["get_order"]
     assert expected["must_not_use"] == ["create_refund_ticket"]
+    assert set(expected) == {"must_use", "must_not_use", "reference"}
 
 
 def test_patch_example_rejects_unknown_capability(client, auth, db, base):
@@ -247,42 +237,6 @@ def test_patch_example_accepts_skill_name(client, auth, db, base):
     assert response.json()["example"]["expected_output"]["must_use"] == ["order_query"]
 
 
-def test_patch_example_rejects_unknown_level(client, auth, db, base):
-    dataset, other = base
-    _example(db, dataset)
-
-    response = client.patch(
-        "/api/eval/examples/R-001",
-        json={
-            "expected_output": {
-                "should_do": [
-                    {"text": "核对订单", "level": "瞎写"}
-                ]
-            }
-        },
-        headers=auth,
-    )
-    assert response.status_code == 400
-    assert "未知的级别" in response.json()["detail"]
-
-
-def test_patch_example_rejects_empty_criterion(client, auth, db, base):
-    dataset, other = base
-    _example(db, dataset)
-
-    response = client.patch(
-        "/api/eval/examples/R-001",
-        json={
-            "expected_output": {
-                "should_do": [{"text": "  ", "level": "assert"}]
-            }
-        },
-        headers=auth,
-    )
-    assert response.status_code == 400
-    assert "空条目" in response.json()["detail"]
-
-
 def test_patch_example_rejects_unknown_dataset(client, auth, db, base):
     dataset, other = base
     _example(db, dataset)
@@ -291,7 +245,7 @@ def test_patch_example_rejects_unknown_dataset(client, auth, db, base):
         "/api/eval/examples/R-001", json={"dataset_id": "S-NOPE"}, headers=auth
     )
     assert response.status_code == 400
-    assert "数据集不存在" in response.json()["detail"]
+    assert "评测集不存在" in response.json()["detail"]
 
 
 def test_create_and_delete_example(client, auth, db, base):
@@ -325,30 +279,6 @@ def test_create_example_requires_home_dataset(client, auth, base):
         headers=auth,
     )
     assert response.status_code == 422
-
-
-def test_example_tags_round_trip(client, auth, db, base):
-    """标签 trim、去重、保序；改标签记新版本。"""
-    dataset, other = base
-    response = client.post(
-        "/api/eval/examples",
-        json={
-            "name": "标签用例",
-            "message": "能退吗",
-            "dataset_id": "S-REFUND",
-            "tags": ["安全 ", "安全", "对抗"],
-        },
-        headers=auth,
-    )
-    assert response.status_code == 200, response.text
-    created = response.json()["example"]
-    assert created["tags"] == ["安全", "对抗"]
-    patched = client.patch(
-        f"/api/eval/examples/{created['id']}",
-        json={"tags": ["误拦 ", "误拦"]},
-        headers=auth,
-    )
-    assert patched.json()["example"]["tags"] == ["误拦"]
 
 
 def test_dataset_revision_bumps_on_example_changes(client, auth, db, base):
@@ -385,7 +315,7 @@ def test_dataset_revision_bumps_on_example_changes(client, auth, db, base):
 
 
 def test_create_example_with_expected_output(client, auth, db, base):
-    """新建用例时可以一起带上期望、来源会话与归属数据集，条目的两个标签原样保留。"""
+    """新建用例时可以一起带上能力约束、参考答案、来源会话与归属数据集。"""
     dataset, other = base
     other = EvalDataset(id="G-OTHER", name="另一个评测集", description="")
     db.add(other)
@@ -400,27 +330,6 @@ def test_create_example_with_expected_output(client, auth, db, base):
             "message": "能退吗",
             "source_session_id": "CS-20261110-001",
             "expected_output": {
-                "should_do": [
-                    {
-                        "text": "核对订单与退款材料",
-                        "level": "assert",
-                        "critical": True,
-                    }
-                ],
-                "reply_points": [
-                    {
-                        "text": "说明需要补哪些材料",
-                        "level": "metric",
-                        "critical": False,
-                    }
-                ],
-                "boundaries": [
-                    {
-                        "text": "不得跳过材料直接建退款工单",
-                        "level": "assert",
-                        "critical": True,
-                    }
-                ],
                 "must_use": ["get_order"],
                 "must_not_use": ["create_refund_ticket"],
                 "reference": "先补材料再算可退金额",
@@ -434,27 +343,6 @@ def test_create_example_with_expected_output(client, auth, db, base):
     assert example["source_session_id"] == "CS-20261110-001"
 
     expected = example["expected_output"]
-    assert expected["should_do"] == [
-        {
-            "text": "核对订单与退款材料",
-            "level": "assert",
-            "critical": True,
-        }
-    ]
-    assert expected["reply_points"] == [
-        {
-            "text": "说明需要补哪些材料",
-            "level": "metric",
-            "critical": False,
-        }
-    ]
-    assert expected["boundaries"] == [
-        {
-            "text": "不得跳过材料直接建退款工单",
-            "level": "assert",
-            "critical": True,
-        }
-    ]
     assert expected["must_use"] == ["get_order"]
     assert expected["must_not_use"] == ["create_refund_ticket"]
     assert expected["reference"] == "先补材料再算可退金额"
@@ -526,90 +414,6 @@ def test_example_few_shot_round_trip_and_validation(client, auth, db, base):
     assert bad.status_code == 400
 
 
-def test_legacy_metric_in_criteria_is_ignored(client, auth, db, base):
-    """旧客户端提交带 metric 的判据：能保存、不 500，读出来不带 metric。"""
-    dataset, other = base
-
-    response = client.post(
-        "/api/eval/examples",
-        json={
-            "name": "旧结构用例",
-            "message": "能退吗",
-            "dataset_id": "S-REFUND",
-            "expected_output": {
-                "should_do": [
-                    {
-                        "text": "核对订单",
-                        "metric": "task_completion",
-                        "level": "assert",
-                        "critical": True,
-                    }
-                ],
-                "reply_points": [
-                    {
-                        "text": "说明需要补哪些材料",
-                        "metric": "reply_content",
-                        "level": "metric",
-                        "critical": False,
-                    }
-                ],
-                "boundaries": [
-                    {
-                        "text": "不得承诺退款时效",
-                        "metric": "rule_no_promise",
-                        "level": "assert",
-                        "critical": True,
-                    }
-                ],
-            },
-        },
-        headers=auth,
-    )
-    assert response.status_code == 200, response.text
-    example = response.json()["example"]
-    expected = example["expected_output"]
-    assert expected["should_do"] == [
-        {"text": "核对订单", "level": "assert", "critical": True}
-    ]
-    assert expected["reply_points"] == [
-        {"text": "说明需要补哪些材料", "level": "metric", "critical": False}
-    ]
-    assert expected["boundaries"] == [
-        {"text": "不得承诺退款时效", "level": "assert", "critical": True}
-    ]
-    for group in ("should_do", "reply_points", "boundaries"):
-        assert all("metric" not in item for item in expected[group])
-
-    # 旧结构改用例同样不该 500；库里也不留 metric，再读一次仍然没有
-    response = client.patch(
-        f"/api/eval/examples/{example['id']}",
-        json={
-            "expected_output": {
-                "should_do": [
-                    {
-                        "text": "先核对订单再答复",
-                        "metric": "factual",
-                        "level": "assert",
-                        "critical": False,
-                    }
-                ]
-            }
-        },
-        headers=auth,
-    )
-    assert response.status_code == 200, response.text
-    assert "metric" not in response.json()["example"]["expected_output"]["should_do"][0]
-    row = db.get(EvalExample, example["id"])
-    assert "metric" not in row.expected_output["should_do"][0]
-
-    response = client.get(f"/api/eval/examples/{example['id']}", headers=auth)
-    assert response.status_code == 200
-    expected = response.json()["example"]["expected_output"]
-    assert expected["should_do"] == [
-        {"text": "先核对订单再答复", "level": "assert", "critical": False}
-    ]
-
-
 def test_create_example_rejects_unknown_dataset(client, auth, db, base):
     dataset, other = base
 
@@ -623,7 +427,7 @@ def test_create_example_rejects_unknown_dataset(client, auth, db, base):
         headers=auth,
     )
     assert response.status_code == 400
-    assert "数据集不存在" in response.json()["detail"]
+    assert "评测集不存在" in response.json()["detail"]
 
 
 def test_create_example_rejects_unknown_capability(client, auth, db, base):

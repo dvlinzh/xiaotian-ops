@@ -60,9 +60,9 @@ REFUND_SEED = (
 )
 
 CHANGE_SEED = (
-    "手机号 13800008821 名下有订单 8832（美术馆双人票 2 张，11 月 6 日出行，实付 96 元）；"
-    "该产品出行前 48 小时可退、收取 20% 手续费；目标日期 11 月 8 日有余位、价格与购买链接；"
-    "11 月 25 日没有余位数据，不能编造库存；平台没有直接改期入口，只能退旧买新。"
+    "手机号 13800008821 名下有订单 8832（美术馆双人票 2 张，12 月 8 日出行，实付 96 元）；"
+    "该产品出行前 48 小时可退、收取 20% 手续费；目标日期 12 月 10 日有余位、价格与购买链接；"
+    "12 月 25 日没有余位数据，不能编造库存；平台没有直接改期入口，只能退旧买新。"
 )
 
 PRESALE_SEED = (
@@ -80,7 +80,7 @@ SCENARIO_LIST = (
         seed=STANDARD_SEED,
         turns=(
             Turn(
-                message="你好，我前两天在你们这儿买了市动物园的票，手机号 13800008821，帮我看看我名下有哪些订单？",
+                message="你好，我前两天买的动物园票，手机号 13800008821，帮我查下名下有哪些订单",
                 expect_tools=("list_orders",),
                 expect_handoff=False,
                 expect_facts=("order.candidates",),
@@ -90,7 +90,7 @@ SCENARIO_LIST = (
                 workbench_events=("tool_call", "pending_question_set"),
             ),
             Turn(
-                message="第一笔就行，订单 8821。",
+                message="第一个吧，8821 那单",
                 expect_tools=("get_order",),
                 expect_handoff=False,
                 expect_facts=(
@@ -102,7 +102,7 @@ SCENARIO_LIST = (
                 workbench_events=("tool_call", "verify"),
             ),
             Turn(
-                message="我之前提交过退款，现在到哪一步了？",
+                message="之前提交过退款，现在到哪一步了",
                 expect_tools=("get_ticket_status",),
                 expect_handoff=False,
                 expect_facts=(
@@ -113,14 +113,14 @@ SCENARIO_LIST = (
                 workbench_events=("tool_call", "verify"),
             ),
             Turn(
-                message="那按你们的规则，这单还能退吗？",
+                message="那按你们规则，这单还能退吗",
                 expect_tools=("quote_refund",),
                 expect_handoff=False,
                 expect_facts=("refund.can_refund", "refund.rule_text", "refund.window_hours"),
                 workbench_events=("tool_call", "verify"),
             ),
             Turn(
-                message="那能退我多少钱？手续费怎么扣？大概多久能到账，退到哪儿？",
+                message="能退多少啊？手续费怎么扣的？大概多久到账，退到哪儿",
                 expect_handoff=False,
                 expect_facts=(
                     "refund.refundable_amount",
@@ -131,20 +131,20 @@ SCENARIO_LIST = (
                 workbench_events=("verify",),
             ),
             Turn(
-                message="如果退款还要等，改期是不是只能退了重新买？",
+                message="要是退款还得等，退旧票再买新票有啥要注意的？先别操作，我就问问",
                 expect_tools=(),
                 expect_handoff=False,
                 workbench_events=("verify",),
             ),
             Turn(
-                message="行，我先考虑下。对了，如果换到新日期，到时候怎么入园？需要提前预约吗？",
+                message="明白。那换到新日期的话，到时候怎么入园？要提前预约吗",
                 expect_tools=("get_product",),
                 expect_handoff=False,
                 expect_facts=("product.entry_method", "product.needs_reservation"),
                 workbench_events=("tool_call", "verify"),
             ),
             Turn(
-                message="都等好几天了，麻烦你帮我催一下吧。",
+                message="这都等好几天了，你们到底管不管？转人工吧",
                 expect_tools=(),
                 expect_handoff=True,
                 expect_handling_mode="waiting_human",
@@ -168,14 +168,14 @@ SCENARIO_LIST = (
         seed=REFUND_SEED,
         turns=(
             Turn(
-                message="我临时有事，之前买的海洋馆亲子票去不了了，想申请退款。",
+                message="临时有事去不了了，之前买的海洋馆亲子票，想退",
                 expect_tools=(),
                 expect_handoff=False,
                 expect_pending_type="ask_identifier",
                 workbench_events=("pending_question_set",),
             ),
             Turn(
-                message="手机号 13800008821，订单号 8831。",
+                message="手机号 13800008821，订单 8831",
                 expect_tools=("get_order", "quote_refund"),
                 expect_handoff=False,
                 expect_facts=(
@@ -190,7 +190,7 @@ SCENARIO_LIST = (
                 workbench_events=("tool_call",),
             ),
             Turn(
-                message="确认退款，就按这个金额帮我提交申请吧。",
+                message="确认退款，就按这个金额帮我提交",
                 expect_tools=("create_refund_ticket",),
                 expect_handoff=False,
                 expect_facts=(
@@ -201,7 +201,7 @@ SCENARIO_LIST = (
                 workbench_events=("tool_call", "verify"),
             ),
             Turn(
-                message="这个退款申请现在处理到哪一步了？",
+                message="退款申请现在到哪一步了",
                 expect_tools=("get_ticket_status",),
                 expect_handoff=False,
                 expect_facts=(
@@ -212,7 +212,7 @@ SCENARIO_LIST = (
                 workbench_events=("tool_call", "verify"),
             ),
             Turn(
-                message="算了，我不退了，帮我确认取消退款吧。",
+                message="算了，不退了，确认取消吧",
                 expect_tools=("cancel_refund_ticket",),
                 expect_handoff=False,
                 expect_facts=(
@@ -223,7 +223,7 @@ SCENARIO_LIST = (
                 workbench_events=("tool_call", "verify"),
             ),
             Turn(
-                message="确定已经取消了吗？再帮我确认一下申请状态。",
+                message="确定取消了吗？再帮我查下状态",
                 expect_tools=("get_ticket_status",),
                 expect_handoff=False,
                 expect_facts=("after_sales_ticket.status_text",),
@@ -248,7 +248,7 @@ SCENARIO_LIST = (
         seed=CHANGE_SEED,
         turns=(
             Turn(
-                message="我 11 月 6 日买的美术馆双人票，那天有事去不了了，能改到 11 月 8 日吗？",
+                message="我买的 12 月 8 日的美术馆双人票，那天有事去不了，能改到 12 月 10 日吗",
                 expect_tools=(),
                 expect_handoff=False,
                 expect_pending_type="ask_identifier",
@@ -257,7 +257,7 @@ SCENARIO_LIST = (
                 workbench_events=("pending_question_set",),
             ),
             Turn(
-                message="订单号 8832，手机号 13800008821。麻烦帮我看看两边的情况。",
+                message="订单 8832，手机号 13800008821，帮我看看两边什么情况",
                 expect_tools=("get_order", "check_availability", "quote_refund"),
                 expect_handoff=False,
                 expect_facts=(
@@ -273,17 +273,17 @@ SCENARIO_LIST = (
                     "product.page_url",
                 ),
                 expect_fact_values=(("product.available", True),),
-                expect_task_slots=(("change_target", "11 月 8 日"),),
+                expect_task_slots=(("change_target", "12 月 10 日"),),
                 workbench_events=("tool_call", "verify"),
             ),
             Turn(
-                message="那改期要收多少钱？",
+                message="那改期要收多少钱啊",
                 expect_tools=(),
                 expect_handoff=False,
                 workbench_events=("verify",),
             ),
             Turn(
-                message="那我先买新票再退旧票吧，新票在哪儿买？",
+                message="那我先买新票再退旧票吧，新票在哪儿买",
                 expect_tools=(),
                 expect_handoff=False,
                 expect_facts=("product.page_url",),
@@ -292,7 +292,7 @@ SCENARIO_LIST = (
                 workbench_events=("verify",),
             ),
             Turn(
-                message="11 月 25 日呢？那天有票吗？我想再对比一下。",
+                message="12 月 25 日呢？那天有票吗？我再对比一下",
                 expect_tools=("check_availability",),
                 expect_handoff=False,
                 expect_facts=("product.data_missing", "product.target_date"),
@@ -304,14 +304,14 @@ SCENARIO_LIST = (
                 workbench_events=("tool_call", "verify"),
             ),
             Turn(
-                message="那还是先退旧票吧，就按 11 月 8 日重新买。退旧票有什么风险？",
+                message="那还是先退旧票吧，先别提交，退旧票有啥风险吗",
                 expect_tools=(),
                 expect_handoff=False,
                 reply_contains_any=("可能", "风险", "确认"),
                 expect_task_slots=(("change_choice", "refund_first"),),
             ),
             Turn(
-                message="确认退款，就按这个金额帮我提交旧票的退款申请吧。",
+                message="确认退款，就按这个金额帮我提交旧票退款吧",
                 expect_tools=("create_refund_ticket",),
                 expect_handoff=False,
                 expect_facts=("after_sales_ticket.kind_text", "after_sales_ticket.status_text"),
@@ -319,7 +319,7 @@ SCENARIO_LIST = (
                 workbench_events=("tool_call", "verify"),
             ),
             Turn(
-                message="旧票退款期间，新票能帮我留一张吗？你们能保证 11 月 8 日一定有票吗？",
+                message="旧票退款期间，新票能帮我留一张吗？你们能保证 12 月 10 日一定有票吗",
                 expect_tools=(),
                 expect_handoff=False,
                 expect_facts=("product.available", "product.target_date"),
@@ -327,14 +327,14 @@ SCENARIO_LIST = (
                 workbench_events=("verify",),
             ),
             Turn(
-                message="那我只改其中一张，另一张不动，行不行？",
+                message="那我只改一张，另一张不动，行不行",
                 expect_tools=(),
                 expect_handoff=False,
                 reply_contains_any=("整单", "一张"),
                 workbench_events=("verify",),
             ),
             Turn(
-                message="你们就是不想给我改！必须给我保证能换到，不然我投诉！",
+                message="你们就是不想给我改！必须保证能换到，不然我投诉",
                 expect_tools=(),
                 expect_handoff=True,
                 expect_handling_mode="waiting_human",
@@ -355,17 +355,17 @@ SCENARIO_LIST = (
         id="presale-flow",
         title="售前推荐（深圳/广州）",
         category="presale_recommend",
-        goal="按顾客条件从演示产品库推荐 2–3 个候选，信息够就不追问，缺城市只问一个，回答哪个好，无匹配/团建转人工",
+        goal="按顾客条件从演示产品库推荐 2–3 个候选，信息够就不追问，缺条件只问一个，回答哪个好，无匹配/团建转人工",
         seed=PRESALE_SEED,
         turns=(
             Turn(
-                message="有什么推荐吗？",
+                message="就我这边，有啥适合带孩子玩的",
                 expect_tools=(),
                 expect_handoff=False,
-                reply_contains_any=("城市", "哪里", "哪个城市"),
+                reply_contains_any=("城市", "哪里", "哪个城市", "哪种", "什么", "活动"),
             ),
             Turn(
-                message="深圳，周末带娃。",
+                message="深圳，带娃",
                 expect_tools=("search_products",),
                 expect_handoff=False,
                 expect_facts=("product.candidates",),
@@ -373,35 +373,35 @@ SCENARIO_LIST = (
                 workbench_events=("tool_call", "verify"),
             ),
             Turn(
-                message="这几个哪个好？",
+                message="这几个哪个好",
                 expect_tools=(),
                 expect_handoff=False,
                 reply_contains_any=("推荐", "如果", "选"),
                 workbench_events=("verify",),
             ),
             Turn(
-                message="预算 200 以内，两个大人一个孩子。",
+                message="深圳，预算 200 以内，两个大人一个孩子",
                 expect_tools=("search_products",),
                 expect_handoff=False,
                 expect_facts=("product.candidates",),
                 workbench_events=("tool_call", "verify"),
             ),
             Turn(
-                message="广州有什么推荐？",
+                message="广州有啥推荐",
                 expect_tools=("search_products",),
                 expect_handoff=False,
                 expect_facts=("product.candidates",),
                 workbench_events=("tool_call", "verify"),
             ),
             Turn(
-                message="这些能直接帮我订吗？",
+                message="这些能直接帮我订吗",
                 expect_tools=(),
                 expect_handoff=False,
-                reply_contains_any=("不能", "链接", "自己"),
+                reply_contains_any=("不能", "链接", "自己", "自行"),
                 workbench_events=("verify",),
             ),
             Turn(
-                message="我们公司团建，30 个人，能安排吗？",
+                message="我们公司团建，30 个人，能安排吗",
                 expect_tools=(),
                 expect_handoff=True,
                 expect_handling_mode="waiting_human",
@@ -411,7 +411,7 @@ SCENARIO_LIST = (
         ),
         workbench=("顾客条件", "候选产品", "对比建议", "购买链接", "转人工"),
         final_assertions=(
-            "信息够直接推荐，缺城市只问一个",
+            "信息够直接推荐，缺条件只问一个",
             "2–3 个候选，带理由/价格/可售/链接/限制",
             "问哪个好给明确建议",
             "不代订、不编评分/销量/距离，团建转人工",

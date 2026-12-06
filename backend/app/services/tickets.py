@@ -20,7 +20,6 @@ from ..models import (
     User,
 )
 from .rules import RefundQuote
-from .signals import reevaluate_session
 
 OPEN_STATUSES = ("new", "in_review", "evidence_needed", "escalated", "refund_pending")
 
@@ -534,18 +533,22 @@ def transition_ticket(
         )
 
     role = actor.role if actor else "system"
-    if action in ("approve", "reject") and ticket.status == "escalated" and role != "supervisor":
+    if (
+        action in ("approve", "reject")
+        and ticket.status == "escalated"
+        and role not in ("supervisor", "developer")
+    ):
         raise HTTPException(status_code=403, detail="升级工单只能由主管批准或拒绝")
     if action in ("request_evidence", "evidence_provided", "escalate"):
-        if role not in ("agent", "supervisor", "system"):
+        if role not in ("agent", "supervisor", "developer", "system"):
             raise HTTPException(status_code=403, detail="没有权限处理工单")
     if action in ("bot_escalate", "bot_request_evidence", "bot_withdraw") and role != "system":
         raise HTTPException(status_code=403, detail="bot 建单转换只允许系统执行")
     if action in ("open", "approve", "reject", "execute", "close"):
-        if role not in ("agent", "supervisor"):
+        if role not in ("agent", "supervisor", "developer"):
             raise HTTPException(status_code=403, detail="没有权限处理工单")
     # 关闭规则（缺口 #10）：非当前处理人不能关闭，主管可越过。
-    if action == "close" and actor and actor.role != "supervisor":
+    if action == "close" and actor and actor.role not in ("supervisor", "developer"):
         if ticket.assignee_id is not None and ticket.assignee_id != actor.id:
             raise HTTPException(status_code=403, detail="只能由工单处理人关闭；如需他人处理请先转主管")
     # 批准门禁（任务 2.6）：blocked 为真时服务端拒绝批准；judge_status 不参与门禁，仅展示。
@@ -737,6 +740,8 @@ def transition_ticket(
     # 工单状态变更后重算观察信号（如工单被驳回）；失败不阻断工单流转。
     if ticket.session_id:
         try:
+            from .signals import reevaluate_session
+
             reevaluate_session(db, ticket.session_id)
         except Exception:  # noqa: BLE001 - 信号评估失败不影响工单流转
             pass

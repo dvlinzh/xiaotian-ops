@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import json
 from types import SimpleNamespace
 
 import pytest
 
 from app.agent.llm import ModelNotConfigured
 from app.eval_engine import judges
-from app.eval_engine.contracts import CRITERIA_VERSION, LEVELS, RULE_SPECS
+from app.eval_engine.contracts import CRITERIA_VERSION, LEVELS, VISIBLE_RULE_KEYS
 from app.models import (
     EvalDataset,
     EvalEvaluator,
@@ -23,13 +24,21 @@ from app.security import create_access_token
 def users(db):
     """直接签 token，跳过 bcrypt 登录校验（测的是评估器接口，不是登录）。"""
     agent = User(
-        email="agent@test.local", password_hash="", name="小周", role="agent", status="online"
+        employee_no="2000001",
+        email="agent@test.local",
+        password_hash="",
+        name="小周",
+        role="agent",
+        permissions=json.dumps({"evaluation": "view"}),
+        status="online",
     )
     supervisor = User(
+        employee_no="2000002",
         email="supervisor@test.local",
         password_hash="",
         name="林主管",
         role="supervisor",
+        permissions=json.dumps({"evaluation": "edit"}),
         status="online",
     )
     db.add_all([agent, supervisor])
@@ -117,9 +126,6 @@ def _example(db, **overrides) -> EvalExample:
         "goal": "",
         "input_payload": {"history": [], "message": "能退吗"},
         "expected_output": {
-            "should_do": [],
-            "reply_points": [],
-            "boundaries": [],
             "must_use": ["get_order"],
             "must_not_use": [],
             "reference": "",
@@ -139,13 +145,12 @@ def test_list_requires_login(client):
     assert client.get("/api/eval/evaluators").status_code == 401
 
 
-def test_list_returns_rule_keys_dimensions_levels(client, agent_headers):
-    response = client.get("/api/eval/evaluators", headers=agent_headers)
+def test_list_returns_rule_keys_dimensions_levels(client, supervisor_headers):
+    response = client.get("/api/eval/evaluators", headers=supervisor_headers)
     assert response.status_code == 200
     body = response.json()
     assert body["evaluators"] == []
-    assert len(body["rule_keys"]) == 11
-    assert {item["key"] for item in body["rule_keys"]} == set(RULE_SPECS)
+    assert [item["key"] for item in body["rule_keys"]] == list(VISIBLE_RULE_KEYS)
     rule = body["rule_keys"][0]
     assert set(rule) == {"key", "name", "dimension", "level", "critical"}
     assert body["dimensions"] == [
@@ -215,7 +220,7 @@ def test_create_llm_judge_keeps_criteria_fields(client, supervisor_headers, data
     ("payload", "status", "detail_part"),
     [
         (_code_payload(type="unknown"), 400, "类型"),
-        (_code_payload(feedback_key="  "), 400, "反馈键"),
+        (_code_payload(feedback_key="  "), 400, "指标"),
         (_code_payload(feedback_key="human_score"), 400, "human_"),
         (_code_payload(code_key="rule_not_exists"), 400, "内置规则"),
         (_code_payload(code_key=""), 400, "内置规则"),
@@ -246,7 +251,7 @@ def test_create_validation(
 
 
 def test_create_feedback_key_allows_chinese_and_arbitrary(client, supervisor_headers, datasets):
-    # 反馈键放开：中文与任意文本都能当记账科目，不再强制 eval_ 前缀。
+    # 指标放开：中文与任意文本都能当记账科目，不再强制 eval_ 前缀。
     first = _create(client, supervisor_headers, _code_payload(feedback_key="退款完整性"))
     second = _create(
         client,
@@ -258,7 +263,7 @@ def test_create_feedback_key_allows_chinese_and_arbitrary(client, supervisor_hea
 
 
 def test_create_duplicate_feedback_key_conflict(client, supervisor_headers, datasets):
-    # 反馈键全局唯一（一评估器一键，LangSmith 口径）：重复直接 409。
+    # 指标全局唯一（一评估器一键，LangSmith 口径）：重复直接 409。
     _create(client, supervisor_headers, _code_payload(feedback_key="退款完整性"))
     response = client.post(
         "/api/eval/evaluators",
@@ -268,7 +273,7 @@ def test_create_duplicate_feedback_key_conflict(client, supervisor_headers, data
         headers=supervisor_headers,
     )
     assert response.status_code == 409, response.text
-    assert "反馈键已被评估器" in response.json()["detail"]
+    assert "指标已被评估器" in response.json()["detail"]
 
 
 # --- 详情 / 编辑 ---
@@ -344,7 +349,7 @@ def test_patch_feedback_key_duplicate_conflict(client, supervisor_headers, datas
         headers=supervisor_headers,
     )
     assert response.status_code == 409, response.text
-    assert "反馈键已被评估器" in response.json()["detail"]
+    assert "指标已被评估器" in response.json()["detail"]
 
 
 def test_dataset_ids_round_trip(client, supervisor_headers, datasets):
@@ -606,19 +611,19 @@ def test_agent_cannot_write(client, agent_headers, supervisor_headers, datasets)
     )
 
 
-def test_agent_can_read_and_preview(client, agent_headers, supervisor_headers, datasets):
+def test_agent_cannot_read_or_preview(client, agent_headers, supervisor_headers, datasets):
+    """评估器管理接口限主管；客服只保留运行测试的入口。"""
     created = _create(client, supervisor_headers, _code_payload())
     assert (
-        client.get("/api/eval/evaluators", headers=agent_headers).status_code == 200
+        client.get("/api/eval/evaluators", headers=agent_headers).status_code == 403
     )
     assert (
         client.get(f"/api/eval/evaluators/{created['id']}", headers=agent_headers).status_code
-        == 200
+        == 403
     )
     preview = client.post(
         f"/api/eval/evaluators/{created['id']}/preview",
         json={"reply": "我们保证退款，明天到账。"},
         headers=agent_headers,
     )
-    assert preview.status_code == 200
-    assert preview.json()["value"] == "不通过"
+    assert preview.status_code == 403

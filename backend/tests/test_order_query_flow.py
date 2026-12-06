@@ -654,7 +654,7 @@ def test_order_no_only_replies_status_and_travel_time(db, seeded):
 
 
 def test_route_fast_is_forced_slow(db, seeded):
-    """routing spec：本变更不接线 fast，模型给 fast 也必须强制降级为 slow。"""
+    """订单消息即使模型判 fast，也因低风险白名单/越界前置强制降级为 slow。"""
     order = seeded.order_full
     result, _fake = run_turn(
         db,

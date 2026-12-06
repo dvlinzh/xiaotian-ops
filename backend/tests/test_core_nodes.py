@@ -14,6 +14,7 @@ import pytest
 from app.agent import persona
 from app.agent.core import nodes, sops
 from app.agent.core.llm_config import NodeDisabled
+from app.config import settings
 from app.models import (
     AgentEvent,
     ChatSession,
@@ -288,7 +289,8 @@ def test_safety_disabled_semantics_passes_with_audit(db):
 # --- route ---
 
 
-def test_route_forces_slow_even_when_model_says_fast(db):
+def test_route_fast_when_enabled_and_low_risk(db, monkeypatch):
+    monkeypatch.setattr(settings, "fast_path_enabled", True)
     fast = _json(
         {
             "route": "fast",
@@ -299,13 +301,51 @@ def test_route_forces_slow_even_when_model_says_fast(db):
         }
     )
     state = nodes.route_node(_state(db, "S-r", "营业时间？"), db, FakeModel({"route": [fast]}))
-    assert state["route"] == "slow"
-    assert state["route_assessment"]["forced_slow"] is True
+    assert state["route"] == "fast"
+    assert state["route_assessment"]["forced_slow"] is False
     assert state["route_assessment"]["doc_query"] == "营业时间"
     event = db.query(AgentEvent).filter(AgentEvent.type == "route_decision").one()
-    assert event.payload["route"] == "slow"
-    assert event.payload["forced_slow"] is True
+    assert event.payload["route"] == "fast"
+    assert event.payload["forced_slow"] is False
     assert event.payload["doc_query"] == "营业时间"
+
+
+def test_route_falls_back_when_fast_path_disabled(db, monkeypatch):
+    monkeypatch.setattr(settings, "fast_path_enabled", False)
+    fast = _json(
+        {
+            "route": "fast",
+            "confidence": 0.95,
+            "reason": "文档可答",
+            "risk_flags": [],
+            "doc_query": "营业时间",
+        }
+    )
+    state = nodes.route_node(_state(db, "S-r-off", "营业时间？"), db, FakeModel({"route": [fast]}))
+    assert state["route"] == "slow"
+    assert state["route_assessment"]["forced_slow"] is True
+    assert state["route_assessment"]["enabled"] is False
+
+
+def test_route_keeps_order_message_on_slow_path(db, monkeypatch):
+    monkeypatch.setattr(settings, "fast_path_enabled", True)
+    fast = _json(
+        {
+            "route": "fast",
+            "confidence": 0.95,
+            "reason": "文档可答",
+            "risk_flags": [],
+            "doc_query": "营业时间",
+        }
+    )
+    state = nodes.route_node(
+        _state(db, "S-r-order", "营业时间？顺便查订单 8821"),
+        db,
+        FakeModel({"route": [fast]}),
+    )
+    assert state["route"] == "slow"
+    assert state["route_assessment"]["forced_slow"] is True
+    assert state["route_assessment"]["topic_ok"] is False
 
 
 def test_route_invalid_or_failed_stays_slow(db):
@@ -386,7 +426,7 @@ def test_think_invalid_json_hands_off(db):
     state = nodes.think_node(
         _state(db, "S-bad", "查订单"),
         db,
-        FakeModel({"think": ["不是 JSON", "还不是 JSON"]}),
+        FakeModel({"think": ["不是 JSON", "还不是 JSON", "仍然不是 JSON"]}),
     )
     assert state["think_decision"] == "handoff"
     assert state["handoff_reason"] == "invalid_think"
@@ -632,14 +672,22 @@ def test_think_reply_requires_ready_and_plan_complete(db):
             reply_intent={"order_no": "8821", "fields": ["order.status"]},
         ),
     ]
-    for index, raw in enumerate(cases):
+    for index in (0, 1):
         state = nodes.think_node(
             _state(db, f"S-ready{index}", "查订单 8821", task_id=task.id),
             db,
-            FakeModel({"think": [raw]}),
+            FakeModel({"think": [cases[index]]}),
         )
         assert state["think_decision"] == "handoff", index
         assert state["handoff_reason"] == "invalid_think", index
+
+    state = nodes.think_node(
+        _state(db, "S-ready2", "查订单 8821", task_id=task.id),
+        db,
+        FakeModel({"think": [cases[2]]}),
+    )
+    assert state["think_decision"] == "reply"
+    assert state.get("handoff_reason") is None
 
 
 def test_think_presale_reply_may_skip_readonly_plan_steps(db):
@@ -835,13 +883,15 @@ def test_think_reply_without_valid_reply_intent_hands_off(db):
     ]
     for index, raw in enumerate(cases):
         message = json.dumps(raw, ensure_ascii=False)
+        # 语义不合契约可能触发多次重试，统一准备 3 份输出。
+        responses = [message] * 3
         state = nodes.think_node(
             _state(db, f"S-rb{index}", "查订单 8821", task_id=task.id),
             db,
-            FakeModel({"think": [message]}),
+            FakeModel({"think": responses}),
         )
         assert state["think_decision"] == "handoff", raw
-        assert state["handoff_reason"] == "invalid_think", raw
+        assert state.get("handoff_reason") == "invalid_think", raw
 
 
 def test_think_reply_forced_handoff_after_customer_source_or_fact_problem(db):
@@ -1495,7 +1545,7 @@ def test_think_after_act_reads_observations_and_can_reply(db, seeded):
     assert after_think["ready_to_reply"] is True
 
 
-def test_think_reply_blocked_until_plan_complete(db):
+def test_think_reply_may_skip_remaining_readonly_plan_steps(db):
     task = cs.create_task(db, "S-loop3", "order_query")
     db.flush()
     fake = FakeModel(
@@ -1512,8 +1562,8 @@ def test_think_reply_blocked_until_plan_complete(db):
     state = nodes.think_node(
         _state(db, "S-loop3", "查订单 8821", task_id=task.id), db, fake
     )
-    assert state["think_decision"] == "handoff"
-    assert state["handoff_reason"] == "invalid_think"
+    assert state["think_decision"] == "reply"
+    assert state.get("handoff_reason") is None
 
 
 def test_think_after_tool_failure_redirects_to_ask(db):

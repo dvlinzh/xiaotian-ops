@@ -1,9 +1,13 @@
 from __future__ import annotations
 
+import logging
+
 from sqlalchemy.orm import Session
 
 from ..config import settings
 from ..models import AgentTrace
+
+logger = logging.getLogger(__name__)
 
 
 def record_trace(
@@ -47,7 +51,7 @@ def record_trace(
 
         reevaluate_session(db, session_id)
     except Exception:  # noqa: BLE001 - 信号评估失败不影响 trace 落库
-        pass
+        logger.exception("信号评估失败：session=%s", session_id)
     return trace
 
 

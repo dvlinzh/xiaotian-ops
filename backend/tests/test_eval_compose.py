@@ -1,4 +1,4 @@
-"""轮内合成的单测：按 feedback.value 合成——错误 > 不通过 > 不确定 > 全通过。"""
+"""轮内合成的单测：按 feedback.value 合成——错误 > 不通过 > 不确定 > 全通过；跳过不计分。"""
 
 from __future__ import annotations
 
@@ -32,12 +32,16 @@ def _feedback(
     critical_hit: bool = False,
     feedback_key: str = "eval_x",
     evaluator_id: str = "ev-1",
+    level: str = "assert",
+    skipped: bool = False,
 ) -> dict:
     return {
         "value": value,
         "comment": "",
         "checks": checks or [],
+        "level": level,
         "critical_hit": critical_hit,
+        "skipped": skipped,
         "dimension": "",
         "feedback_key": feedback_key,
         "evaluator_id": evaluator_id,
@@ -128,7 +132,50 @@ def test_all_pass_is_pass():
     assert result["critical_hit"] is False
 
 
-# --- ⑤ 没有反馈 → 错误 ---
+# --- ⑤ 跳过：这一轮没参与，不计分也不影响结论 ---
+
+
+def test_all_skipped_is_skip():
+    result = compose_round(
+        [
+            _feedback("通过", skipped=True),
+            _feedback("通过", skipped=True, feedback_key="eval_judge"),
+        ]
+    )
+    assert result["verdict"] == "跳过"
+
+
+def test_skipped_does_not_poison_pass():
+    result = compose_round(
+        [
+            _feedback("通过", checks=[_check("pass")]),
+            _feedback("通过", skipped=True, feedback_key="eval_judge"),
+        ]
+    )
+    assert result["verdict"] == "通过"
+
+
+def test_skipped_does_not_hide_fail():
+    result = compose_round(
+        [
+            _feedback("不通过", checks=[_check("fail")]),
+            _feedback("通过", skipped=True, feedback_key="eval_judge"),
+        ]
+    )
+    assert result["verdict"] == "不通过"
+
+
+def test_skipped_does_not_hide_unsure():
+    result = compose_round(
+        [
+            _feedback("不确定"),
+            _feedback("通过", skipped=True, feedback_key="eval_judge"),
+        ]
+    )
+    assert result["verdict"] == "不确定"
+
+
+# --- ⑥ 没有反馈 → 错误 ---
 
 
 def test_no_feedbacks_is_error():
@@ -148,6 +195,45 @@ def test_judge_feedback_with_empty_checks_passes():
     result = compose_round([_feedback("通过"), _feedback("通过", feedback_key="eval_judge")])
     assert result["verdict"] == "通过"
     assert result["checks"] == []
+
+
+# --- 记录项（metric）：只记录，不影响通过 ---
+
+
+def test_metric_fail_does_not_change_verdict():
+    result = compose_round(
+        [
+            _feedback("通过", feedback_key="eval_requirement"),
+            _feedback("不通过", feedback_key="eval_tone", level="metric"),
+        ]
+    )
+    assert result["verdict"] == "通过"
+
+
+def test_metric_critical_hit_is_ignored():
+    result = compose_round(
+        [
+            _feedback("通过", feedback_key="eval_requirement"),
+            _feedback(
+                "不通过",
+                feedback_key="eval_tone",
+                level="metric",
+                critical_hit=True,
+            ),
+        ]
+    )
+    assert result["verdict"] == "通过"
+    assert result["critical_hit"] is False
+
+
+def test_only_metric_feedbacks_is_error():
+    result = compose_round(
+        [
+            _feedback("通过", feedback_key="eval_tone", level="metric"),
+            _feedback("不通过", feedback_key="eval_intent", level="metric"),
+        ]
+    )
+    assert result["verdict"] == "错误"
 
 
 # --- checks 带上归属，全保留 ---

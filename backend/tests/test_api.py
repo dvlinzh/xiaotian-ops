@@ -23,9 +23,9 @@ def client(db):
         app.dependency_overrides.clear()
 
 
-def _auth(client, email, password="demo1234"):
+def _auth(client, employee_no="1000000", password="demo1234"):
     response = client.post(
-        "/api/auth/login", json={"email": email, "password": password}
+        "/api/auth/login", json={"employee_no": employee_no, "password": password}
     )
     assert response.status_code == 200, response.text
     return {"Authorization": f"Bearer {response.json()['access_token']}"}
@@ -105,13 +105,15 @@ def test_chat_exposes_task_and_traces(client, seeded, monkeypatch):
 
     monkeypatch.setattr(core_graph, "complete_for", fake_complete)
 
-    chat = client.post("/api/chat", json={"message": "帮我查一下订单 8821"})
+    headers = _auth(client, "1000000")
+    chat = client.post(
+        "/api/chat", json={"message": "帮我查一下订单 8821"}, headers=headers
+    )
     assert chat.status_code == 200, chat.text
     data = chat.json()
     assert data["scenario"] == "order_query"
     assert data["task_id"] is not None
 
-    headers = _auth(client, "agent@test.local")
     traces = client.get(
         f"/api/conversations/{data['session_id']}/traces", headers=headers
     )
@@ -125,7 +127,7 @@ def test_chat_exposes_task_and_traces(client, seeded, monkeypatch):
 def test_login_success_and_failure(client, seeded):
     response = client.post(
         "/api/auth/login",
-        json={"email": "agent@test.local", "password": "demo1234"},
+        json={"employee_no": "1000000", "password": "demo1234"},
     )
     assert response.status_code == 200
     body = response.json()
@@ -134,7 +136,7 @@ def test_login_success_and_failure(client, seeded):
 
     bad = client.post(
         "/api/auth/login",
-        json={"email": "agent@test.local", "password": "wrong"},
+        json={"employee_no": "1000000", "password": "wrong"},
     )
     assert bad.status_code == 401
 
@@ -156,7 +158,7 @@ def test_agent_can_list_and_read_ticket(client, db, seeded):
         summary="顾客想退票",
     )
     db.commit()
-    headers = _auth(client, "agent@test.local")
+    headers = _auth(client, "1000000")
 
     listing = client.get("/api/tickets", headers=headers)
     assert listing.status_code == 200
@@ -169,17 +171,13 @@ def test_agent_can_list_and_read_ticket(client, db, seeded):
 
 
 def test_agent_cannot_access_model_settings(client, seeded):
-    headers = _auth(client, "agent@test.local")
+    headers = _auth(client, "1000000")
     assert client.get("/api/settings/model", headers=headers).status_code == 403
 
 
-def test_supervisor_can_read_model_settings(client, seeded):
-    headers = _auth(client, "supervisor@test.local")
-    response = client.get("/api/settings/model", headers=headers)
-    assert response.status_code == 200
-    body = response.json()
-    assert "api_key_last4" in body
-    assert "api_key" not in body
+def test_supervisor_cannot_access_model_settings(client, seeded):
+    headers = _auth(client, "1000001")
+    assert client.get("/api/settings/model", headers=headers).status_code == 403
 
 
 def test_ticket_action_permissions(client, db, seeded):
@@ -195,7 +193,7 @@ def test_ticket_action_permissions(client, db, seeded):
         summary="顾客想退票",
     )
     db.commit()
-    headers = _auth(client, "agent@test.local")
+    headers = _auth(client, "1000000")
 
     # 分配后工单保持 new；客服打开后才进入 in_review
     opened = client.post(
@@ -239,7 +237,7 @@ def test_blocked_ticket_cannot_be_approved_via_api(client, db, seeded):
     ticket.blocked = True
     ticket.blocked_reasons = [{"fact": "订单 9999", "source_ref": "order_no", "reason": "事实与订单字段 order_no 不一致"}]
     db.commit()
-    headers = _auth(client, "agent@test.local")
+    headers = _auth(client, "1000000")
 
     client.post(
         f"/api/tickets/{ticket.id}/actions", headers=headers, json={"action": "open"}
@@ -283,6 +281,7 @@ def test_customer_uploads_evidence_and_agent_downloads(
     png = b"\x89PNG\r\n\x1a\n" + b"0" * 32
     upload = client.post(
         "/api/chat/S-evi/evidence",
+        headers=_auth(client, "1000000"),
         files={"file": ("就诊记录.png", png, "image/png")},
     )
     assert upload.status_code == 200, upload.text
@@ -294,7 +293,7 @@ def test_customer_uploads_evidence_and_agent_downloads(
     assert ticket.status == "in_review"
     assert ticket.evidence_items[0]["file_name"] == "就诊记录.png"
 
-    headers = _auth(client, "agent@test.local")
+    headers = _auth(client, "1000000")
     download = client.get(
         f"/api/tickets/{ticket.id}/evidence/{body['file_id']}", headers=headers
     )
@@ -328,6 +327,7 @@ def test_evidence_upload_rejects_bad_type(client, db, seeded, tmp_path, monkeypa
     db.commit()
     response = client.post(
         "/api/chat/S-evi-bad/evidence",
+        headers=_auth(client, "1000000"),
         files={"file": ("notes.txt", b"plain text", "text/plain")},
     )
     assert response.status_code == 400
@@ -366,6 +366,7 @@ def test_evidence_upload_rejects_oversized_file(
 
     response = client.post(
         "/api/chat/S-evi-too-large/evidence",
+        headers=_auth(client, "1000000"),
         files={"file": ("record.png", b"\x89PNG\r\n\x1a\n0", "image/png")},
     )
     assert response.status_code == 400
@@ -403,6 +404,7 @@ def test_closed_conversation_rejects_evidence_upload(client, db, seeded, tmp_pat
 
     response = client.post(
         "/api/chat/S-evi-closed/evidence",
+        headers=_auth(client, "1000000"),
         files={"file": ("record.png", b"\x89PNG\r\n\x1a\n", "image/png")},
     )
     assert response.status_code == 409
@@ -440,12 +442,15 @@ def test_evidence_commit_failure_does_not_leak_exception(
     )
     db.commit()
 
+    headers = _auth(client, "1000000")
+
     def fail_commit():
         raise RuntimeError("secret database detail")
 
     monkeypatch.setattr(db, "commit", fail_commit)
     response = client.post(
         "/api/chat/S-evidence-commit/evidence",
+        headers=headers,
         files={"file": ("record.png", b"\x89PNG\r\n", "image/png")},
     )
     assert response.status_code == 500
@@ -466,7 +471,7 @@ def test_ticket_action_failure_does_not_leak_exception(client, db, seeded, monke
         intent="refund",
     )
     db.commit()
-    headers = _auth(client, "agent@test.local")
+    headers = _auth(client, "1000000")
 
     def fail_commit():
         raise RuntimeError("secret SQL statement")
@@ -482,16 +487,17 @@ def test_ticket_action_failure_does_not_leak_exception(client, db, seeded, monke
     assert "secret" not in response.text
 
 
-def test_evidence_upload_requires_open_ticket(client):
+def test_evidence_upload_requires_open_ticket(client, seeded):
     response = client.post(
         "/api/chat/S-no-ticket/evidence",
+        headers=_auth(client, "1000000"),
         files={"file": ("a.png", b"\x89PNG", "image/png")},
     )
     assert response.status_code == 404
 
 
 def test_agent_can_update_online_status(client, seeded):
-    headers = _auth(client, "agent@test.local")
+    headers = _auth(client, "1000000")
     busy = client.patch("/api/auth/status", headers=headers, json={"status": "busy"})
     assert busy.status_code == 200
     assert busy.json()["status"] == "busy"
@@ -506,7 +512,7 @@ def test_agent_can_update_online_status(client, seeded):
 
 
 def test_manual_ticket_creation(client, db, seeded):
-    headers = _auth(client, "agent@test.local")
+    headers = _auth(client, "1000000")
     response = client.post(
         "/api/tickets/manual",
         headers=headers,

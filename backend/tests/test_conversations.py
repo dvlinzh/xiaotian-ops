@@ -20,14 +20,15 @@ from app.models import (
 
 pytestmark = pytest.mark.usefixtures("deterministic_replies")
 from app.security import hash_password
+from app.permissions import defaults_for
 from app.services import conversations as svc
 from app.services.rules import quote_refund
 from app.services.tickets import create_ticket, transition_ticket
 
 
-def _auth(client, email, password="demo1234"):
+def _auth(client, employee_no, password="demo1234"):
     response = client.post(
-        "/api/auth/login", json={"email": email, "password": password}
+        "/api/auth/login", json={"employee_no": employee_no, "password": password}
     )
     assert response.status_code == 200, response.text
     return {"Authorization": f"Bearer {response.json()['access_token']}"}
@@ -60,7 +61,7 @@ def _session_with_ticket(db, seeded, session_id="S-conv-1"):
 
 def test_conversation_list_and_detail(client, db, seeded):
     session, ticket = _session_with_ticket(db, seeded)
-    headers = _auth(client, "agent@test.local")
+    headers = _auth(client, "1000000")
 
     listing = client.get("/api/conversations?scope=mine", headers=headers)
     assert listing.status_code == 200, listing.text
@@ -86,16 +87,18 @@ def test_conversation_permissions(client, db, seeded):
     session, _ = _session_with_ticket(db, seeded)
     other = User(
         email="agent2@test.local",
+        employee_no="1000002",
         password_hash=hash_password("demo1234"),
         name="小陈",
         role="agent",
         status="online",
+        permissions=json.dumps(defaults_for("agent"), ensure_ascii=False),
     )
     db.add(other)
     db.commit()
 
     assert client.get(f"/api/conversations/{session.session_id}").status_code == 401
-    other_headers = _auth(client, "agent2@test.local")
+    other_headers = _auth(client, "1000002")
     assert (
         client.get(f"/api/conversations/{session.session_id}", headers=other_headers).status_code
         == 403
@@ -110,6 +113,7 @@ def test_conversation_permissions(client, db, seeded):
 
     customer = User(
         email="customer@test.local",
+        employee_no="1000003",
         password_hash=hash_password("demo1234"),
         name="顾客",
         role="customer",
@@ -117,7 +121,7 @@ def test_conversation_permissions(client, db, seeded):
     )
     db.add(customer)
     db.commit()
-    customer_headers = _auth(client, "customer@test.local")
+    customer_headers = _auth(client, "1000003")
     assert (
         client.get("/api/conversations?scope=all", headers=customer_headers).status_code
         == 403
@@ -132,7 +136,7 @@ def test_conversation_permissions(client, db, seeded):
 
 def test_takeover_handback_and_message(client, db, seeded):
     session, ticket = _session_with_ticket(db, seeded)
-    headers = _auth(client, "agent@test.local")
+    headers = _auth(client, "1000000")
 
     takeover = client.post(
         f"/api/conversations/{session.session_id}/takeover", headers=headers
@@ -154,7 +158,7 @@ def test_takeover_handback_and_message(client, db, seeded):
     db.expire_all()
     assert db.get(Ticket, ticket.id).first_responded_at is not None
 
-    poll = client.get(f"/api/chat/{session.session_id}")
+    poll = client.get(f"/api/chat/{session.session_id}", headers=headers)
     assert poll.status_code == 200
     assert poll.json()["handling_mode"] == "human"
     assert poll.json()["messages"][-1]["content"] == "我在，您把就诊记录发我。"
@@ -168,7 +172,7 @@ def test_takeover_handback_and_message(client, db, seeded):
 
 def test_message_requires_human_and_owner(client, db, seeded):
     session, _ = _session_with_ticket(db, seeded)
-    headers = _auth(client, "agent@test.local")
+    headers = _auth(client, "1000000")
     response = client.post(
         f"/api/conversations/{session.session_id}/messages",
         headers=headers,
@@ -181,14 +185,16 @@ def test_reassign_syncs_ordinary_ticket_but_keeps_escalated(client, db, seeded):
     session, ticket = _session_with_ticket(db, seeded)
     other = User(
         email="agent2@test.local",
+        employee_no="1000002",
         password_hash=hash_password("demo1234"),
         name="小陈",
         role="agent",
         status="online",
+        permissions=json.dumps(defaults_for("agent"), ensure_ascii=False),
     )
     db.add(other)
     db.commit()
-    supervisor_headers = _auth(client, "supervisor@test.local")
+    supervisor_headers = _auth(client, "1000001")
 
     other.status = "away"
     db.commit()
@@ -238,7 +244,7 @@ def test_reassign_syncs_ordinary_ticket_but_keeps_escalated(client, db, seeded):
 
 def test_close_and_reopen(client, db, seeded):
     session, _ = _session_with_ticket(db, seeded)
-    headers = _auth(client, "agent@test.local")
+    headers = _auth(client, "1000000")
     closed = client.post(
         f"/api/conversations/{session.session_id}/close",
         headers=headers,
@@ -258,7 +264,7 @@ def test_close_accepts_silent_timeout_reason(client, db, seeded):
     """手动关闭与静默超时自动关闭同口径：customer_silent 也能关，审计写中文。"""
     session = svc.create_session(db, "S-close-silent")
     db.commit()
-    headers = _auth(client, "agent@test.local")
+    headers = _auth(client, "1000000")
     closed = client.post(
         f"/api/conversations/{session.session_id}/close",
         headers=headers,
@@ -378,7 +384,7 @@ def test_handback_allows_escalated_ticket(client, db, seeded):
     session.handling_mode = "human"
     ticket.status = "escalated"
     db.commit()
-    headers = _auth(client, "agent@test.local")
+    headers = _auth(client, "1000000")
 
     response = client.post(
         f"/api/conversations/{session.session_id}/handback", headers=headers
@@ -409,25 +415,39 @@ def test_waiting_overdue_is_reported_in_list_and_summary(client, db, seeded):
     session.waiting_since = datetime.utcnow() - timedelta(minutes=11)
     db.commit()
 
-    agent_headers = _auth(client, "agent@test.local")
+    agent_headers = _auth(client, "1000000")
     listing = client.get("/api/conversations?scope=mine", headers=agent_headers)
     assert listing.status_code == 200, listing.text
     item = listing.json()[0]
     assert item["overdue"] is True
     assert item["waiting_seconds"] >= 11 * 60
 
-    supervisor_headers = _auth(client, "supervisor@test.local")
+    supervisor_headers = _auth(client, "1000001")
     summary = client.get("/api/conversations/summary", headers=supervisor_headers)
     assert summary.status_code == 200, summary.text
     assert summary.json()["overdue"] >= 1
 
 
-def test_handback_rejects_fund_or_closed_ticket(client, db, seeded):
+def test_handback_allows_refunded_ticket(client, db, seeded):
     session, ticket = _session_with_ticket(db, seeded)
     session.handling_mode = "human"
     ticket.status = "refunded"
     db.commit()
-    headers = _auth(client, "agent@test.local")
+    headers = _auth(client, "1000000")
+
+    # 已退款可以交还：钱已落账，后续是出行建议与售后答疑。
+    response = client.post(
+        f"/api/conversations/{session.session_id}/handback", headers=headers
+    )
+    assert response.status_code == 200, response.text
+
+
+def test_handback_rejects_fund_or_closed_ticket(client, db, seeded):
+    session, ticket = _session_with_ticket(db, seeded)
+    session.handling_mode = "human"
+    ticket.status = "refund_pending"
+    db.commit()
+    headers = _auth(client, "1000000")
 
     response = client.post(
         f"/api/conversations/{session.session_id}/handback", headers=headers
@@ -438,8 +458,8 @@ def test_handback_rejects_fund_or_closed_ticket(client, db, seeded):
 
 def test_closed_conversation_is_read_only(client, db, seeded):
     session, _ = _session_with_ticket(db, seeded)
-    agent_headers = _auth(client, "agent@test.local")
-    supervisor_headers = _auth(client, "supervisor@test.local")
+    agent_headers = _auth(client, "1000000")
+    supervisor_headers = _auth(client, "1000001")
     assert (
         client.post(
             f"/api/conversations/{session.session_id}/close",
@@ -506,10 +526,12 @@ def test_new_conversations_are_load_balanced_by_open_sessions(db, seeded):
 def test_agent_can_claim_unassigned_conversation(client, db, seeded):
     other = User(
         email="agent-claim@test.local",
+        employee_no="1000004",
         password_hash=hash_password("demo1234"),
         name="小王",
         role="agent",
         status="online",
+        permissions=json.dumps(defaults_for("agent"), ensure_ascii=False),
     )
     db.add(other)
     db.flush()
@@ -521,7 +543,7 @@ def test_agent_can_claim_unassigned_conversation(client, db, seeded):
     )
     db.add(session)
     db.commit()
-    headers = _auth(client, "agent-claim@test.local")
+    headers = _auth(client, "1000004")
 
     response = client.post(
         f"/api/conversations/{session.session_id}/takeover",
@@ -533,7 +555,7 @@ def test_agent_can_claim_unassigned_conversation(client, db, seeded):
 
 def test_agent_message_and_events_include_actor_name(client, db, seeded):
     session, _ = _session_with_ticket(db, seeded)
-    headers = _auth(client, "agent@test.local")
+    headers = _auth(client, "1000000")
     assert (
         client.post(
             f"/api/conversations/{session.session_id}/takeover", headers=headers
@@ -563,8 +585,8 @@ def test_agent_message_and_events_include_actor_name(client, db, seeded):
 
 def test_takeover_after_supervisor_returns_409(client, db, seeded):
     session, _ = _session_with_ticket(db, seeded)
-    agent_headers = _auth(client, "agent@test.local")
-    supervisor_headers = _auth(client, "supervisor@test.local")
+    agent_headers = _auth(client, "1000000")
+    supervisor_headers = _auth(client, "1000001")
     assert (
         client.post(
             f"/api/conversations/{session.session_id}/takeover",
@@ -626,9 +648,9 @@ def test_handoff_sets_waiting_human(db, seeded, monkeypatch):
 
 def test_summary_supervisor_only(client, db, seeded):
     _session_with_ticket(db, seeded)
-    agent_headers = _auth(client, "agent@test.local")
+    agent_headers = _auth(client, "1000000")
     assert client.get("/api/conversations/summary", headers=agent_headers).status_code == 403
-    supervisor_headers = _auth(client, "supervisor@test.local")
+    supervisor_headers = _auth(client, "1000001")
     response = client.get("/api/conversations/summary", headers=supervisor_headers)
     assert response.status_code == 200
     assert response.json()["ai"] == 1
@@ -636,7 +658,7 @@ def test_summary_supervisor_only(client, db, seeded):
 
 def test_conversation_steps_are_template_generated(client, db, seeded):
     session, ticket = _session_with_ticket(db, seeded)
-    headers = _auth(client, "agent@test.local")
+    headers = _auth(client, "1000000")
 
     detail = client.get(
         f"/api/conversations/{session.session_id}", headers=headers
@@ -651,7 +673,7 @@ def test_conversation_steps_are_template_generated(client, db, seeded):
 def test_conversation_steps_without_ticket_start_with_intake(client, db, seeded):
     session = svc.create_session(db, "S-steps-intake")
     db.commit()
-    headers = _auth(client, "agent@test.local")
+    headers = _auth(client, "1000000")
 
     detail = client.get(
         f"/api/conversations/{session.session_id}", headers=headers
@@ -678,7 +700,7 @@ def test_conversation_steps_omit_rule_check_without_rule_lookup(
         intent="complaint",
     )
     db.commit()
-    headers = _auth(client, "agent@test.local")
+    headers = _auth(client, "1000000")
 
     detail = client.get(
         f"/api/conversations/{session.session_id}", headers=headers
@@ -694,7 +716,7 @@ def test_conversation_steps_mark_waiting_handoff(client, db, seeded):
     session.handling_mode = "waiting_human"
     session.waiting_since = datetime.utcnow()
     db.commit()
-    headers = _auth(client, "agent@test.local")
+    headers = _auth(client, "1000000")
 
     detail = client.get(
         f"/api/conversations/{session.session_id}", headers=headers
@@ -720,7 +742,7 @@ def test_zero_refund_with_evidence_uses_exception_copy(client, db, seeded):
         evidence_status="requested",
     )
     db.commit()
-    headers = _auth(client, "agent@test.local")
+    headers = _auth(client, "1000000")
 
     detail = client.get(
         f"/api/conversations/{session.session_id}", headers=headers
@@ -799,7 +821,7 @@ def test_wait_timeout_is_returned_from_config(client, db, seeded, monkeypatch):
     session.waiting_since = datetime.utcnow() - timedelta(minutes=4)
     db.commit()
     monkeypatch.setattr(settings, "conversation_wait_timeout_minutes", 5)
-    headers = _auth(client, "agent@test.local")
+    headers = _auth(client, "1000000")
 
     item = client.get(
         "/api/conversations?scope=mine", headers=headers
@@ -866,8 +888,8 @@ def test_conversation_actions_are_mirrored_to_ticket_audit(client, db, seeded):
     )
     db.add(other)
     db.commit()
-    agent_headers = _auth(client, "agent@test.local")
-    supervisor_headers = _auth(client, "supervisor@test.local")
+    agent_headers = _auth(client, "1000000")
+    supervisor_headers = _auth(client, "1000001")
 
     assert client.post(
         f"/api/conversations/{session.session_id}/takeover",
@@ -978,7 +1000,7 @@ def test_supplemental_session_resolves_linked_ticket_everywhere(
     )
     assert linked_list_item["order_no"] == seeded.order_no_refund.order_no
 
-    headers = _auth(client, "agent@test.local")
+    headers = _auth(client, "1000000")
     linked_ticket = client.get(
         f"/api/tickets/{ticket.id}",
         params={"session_id": second_session.session_id},
@@ -1005,6 +1027,7 @@ def test_supplemental_session_resolves_linked_ticket_everywhere(
 
     upload = client.post(
         f"/api/chat/{second_session.session_id}/evidence",
+        headers=_auth(client, "1000000"),
         files={"file": ("record.png", b"\x89PNG\r\n", "image/png")},
     )
     assert upload.status_code == 200, upload.text
@@ -1160,6 +1183,7 @@ def test_evidence_ticket_hands_off_before_upload(
 
     upload = client.post(
         f"/api/chat/{session_id}/evidence",
+        headers=_auth(client, "1000000"),
         files={"file": ("record.png", b"\x89PNG\r\n", "image/png")},
     )
     assert upload.status_code == 200, upload.text
@@ -1292,7 +1316,7 @@ def test_history_excludes_current_session_before_limit(db, seeded):
 
 def test_agent_message_retry_is_idempotent(client, db, seeded):
     session, ticket = _session_with_ticket(db, seeded, "S-idempotent-message")
-    headers = _auth(client, "agent@test.local")
+    headers = _auth(client, "1000000")
     assert client.post(
         f"/api/conversations/{session.session_id}/takeover",
         headers=headers,
@@ -1418,6 +1442,21 @@ def test_silent_close_closes_ai_session_after_outbound_timeout(db, seeded):
     from app.services.conversation_rules import sweep
 
     session = _outbound_session(db, "S-r5-ai")
+    sweep(db)
+    db.commit()
+    db.refresh(session)
+    assert session.handling_mode == "closed"
+    assert session.close_reason == "customer_silent"
+
+
+def test_silent_close_ignores_session_timestamp_drift(db, seeded):
+    """R5 回归：真实链路里 last_message_at 会比最后一条消息晚几毫秒，不能因此漏关。"""
+    from app.services.conversation_rules import sweep
+
+    session = _outbound_session(db, "S-r5-drift")
+    # 模拟真实写入顺序：消息先落库，会话时间戳随后刷新，于是比消息本身晚一点点。
+    session.last_message_at = datetime.utcnow()
+    db.commit()
     sweep(db)
     db.commit()
     db.refresh(session)

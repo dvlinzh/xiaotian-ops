@@ -2,8 +2,8 @@
 
 一个评估器 = 一组判据 + 一个裁判（模型裁判或内置规则），落库可复用，聚合轴是
 ``feedback_key``；评估器在单次测试向导的评估器页被勾选，另可挂载到数据集（默认判定组）。
-11 条内置规则与 6 个默认模型裁判的基线只在 ``eval_engine.contracts`` 里定义一份，
-这里只落库与校验。
+当前内置基线：3 条规则 + 7 个模型裁判；规则池与裁判基线只在
+``eval_engine.contracts`` 里定义一份，这里只落库与校验。
 
 接口（前端 api.ts / types.ts 已按此写死）::
 
@@ -35,6 +35,7 @@ from ..eval_engine.contracts import (
     RULE_NAMES,
     RULE_SPECS,
     LEVEL_ASSERT,
+    VISIBLE_RULE_KEYS,
 )
 from ..models import (
     EvalEvaluator,
@@ -69,11 +70,17 @@ class EvalEvaluatorIn(BaseModel):
     type: str = Field(min_length=1, max_length=20)
     feedback_key: str = Field(min_length=1, max_length=80)
     dimension: str = ""
+    level: str = LEVEL_ASSERT
+    critical: bool = False
     rubric: str = ""
     criteria: list[dict] = Field(default_factory=list)
     judge_model: str = ""
+    judge_model_profile_id: int | None = None
     judge_temperature: float = 0.0
     judge_max_tokens: int = 2500
+    judge_context_window: int | None = None
+    judge_top_k: int | None = None
+    judge_reasoning_effort: str | None = None
     few_shot: list[dict] = Field(default_factory=list)
     code_key: str = ""
     dataset_ids: list[str] = Field(default_factory=list)
@@ -87,11 +94,17 @@ class EvalEvaluatorPatch(BaseModel):
     type: str | None = None
     feedback_key: str | None = None
     dimension: str | None = None
+    level: str | None = None
+    critical: bool | None = None
     rubric: str | None = None
     criteria: list[dict] | None = None
     judge_model: str | None = None
+    judge_model_profile_id: int | None = None
     judge_temperature: float | None = None
     judge_max_tokens: int | None = None
+    judge_context_window: int | None = None
+    judge_top_k: int | None = None
+    judge_reasoning_effort: str | None = None
     few_shot: list[dict] | None = None
     code_key: str | None = None
     dataset_ids: list[str] | None = None
@@ -139,7 +152,8 @@ def _rule_keys() -> list[dict]:
             "level": spec["level"],
             "critical": bool(spec["critical"]),
         }
-        for key, spec in RULE_SPECS.items()
+        for key in VISIBLE_RULE_KEYS
+        for spec in (RULE_SPECS[key],)
     ]
 
 
@@ -152,11 +166,17 @@ def _evaluator_out(row: EvalEvaluator) -> dict:
         "type": row.type,
         "feedback_key": row.feedback_key,
         "dimension": row.dimension or "",
+        "level": row.level or LEVEL_ASSERT,
+        "critical": bool(row.critical),
         "rubric": row.rubric or "",
         "criteria": _criteria_out(row.criteria),
         "judge_model": row.judge_model or "",
+        "judge_model_profile_id": row.judge_model_profile_id,
         "judge_temperature": float(row.judge_temperature or 0.0),
         "judge_max_tokens": int(row.judge_max_tokens or 0),
+        "judge_context_window": row.judge_context_window,
+        "judge_top_k": row.judge_top_k,
+        "judge_reasoning_effort": row.judge_reasoning_effort,
         "few_shot": list(row.few_shot or []),
         "code_key": row.code_key or "",
         "dataset_ids": list(row.dataset_ids or []),
@@ -184,11 +204,17 @@ def _evaluator_payload(row: EvalEvaluator) -> dict:
         "type": row.type,
         "feedback_key": row.feedback_key,
         "dimension": row.dimension or "",
+        "level": row.level or LEVEL_ASSERT,
+        "critical": bool(row.critical),
         "rubric": row.rubric or "",
         "criteria": _criteria_out(row.criteria),
         "judge_model": row.judge_model or "",
+        "judge_model_profile_id": row.judge_model_profile_id,
         "judge_temperature": float(row.judge_temperature or 0.0),
         "judge_max_tokens": int(row.judge_max_tokens or 0),
+        "judge_context_window": row.judge_context_window,
+        "judge_top_k": row.judge_top_k,
+        "judge_reasoning_effort": row.judge_reasoning_effort,
         "few_shot": list(row.few_shot or []),
         "code_key": row.code_key or "",
     }
@@ -213,18 +239,25 @@ def _validate_name(raw: str) -> str:
     return value
 
 
+def _validate_level(raw: str) -> str:
+    value = str(raw or "").strip() or LEVEL_ASSERT
+    if value not in LEVELS:
+        raise HTTPException(status_code=400, detail="判定档位只能是 assert 或 metric")
+    return value
+
+
 def _validate_feedback_key(
     db: Session, raw: str, *, exclude_id: str | None = None
 ) -> str:
-    """反馈键 = 记账科目：允许中文、全局唯一、禁 human_ 前缀（一评估器一键）。"""
+    """指标 = 记账科目：允许中文、全局唯一、禁 human_ 前缀（一个评估器一个指标）。"""
     key = str(raw or "").strip()
     if not key:
-        raise HTTPException(status_code=400, detail="反馈键不能为空")
+        raise HTTPException(status_code=400, detail="指标不能为空")
     if len(key) > 80:
-        raise HTTPException(status_code=400, detail="反馈键不能超过 80 字")
+        raise HTTPException(status_code=400, detail="指标不能超过 80 字")
     if key.startswith(HUMAN_FEEDBACK_PREFIX):
         raise HTTPException(
-            status_code=400, detail="反馈键不能使用 human_ 前缀（那是人工评分项）"
+            status_code=400, detail="指标不能使用 human_ 前缀（那是人工评分项）"
         )
     query = db.query(EvalEvaluator).filter(EvalEvaluator.feedback_key == key)
     if exclude_id:
@@ -232,7 +265,7 @@ def _validate_feedback_key(
     conflict = query.first()
     if conflict is not None:
         raise HTTPException(
-            status_code=409, detail=f"反馈键已被评估器「{conflict.name}」使用"
+            status_code=409, detail=f"指标已被评估器「{conflict.name}」使用"
         )
     return key
 
@@ -242,12 +275,12 @@ def _validate_dataset_ids(raw: object) -> list[str]:
     if raw is None:
         return []
     if not isinstance(raw, list):
-        raise HTTPException(status_code=400, detail="挂载数据集必须是列表")
+        raise HTTPException(status_code=400, detail="挂载评测集必须是列表")
     result: list[str] = []
     for item in raw:
         dataset_id = str(item or "").strip()
         if not dataset_id:
-            raise HTTPException(status_code=400, detail="挂载数据集 id 不能为空")
+            raise HTTPException(status_code=400, detail="挂载评测集 id 不能为空")
         if dataset_id not in result:
             result.append(dataset_id)
     return result
@@ -299,7 +332,7 @@ def _validate_code_key(raw: str) -> str:
 @router.get("/evaluators")
 def list_evaluators(
     db: Session = Depends(get_db),
-    _user: User = Depends(require_roles("agent", "supervisor")),
+    _user: User = Depends(require_roles("supervisor")),
 ):
     """全部评估器（含停用的），附带规则键、维度、级别清单供编辑页下拉。"""
     rows = (
@@ -319,7 +352,7 @@ def list_evaluators(
 def get_evaluator(
     evaluator_id: str,
     db: Session = Depends(get_db),
-    _user: User = Depends(require_roles("agent", "supervisor")),
+    _user: User = Depends(require_roles("supervisor")),
 ):
     row = _get_evaluator(db, evaluator_id)
     return {"evaluator": _evaluator_out(row)}
@@ -344,6 +377,16 @@ def create_evaluator(
         criteria = []
         if not dimension:
             dimension = RULE_SPECS[code_key]["dimension"]
+    # code 评估器没显式传档位时跟随规则默认档；模型裁判默认门禁。
+    if "level" in payload.model_fields_set:
+        level = _validate_level(payload.level)
+    else:
+        level = RULE_SPECS[code_key]["level"] if code_key else LEVEL_ASSERT
+    if "critical" in payload.model_fields_set:
+        critical = bool(payload.critical)
+    else:
+        critical = bool(RULE_SPECS[code_key]["critical"]) if code_key else False
+    critical = critical and level == LEVEL_ASSERT
     evaluator = EvalEvaluator(
         id=f"ev-{uuid.uuid4().hex[:10]}",
         key=f"custom_{uuid.uuid4().hex[:8]}",
@@ -352,11 +395,17 @@ def create_evaluator(
         type=evaluator_type,
         feedback_key=feedback_key,
         dimension=dimension,
+        level=level,
+        critical=critical,
         rubric=payload.rubric.strip(),
         criteria=criteria,
         judge_model=payload.judge_model.strip(),
+        judge_model_profile_id=payload.judge_model_profile_id or None,
         judge_temperature=float(payload.judge_temperature),
         judge_max_tokens=int(payload.judge_max_tokens or 2500),
+        judge_context_window=payload.judge_context_window,
+        judge_top_k=payload.judge_top_k,
+        judge_reasoning_effort=(payload.judge_reasoning_effort or "").strip() or None,
         few_shot=list(payload.few_shot or []),
         code_key=code_key,
         dataset_ids=dataset_ids,
@@ -390,6 +439,10 @@ def update_evaluator(
         )
     if payload.dataset_ids is not None:
         row.dataset_ids = _validate_dataset_ids(payload.dataset_ids)
+    if payload.level is not None:
+        row.level = _validate_level(payload.level)
+    if payload.critical is not None:
+        row.critical = bool(payload.critical)
 
     evaluator_type = (
         _validate_type(payload.type) if payload.type is not None else row.type
@@ -420,21 +473,36 @@ def update_evaluator(
     row.code_key = code_key
     row.criteria = criteria
     row.dimension = dimension
+    if evaluator_type == "code" and payload.code_key is not None:
+        if payload.level is None:
+            row.level = RULE_SPECS[code_key]["level"]
+        if payload.critical is None:
+            row.critical = bool(RULE_SPECS[code_key]["critical"])
 
     if payload.rubric is not None:
         row.rubric = payload.rubric.strip()
     if payload.judge_model is not None:
         row.judge_model = payload.judge_model.strip()
+    if payload.judge_model_profile_id is not None:
+        row.judge_model_profile_id = payload.judge_model_profile_id or None
     if payload.judge_temperature is not None:
         row.judge_temperature = float(payload.judge_temperature)
     if payload.judge_max_tokens is not None:
         row.judge_max_tokens = int(payload.judge_max_tokens or 2500)
+    if payload.judge_context_window is not None:
+        row.judge_context_window = int(payload.judge_context_window) or None
+    if payload.judge_top_k is not None:
+        row.judge_top_k = int(payload.judge_top_k) or None
+    if payload.judge_reasoning_effort is not None:
+        row.judge_reasoning_effort = (payload.judge_reasoning_effort or "").strip() or None
     if payload.few_shot is not None:
         row.few_shot = list(payload.few_shot)
     if payload.enabled is not None:
         row.enabled = bool(payload.enabled)
     if payload.creator is not None:
         row.creator = payload.creator.strip()
+    if row.level != LEVEL_ASSERT:
+        row.critical = False
 
     row.version = int(row.version or 1) + 1
     db.commit()
@@ -460,6 +528,7 @@ def _preview_context(db: Session, payload: EvalPreviewIn) -> dict:
     history = list(payload.history or [])
     few_shot: list = []
     message = ""
+    goal = ""
     if payload.case_id:
         example = db.get(EvalExample, payload.case_id)
         if example is None:
@@ -470,10 +539,13 @@ def _preview_context(db: Session, payload: EvalPreviewIn) -> dict:
             history = list(input_payload.get("history") or [])
         message = str(input_payload.get("message") or "")
         few_shot = list(example.few_shot or [])
+        goal = str(example.goal or "")
     return {
         "reply": payload.reply or "",
         "history": history,
         "expected": expected,
+        "goal": goal,
+        "intent_info": {},
         "tool_events": list(payload.tool_events or []),
         "nodes": [],
         "model_calls": [],
@@ -488,7 +560,7 @@ def preview_evaluator(
     evaluator_id: str,
     payload: EvalPreviewIn,
     db: Session = Depends(get_db),
-    _user: User = Depends(require_roles("agent", "supervisor")),
+    _user: User = Depends(require_roles("supervisor")),
 ):
     """用一条示例试跑该评估器，返回逐条结论，不落库。"""
     if not payload.case_id and payload.reply is None:
@@ -519,7 +591,7 @@ def list_evaluator_feedbacks(
     evaluator_id: str,
     limit: int = 20,
     db: Session = Depends(get_db),
-    _user: User = Depends(require_roles("agent", "supervisor")),
+    _user: User = Depends(require_roles("supervisor")),
 ):
     """该评估器最近判过的轮次与结论（最新在前）。"""
     _get_evaluator(db, evaluator_id)

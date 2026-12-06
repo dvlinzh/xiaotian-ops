@@ -11,6 +11,7 @@ from datetime import datetime, timedelta
 
 from app.agent.graph import run_chat
 from app.demo import runner
+from app.main import app
 from app.models import (
     AgentTrace,
     ChatSession,
@@ -22,6 +23,7 @@ from app.models import (
     RefundRule,
     Ticket,
 )
+from app.security import get_current_user
 
 PHONE = "13800008821"
 TARGET_DATE = (datetime.now() + timedelta(days=5)).date().isoformat()
@@ -644,6 +646,7 @@ def test_scenario_catalog_has_four_flows():
 
 
 def test_demo_api_scenarios_and_reset(client, seeded):
+    app.dependency_overrides[get_current_user] = lambda: seeded.agent
     listing = client.get("/api/demo/scenarios")
     assert listing.status_code == 200
     scenarios = listing.json()["scenarios"]
@@ -723,6 +726,7 @@ def test_full_flow_reset_cleans_demo_session(db, seeded, monkeypatch):
 
 
 def test_demo_api_step_returns_ui_snapshot(client, seeded, db, monkeypatch):
+    app.dependency_overrides[get_current_user] = lambda: seeded.agent
     install_run_chat(
         monkeypatch,
         [

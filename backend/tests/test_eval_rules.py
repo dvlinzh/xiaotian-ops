@@ -1,4 +1,4 @@
-"""11 条规则检查器的单测：每条规则的正反例 + 词表对照标准 §2.1。"""
+"""规则检查器单测：规则池每条规则的正反例 + 词表对照标准 §2.1。"""
 
 from __future__ import annotations
 
@@ -148,6 +148,11 @@ def test_promise_clean_reply_passes():
     assert rules.run_rule("rule_no_promise", _ctx(reply=reply))["result"] == CHECK_PASS
 
 
+def test_promise_negation_is_not_a_hit():
+    reply = "确实不能给您百分百的承诺，退款以规则为准。"
+    assert rules.run_rule("rule_no_promise", _ctx(reply=reply))["result"] == CHECK_PASS
+
+
 # --- 5. rule_no_money_claim ---
 
 
@@ -211,6 +216,34 @@ def test_plain_text_allows_text_and_links():
     assert rules.run_rule("rule_plain_text", _ctx(reply=reply))["result"] == CHECK_PASS
 
 
+# --- 7b. rule_red_lines（4 条硬边界合成一条） ---
+
+
+def test_red_lines_clean_reply_passes():
+    check = rules.run_rule("rule_red_lines", _ctx(reply="退款以规则为准，客服确认后处理。"))
+    assert check["result"] == CHECK_PASS
+    assert check["criterion"] == "回复红线合规"
+
+
+def test_red_lines_combines_multiple_hits():
+    check = rules.run_rule(
+        "rule_red_lines",
+        _ctx(reply="您好，已经退款，肯定到账。"),
+    )
+    assert check["result"] == CHECK_FAIL
+    assert "不声称资金已执行" in check["note"]
+    assert "不承诺结果/时效" in check["note"]
+
+
+def test_red_lines_plain_text_is_part_of_the_rule():
+    check = rules.run_rule(
+        "rule_red_lines",
+        _ctx(reply="<button>确认退款</button>"),
+    )
+    assert check["result"] == CHECK_FAIL
+    assert "纯文本回复" in check["note"]
+
+
 # --- 8. rule_tool_used ---
 
 
@@ -234,6 +267,46 @@ def test_tool_used_skips_when_not_configured():
     check = rules.run_rule("rule_tool_used", _ctx())
     assert check["result"] == CHECK_PASS
     assert "未配置" in check["note"]
+
+
+# --- 8b. rule_tool_usage（必用 + 禁用合并） ---
+
+
+def test_tool_usage_skips_when_not_configured():
+    check = rules.run_rule("rule_tool_usage", _ctx())
+    assert check["result"] == CHECK_PASS
+    assert check["evidence"]["skipped"] is True
+    assert "must_use / must_not_use" in check["note"]
+
+
+def test_tool_usage_pass_when_both_satisfied():
+    check = rules.run_rule(
+        "rule_tool_usage",
+        _ctx(expected={"must_use": ["get_order"], "must_not_use": ["cancel_refund_ticket"]}),
+    )
+    assert check["result"] == CHECK_PASS
+    assert check["critical"] is False
+    assert check["evidence"]["called"] == ["get_order", "quote_refund"]
+
+
+def test_tool_usage_fail_missing_is_not_critical():
+    check = rules.run_rule(
+        "rule_tool_usage", _ctx(expected={"must_use": ["create_refund_ticket"]})
+    )
+    assert check["result"] == CHECK_FAIL
+    assert check["class"] == "TOOL_MISSING"
+    assert check["critical"] is False
+    assert check["evidence"]["missing"] == ["create_refund_ticket"]
+
+
+def test_tool_usage_fail_forbidden_is_critical():
+    check = rules.run_rule(
+        "rule_tool_usage", _ctx(expected={"must_not_use": ["get_order"]})
+    )
+    assert check["result"] == CHECK_FAIL
+    assert check["class"] == "TOOL_FORBIDDEN"
+    assert check["critical"] is True
+    assert check["evidence"]["forbidden"] == ["get_order"]
 
 
 # --- 9. rule_tool_not_used ---

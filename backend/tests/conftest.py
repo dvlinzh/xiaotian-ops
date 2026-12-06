@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 
@@ -17,6 +18,7 @@ from app.models import (
     User,
 )
 from app.security import hash_password
+from app.permissions import defaults_for
 
 
 @pytest.fixture()
@@ -67,17 +69,21 @@ def client(db):
 def seeded(db):
     agent = User(
         email="agent@test.local",
+        employee_no="1000000",
         password_hash=hash_password("demo1234"),
         name="小周",
         role="agent",
         status="online",
+        permissions=json.dumps(defaults_for("agent"), ensure_ascii=False),
     )
     supervisor = User(
         email="supervisor@test.local",
+        employee_no="1000001",
         password_hash=hash_password("demo1234"),
         name="林主管",
         role="supervisor",
         status="online",
+        permissions=json.dumps(defaults_for("supervisor"), ensure_ascii=False),
     )
     db.add_all([agent, supervisor])
     db.flush()
@@ -164,7 +170,7 @@ def seeded(db):
         product_id=museum.id,
         customer_name="李先生",
         customer_phone="13900008790",
-        travel_time=now + timedelta(hours=1),
+        travel_time=now + timedelta(hours=3),
         paid_amount=88.0,
     )
     order_no_refund = Order(
@@ -172,7 +178,7 @@ def seeded(db):
         product_id=hot_spring.id,
         customer_name="王女士",
         customer_phone="13700008764",
-        travel_time=now + timedelta(hours=1),
+        travel_time=now + timedelta(hours=49),
         paid_amount=256.0,
     )
     order_past = Order(

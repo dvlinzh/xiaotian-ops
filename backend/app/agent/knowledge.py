@@ -17,6 +17,14 @@ class KnowledgeChunk:
     path: str
     text: str
     score: float = 0.0
+    doc_no: str = ""
+    version: str = ""
+    section_path: str = ""
+    layer: str = ""
+    chunk_id: int | None = None
+    # 快路径门禁用：关键词是否命中、语义分多少；Markdown 源没有这两个信号。
+    keyword_rank: int | None = None
+    semantic_score: float = 0.0
 
 
 class KnowledgeSource(Protocol):
@@ -124,7 +132,93 @@ class ObsidianKnowledgeSource(MarkdownKnowledgeSource):
     name = "obsidian"
 
 
-def get_knowledge_source() -> KnowledgeSource:
-    if settings.knowledge_source.lower() == "obsidian":
-        return ObsidianKnowledgeSource()
-    return MarkdownKnowledgeSource()
+class DbKnowledgeSource:
+    """从后台制度索引检索：关键词 + 语义混合，再按制度优先级重排。
+
+    优先级：供应商细则 > 对应品类规则 > 平台通用规则。
+    检索只覆盖已发布、在有效期内、切片版本等于当前版本的制度。
+    """
+
+    name = "db"
+
+    def __init__(self, db=None):
+        self.db = db
+
+    def _session(self):
+        if self.db is not None:
+            return self.db, False
+        from ..db import SessionLocal
+
+        return SessionLocal(), True
+
+    def search(self, query: str, limit: int = 5) -> list[KnowledgeChunk]:
+        text = (query or "").strip()
+        if not text:
+            return []
+        from ..rag import retrieval
+
+        db, owned = self._session()
+        try:
+            result = retrieval.search(db, text, final_top_k=limit)
+        finally:
+            if owned:
+                db.close()
+        return [
+            KnowledgeChunk(
+                doc_id=f"kb-{row['chunk_id']}",
+                title=row["doc_title"],
+                path=row["doc_no"],
+                text=row["text"],
+                score=float(row["score"]),
+                doc_no=row["doc_no"],
+                version=row["doc_version"],
+                section_path=row["section_path"],
+                layer=row["layer"],
+                chunk_id=row["chunk_id"],
+                keyword_rank=row.get("keyword_rank"),
+                semantic_score=float(row.get("semantic_score") or 0.0),
+            )
+            for row in result.get("results") or []
+        ]
+
+    def get(self, doc_id: str) -> KnowledgeChunk | None:
+        from ..models import KnowledgeDoc, RagChunk
+
+        raw = str(doc_id or "").removeprefix("kb-")
+        try:
+            chunk_id = int(raw)
+        except ValueError:
+            return None
+        db, owned = self._session()
+        try:
+            chunk = db.get(RagChunk, chunk_id)
+            if chunk is None:
+                return None
+            doc = db.get(KnowledgeDoc, chunk.doc_id)
+            if doc is None:
+                return None
+            return KnowledgeChunk(
+                doc_id=f"kb-{chunk.id}",
+                title=doc.title,
+                path=doc.doc_no,
+                text=chunk.text,
+                score=0.0,
+                doc_no=doc.doc_no,
+                version=chunk.doc_version,
+                section_path=chunk.section_path,
+                layer="supplier" if doc.supplier else ("general" if doc.category == "general" else "category"),
+                chunk_id=chunk.id,
+            )
+        finally:
+            if owned:
+                db.close()
+
+
+
+def get_knowledge_source(db=None) -> KnowledgeSource:
+    source = settings.knowledge_source.lower()
+    if source in ("markdown", "obsidian"):
+        if source == "obsidian":
+            return ObsidianKnowledgeSource()
+        return MarkdownKnowledgeSource()
+    return DbKnowledgeSource(db)
