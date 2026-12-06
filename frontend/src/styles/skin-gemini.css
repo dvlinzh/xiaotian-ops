@@ -1,0 +1,93 @@
+/* 冷白皮肤（Gemini 风格）· 结构层
+   颜色、圆角、阴影、尺寸、氛围光的取值全部在 tokens.css 的
+   `html[data-skin="gemini"] .login-page` 块里；这里只放变量表达不了的结构：
+   星芒圆点、标题字重、过渡曲线。
+
+   作用域：html[data-skin="gemini"]。属性不存在时，本文件一条规则都不生效。
+   回滚：设置里切回「纸感」，或删掉 main.tsx 里这一行 import。 */
+
+/* 品牌位：降权成一行小字，让标题当主角 */
+html[data-skin="gemini"] .login-page .brand-mark {
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  color: var(--c-ink-3);
+}
+
+/* 标题：更轻的字重，更大的字号（字号来自 --auth-title-size） */
+html[data-skin="gemini"] .login-page .login-brand {
+  margin-bottom: var(--sp-5);
+}
+
+html[data-skin="gemini"] .login-page .login-brand h1 {
+  margin-top: var(--sp-2);
+  font-weight: 400;
+  letter-spacing: -0.015em;
+  line-height: 1.25;
+  color: var(--c-ink);
+}
+
+/* 字段标签：降成 12px 灰字，不跟输入抢注意力 */
+html[data-skin="gemini"] .login-page label,
+html[data-skin="gemini"] .login-page .login-field__head {
+  font-size: 12px;
+  color: var(--c-ink-3);
+}
+
+/* 次级切换：拉开间距，避免和上方的分段控件挤在一起 */
+html[data-skin="gemini"] .login-page .login-tabs {
+  gap: var(--sp-5);
+  margin-bottom: var(--sp-5);
+}
+
+html[data-skin="gemini"] .login-page .login-tabs__btn {
+  font-size: 12px;
+}
+
+/* 交互过渡：时长和曲线也来自令牌 */
+html[data-skin="gemini"] .login-page button,
+html[data-skin="gemini"] .login-page input {
+  transition:
+    background-color var(--dur) var(--ease),
+    border-color var(--dur) var(--ease),
+    box-shadow var(--dur) var(--ease),
+    color var(--dur) var(--ease);
+}
+
+/* 输入框的悬停与聚焦：只补状态，底色和圆角仍由令牌决定 */
+html[data-skin="gemini"] .login-page input:not([type="checkbox"]):hover:not(:focus) {
+  border-color: transparent;
+  background: var(--c-surface-3);
+}
+
+html[data-skin="gemini"] .login-page input:not([type="checkbox"]):focus {
+  border-color: var(--c-accent);
+  box-shadow: 0 0 0 3px var(--c-focus);
+}
+
+/* 快捷登录：虚线框和描边卡换成面色分层，和输入框同一套语言 */
+html[data-skin="gemini"] .login-page .quick-empty,
+html[data-skin="gemini"] .login-page .quick-row {
+  border-color: transparent;
+  background: var(--c-surface-2);
+}
+
+html[data-skin="gemini"] .login-page .quick-row:hover {
+  border-color: transparent;
+  background: var(--c-surface-3);
+}
+
+html[data-skin="gemini"] .login-page .quick-demo {
+  border-top-style: solid;
+  border-top-color: var(--c-line-soft);
+}
+
+html[data-skin="gemini"] .login-page .quick-demo__btn {
+  border-color: transparent;
+  background: var(--c-surface-2);
+}
+
+html[data-skin="gemini"] .login-page .quick-demo__btn:hover:not(:disabled) {
+  border-color: transparent;
+  background: var(--c-surface-3);
+  color: var(--c-ink);
+}

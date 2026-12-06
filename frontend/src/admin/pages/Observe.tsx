@@ -1,91 +1,291 @@
-// Observe · 观察页：左侧全部会话大列表（信号一键筛选 / 搜索 / 按日期 / 翻页），
-// 右侧观察窗（可沿左缘折叠成窄条）：选中会话的回溯，底部「加入评审 + 上下翻页」控件。
-// 标注与存为用例在评审台（/admin/review）；本页只负责「看」和「挑出要评审的」。
-import { useCallback, useEffect, useMemo, useState } from "react";
+// 历史会话：全量会话大列表，支持会话号 / 原文 / 客服姓名工号检索与多条件筛选；
+// 点任意一条从右侧滑出抽屉看原文与每轮 trace。问题标签的归类筛选在「会话问题诊断」。
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 
-import { api } from "../../api";
-import type { ObserveSession, ObserveSessionDetail } from "../../types";
-import SessionTrace from "../components/SessionTrace";
-import { signalLabel, visibleSignals } from "../components/signal-meta";
+import { api, loadUser } from "../../api";
+import { RefreshHint, SkeletonTableRows } from "../../components/ui/Skeleton";
+import type {
+  ObserveAgentOption,
+  ObserveSession,
+  ObserveSessionDetail,
+  ObserveTag,
+} from "../../types";
+import DateRange from "../components/DateRange";
+import SessionDrawer from "../components/SessionDrawer";
+import SessionRow from "../components/SessionRow";
+import {
+  LIST_PAGE_SIZE,
+  ListEmptyRow,
+  ListFilterChips,
+  ListFooter,
+  ListPanel,
+  ListSearch,
+  ListSelect,
+  ListTable,
+  ListToolbar,
+  useDebouncedValue,
+  type ListFilterChip,
+} from "../components/ListManager";
 import "./ops.css";
 
-const PAGE_SIZE = 15;
+const pad = (value: number) => String(value).padStart(2, "0");
 
-/** 一键筛选的信号（与列表标签一致；抽样是入队机制，不作为筛选与标签） */
-const SIGNAL_CHIPS = ["handoff", "tool_error", "repeat_question", "ticket_rejected", "negative_feedback"];
+/** 历史会话里能筛的信号；抽样是入队机制、工单驳回归诊断页，都不放这里。 */
+const SIGNAL_OPTIONS = [
+  { value: "handoff", label: "转人工" },
+  { value: "negative_feedback", label: "顾客不满" },
+  { value: "tool_error", label: "工具异常" },
+  { value: "repeat_question", label: "重复追问" },
+];
 
-/** 日期过滤：按本地日期（YYYY-MM-DD）比对最后一条消息时间 */
-const dayOf = (iso: string | null) => {
-  if (!iso) return "";
-  const date = new Date(iso);
-  return Number.isNaN(date.getTime()) ? "" : date.toISOString().slice(0, 10);
+/** 胶囊上显示的是人话，不是接口枚举。 */
+const REPLY_MODE_LABELS: Record<string, string> = {
+  ai: "仅 AI",
+  human: "仅人工",
+  mixed: "AI + 人工",
+  none: "还没有回复",
+};
+
+const STATUS_LABELS: Record<string, string> = {
+  pending: "待标注",
+  annotated: "已标注",
 };
 
 export default function Observe() {
+  const user = loadUser();
+  // 客服只看自己名下的会话，主管与开发者看全量。
+  const mineOnly = user?.role === "agent";
   const [sessions, setSessions] = useState<ObserveSession[]>([]);
+  const [listLoading, setListLoading] = useState(true);  const [agents, setAgents] = useState<ObserveAgentOption[]>([]);
+  const [tagCatalog, setTagCatalog] = useState<ObserveTag[]>([]);
   const [listError, setListError] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  // 检索命中消息：打开抽屉后滚到这句并高亮
+  const [focusMessageId, setFocusMessageId] = useState<number | null>(null);
   const [detail, setDetail] = useState<ObserveSessionDetail | null>(null);
   const [detailError, setDetailError] = useState("");
-  const [flash, setFlash] = useState<{ text: string; tone: "ok" | "bad" } | null>(null);
-  const [enqueuing, setEnqueuing] = useState(false);
-  // 列表：信号一键筛选 / 搜索 / 日期 / 翻页
-  const [signalFilter, setSignalFilter] = useState("");
-  const [keyword, setKeyword] = useState("");
-  const [day, setDay] = useState("");
+  // 在抽屉里补了工单 / 用例后，重新拉一次详情
+  const [detailNonce, setDetailNonce] = useState(0);
+  // 抽屉动作按权限出现：补诊断、转评测集各一档。
+  const canDiagnose =
+    user?.role === "developer" || user?.permissions?.diagnosis === "edit";
+  const canPromote =
+    user?.role === "developer" || user?.permissions?.diagnosis_eval === "edit";
+  // 检索与筛选：全部交给后端，消息正文不在前端。
+  // 首屏从 URL 恢复条件，刷新或把链接发同事都能回到同一批会话。
+  const bootParams = useRef(new URLSearchParams(window.location.search)).current;
+  const [keyword, setKeyword] = useState(() => bootParams.get("q") ?? "");
+  const appliedKeyword = useDebouncedValue(keyword, 260);
+  const [replyMode, setReplyMode] = useState(() => bootParams.get("reply") ?? "");
+  const [agentId, setAgentId] = useState(() => bootParams.get("agent") ?? "");
+  const [signalFilter, setSignalFilter] = useState(() => bootParams.get("signal") ?? "");
+  const [statusFilter, setStatusFilter] = useState(() => bootParams.get("status") ?? "");
+  const [dateField, setDateField] = useState(() =>
+    bootParams.get("date") === "created" ? "created" : "last",
+  );
+  const [from, setFrom] = useState(() => bootParams.get("from") ?? "");
+  const [to, setTo] = useState(() => bootParams.get("to") ?? "");
   const [page, setPage] = useState(1);
-  // 观察窗折叠
-  const [windowOpen, setWindowOpen] = useState(true);
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const deepLinkSession = searchParams.get("session") ?? "";
+  // 连续改条件时只认最后一次请求，避免旧响应把新结果盖掉。
+  const requestSeq = useRef(0);
+  const lastFilterSignature = useRef("");
 
   const loadSessions = useCallback(async () => {
+    const seq = ++requestSeq.current;
+    setListLoading(true);
     try {
-      // limit=0 = 不限制，全量会话进大列表；筛选 / 搜索 / 日期 / 翻页都在前端做。
-      const res = await api.getObserveSessions("", 0);
+      // limit=0 = 不限制；过滤已在服务端完成，前端只负责分页。
+      const res = await api.getObserveSessions({
+        q: appliedKeyword.trim(),
+        status: statusFilter,
+        signal: signalFilter,
+        replyMode,
+        agentId,
+        dateFrom: from,
+        dateTo: to,
+        dateField,
+        limit: 0,
+      });
+      if (seq !== requestSeq.current) return;
       setSessions(res.sessions);
+      setAgents(res.agents ?? []);
+      setTagCatalog(res.tag_catalog ?? []);
       setListError("");
     } catch (err) {
+      if (seq !== requestSeq.current) return;
       setListError(err instanceof Error ? err.message : "会话列表加载失败");
+    } finally {
+      if (seq === requestSeq.current) setListLoading(false);
     }
-  }, []);
+  }, [appliedKeyword, statusFilter, signalFilter, replyMode, agentId, from, to, dateField]);
 
   useEffect(() => {
     void loadSessions();
   }, [loadSessions]);
 
-  const filtered = useMemo(() => {
-    const kw = keyword.trim().toLowerCase();
-    return sessions.filter((item) => {
-      if (signalFilter && !item.signal_keys.includes(signalFilter)) return false;
-      if (day && dayOf(item.last_message_at ?? item.created_at) !== day) return false;
-      if (!kw) return true;
-      return (
-        item.conversation_no.toLowerCase().includes(kw) ||
-        item.session_id.toLowerCase().includes(kw) ||
-        (item.intent ?? "").toLowerCase().includes(kw) ||
-        (item.request_summary ?? "").toLowerCase().includes(kw)
-      );
-    });
-  }, [sessions, signalFilter, keyword, day]);
+  // 条件回写 URL：只替换当前历史条目，不新增。
+  const filterSignature = [
+    appliedKeyword,
+    replyMode,
+    agentId,
+    signalFilter,
+    statusFilter,
+    from,
+    to,
+    dateField,
+  ].join("|");
 
-  const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
-  const safePage = Math.min(page, pageCount);
-  const pageRows = filtered.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
-  const selectedIndex = filtered.findIndex((item) => item.session_id === selectedId);
-
-  // 列表加载完默认选中第一条；带了 ?session= 就优先选那一条，并翻到它所在页。
   useEffect(() => {
-    if (selectedId) return;
-    if (deepLinkSession) {
-      setSelectedId(deepLinkSession);
-      const index = sessions.findIndex((item) => item.session_id === deepLinkSession);
-      if (index >= 0) setPage(Math.floor(index / PAGE_SIZE) + 1);
-      return;
+    if (lastFilterSignature.current === filterSignature) return;
+    lastFilterSignature.current = filterSignature;
+    const next = new URLSearchParams(window.location.search);
+    const put = (key: string, value: string) => {
+      if (value) next.set(key, value);
+      else next.delete(key);
+    };
+    put("q", appliedKeyword.trim());
+    put("reply", replyMode);
+    put("agent", agentId);
+    put("signal", signalFilter);
+    put("status", statusFilter);
+    put("from", from);
+    put("to", to);
+    put("date", dateField === "last" ? "" : dateField);
+    setSearchParams(next, { replace: true });
+  }, [
+    filterSignature,
+    appliedKeyword,
+    replyMode,
+    agentId,
+    signalFilter,
+    statusFilter,
+    from,
+    to,
+    dateField,
+    setSearchParams,
+  ]);
+
+  // 带了 ?session= 就直接开这条的抽屉
+  useEffect(() => {
+    if (deepLinkSession) setSelectedId(deepLinkSession);
+  }, [deepLinkSession]);
+
+  const tagByKey = useMemo(
+    () => new Map(tagCatalog.map((tag) => [tag.key, tag])),
+    [tagCatalog],
+  );
+
+  const filtered = sessions;
+
+  useEffect(() => {
+    setPage(1);
+  }, [appliedKeyword, replyMode, agentId, signalFilter, statusFilter, from, to, dateField]);
+
+  const pageCount = Math.max(1, Math.ceil(filtered.length / LIST_PAGE_SIZE));
+  const safePage = Math.min(page, pageCount);
+  const pageRows = filtered.slice((safePage - 1) * LIST_PAGE_SIZE, safePage * LIST_PAGE_SIZE);
+  const selectedIndex = filtered.findIndex((item) => item.session_id === selectedId);
+  const hasFilters = Boolean(
+    keyword.trim() ||
+      replyMode ||
+      agentId ||
+      signalFilter ||
+      statusFilter ||
+      from ||
+      to ||
+      dateField !== "last",
+  );
+
+  const clearFilters = useCallback(() => {
+    setKeyword("");
+    setReplyMode("");
+    setAgentId("");
+    setSignalFilter("");
+    setStatusFilter("");
+    setFrom("");
+    setTo("");
+    setDateField("last");
+  }, []);
+
+  // 已生效的筛选：一条条件一颗胶囊，各自带叉；顺序跟工具条上的控件一致。
+  const filterChips = useMemo<ListFilterChip[]>(() => {
+    const chips: ListFilterChip[] = [];
+    const kw = keyword.trim();
+    if (kw) {
+      chips.push({ key: "q", label: "关键词", value: kw, onRemove: () => setKeyword("") });
     }
-    if (sessions.length) setSelectedId(sessions[0].session_id);
-  }, [sessions, selectedId, deepLinkSession]);
+    if (replyMode) {
+      chips.push({
+        key: "reply",
+        label: "回复方",
+        value: REPLY_MODE_LABELS[replyMode] ?? replyMode,
+        onRemove: () => setReplyMode(""),
+      });
+    }
+    if (agentId) {
+      const agent = agents.find((item) => String(item.id) === agentId);
+      chips.push({
+        key: "agent",
+        label: "客服",
+        value: agent
+          ? `${agent.name || "未登记"}${agent.employee_no ? ` · ${agent.employee_no}` : ""}`
+          : `#${agentId}`,
+        onRemove: () => setAgentId(""),
+      });
+    }
+    if (signalFilter) {
+      chips.push({
+        key: "signal",
+        label: "信号",
+        value: SIGNAL_OPTIONS.find((item) => item.value === signalFilter)?.label ?? signalFilter,
+        onRemove: () => setSignalFilter(""),
+      });
+    }
+    if (statusFilter) {
+      chips.push({
+        key: "status",
+        label: "状态",
+        value: STATUS_LABELS[statusFilter] ?? statusFilter,
+        onRemove: () => setStatusFilter(""),
+      });
+    }
+    if (dateField === "created") {
+      chips.push({
+        key: "date-field",
+        label: "日期依据",
+        value: "创建时间",
+        onRemove: () => setDateField("last"),
+      });
+    }
+    if (from || to) {
+      const value = from && to ? `${from} 至 ${to}` : from ? `${from} 起` : `截至 ${to}`;
+      chips.push({
+        key: "range",
+        label: "日期",
+        value,
+        onRemove: () => {
+          setFrom("");
+          setTo("");
+        },
+      });
+    }
+    return chips;
+  }, [keyword, replyMode, agentId, agents, signalFilter, statusFilter, dateField, from, to]);
+
+  /** 时间快捷键：span 天，往前 offset 天；今天 (1,0) / 昨天 (1,1) / 近7天 (7,0) */
+  const pickRange = (spanDays: number, offsetDays = 0) => {
+    const end = new Date();
+    end.setDate(end.getDate() - offsetDays);
+    const start = new Date(end);
+    start.setDate(start.getDate() - (spanDays - 1));
+    const fmt = (date: Date) =>
+      `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+    setFrom(fmt(start));
+    setTo(fmt(end));
+  };
 
   // 换会话：拉原文 + 每轮 trace
   useEffect(() => {
@@ -108,229 +308,196 @@ export default function Observe() {
     return () => {
       alive = false;
     };
-  }, [selectedId]);
+  }, [selectedId, detailNonce]);
+
+  const close = useCallback(() => {
+    setSelectedId(null);
+    setFocusMessageId(null);
+    setDetail(null);
+    setDetailError("");
+    if (searchParams.get("session")) {
+      setSearchParams(
+        (prev) => {
+          prev.delete("session");
+          return prev;
+        },
+        { replace: true },
+      );
+    }
+  }, [searchParams, setSearchParams]);
+
+  // Esc 收起抽屉
+  useEffect(() => {
+    if (!selectedId) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") close();
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [selectedId, close]);
 
   const step = (delta: number) => {
     const target = filtered[selectedIndex + delta];
-    if (target) setSelectedId(target.session_id);
-  };
-
-  const pickSignal = (key: string) => {
-    setSignalFilter(signalFilter === key ? "" : key);
-    setPage(1);
-  };
-
-  const enqueue = async () => {
-    if (!selectedId || enqueuing) return;
-    setEnqueuing(true);
-    try {
-      const res = await api.enqueueObserveReview(selectedId);
-      setFlash({
-        text: res.created ? "已加入评审队列，去评审台处理。" : "这条会话已在评审队列里。",
-        tone: "ok",
-      });
-    } catch (err) {
-      setFlash({ text: err instanceof Error ? err.message : "加入评审失败", tone: "bad" });
-    } finally {
-      setEnqueuing(false);
+    if (target) {
+      setSelectedId(target.session_id);
+      setFocusMessageId(null);
     }
   };
 
-  const listBody = (
-    <>
-      <div className="ops-list__tools">
-        <div className="ops-list__chips">
-          <button
-            type="button"
-            className={`ops-chip${signalFilter === "" ? " is-on" : ""}`}
-            onClick={() => {
-              setSignalFilter("");
-              setPage(1);
-            }}
-          >
-            全部
-          </button>
-          {SIGNAL_CHIPS.map((key) => (
-            <button
-              key={key}
-              type="button"
-              className={`ops-chip${signalFilter === key ? " is-on" : ""}`}
-              onClick={() => pickSignal(key)}
-              title={`只看命中「${signalLabel(key)}」的会话`}
-            >
-              {signalLabel(key)}
-            </button>
-          ))}
-        </div>
-        <input
-          className="adm-input"
-          placeholder="搜编号 / 摘要 / 意图"
-          value={keyword}
-          onChange={(event) => {
-            setKeyword(event.target.value);
-            setPage(1);
-          }}
-        />
-        <input
-          className="adm-input"
-          type="date"
-          value={day}
-          onChange={(event) => {
-            setDay(event.target.value);
-            setPage(1);
-          }}
-        />
-      </div>
-      <div className="ops-queue__list">
-        {listError ? <p className="ops-empty">{listError}</p> : null}
-        {!listError && pageRows.length === 0 ? (
-          <p className="ops-empty">{sessions.length === 0 ? "还没有会话。" : "没有符合条件会话。"}</p>
-        ) : null}
-        {pageRows.map((item) => {
-          const isActive = item.session_id === selectedId;
-          const signals = visibleSignals(item.signal_keys);
-          return (
-            <button
-              key={item.session_id}
-              type="button"
-              className={`ops-qitem${isActive ? " is-active" : ""}`}
-              onClick={() => setSelectedId(item.session_id)}
-            >
-              <span className="ops-qitem__top">
-                <span className="ops-qitem__no">{item.conversation_no || "无编号"}</span>
-                {item.handling_mode === "waiting_human" ? (
-                  <span className="ops-tag ops-tag--handoff">转人工</span>
-                ) : null}
-                {item.annotated ? <span className="ops-tag ops-tag--pass">已标注</span> : null}
-              </span>
-              <span className="ops-qitem__sum">{item.request_summary || "（无摘要）"}</span>
-              {signals.length ? (
-                <span className="ops-qitem__signals">
-                  {signals.map((key) => (
-                    <span className="ops-tag ops-tag--signal" key={key}>
-                      {signalLabel(key)}
-                    </span>
-                  ))}
-                </span>
-              ) : null}
-            </button>
-          );
-        })}
-      </div>
-      <div className="ops-list__foot">
-        <span className="ops-list__count">
-          {filtered.length === sessions.length
-            ? `共 ${sessions.length} 条`
-            : `筛出 ${filtered.length} / ${sessions.length} 条`}
-        </span>
-        <button
-          type="button"
-          className="ops-btn ops-btn--sm"
-          disabled={safePage <= 1}
-          onClick={() => setPage(safePage - 1)}
-        >
-          上一页
-        </button>
-        <span className="ops-list__page">
-          {safePage} / {pageCount} 页
-        </span>
-        <button
-          type="button"
-          className="ops-btn ops-btn--sm"
-          disabled={safePage >= pageCount}
-          onClick={() => setPage(safePage + 1)}
-        >
-          下一页
-        </button>
-      </div>
-    </>
-  );
-
   return (
-    <div
-      className={`adm-page ops-page ops-page--observe${windowOpen ? "" : " is-window-closed"}`}
-    >
-      <header className="ops-head">
-        <h1 className="adm-page-title">Observe · 观察</h1>
-        <span className="ops-head__meta">
-          共 {sessions.length} 条会话 · 信号只做标记，评审在 <a href="/admin/review">评审台</a> 进行
-        </span>
+    <div className="adm-page ops-page ops-page--observe">
+      <header className="adm-page-head adm-page-head--rule">
+        <h1 className="adm-page-title">{mineOnly ? "我的历史会话" : "历史会话"}</h1>
+        <RefreshHint show={listLoading && sessions.length > 0} />
       </header>
 
-      {/* ---------- 左栏：全部会话大列表 ---------- */}
-      <aside className="ops-panel ops-queue" aria-label="会话列表">
-        {listBody}
-      </aside>
+      <ListPanel label={mineOnly ? "我的历史会话列表" : "历史会话列表"}>
+        <ListToolbar>
+          <ListSearch
+            value={keyword}
+            onChange={setKeyword}
+            placeholder="搜会话号 / 顾客或客服原话 / 客服姓名工号"
+            label="按会话号、原文、客服搜索"
+          />
+          <ListSelect
+            value={replyMode}
+            onChange={setReplyMode}
+            label="回复方"
+            allLabel="全部回复方"
+            options={[
+              { value: "ai", label: "仅 AI" },
+              { value: "human", label: "仅人工" },
+              { value: "mixed", label: "AI + 人工" },
+              { value: "none", label: "还没有回复" },
+            ]}
+          />
+          <ListSelect
+            value={agentId}
+            onChange={setAgentId}
+            label="服务客服"
+            allLabel="全部客服"
+            options={agents.map((agent) => ({
+              value: String(agent.id),
+              label: `${agent.name || "未登记"}${agent.employee_no ? ` · ${agent.employee_no}` : ""}`,
+            }))}
+          />
+          <ListSelect
+            value={signalFilter}
+            onChange={setSignalFilter}
+            label="信号"
+            allLabel="全部信号"
+            options={SIGNAL_OPTIONS}
+          />
+          <ListSelect
+            value={statusFilter}
+            onChange={setStatusFilter}
+            label="标注状态"
+            allLabel="全部状态"
+            options={[
+              { value: "pending", label: "待标注" },
+              { value: "annotated", label: "已标注" },
+            ]}
+          />
+          <ListSelect
+            value={dateField}
+            onChange={setDateField}
+            label="日期依据"
+            options={[
+              { value: "last", label: "按最后消息" },
+              { value: "created", label: "按创建时间" },
+            ]}
+          />
+          <DateRange from={from} to={to} onFrom={setFrom} onTo={setTo} label="按日期筛选" />
+          <span className="ops-range">
+            <button type="button" className="ops-range__btn" onClick={() => pickRange(1)}>
+              今天
+            </button>
+            <button type="button" className="ops-range__btn" onClick={() => pickRange(1, 1)}>
+              昨天
+            </button>
+            <button type="button" className="ops-range__btn" onClick={() => pickRange(7)}>
+              近 7 天
+            </button>
+            <button type="button" className="ops-range__btn" onClick={() => pickRange(30)}>
+              近 30 天
+            </button>
+          </span>
+        </ListToolbar>
 
-      {/* ---------- 观察窗左缘：折叠手柄（贴着观察窗整条左边线） ---------- */}
-      {windowOpen ? (
-        <button
-          type="button"
-          className="ops-window-handle"
-          onClick={() => setWindowOpen(false)}
-          title="收起观察窗"
-          aria-label="收起观察窗"
+        <ListFilterChips items={filterChips} onClearAll={clearFilters} />
+
+        <ListTable
+          widths={[64, 84, 88, 0, 180, 56, 108, 200]}
+          minWidth={1000}
+          label={mineOnly ? "我的历史会话列表" : "历史会话列表"}
         >
-          ‹
-        </button>
-      ) : null}
+          <thead>
+            <tr>
+              <th scope="col">序号</th>
+              <th scope="col">会话号</th>
+              <th scope="col">来源</th>
+              <th scope="col">问题摘要</th>
+              <th scope="col">回复方</th>
+              <th scope="col" className="num">
+                轮数
+              </th>
+              <th scope="col">最后消息</th>
+              <th scope="col">标签</th>
+            </tr>
+          </thead>
+          <tbody>
+            {listError ? <ListEmptyRow colSpan={8}>{listError}</ListEmptyRow> : null}
+            {!listError && listLoading && sessions.length === 0 ? (
+              <SkeletonTableRows rows={LIST_PAGE_SIZE} cols={8} />
+            ) : null}
+            {!listError && !listLoading && pageRows.length === 0 ? (
+              <ListEmptyRow colSpan={8}>
+                {hasFilters ? "没有符合筛选条件的会话。" : "还没有会话。"}
+              </ListEmptyRow>
+            ) : null}
+            {pageRows.map((item, index) => (
+              <SessionRow
+                key={item.session_id}
+                item={item}
+                tagByKey={tagByKey}
+                active={item.session_id === selectedId}
+                seq={(safePage - 1) * LIST_PAGE_SIZE + index + 1}
+                onClick={() => {
+                  setSelectedId(item.session_id);
+                  setFocusMessageId(item.match?.message_id ?? null);
+                }}
+              />
+            ))}
+          </tbody>
+        </ListTable>
 
-      {/* ---------- 右栏：观察窗 ---------- */}
-      {windowOpen ? (
-        <SessionTrace detail={detail} detailError={detailError}>
-          {flash ? (
-            <div className="ops-decide">
-              <p className={`ops-flash is-${flash.tone}`}>{flash.text}</p>
-            </div>
-          ) : null}
-          <div className="ops-decide">
-            <div className="ops-decide__row">
-              <button
-                type="button"
-                className="ops-btn ops-btn--primary"
-                disabled={!selectedId || enqueuing}
-                onClick={() => void enqueue()}
-                title="把这条会话送进评审队列，由评审台处理"
-              >
-                加入评审
-              </button>
-              <button
-                type="button"
-                className="ops-btn ops-btn--icon"
-                disabled={selectedIndex <= 0}
-                onClick={() => step(-1)}
-                title="上一条"
-              >
-                ↑
-              </button>
-              <span className="ops-list__page">
-                {selectedIndex >= 0 ? selectedIndex + 1 : "—"} / {filtered.length}
-              </span>
-              <button
-                type="button"
-                className="ops-btn ops-btn--icon"
-                disabled={selectedIndex < 0 || selectedIndex >= filtered.length - 1}
-                onClick={() => step(1)}
-                title="下一条"
-              >
-                ↓
-              </button>
-            </div>
-          </div>
-        </SessionTrace>
-      ) : (
-        <aside className="ops-panel ops-rail" aria-label="展开观察窗">
-          <button
-            type="button"
-            className="ops-rail__btn"
-            onClick={() => setWindowOpen(true)}
-            title="展开观察窗"
-            aria-label="展开观察窗"
-          >
-            ›
-          </button>
-        </aside>
-      )}
+        {!listLoading || sessions.length > 0 ? (
+          <ListFooter
+            total={sessions.length}
+            filtered={filtered.length}
+            page={safePage}
+            pageCount={pageCount}
+            pageSize={LIST_PAGE_SIZE}
+            onPage={setPage}
+          />
+        ) : null}
+      </ListPanel>
+
+      {selectedId ? (
+        <SessionDrawer
+          detail={detail}
+          detailError={detailError}
+          focusMessageId={focusMessageId}
+          canDiagnose={canDiagnose}
+          canPromote={canPromote}
+          onChanged={() => setDetailNonce((value) => value + 1)}
+          onClose={close}
+          index={selectedIndex}
+          total={filtered.length}
+          onPrev={() => step(-1)}
+          onNext={() => step(1)}
+        />
+      ) : null}
     </div>
   );
 }

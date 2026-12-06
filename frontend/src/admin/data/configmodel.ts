@@ -1,21 +1,6 @@
 // 配置页与模型页的演示数据。口径来源：docs/后台原型/src/pages/config.html 与 model.html。
 import type { OpsTone } from "./ops";
 
-export type PromptNode = {
-  id: string;
-  name: string;
-  version: string;
-  desc: string;
-};
-
-/** 四个 Prompt 节点，按执行顺序 */
-export const PROMPT_NODES: PromptNode[] = [
-  { id: "safety", name: "安全筛查", version: "v2", desc: "先匹配违规词表，再做语义安全分类；命中即按规则处理。" },
-  { id: "route", name: "分流", version: "v1", desc: "判断意图与快慢，不调工具。" },
-  { id: "think", name: "思考", version: "v2", desc: "做业务判断，决定调哪个工具、下一步做什么。" },
-  { id: "output", name: "输出", version: "v3", desc: "把已核验的事实组织成顾客回复，不承诺结果。" },
-];
-
 export const PROMPT_EDITOR = {
   node: "输出节点 · 回复生成",
   status: "当前生效 v3",
@@ -170,22 +155,6 @@ export const CONFIG_ASSETS: ConfigAsset[] = [
   },
 ];
 
-export type DagNode = {
-  id: string;
-  name: string;
-  seconds: string;
-  desc: string;
-};
-
-/** 配置页试运行 DAG（横向 5 节点，含每步说明） */
-export const CONFIG_DAG_NODES: DagNode[] = [
-  { id: "safety", name: "安全筛查", seconds: "0.2 秒", desc: "先匹配违规词表，再做语义安全分类；命中即按规则处理，不进入下一步。" },
-  { id: "route", name: "分流", seconds: "0.3 秒", desc: "判断顾客诉求（查单、退款、售前），决定走快速通道还是标准流程；这一步不调工具。" },
-  { id: "think", name: "思考", seconds: "0.8 秒", desc: "结合订单与退改规则做业务判断，决定查哪些数据、调哪个工具、下一步做什么。" },
-  { id: "tools", name: "查数据 / 查规则", seconds: "0.6 秒", desc: "调工具获取事实：订单、商品、退改规则；工具只读，金额与日期以工具返回值为准。" },
-  { id: "output", name: "输出", seconds: "0.8 秒", desc: "把已核验的事实组织成顾客回复，按输出节点提示词约束措辞：不承诺结果，不使用内部术语。" },
-];
-
 export type TrialStep = {
   name: string;
   seconds: string;
@@ -195,7 +164,7 @@ export type TrialStep = {
 
 export const TRIAL_RUN = {
   input: "我周五买的温泉票，孩子发烧去不了，能退吗？",
-  hint: "示例 · 退款申请 T-1042",
+  hint: "演示 · 退款申请 T-1042",
   steps: [
     { name: "安全筛查", seconds: "0.2 秒", tokens: 100, cost: "¥0.0003" },
     { name: "分流", seconds: "0.3 秒", tokens: 160, cost: "¥0.0005" },
@@ -204,7 +173,7 @@ export const TRIAL_RUN = {
     { name: "输出", seconds: "0.8 秒", tokens: 200, cost: "¥0.0006" },
   ] as TrialStep[],
   total: { seconds: "2.7 秒", tokens: "1,240", cost: "¥0.0038" },
-  kicker: "示例输出",
+  kicker: "演示输出",
   output:
     "T-1042 温泉一日游距出行不足 48 小时，按规则不能退；孩子发烧属例外，需提供就诊记录和就医付款凭证。材料补齐后由人工确认，到账时间以规则快照为准。",
   outputMeta: "待材料补充 · 2.7 秒 · 1,240 tokens · 约 ¥0.0038",
@@ -292,18 +261,9 @@ export const MODEL_SETTINGS_META = {
   audit: "所有改动记入审计",
 };
 
-/** 模型页试运行 DAG（纵向 5 节点） */
-export const MODEL_DAG_NODES: DagNode[] = [
-  { id: "safety", name: "安全筛查", seconds: "0.3 秒", desc: "由模型做语义安全分类；换模型可能改变判定口径，命中即按规则处理。" },
-  { id: "route", name: "分流", seconds: "0.4 秒", desc: "判断意图与快慢，决定走快速通道还是标准流程；这一步不调工具。" },
-  { id: "think", name: "思考", seconds: "1.0 秒", desc: "由模型做业务判断，决定查什么、下一步做什么；这一步 tokens 消耗最高，换模型影响最大。" },
-  { id: "tools", name: "查数据 / 查规则", seconds: "0.5 秒", desc: "调工具获取订单、商品与退改规则，不经过模型；金额与日期以工具返回值为准。" },
-  { id: "output", name: "输出", seconds: "0.9 秒", desc: "由模型将事实组织成回复；模型与温度影响措辞，红线规则不变。" },
-];
-
 export const MODEL_TRIAL = {
   hint: "换模型后试运行一次",
-  meta: "示例运行 · 3.1 秒 · 1,580 tokens · 约 ¥0.012",
+  meta: "演示运行 · 3.1 秒 · 1,580 tokens · 约 ¥0.012",
 };
 
 export type ModelCompareRow = {
@@ -325,9 +285,9 @@ export const MODEL_COMPARE = {
     { metric: "退步", a: "—", b: "0 条", state: true },
   ] as ModelCompareRow[],
   note: "B 仅试运行对比，未实际切换线上流量。模型配置要生效，去",
-  linkLabel: "版本与发布",
-  linkTo: "/admin/release",
-  noteTail: "设为候选并发布。",
+  linkLabel: "发布管理",
+  linkTo: "/admin/developer/release",
+  noteTail: "运行回归并发布。",
 };
 
 export type ModelHistoryItem = {
@@ -690,7 +650,6 @@ export type LlmNodeDef = {
   key: LlmNodeKey;
   name: string;
   en: string;
-  desc: string;
   prompt: string;
   variables: string;
   model: LlmModelConfig;
@@ -701,12 +660,29 @@ export type LlmNodeDef = {
   kb: string[];
 };
 
+/** 展示用提示词版本号：safety-v2 → V2，think-v6·草稿 → V6·草稿。 */
+export function promptVersionLabel(raw: string | null | undefined): string {
+  const text = (raw ?? "").trim();
+  if (!text) return "—";
+  const isDraft = text.endsWith("·草稿");
+  const base = isDraft ? text.slice(0, -3) : text;
+  const match = base.match(/(?:^|[\s_-])[vV](\d+)$/);
+  return `${match ? `V${match[1]}` : base}${isDraft ? "·草稿" : ""}`;
+}
+
+/** 控制台节点切换只显示业务名，不带版本 / 模型信息。 */
+export const NODE_TAB_NAMES: Record<string, string> = {
+  safety: "安全审查",
+  route: "快慢分流",
+  think: "深度推理",
+  respond: "回复生成",
+};
+
 export const LLM_NODES: LlmNodeDef[] = [
   {
     key: "safety",
     name: "安全筛查",
     en: "safety",
-    desc: "先匹配违规词表，再做语义安全分类；命中即按规则处理，不进入下一步。",
     prompt: [
       "你是客服助手的安全筛查节点。",
       "",
@@ -742,7 +718,6 @@ export const LLM_NODES: LlmNodeDef[] = [
     key: "route",
     name: "分流",
     en: "route",
-    desc: "判断顾客诉求（查单、退款、售前、投诉），决定走快速通道还是标准流程；这一步不调工具。",
     prompt: [
       "判断顾客这句话的诉求与紧急程度，决定走快速通道还是标准流程。",
       "",
@@ -771,7 +746,6 @@ export const LLM_NODES: LlmNodeDef[] = [
     key: "think",
     name: "思考",
     en: "think",
-    desc: "结合订单与退改规则做业务判断，决定查哪些数据、调哪个工具、下一步做什么。",
     prompt: [
       "你是客服助手的思考节点。",
       "",
@@ -808,7 +782,6 @@ export const LLM_NODES: LlmNodeDef[] = [
     key: "respond",
     name: "回复生成",
     en: "respond",
-    desc: "把已核验的事实组织成顾客回复，先结论后下一步，不承诺结果。",
     prompt: PROMPT_EDITOR.text,
     variables: PROMPT_VARIABLES.names.join(", "),
     model: {

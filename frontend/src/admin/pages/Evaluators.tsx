@@ -1,30 +1,47 @@
-// 评测体系 · Evaluator：评估器定义（接 /api/eval/evaluators）。
-// 一个评估器 = 一个反馈键 + 一段裁判提示词 + 单一 verdict（LangSmith 式）；
+// 评测体系 · 评分器：评估器定义（接 /api/eval/evaluators）。
+// 一个评估器 = 一段裁判提示词 + 单一 verdict（LangSmith 式）；
 // 模型裁判（llm_judge）出 verdict+comment，规则裁判（code）另有 checks 明细。
-// 版式：页头 → 封面卡片分组平铺（规则裁判 / 模型裁判），每组头一张「＋ 新建」卡，点卡片弹浮窗看详情；编辑与新建也在浮窗里。
-// 判分标准（四态、记账口径、反馈键清单）只以 docs/eval-scoring-standard.md 为准，界面不单列子页。
+// 版式：挂在「评测集」页文件夹网格下方——两组紧凑小卡（规则 / 模型），
+// 卡上直接标类型，点卡片从右侧抽屉看详情；编辑与新建也在抽屉里。
+// 判分标准（四态、记账口径）只以 docs/eval-scoring-standard.md 为准，界面不单列子页。
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useSearchParams } from "react-router-dom";
 import { api, loadUser } from "../../api";
+import { SkeletonCards } from "../../components/ui/Skeleton";
 import type {
-  EvalCheck,
   EvalEvaluator,
   EvalEvaluatorIn,
   EvalEvaluatorListResponse,
-  EvalEvaluatorPreviewResponse,
   EvalEvaluatorType,
-  EvalExample,
   EvalRuleKey,
-  EvalDataset,
+  JudgeModelSettings,
+  ModelProvider,
 } from "../../types";
+import Drawer from "../components/Drawer";
 import "./evaluators.css";
+import { canEditPath } from "../page-roles";
 
 const TYPE_LABEL: Record<EvalEvaluatorType, string> = {
-  llm_judge: "模型裁判",
-  code: "规则裁判",
+  llm_judge: "模型评分器",
+  code: "规则评分器",
 };
 
-/** 封面图标：花括号打勾 = 规则裁判，气泡加星 = 模型裁判。 */
+/** 卡上的短标签：一眼分清规则裁判和模型裁判。 */
+const TYPE_SHORT: Record<EvalEvaluatorType, string> = {
+  llm_judge: "模型",
+  code: "规则",
+};
+
+const contextTokens = (raw: string): string => {
+  const text = (raw || "").trim().toLowerCase();
+  const match = /^(\d+(?:\.\d+)?)\s*([km]?)$/.exec(text);
+  if (!match) return "";
+  const number = Number(match[1]);
+  const unit = match[2];
+  return String(Math.round(number * (unit === "m" ? 1_000_000 : unit === "k" ? 1000 : 1)));
+};
+
+/** 图标：花括号打勾 = 规则裁判，气泡加星 = 模型裁判。 */
 const TYPE_ICON: Record<EvalEvaluatorType, ReactNode> = {
   code: (
     <>
@@ -43,20 +60,12 @@ const TYPE_ICON: Record<EvalEvaluatorType, ReactNode> = {
   ),
 };
 
-/** 分组顺序：先规则裁判，再模型裁判。 */
+/** 分组顺序：先规则评分器，再模型评分器。 */
 const GROUPS: EvalEvaluatorType[] = ["code", "llm_judge"];
-
-const CHECK_LABEL: Record<string, string> = { pass: "通过", fail: "不通过", unsure: "不确定" };
 
 /** 裁判上下文说明，表单与详情共用一行文案。 */
 const CONTEXT_HINT =
-  "裁判上下文：本轮输入与对话历史 · 机器人回复 · 工具调用 · 节点轨迹 · 用例期望 · 参考答案";
-
-function verdictTone(value: string): string {
-  if (value === "通过") return "ok";
-  if (value === "不通过" || value === "错误") return "bad";
-  return "warn";
-}
+  "裁判上下文：本轮输入与对话历史 · 机器人回复 · 工具调用 · 节点轨迹 · 只读本条需要的用例字段与参考回复";
 
 function fmtTime(iso: string | null): string {
   if (!iso) return "—";
@@ -70,6 +79,16 @@ function errorText(err: unknown, fallback: string): string {
   return err instanceof Error && err.message ? err.message : fallback;
 }
 
+/** 提示词正文按句断行，避免一整段糊在一个框里。 */
+function rubricLines(text: string): string[] {
+  return text
+    .replace(/\s*([①②③④⑤⑥⑦⑧⑨⑩])/g, "\n$1")
+    .split(/\n+/)
+    .flatMap((line) => line.match(/[^。]+。?/g) ?? [line])
+    .map((line) => line.trim())
+    .filter(Boolean);
+}
+
 /** 表单草稿：数字字段先存字符串，保存时再校验。 */
 type Draft = {
   name: string;
@@ -78,10 +97,15 @@ type Draft = {
   type: EvalEvaluatorType;
   rubric: string;
   judge_model: string;
+  judge_model_profile_id: number;
   judge_temperature: string;
   judge_max_tokens: string;
+  judge_context_window: string;
+  judge_top_k: string;
+  judge_reasoning_effort: string;
   code_key: string;
   dataset_ids: string[];
+  level: "assert" | "metric";
 };
 
 /** 右栏的三种形态。 */
@@ -95,10 +119,15 @@ function emptyDraft(ruleKeys: EvalRuleKey[]): Draft {
     type: "llm_judge",
     rubric: "",
     judge_model: "",
+    judge_model_profile_id: 0,
     judge_temperature: "0",
     judge_max_tokens: "2500",
+    judge_context_window: "",
+    judge_top_k: "",
+    judge_reasoning_effort: "",
     code_key: ruleKeys[0]?.key ?? "",
     dataset_ids: [],
+    level: "assert",
   };
 }
 
@@ -110,80 +139,49 @@ function draftFrom(item: EvalEvaluator): Draft {
     type: item.type,
     rubric: item.rubric,
     judge_model: item.judge_model,
+    judge_model_profile_id: item.judge_model_profile_id ?? 0,
     judge_temperature: String(item.judge_temperature),
     judge_max_tokens: String(item.judge_max_tokens),
+    judge_context_window:
+      item.judge_context_window == null ? "" : String(item.judge_context_window),
+    judge_top_k: item.judge_top_k == null ? "" : String(item.judge_top_k),
+    judge_reasoning_effort: item.judge_reasoning_effort ?? "",
     code_key: item.code_key,
     dataset_ids: [...(item.dataset_ids ?? [])],
+    level: item.level,
   };
 }
 
-/** 一条内置规则的只读信息：规则键 / 名称 / 判定档位。 */
+/** 规则详情用的人话说明；不把内部规则键和 assert/metric 直接露给用户。 */
+const RULE_WHAT: Record<string, string> = {
+  rule_tool_usage: "用例要求必用的工具，是否都调用了；要求禁用的工具，是否都没调用。",
+  rule_cite_policies: "回复是否引用了用例配置的制度。",
+  rule_keywords: "回复是否包含用例配置的关键词。",
+};
+
+const RULE_WHEN: Record<string, string> = {
+  rule_cite_policies: "用例配了制度才判，没配就跳过。",
+  rule_keywords: "用例配了关键词才判，没配就跳过。",
+};
+
+/** 一条内置规则的只读说明：具体判什么 / 什么时候判。 */
 function RuleFacts({ rule, codeKey }: { rule: EvalRuleKey | undefined; codeKey: string }) {
   if (!codeKey) return <p className="evl-muted">还没有选内置规则。</p>;
-  if (!rule) return <p className="evl-muted">没有找到规则 {codeKey}。</p>;
+  if (!rule) return <p className="evl-muted">这条规则暂时没有说明。</p>;
   return (
-    <dl className="evl-facts">
-      <div className="evl-fact">
-        <dt>规则键</dt>
-        <dd>
-          <code className="evl-key">{rule.key}</code>
-        </dd>
-      </div>
-      <div className="evl-fact">
-        <dt>名称</dt>
-        <dd>{rule.name}</dd>
-      </div>
-      <div className="evl-fact">
-        <dt>判定档位</dt>
-        <dd>
-          {rule.level}
-          {rule.critical ? " · 否决" : ""}
-        </dd>
-      </div>
-    </dl>
+    <div className="evl-rule">
+      <p className="evl-rule__what">{RULE_WHAT[rule.key] ?? rule.name}</p>
+      <p className="evl-rule__when">
+        <span>什么时候判</span>
+        {RULE_WHEN[rule.key] ?? "每轮都判。"}
+      </p>
+    </div>
   );
 }
 
-/** 逐条结论（预览用，规则裁判的 checks 明细）：判据 / 结论 / 级别 / 否决 / 失败码 / 说明。 */
-function ChecksView({ checks }: { checks: EvalCheck[] }) {
-  if (checks.length === 0) return <p className="evl-muted">没有逐条结论。</p>;
-  return (
-    <table className="adm-table">
-      <thead>
-        <tr>
-          <th>判据</th>
-          <th>结论</th>
-          <th>级别</th>
-          <th>否决</th>
-          <th>失败码</th>
-          <th>说明</th>
-        </tr>
-      </thead>
-      <tbody>
-        {checks.map((check, index) => (
-          <tr key={index}>
-            <td>{check.criterion}</td>
-            <td>
-              <span className={`evl-verdict evl-verdict--${verdictTone(CHECK_LABEL[check.result] ?? check.result)}`}>
-                {CHECK_LABEL[check.result] ?? check.result}
-              </span>
-            </td>
-            <td>
-              <code className="evl-key">{check.level}</code>
-            </td>
-            <td>{check.critical ? "是" : "—"}</td>
-            <td>{check.class ? <code className="evl-key">{check.class}</code> : "—"}</td>
-            <td>{check.note || "—"}</td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
-  );
-}
-
-export default function Evaluators() {
-  // 与 Sessions / Permissions 页一致：写操作只给主管，其余角色只读。
-  const canWrite = loadUser()?.role === "supervisor";
+export default function Evaluators({ embedded = false }: { embedded?: boolean }) {
+  // 按「评测体系」的编辑权限判断；只看权限的账号不出现新建、编辑、停用、删除。
+  const canWrite = canEditPath(loadUser(), "/admin/evaluators");
   const [searchParams] = useSearchParams();
 
   const [list, setList] = useState<EvalEvaluatorListResponse | null>(null);
@@ -199,21 +197,16 @@ export default function Evaluators() {
   const [flash, setFlash] = useState("");
   const [busy, setBusy] = useState("");
 
-  const [preview, setPreview] = useState<{
-    busy: boolean;
-    error: string;
-    result: EvalEvaluatorPreviewResponse | null;
-  }>({ busy: false, error: "", result: null });
-  const [previewCaseId, setPreviewCaseId] = useState("");
-  const [previewReply, setPreviewReply] = useState("");
-  const [cases, setCases] = useState<EvalExample[]>([]);
-  // 挂载数据集清单：表单多选挂载，详情显示挂到哪。
-  const [datasets, setDatasets] = useState<EvalDataset[]>([]);
+  // 判分口径：全部启用的评分器都参与每一道题，不按评测集挂载。
+  const [providers, setProviders] = useState<ModelProvider[]>([]);
+
+  // 默认裁判模型：不在页头单独设置；每条评估器没填时按这里显示的默认值运行。
+  const [judgeModel, setJudgeModel] = useState<JudgeModelSettings | null>(null);
 
   const evaluators = list?.evaluators ?? [];
   const ruleKeys = list?.rule_keys ?? [];
   const selected = selectedId ? evaluators.find((item) => item.id === selectedId) ?? null : null;
-  // 浮窗开着：选中了评估器（详情 / 编辑），或正在新建。
+  // 抽屉开着：选中了评估器（详情 / 编辑），或正在新建。
   const modalOpen = selectedId !== null || mode === "create";
 
   const reload = useCallback(async () => {
@@ -222,7 +215,7 @@ export default function Evaluators() {
       setList(resp);
       setLoadError("");
     } catch (err) {
-      setLoadError(errorText(err, "读取评估器失败"));
+      setLoadError(errorText(err, "读取评分器失败"));
     } finally {
       setLoading(false);
     }
@@ -232,20 +225,19 @@ export default function Evaluators() {
     void reload();
   }, [reload]);
 
-  // 预览用例下拉的选项（读失败就只留「不选，手动贴回复」）。
   useEffect(() => {
     api
-      .getEvalExamples()
-      .then((resp) => setCases(resp.examples ?? []))
-      .catch(() => setCases([]));
+      .getModelProviders()
+      .then(setProviders)
+      .catch(() => setProviders([]));
   }, []);
 
-  // 挂载数据集清单（读失败就只剩空清单，不影响其余表单）。
+  // 默认裁判模型（只读展示）：每条评估器没填时按它运行。
   useEffect(() => {
     api
-      .getEvalDatasets()
-      .then((resp) => setDatasets(resp.datasets ?? []))
-      .catch(() => setDatasets([]));
+      .getJudgeModelSettings()
+      .then(setJudgeModel)
+      .catch(() => setJudgeModel(null));
   }, []);
 
   // 从别的页深链进来（?evaluator=<id>）时自动弹一次详情。
@@ -261,7 +253,7 @@ export default function Evaluators() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [list, searchParams]);
 
-  // 浮窗按 Esc 关闭：编辑态先回详情，其余直接关。
+  // 抽屉按 Esc 关闭：编辑态先回详情，其余直接关。
   useEffect(() => {
     if (!modalOpen) return;
     const onKey = (event: KeyboardEvent) => {
@@ -283,33 +275,25 @@ export default function Evaluators() {
     setFlash("");
   };
 
-  const resetPreview = () => {
-    setPreview({ busy: false, error: "", result: null });
-    setPreviewCaseId("");
-    setPreviewReply("");
-  };
-
-  /** 点卡片：开浮窗看详情。 */
+  /** 点卡片：开右侧抽屉看详情。 */
   const show = (id: string) => {
     setSelectedId(id);
     setMode("view");
     setDraft(null);
     setFormError("");
     clearAlerts();
-    resetPreview();
   };
 
-  /** 关浮窗，回封面平铺层。 */
+  /** 关抽屉，回卡片网格。 */
   const closeModal = () => {
     setSelectedId(null);
     setMode("view");
     setDraft(null);
     setFormError("");
     clearAlerts();
-    resetPreview();
   };
 
-  /** 从某组的新建卡进入：类型按所在组定。 */
+  /** 从某组的新建入口进入：类型按所在组定。 */
   const openCreate = (type: EvalEvaluatorType) => {
     if (!list) return;
     setSelectedId(null);
@@ -317,7 +301,6 @@ export default function Evaluators() {
     setDraft({ ...emptyDraft(ruleKeys), type });
     setFormError("");
     clearAlerts();
-    resetPreview();
   };
 
   const startEdit = (item: EvalEvaluator) => {
@@ -345,19 +328,24 @@ export default function Evaluators() {
       setFormError("名称不能为空");
       return;
     }
-    const feedbackKey = draft.feedback_key.trim();
-    if (!feedbackKey) {
-      setFormError("反馈键不能为空");
-      return;
-    }
+    // 指标是内部唯一标识，不再让用户填；新建时自动生成，编辑时沿用原值。
+    const feedbackKey =
+      draft.feedback_key.trim() ||
+      `eval_${draft.type}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
     const isLlm = draft.type === "llm_judge";
     if (!isLlm && !draft.code_key) {
       setFormError("选一条内置规则");
       return;
     }
     const badNumber = (raw: string) => raw.trim() !== "" && !Number.isFinite(Number(raw));
-    if (isLlm && (badNumber(draft.judge_temperature) || badNumber(draft.judge_max_tokens))) {
-      setFormError("裁判温度与 max tokens 需要填数字");
+    if (
+      isLlm &&
+      (badNumber(draft.judge_temperature) ||
+        badNumber(draft.judge_max_tokens) ||
+        badNumber(draft.judge_context_window) ||
+        badNumber(draft.judge_top_k))
+    ) {
+      setFormError("裁判温度、max tokens、上下文窗口和 top_k 需要填数字");
       return;
     }
     const numberOrUndefined = (raw: string) => (raw.trim() === "" ? undefined : Number(raw));
@@ -368,10 +356,19 @@ export default function Evaluators() {
       feedback_key: feedbackKey,
       rubric: draft.rubric,
       judge_model: isLlm ? draft.judge_model.trim() : "",
+      judge_model_profile_id: isLlm ? draft.judge_model_profile_id || 0 : null,
       judge_temperature: isLlm ? numberOrUndefined(draft.judge_temperature) : undefined,
       judge_max_tokens: isLlm ? numberOrUndefined(draft.judge_max_tokens) : undefined,
+      judge_context_window: isLlm
+        ? numberOrUndefined(draft.judge_context_window)
+        : undefined,
+      judge_top_k: isLlm ? numberOrUndefined(draft.judge_top_k) : undefined,
+      judge_reasoning_effort: isLlm
+        ? ((draft.judge_reasoning_effort || null) as EvalEvaluatorIn["judge_reasoning_effort"])
+        : undefined,
       code_key: isLlm ? "" : draft.code_key,
       dataset_ids: draft.dataset_ids,
+      level: draft.level,
     };
 
     setSaving(true);
@@ -409,7 +406,7 @@ export default function Evaluators() {
   };
 
   const remove = async (item: EvalEvaluator) => {
-    if (!window.confirm(`删掉评估器「${item.name}」？`)) return;
+    if (!window.confirm(`删掉评分器「${item.name}」？`)) return;
     setBusy("delete");
     setActionError("");
     try {
@@ -425,26 +422,9 @@ export default function Evaluators() {
     }
   };
 
-  const runPreview = async () => {
-    if (!selected) return;
-    const caseId = previewCaseId.trim();
-    const reply = previewReply.trim();
-    if (!caseId && !reply) {
-      setPreview({ busy: false, error: "填用例 ID 或一段回复", result: null });
-      return;
-    }
-    setPreview({ busy: true, error: "", result: null });
-    try {
-      const result = await api.previewEvaluator(selected.id, caseId ? { case_id: caseId } : { reply });
-      setPreview({ busy: false, error: "", result });
-    } catch (err) {
-      setPreview({ busy: false, error: errorText(err, "预览失败"), result: null });
-    }
-  };
-
-  /** 封面平铺层：按裁判类型分组，一张卡一个评估器，封面图标分出规则裁判 / 模型裁判。 */
+  /** 紧凑卡片网格：两组分开，卡上带类型标签，名称和版本/档位两行说完。 */
   const renderGrid = () => {
-    if (loading) return <p className="evl-state">读取中…</p>;
+    if (loading) return <SkeletonCards count={6} label="正在读取评分器" />;
     if (loadError) {
       return (
         <div className="evl-state">
@@ -455,7 +435,7 @@ export default function Evaluators() {
         </div>
       );
     }
-    if (evaluators.length === 0 && !canWrite) return <p className="evl-state">还没有评估器。</p>;
+    if (evaluators.length === 0 && !canWrite) return <p className="evl-state">还没有评分器。</p>;
     return (
       <>
         {GROUPS.map((group) => {
@@ -463,66 +443,71 @@ export default function Evaluators() {
           if (rows.length === 0 && !canWrite) return null;
           return (
             <section className={`evl-group evl-group--${group === "code" ? "code" : "llm"}`} key={group}>
-              <h2 className="evl-group__title">
-                <svg
-                  className="evl-group__icon"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.7"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  aria-hidden="true"
-                >
-                  {TYPE_ICON[group]}
-                </svg>
-                {TYPE_LABEL[group]}
+              <div className="evl-group__head">
+                <span className="evl-group__icon" aria-hidden="true">
+                  <svg
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.7"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  >
+                    {TYPE_ICON[group]}
+                  </svg>
+                </span>
+                <h2 className="evl-group__title">{TYPE_LABEL[group]}</h2>
                 <span className="evl-group__count">{rows.length}</span>
-              </h2>
-              <div className="evl-cards">
                 {canWrite ? (
-                  <button type="button" className="evl-card evl-card--new" onClick={() => openCreate(group)}>
-                    <span className="evl-card__plus" aria-hidden="true">
-                      ＋
-                    </span>
-                    <span className="evl-card__newlabel">新建{TYPE_LABEL[group]}</span>
+                  <button type="button" className="evl-group__new" onClick={() => openCreate(group)}>
+                    ＋ 新建
                   </button>
                 ) : null}
-                {rows.map((item) => {
-                  const mountedCount = (item.dataset_ids ?? []).length;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      className={`evl-card evl-card--${item.type === "code" ? "code" : "llm"}${item.enabled ? "" : " is-off"}`}
-                      onClick={() => show(item.id)}
-                    >
-                      <span className="evl-card__cover">
-                        <span className="evl-card__glyph" aria-hidden="true">
-                          <svg
-                            viewBox="0 0 24 24"
-                            fill="none"
-                            stroke="currentColor"
-                            strokeWidth="1.7"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                          >
-                            {TYPE_ICON[item.type]}
-                          </svg>
+              </div>
+              <div className="evl-cards">
+                {rows.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className={`evl-mini evl-mini--${item.type === "code" ? "code" : "llm"}${
+                      item.enabled ? "" : " is-off"
+                    }`}
+                    title={item.description || item.name}
+                    onClick={() => show(item.id)}
+                  >
+                    <span className="evl-mini__glyph" aria-hidden="true">
+                      <svg
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.7"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      >
+                        {TYPE_ICON[item.type]}
+                      </svg>
+                    </span>
+                    <span className="evl-mini__text">
+                      <span className="evl-mini__name">{item.name}</span>
+                      <span className="evl-mini__meta">
+                        <span className={`evl-kind evl-kind--${item.type === "code" ? "code" : "llm"}`}>
+                          {TYPE_SHORT[item.type]}
                         </span>
-                        {!item.enabled ? <span className="evl-status evl-status--off">停用</span> : null}
+                        <span className="evl-num">v{item.version}</span>
+                        <span aria-hidden="true">·</span>
+                        <span className={item.level === "metric" ? "" : "evl-mini__gate"}>
+                          {item.level === "metric" ? "记录项" : "门禁"}
+                        </span>
+                        {item.enabled ? null : (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="evl-mini__off">停用</span>
+                          </>
+                        )}
                       </span>
-                      <span className="evl-card__name">{item.name}</span>
-                      <span className="evl-card__desc">
-                        {item.description ||
-                          (mountedCount > 0 ? `挂载 ${mountedCount} 个数据集` : "未挂载数据集")}
-                      </span>
-                      <span className="evl-card__meta">
-                        v{item.version} · {item.feedback_key}
-                      </span>
-                    </button>
-                  );
-                })}
+                    </span>
+                  </button>
+                ))}
               </div>
             </section>
           );
@@ -532,9 +517,6 @@ export default function Evaluators() {
   };
 
   const renderDetail = (item: EvalEvaluator) => {
-    const mounted = (item.dataset_ids ?? [])
-      .map((id) => datasets.find((dataset) => dataset.id === id)?.name ?? id)
-      .join(" · ");
     return (
       <>
         {actionError ? <p className="evl-error">{actionError}</p> : null}
@@ -544,12 +526,6 @@ export default function Evaluators() {
 
         <dl className="evl-facts">
           <div className="evl-fact">
-            <dt>反馈键</dt>
-            <dd>
-              <code className="evl-key">{item.feedback_key}</code>
-            </dd>
-          </div>
-          <div className="evl-fact">
             <dt>创建人</dt>
             <dd>{item.creator || "—"}</dd>
           </div>
@@ -558,9 +534,26 @@ export default function Evaluators() {
             <dd className="evl-num">{fmtTime(item.updated_at)}</dd>
           </div>
           <div className="evl-fact">
-            <dt>挂载数据集</dt>
-            <dd>{mounted || "—"}</dd>
+            <dt>判定档位</dt>
+            <dd>{item.level === "metric" ? "记录项（不影响通过）" : "门禁（影响通过）"}</dd>
           </div>
+          <div className="evl-fact">
+            <dt>判分范围</dt>
+            <dd>{item.enabled ? "全部评测集" : "停用中，不参与判分"}</dd>
+          </div>
+          {item.type === "llm_judge" ? (
+            <div className="evl-fact evl-fact--wide">
+              <dt>裁判参数</dt>
+              <dd>
+                {item.judge_model_profile_id
+                  ? `${item.judge_model || "模型配置"} · 本条覆盖`
+                  : item.judge_model
+                    ? `${item.judge_model} · 本条覆盖`
+                    : `${judgeModel?.effective_model || "默认模型"} · 未单独配置`}
+                {" · "}温度 {item.judge_temperature} · {item.judge_max_tokens} tokens
+              </dd>
+            </div>
+          ) : null}
         </dl>
 
         <section className="evl-sec">
@@ -570,68 +563,16 @@ export default function Evaluators() {
           ) : (
             <>
               {item.rubric ? (
-                <pre className="evl-rubric">{item.rubric}</pre>
+                <div className="evl-rubric">
+                  {rubricLines(item.rubric).map((line, index) => (
+                    <p key={index}>{line}</p>
+                  ))}
+                </div>
               ) : (
                 <p className="evl-muted">还没有写提示词。</p>
               )}
-              <p className="evl-muted">
-                裁判 {item.judge_model || "当前默认模型"} · 温度 {item.judge_temperature} · max tokens{" "}
-                {item.judge_max_tokens}
-              </p>
             </>
           )}
-        </section>
-
-        <section className="evl-sec">
-          <div className="evl-sec__head">
-            <h3 className="evl-sec__title">试跑</h3>
-            <span className="evl-sec__hint">不写库</span>
-          </div>
-          <div className="evl-grid2">
-            <label className="adm-field">
-              <span className="adm-field__label">用例</span>
-              <select
-                className="adm-input"
-                value={previewCaseId}
-                onChange={(event) => setPreviewCaseId(event.target.value)}
-              >
-                <option value="">不选，手动贴回复</option>
-                {cases.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.id} · {item.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="adm-field">
-              <span className="adm-field__label">或一段回复</span>
-              <textarea
-                className="adm-input"
-                rows={3}
-                value={previewReply}
-                placeholder="贴一段待判的回复"
-                onChange={(event) => setPreviewReply(event.target.value)}
-              />
-            </label>
-          </div>
-          <div className="evl-row">
-            <button type="button" className="adm-btn adm-btn--sm" onClick={() => void runPreview()} disabled={preview.busy}>
-              {preview.busy ? "判定中…" : "试跑"}
-            </button>
-            {preview.error ? <span className="evl-error">{preview.error}</span> : null}
-          </div>
-          {preview.result ? (
-            <div className="evl-result">
-              <div className="evl-row">
-                <span className={`evl-verdict evl-verdict--${verdictTone(preview.result.value)}`}>
-                  {preview.result.value}
-                </span>
-                {preview.result.critical_hit ? <span className="evl-flag">红线</span> : null}
-                {preview.result.comment ? <span className="evl-result__comment">{preview.result.comment}</span> : null}
-              </div>
-              <ChecksView checks={preview.result.checks} />
-            </div>
-          ) : null}
         </section>
       </>
     );
@@ -657,17 +598,6 @@ export default function Evaluators() {
               />
             </label>
             {mode === "create" ? (
-              <label className="adm-field">
-                <span className="adm-field__label">反馈键</span>
-                <input
-                  className="adm-input"
-                  value={draft.feedback_key}
-                  placeholder="如：退款完整性，可用中文"
-                  onChange={(event) => setDraft({ ...draft, feedback_key: event.target.value })}
-                />
-              </label>
-            ) : null}
-            {mode === "create" ? (
               <div className="adm-field">
                 <span className="adm-field__label">类型</span>
                 <span className={`evl-type evl-type--${draft.type === "code" ? "code" : "llm"}`}>
@@ -684,6 +614,21 @@ export default function Evaluators() {
                 onChange={(event) => setDraft({ ...draft, description: event.target.value })}
               />
             </label>
+            {isLlm ? (
+              <label className="adm-field">
+                <span className="adm-field__label">判定档位</span>
+                <select
+                  className="adm-input"
+                  value={draft.level}
+                  onChange={(event) =>
+                    setDraft({ ...draft, level: event.target.value as Draft["level"] })
+                  }
+                >
+                  <option value="assert">门禁（影响通过）</option>
+                  <option value="metric">记录项（只记录）</option>
+                </select>
+              </label>
+            ) : null}
           </div>
         </section>
 
@@ -724,11 +669,51 @@ export default function Evaluators() {
             <h3 className="evl-sec__title">裁判参数</h3>
             <div className="evl-grid3">
               <label className="adm-field">
+                <span className="adm-field__label">模型配置</span>
+                <select
+                  className="adm-input"
+                  value={draft.judge_model_profile_id}
+                  onChange={(event) => {
+                    const id = Number(event.target.value) || 0;
+                    const owner = providers.find((item) =>
+                      item.models.some((entry) => entry.id === id),
+                    );
+                    const entry = owner?.models.find((item) => item.id === id);
+                    setDraft({
+                      ...draft,
+                      judge_model_profile_id: id,
+                      judge_model: entry?.model ?? draft.judge_model,
+                      judge_context_window: entry?.context_window
+                        ? contextTokens(entry.context_window)
+                        : draft.judge_context_window,
+                      judge_top_k: entry?.top_k == null ? "" : String(entry.top_k),
+                      judge_reasoning_effort: entry?.reasoning_effort ?? "",
+                    });
+                  }}
+                >
+                  <option value={0}>手动填写模型名</option>
+                  {providers.map((owner) =>
+                    owner.models.length ? (
+                      <optgroup key={owner.id} label={owner.name}>
+                        {owner.models.map((entry) => (
+                          <option key={entry.id} value={entry.id}>
+                            {entry.name === entry.model
+                              ? entry.model
+                              : `${entry.name} · ${entry.model}`}
+                          </option>
+                        ))}
+                      </optgroup>
+                    ) : null,
+                  )}
+                </select>
+              </label>
+              <label className="adm-field">
                 <span className="adm-field__label">裁判模型</span>
                 <input
                   className="adm-input"
                   value={draft.judge_model}
-                  placeholder="留空用当前模型"
+                  disabled={draft.judge_model_profile_id > 0}
+                  placeholder={`留空使用默认模型（${judgeModel?.effective_model || "当前默认"}）`}
                   onChange={(event) => setDraft({ ...draft, judge_model: event.target.value })}
                 />
               </label>
@@ -754,139 +739,138 @@ export default function Evaluators() {
                   onChange={(event) => setDraft({ ...draft, judge_max_tokens: event.target.value })}
                 />
               </label>
+              <label className="adm-field">
+                <span className="adm-field__label">上下文窗口</span>
+                <input
+                  className="adm-input"
+                  type="number"
+                  min="0"
+                  placeholder="留空跟随全局"
+                  value={draft.judge_context_window}
+                  onChange={(event) =>
+                    setDraft({ ...draft, judge_context_window: event.target.value })
+                  }
+                />
+              </label>
+              <label className="adm-field">
+                <span className="adm-field__label">top_k</span>
+                <input
+                  className="adm-input"
+                  type="number"
+                  min="0"
+                  max="1000"
+                  placeholder="留空默认"
+                  value={draft.judge_top_k}
+                  onChange={(event) => setDraft({ ...draft, judge_top_k: event.target.value })}
+                />
+              </label>
+              <label className="adm-field">
+                <span className="adm-field__label">思考强度</span>
+                <select
+                  className="adm-input"
+                  value={draft.judge_reasoning_effort}
+                  onChange={(event) =>
+                    setDraft({ ...draft, judge_reasoning_effort: event.target.value })
+                  }
+                >
+                  <option value="">跟随全局</option>
+                  <option value="off">关闭</option>
+                  <option value="low">低</option>
+                  <option value="medium">中</option>
+                  <option value="high">高</option>
+                </select>
+              </label>
             </div>
           </section>
         ) : null}
 
-        <section className="evl-sec">
-          <div className="evl-sec__head">
-            <h3 className="evl-sec__title">挂载数据集</h3>
-            <span className="evl-sec__hint">跑这些集里的用例时默认带上它</span>
-          </div>
-          <div className="evl-mounts">
-            {datasets.length === 0 ? (
-              <span className="evl-muted">还没有数据集。</span>
-            ) : (
-              datasets.map((dataset) => {
-                const on = draft.dataset_ids.includes(dataset.id);
-                return (
-                  <label className={`evl-mount${on ? " is-on" : ""}`} key={dataset.id}>
-                    <input
-                      type="checkbox"
-                      checked={on}
-                      onChange={() =>
-                        setDraft({
-                          ...draft,
-                          dataset_ids: on
-                            ? draft.dataset_ids.filter((id) => id !== dataset.id)
-                            : [...draft.dataset_ids, dataset.id],
-                        })
-                      }
-                    />
-                    {dataset.name}
-                  </label>
-                );
-              })
-            )}
-          </div>
-        </section>
       </>
     );
   };
 
-  /** 浮窗：详情 / 表单都收在这里，封面平铺留在底层。 */
+  /** 抽屉：详情 / 表单都收在这里，卡片网格留在底层。 */
   const renderModal = () => {
     if (!selected && mode !== "create") return null;
     const isForm = mode === "create" || mode === "edit";
     return (
-      <div className="evl-modal" role="dialog" aria-modal="true" aria-label="评估器详情">
-        <div className="evl-modal__mask" onClick={closeModal} />
-        <div className="evl-modal__card">
-          <header className="evl-modal__head">
-            <div className="evl-modal__title">
-              <h3>{mode === "create" ? "新建评估器" : mode === "edit" ? "编辑评估器" : selected?.name}</h3>
-              {selected ? (
-                <div className="evl-modal__tags">
-                  <span className={`evl-type evl-type--${selected.type === "code" ? "code" : "llm"}`}>
-                    {TYPE_LABEL[selected.type]}
-                  </span>
-                  <span className={`evl-status${selected.enabled ? "" : " evl-status--off"}`}>
-                    {selected.enabled ? "启用" : "停用"}
-                  </span>
-                  <span className="evl-num">v{selected.version}</span>
-                </div>
-              ) : null}
+      <Drawer
+        onClose={closeModal}
+        width="wide"
+        closeOnEsc={false}
+        className="evl-drawer"
+        bodyClassName="evl-modal__body"
+        title={mode === "create" ? "新建评分器" : mode === "edit" ? "编辑评分器" : selected?.name}
+        titleExtra={
+          selected ? (
+            <div className="evl-modal__tags">
+              <span className={`evl-type evl-type--${selected.type === "code" ? "code" : "llm"}`}>
+                {TYPE_LABEL[selected.type]}
+              </span>
+              <span className={`evl-status${selected.enabled ? "" : " evl-status--off"}`}>
+                {selected.enabled ? "启用" : "停用"}
+              </span>
+              <span className="evl-num">v{selected.version}</span>
             </div>
-            <button type="button" className="adm-btn adm-btn--sm adm-btn--ghost" onClick={closeModal}>
-              关闭
-            </button>
-          </header>
-
-          <div className="evl-modal__body">
-            {isForm ? renderForm() : selected ? renderDetail(selected) : null}
-          </div>
-
-          <footer className="evl-modal__foot">
-            {isForm ? (
-              <>
-                <button type="button" className="adm-btn adm-btn--sm" onClick={cancelEdit}>
-                  {mode === "create" ? "取消" : "返回详情"}
-                </button>
-                <button
-                  type="button"
-                  className="adm-btn adm-btn--sm adm-btn--primary"
-                  disabled={saving}
-                  onClick={() => void save()}
-                >
-                  {saving ? "保存中…" : mode === "create" ? "创建" : "保存"}
-                </button>
-              </>
-            ) : selected && canWrite ? (
-              <>
-                <button type="button" className="adm-btn adm-btn--sm" disabled={busy !== ""} onClick={() => startEdit(selected)}>
-                  编辑
-                </button>
-                <button
-                  type="button"
-                  className="adm-btn adm-btn--sm"
-                  disabled={busy !== ""}
-                  title="停用后跑测试默认不再用它判定，已有判定记录保留"
-                  onClick={() => void toggleEnabled(selected)}
-                >
-                  {selected.enabled ? "停用" : "启用"}
-                </button>
-                <button
-                  type="button"
-                  className="adm-btn adm-btn--sm adm-btn--danger"
-                  disabled={busy !== ""}
-                  onClick={() => void remove(selected)}
-                >
-                  删除
-                </button>
-              </>
-            ) : null}
-          </footer>
-        </div>
-      </div>
+          ) : null
+        }
+        footer={
+          isForm ? (
+            <>
+              <button type="button" className="adm-btn adm-btn--sm" onClick={cancelEdit}>
+                {mode === "create" ? "取消" : "返回详情"}
+              </button>
+              <button
+                type="button"
+                className="adm-btn adm-btn--sm adm-btn--primary"
+                disabled={saving}
+                onClick={() => void save()}
+              >
+                {saving ? "保存中…" : mode === "create" ? "创建" : "保存"}
+              </button>
+            </>
+          ) : selected && canWrite ? (
+            <>
+              <button type="button" className="adm-btn adm-btn--sm" disabled={busy !== ""} onClick={() => startEdit(selected)}>
+                编辑
+              </button>
+              <button
+                type="button"
+                className="adm-btn adm-btn--sm"
+                disabled={busy !== ""}
+                title="停用后跑测试默认不再用它判定，已有判定记录保留"
+                onClick={() => void toggleEnabled(selected)}
+              >
+                {selected.enabled ? "停用" : "启用"}
+              </button>
+              <button
+                type="button"
+                className="adm-btn adm-btn--sm adm-btn--danger"
+                disabled={busy !== ""}
+                onClick={() => void remove(selected)}
+              >
+                删除
+              </button>
+            </>
+          ) : null
+        }
+      >
+        {isForm ? renderForm() : selected ? renderDetail(selected) : null}
+      </Drawer>
     );
   };
 
   return (
-    <div className="adm-page evl-page">
-      <header className="adm-page-head">
-        <div className="evl-head__main">
-          <h1 className="adm-page-title">Evaluator</h1>
-          <p className="adm-page-sub">一个反馈键 + 一段提示词 = 一个评估器；判定四态，没有分数。</p>
-        </div>
-        {!canWrite ? (
-          <div className="adm-page-actions">
-            <span className="adm-badge">仅主管可修改</span>
+    <section className={`evl-block${embedded ? " evl-block--embedded" : ""}`}>
+      {embedded ? null : (
+        <header className="adm-page-head adm-page-head--rule">
+          <div className="evl-head__copy">
+            <h1 className="adm-page-title">评分器</h1>
           </div>
-        ) : null}
-      </header>
+        </header>
+      )}
 
       {renderGrid()}
       {renderModal()}
-    </div>
+    </section>
   );
 }

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { api, ApiError } from "../../api";
+import { notifyAttention } from "../../attention";
 import type {
   Agent,
   ConversationDetail,
@@ -15,13 +16,35 @@ export interface FailedMessage {
   id: number;
   sessionId: string;
   content: string;
+  attachments?: string[];
   clientMessageId: string;
   error: string;
 }
 
+const RAW_ERROR_MAP: Array<[RegExp, string]> = [
+  [/internal server error|\b500\b/i, "服务暂时不可用，稍后重试"],
+  [/bad gateway|\b502\b|service unavailable|\b503\b/i, "服务正在重启，稍后重试"],
+  [/failed to fetch|networkerror|network error|load failed/i, "网络连接失败，检查网络后重试"],
+  [/timeout|timed out/i, "请求超时，重试一下"],
+];
+
+/**
+ * 后端的中文业务错误原样给人看；英文原文（Internal Server Error 这类）
+ * 对坐席没有信息量，换成人话，别让工作台里冒出英文。
+ */
+function humanize(raw: string, fallback: string): string {
+  const text = (raw || "").trim();
+  if (!text) return fallback;
+  for (const [pattern, human] of RAW_ERROR_MAP) {
+    if (pattern.test(text)) return human;
+  }
+  if (/^[\x00-\x7F]+$/.test(text)) return fallback;
+  return text;
+}
+
 function messageOf(error: unknown, fallback: string): string {
-  if (error instanceof ApiError) return error.message || fallback;
-  return fallback;
+  if (error instanceof ApiError) return humanize(error.message, fallback);
+  return humanize(error instanceof Error ? error.message : "", fallback);
 }
 
 /**
@@ -66,9 +89,13 @@ export function useConversations(scope: "mine" | "all", supervisor: boolean) {
     try {
       const rows = await api.conversations(scope);
       if (seq !== listSeq.current) return;
+      const before = itemsRef.current.reduce((sum, row) => sum + (row.unread || 0), 0);
+      const after = rows.reduce((sum, row) => sum + (row.unread || 0), 0);
       setItems(rows);
+      if (before !== after) notifyAttention();
       pollFails.current = 0;
       setConnectionLost(false);
+      setError("");
       setLoading(false);
       if (supervisor) {
         const [summaryResult, agentsResult] = await Promise.allSettled([
@@ -78,6 +105,11 @@ export function useConversations(scope: "mine" | "all", supervisor: boolean) {
         if (seq !== listSeq.current) return;
         if (summaryResult.status === "fulfilled") setSummary(summaryResult.value);
         if (agentsResult.status === "fulfilled") setAgents(agentsResult.value);
+      } else {
+        // 改派要用同事名单：客服也需要，不再只在主管视图拉一次。
+        const agentsResult = await Promise.allSettled([api.agents()]);
+        if (seq !== listSeq.current) return;
+        if (agentsResult[0].status === "fulfilled") setAgents(agentsResult[0].value);
       }
     } catch (err) {
       if (seq !== listSeq.current) return;
@@ -95,6 +127,13 @@ export function useConversations(scope: "mine" | "all", supervisor: boolean) {
       if (seq !== detailSeq.current || selectedRef.current !== id) return null;
       setDetail(data);
       setDetailLoading(false);
+      // 打开就看到了：行内角标马上灭，别等下一轮列表，更别等导航自己轮询
+      if (itemsRef.current.some((row) => row.session_id === id && row.unread > 0)) {
+        setItems((prev) =>
+          prev.map((row) => (row.session_id === id ? { ...row, unread: 0 } : row)),
+        );
+        notifyAttention();
+      }
       return data;
     } catch (err) {
       if (seq !== detailSeq.current || selectedRef.current !== id) return null;
@@ -166,14 +205,11 @@ export function useConversations(scope: "mine" | "all", supervisor: boolean) {
     return runAction(() => api.takeover(id));
   }, [runAction]);
 
-  const handback = useCallback(
-    async (reason: string, commitments: string[]): Promise<boolean> => {
-      const id = selectedRef.current;
-      if (!id) return false;
-      return runAction(() => api.handback(id, reason, commitments));
-    },
-    [runAction],
-  );
+  const handback = useCallback(async (): Promise<boolean> => {
+    const id = selectedRef.current;
+    if (!id) return false;
+    return runAction(() => api.handback(id));
+  }, [runAction]);
 
   const close = useCallback(
     async (reason: string, conclusion: string): Promise<boolean> => {
@@ -193,6 +229,13 @@ export function useConversations(scope: "mine" | "all", supervisor: boolean) {
     [runAction],
   );
 
+  /** 重试这一轮：失败卡片上的主按钮，跑通后详情里会多出一条 AI 回复 */
+  const retryAgentTurn = useCallback(async (): Promise<boolean> => {
+    const id = selectedRef.current;
+    if (!id) return false;
+    return runAction(() => api.retryAgentTurn(id));
+  }, [runAction]);
+
   const refreshAfterSend = useCallback(
     async (id: string): Promise<void> => {
       try {
@@ -207,15 +250,15 @@ export function useConversations(scope: "mine" | "all", supervisor: boolean) {
   );
 
   const send = useCallback(
-    async (content: string): Promise<boolean> => {
+    async (content: string, attachments: string[] = []): Promise<boolean> => {
       const id = selectedRef.current;
       const text = content.trim();
-      if (!id || !text) return false;
+      if (!id || (!text && attachments.length === 0)) return false;
       const clientMessageId = crypto.randomUUID();
       setBusy(true);
       setError("");
       try {
-        await api.sendConversationMessage(id, text, clientMessageId);
+        await api.sendConversationMessage(id, text, clientMessageId, attachments);
       } catch (err) {
         const message = messageOf(err, "发送失败");
         const failedId = failedIdRef.current;
@@ -226,6 +269,7 @@ export function useConversations(scope: "mine" | "all", supervisor: boolean) {
             id: failedId,
             sessionId: id,
             content: text,
+            attachments,
             clientMessageId,
             error: message,
           },
@@ -254,6 +298,7 @@ export function useConversations(scope: "mine" | "all", supervisor: boolean) {
           entry.sessionId,
           entry.content,
           entry.clientMessageId,
+          entry.attachments ?? [],
         );
       } catch (err) {
         const message = messageOf(err, "发送失败");
@@ -302,5 +347,6 @@ export function useConversations(scope: "mine" | "all", supervisor: boolean) {
     retry,
     close,
     reassign,
+    retryAgentTurn,
   };
 }

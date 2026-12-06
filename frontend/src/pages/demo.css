@@ -19,7 +19,7 @@
 
 .demo-sidebar h2 {
   margin: 0 0 12px;
-  font-size: 16px;
+  font-size: 17px;
 }
 
 .demo-group {
@@ -42,7 +42,7 @@
   padding: 8px 10px;
   margin-bottom: 4px;
   border: 1px solid transparent;
-  border-radius: 8px;
+  border-radius: var(--shape-base);
   background: transparent;
   color: var(--text);
   cursor: pointer;
@@ -103,7 +103,7 @@
 
 .demo-actions button {
   padding: 8px 14px;
-  border-radius: 8px;
+  border-radius: var(--shape-base);
   border: 1px solid var(--border-strong);
   background: var(--surface);
   cursor: pointer;
@@ -180,7 +180,7 @@
 .demo-messages li p {
   margin: 0;
   padding: 6px 10px;
-  border-radius: 8px;
+  border-radius: var(--shape-base);
   background: var(--surface-2);
 }
 
@@ -203,7 +203,7 @@
   gap: 8px;
   align-items: baseline;
   padding: 6px 8px;
-  border-radius: 8px;
+  border-radius: var(--shape-base);
   background: var(--surface-2);
 }
 
@@ -271,7 +271,7 @@
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 11px;
   padding: 1px 6px;
-  border-radius: 999px;
+  border-radius: var(--shape-full);
   background: var(--slate-soft);
   color: var(--slate);
 }
@@ -284,7 +284,7 @@
 .demo-error {
   margin: 0;
   padding: 10px 12px;
-  border-radius: 8px;
+  border-radius: var(--shape-base);
   background: var(--danger-soft);
   color: var(--danger);
   font-size: 13px;
@@ -293,7 +293,7 @@
 .demo-success {
   margin: 0;
   padding: 10px 12px;
-  border-radius: 8px;
+  border-radius: var(--shape-base);
   background: var(--success-soft);
   color: var(--success);
   font-size: 13px;
@@ -350,7 +350,7 @@
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  box-shadow: 0 8px 30px rgba(16, 24, 40, 0.14);
+  box-shadow: 0 8px 30px rgba(31, 41, 51, 0.14);
   padding: 14px 16px;
   z-index: 40;
 }
@@ -383,7 +383,7 @@
 .demo-picker-overlay {
   position: fixed;
   inset: 0;
-  background: rgba(16, 24, 40, 0.35);
+  background: rgba(31, 41, 51, 0.35);
   z-index: 50;
 }
 
@@ -396,8 +396,8 @@
   max-width: calc(100vw - 32px);
   overflow-y: auto;
   background: var(--surface);
-  border-radius: 14px;
-  box-shadow: 0 20px 60px rgba(16, 24, 40, 0.28);
+  border-radius: var(--shape-base);
+  box-shadow: 0 20px 60px rgba(31, 41, 51, 0.28);
   padding: 16px;
   z-index: 51;
 }
@@ -412,7 +412,7 @@
 
 .demo-picker h3 {
   margin: 0;
-  font-size: 16px;
+  font-size: 17px;
 }
 
 .demo-picker h4 {
@@ -438,7 +438,7 @@
   gap: 4px;
   padding: 10px 12px;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--shape-base);
   background: var(--surface);
   text-align: left;
   cursor: pointer;

@@ -1,213 +1,524 @@
-/* 订单页：页头 + 筛选条 + 平铺表格 + 分页。
-   白底、1px 边、8px 圆角；无阴影/玻璃，单元格 12.5px 紧凑。 */
+/* 订单页：组合筛选、表格与详情抽屉。
+   面板、工具条、分页由 ListManager 统一提供，这里只写订单自己的列。 */
 
 .admin-shell .adm-page.orders-page {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--sp-4);
 }
 
-.admin-shell .orders-page .ord-tag {
-  padding: 1px 7px;
-  border-radius: 5px;
-  background: #f2f4f7;
-  color: var(--ink-3);
-  font-size: 11.5px;
+/* 页头与列表面板的间距跟会话历史 / 诊断 / 审计一致 */
+.admin-shell .adm-page.orders-page > .adm-page-head--rule {
+  margin-bottom: 0;
 }
 
-.admin-shell .orders-page .adm-page-head {
-  margin: 0;
-  justify-content: flex-start;
+/* ---------- 工具条与高级筛选 ---------- */
+.admin-shell .orders-page .adm-lm__bar {
+  flex-wrap: nowrap;
+  align-items: flex-start;
 }
 
-/* 筛选 + 表格 + 分页同属一张平铺面板，避免一页三个卡片 */
-.admin-shell .ord-panel {
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: #fff;
-  overflow: hidden;
+.admin-shell .orders-page .adm-lm__filters {
+  flex: 1 1 auto;
 }
 
-.admin-shell .ord-toolbar {
-  display: grid;
-  grid-template-columns: 220px 200px 170px 160px minmax(0, 1fr);
-  gap: 12px;
-  align-items: end;
-  padding: 10px 14px;
-  border-bottom: 1px solid var(--line);
+.admin-shell .orders-page .adm-lm__select {
+  min-width: 112px;
 }
 
-.admin-shell .ord-toolbar .ord-field {
-  gap: 4px;
+.admin-shell .ord-toolbar-end {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding-top: 0;
+}
+
+.admin-shell .ord-filter-toggle {
+  gap: var(--sp-1);
+}
+
+.admin-shell .ord-filter-chevron {
+  transition: transform var(--dur) var(--ease);
+}
+
+.admin-shell .ord-filter-toggle.is-open .ord-filter-chevron {
+  transform: rotate(180deg);
+}
+
+/* 一行工具条：label 与控件同排，不摆成表单里的上下两行。
+   条底铺灰、控件填白，壳才看得出来（灰上的灰等于没有壳）。 */
+.admin-shell .ord-advanced {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: var(--sp-6);
+  padding: var(--sp-3) var(--sp-5);
+  border-bottom: 1px solid var(--c-line-soft);
+  background: var(--c-surface-2);
+  overflow-x: auto;
+}
+
+.admin-shell .ord-field {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: var(--sp-3);
   min-width: 0;
 }
 
-.admin-shell .ord-toolbar .adm-field__label {
-  font-size: 11.5px;
-  color: var(--ink-3);
+.admin-shell .ord-field .adm-lm__select {
+  background: var(--c-surface);
 }
 
-.admin-shell .ord-toolbar .adm-input {
-  width: 100%;
-}
-
-.admin-shell .ord-toolbar__go {
-  height: 30px;
-  justify-self: end;
-}
-
-/* 表格：12.5px / 紧凑行高 / 固定列宽 */
-.admin-shell .ord-table {
-  table-layout: fixed;
-  font-size: 12.5px;
-}
-
-.admin-shell .ord-table th {
-  padding: 7px 12px;
-  font-size: 11.5px;
-  font-weight: 500;
-  color: var(--ink-3);
-  background: #fafbfc;
-  border-bottom: 1px solid var(--line);
+.admin-shell .ord-field__label {
+  flex: none;
+  font-size: var(--fs-12);
+  line-height: 1;
+  color: var(--c-ink-2);
   white-space: nowrap;
 }
 
-.admin-shell .ord-table td {
-  padding: 7px 12px;
-  font-size: 12.5px;
-  line-height: 1.45;
-  border-bottom: 1px solid var(--line-soft);
-  vertical-align: middle;
+.admin-shell .ord-field .adm-lm__select {
+  width: var(--ord-ctl-w, 184px);
 }
 
-.admin-shell .ord-table tbody tr:hover td {
-  background: #fafbfc;
+/* 灰条上要给下拉填白：page 级 m3 规则把底打成 surface-2，同级覆盖不掉，这里抬一级 */
+html[data-skin="gemini"] .admin-shell .orders-page .ord-advanced .ord-field .adm-lm__select {
+  background: var(--c-surface);
 }
 
-.admin-shell .ord-table .num {
-  text-align: right;
-  font-variant-numeric: tabular-nums;
+.admin-shell .ord-field--supplier {
+  width: 168px;
 }
 
-.admin-shell .ord-table .strong {
-  font-weight: 600;
-  color: var(--ink);
+.admin-shell .ord-field--product {
+  width: auto;
+}
+
+.admin-shell .ord-field--product .adm-lm__select {
+  width: 200px;
+}
+
+.admin-shell .ord-field--channel {
+  width: 128px;
+}
+
+.admin-shell .ord-field--sort {
+  width: auto;
+}
+
+.admin-shell .ord-field--sort .adm-lm__select {
+  width: 184px;
+}
+
+.admin-shell .ord-field--amount {
+  width: auto;
+}
+
+.admin-shell .ord-amount {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.admin-shell .ord-field .ord-amount__input {
+  width: 92px;
+  min-width: 0;
+  height: 40px;
+  padding: 0 var(--sp-2);
+  font-size: var(--fs-12);
+  background: var(--c-surface);
+}
+
+.admin-shell .ord-amount__sep {
+  flex: none;
+  font-size: var(--fs-12);
+  color: var(--c-ink-3);
+}
+
+.admin-shell .ord-filter-error {
+  margin: 0;
+  padding: var(--sp-2) var(--sp-5);
+  border-bottom: 1px solid var(--c-line-soft);
+  background: var(--c-danger-soft);
+  font-size: var(--fs-12);
+  line-height: 1.5;
+  color: var(--c-danger);
+}
+
+/* ---------- 表格 ---------- */
+.admin-shell .orders-page .adm-lm__table td {
+  line-height: 1.35;
 }
 
 .admin-shell .ord-no {
-  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
-  font-size: 12px;
-  color: var(--ink-2);
+  overflow: hidden;
+  font-family: var(--font-mono);
+  font-size: var(--fs-12);
+  color: var(--c-ink-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.admin-shell .ord-prod {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 8px;
-  min-width: 0;
+.admin-shell .ord-sub {
+  overflow: hidden;
+  font-size: var(--fs-12);
+  color: var(--c-ink-3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .admin-shell .ord-prod__name {
-  color: var(--ink);
-  white-space: nowrap;
   overflow: hidden;
+  color: var(--c-ink);
   text-overflow: ellipsis;
-}
-
-.admin-shell .ord-prod__unit {
-  flex: none;
-  font-size: 11.5px;
-  color: var(--ink-3);
-  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
 .admin-shell .ord-date {
-  color: var(--ink-2);
+  color: var(--c-ink-2);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
 .admin-shell .ord-channel {
-  color: var(--ink-2);
+  color: var(--c-ink-2);
+  font-size: var(--fs-12);
   white-space: nowrap;
 }
 
-.admin-shell .ord-table .adm-state {
-  font-size: 12px;
+.admin-shell .orders-page .adm-state {
+  font-size: var(--fs-12);
+  white-space: nowrap;
 }
 
 .admin-shell .ord-row-action {
-  height: 24px;
-  padding: 0 8px;
+  height: var(--ctl-sm);
+  padding: 0 var(--sp-2);
+  font-size: var(--fs-12);
+}
+
+/* ---------- 订单详情抽屉 ---------- */
+.admin-shell .ord-drawer__body {
+  flex: 1;
+  overflow-y: auto;
+  padding: var(--sp-5);
+}
+
+.admin-shell .ord-drawer__kv {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+.admin-shell .ord-drawer__kv > div {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-4);
+  padding: var(--sp-2) 0;
+  border-bottom: 1px solid var(--c-line-soft);
+}
+
+.admin-shell .ord-drawer__kv > div:last-child {
+  border-bottom: 0;
+}
+
+.admin-shell .ord-drawer__kv dt {
+  flex: none;
+  width: 76px;
+  font-size: var(--fs-12);
+  color: var(--c-ink-3);
+}
+
+.admin-shell .ord-drawer__kv dd {
+  margin: 0;
+  font-size: var(--fs-13);
+  color: var(--c-ink);
+}
+
+.admin-shell .ord-drawer__amount {
+  font-size: var(--fs-15);
+  font-weight: 600;
+}
+
+.admin-shell .ord-drawer__note {
+  margin: var(--sp-4) 0 0;
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--r-sm);
+  background: var(--c-surface-3);
+  font-size: var(--fs-12);
+  line-height: 1.65;
+  color: var(--c-ink-3);
+}
+
+/* 订单页：行内动作、批量选择、批量退款、备注 */
+.orders-page .ord-batch-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.orders-page .ord-batch-btn .adm-badge {
+  margin-left: 2px;
+}
+.orders-page tr.is-selected td {
+  background: var(--c-accent-soft, #f2f6fb);
+}
+.ord-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  white-space: nowrap;
+}
+.ord-row-act {
+  /* 详情是 <a>、退款/修改/备注是 <button>：统一成 flex，文字才在同一条中线上 */
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  background: transparent;
+  padding: 3px 4px;
+  font: inherit;
+  font-size: var(--fs-12);
+  line-height: 1.4;
+  color: var(--c-accent-deep, #2f5c8f);
+  text-decoration: none;
+  cursor: pointer;
+  border-radius: var(--shape-base);
+}
+.ord-row-act:hover {
+  background: var(--c-accent-soft, #f2f6fb);
+}
+.ord-row-act.is-disabled {
+  color: var(--c-ink-4, #a3a3a3);
+  cursor: not-allowed;
+}
+.ord-notice {
+  margin: var(--sp-2) 0 0;
+  padding: 8px 10px;
+  border-radius: var(--r-sm, var(--shape-base));
+  background: var(--c-success-soft, #edf8f1);
+  color: var(--c-success, #277a4b);
+  font-size: var(--fs-12);
+}
+
+/* 批量退款弹窗 */
+.obr-tip {
+  margin: 0 0 12px;
+  color: var(--c-ink-3, #777);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.obr-product {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--shape-base);
+  background: var(--c-surface-3, #f6f7f8);
+  font-size: 13px;
+}
+.obr-product span,
+.obr-product code {
+  color: var(--c-ink-3, #777);
+  font-size: 12px;
+}
+.obr-product code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.obr-product em {
+  margin-left: auto;
+  color: var(--c-ink-3, #777);
+  font-style: normal;
+  font-size: 12px;
+}
+/* 跨产品混选时按产品分组，组与组之间留一段 */
+.obr-group + .obr-group {
+  margin-top: var(--sp-4, 16px);
+  padding-top: var(--sp-4, 16px);
+  border-top: 1px dashed var(--c-line, #e1e5ea);
+}
+/* 组内：产品条下面紧跟订单列表，分隔线交给产品条和组间虚线 */
+.obr-group .obr-list {
+  margin: 8px 0 0;
+  border-top: 0;
+}
+.obr-group:last-child .obr-list {
+  margin-bottom: 12px;
+}
+.obr-list {
+  margin: 12px 0;
+  border-top: 1px solid var(--c-line-soft, #eee);
+}
+.obr-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 80px 120px;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--c-line-soft, #eee);
+  font-size: 12px;
+}
+.obr-row b {
+  margin-right: 8px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-weight: 600;
+}
+.obr-row span {
+  color: var(--c-ink-3, #777);
+}
+.obr-row.is-blocked .obr-amount {
+  color: var(--c-danger);
+}
+.obr-qty {
+  text-align: right;
+  color: var(--c-ink-2, #444);
+}
+.obr-amount {
+  text-align: right;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.obr-total {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  padding: 10px 0;
+  border-top: 1px solid var(--c-line, #ddd);
+  font-size: 13px;
+}
+.obr-total b {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 20px;
+}
+.obr-note {
+  display: block;
+  margin-top: 6px;
+}
+.obr-note > span {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 12px;
+  color: var(--c-ink-2, #444);
+}
+.obr-note em {
+  color: var(--c-danger);
+  font-style: normal;
+}
+.obr-note i {
+  color: var(--c-ink-4, #999);
+  font-style: normal;
+}
+.obr-note textarea {
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+  border: 1px solid var(--c-line, #ddd);
+  border-radius: var(--shape-base);
+  padding: 8px 10px;
+  font: inherit;
+  font-size: 12px;
+}
+.obr-error {
+  margin: 8px 0 0;
+  color: var(--c-danger);
   font-size: 12px;
 }
 
-.admin-shell .ord-empty {
-  padding: 28px 12px !important;
-  text-align: center;
-  color: var(--ink-3);
-  font-size: 12.5px;
+/* 订单备注抽屉 —— 与订单抽屉同一套字阶：正文 14 / 次要 12，不再出现 11px */
+.od-note-order {
+  margin: 0 0 14px;
+  color: var(--c-ink-3, #777);
+  font-size: 13px;
 }
-
-/* 分页条：面板底栏，左总条数、右翻页 */
-.admin-shell .ord-pager {
+.od-note-error {
+  margin: 0 0 10px;
+  color: var(--c-danger);
+  font-size: 13px;
+}
+.od-note-block {
+  margin-bottom: 22px;
+}
+.od-note-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.od-note-head h4 {
+  margin: 0;
+  font-size: 14px;
+  color: var(--c-ink);
+}
+.od-note-head span {
+  color: var(--c-ink-4, #999);
+  font-size: 12px;
+}
+.od-note-list {
+  display: grid;
+  gap: 8px;
+}
+.od-note-item {
+  padding: 10px 12px;
+  border: 1px solid var(--c-line-soft, #eee);
+  border-radius: var(--shape-base);
+  background: var(--c-surface, #fff);
+}
+.od-note-item.is-internal {
+  background: var(--c-surface-3, #f8f8f7);
+}
+.od-note-item p {
+  margin: 0 0 6px;
+  font-size: 14px;
+  line-height: 1.65;
+  color: var(--c-ink);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.od-note-item footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--c-ink-4, #999);
+  font-size: 12px;
+}
+.od-note-item footer time {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.od-note-delete {
+  margin-left: auto;
+  border: 0;
+  background: none;
+  padding: 0;
+  color: var(--c-danger);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.od-note-empty {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px dashed var(--c-line, #ddd);
+  border-radius: var(--shape-base);
+  color: var(--c-ink-4, #999);
+  font-size: 13px;
+}
+.od-note-input {
+  width: 100%;
+  box-sizing: border-box;
+  margin-top: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--c-line, #ddd);
+  border-radius: var(--shape-base);
+  resize: vertical;
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.6;
+}
+.od-note-foot {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 8px 14px;
-  border-top: 1px solid var(--line);
+  margin-top: 6px;
+  color: var(--c-ink-4, #999);
   font-size: 12px;
-  color: var(--ink-3);
-}
-
-.admin-shell .ord-pager__btns {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.admin-shell .ord-pager__nav {
-  height: 26px;
-  padding: 0 10px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: #fff;
-  color: var(--ink-2);
-  font-size: 12px;
-  cursor: pointer;
-}
-
-.admin-shell .ord-pager__nav:hover:not(:disabled) {
-  background: var(--line-soft);
-  color: var(--ink);
-}
-
-.admin-shell .ord-pager__nav:disabled {
-  opacity: 0.45;
-  cursor: default;
-}
-
-.admin-shell .ord-pager__num {
-  min-width: 26px;
-  height: 26px;
-  padding: 0 6px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--ink-2);
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-  cursor: pointer;
-}
-
-.admin-shell .ord-pager__num:hover {
-  background: var(--line-soft);
-}
-
-.admin-shell .ord-pager__num.is-active {
-  background: var(--accent-soft);
-  color: var(--accent-deep);
-  font-weight: 600;
 }

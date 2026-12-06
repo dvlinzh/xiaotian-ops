@@ -1,0 +1,461 @@
+/* 模型配置：参照 DSH 的「提供商卡片 + 模型目录」布局。 */
+
+.admin-shell .mp-page {
+  max-width: 1000px;
+}
+
+.admin-shell .mp-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.admin-shell .mp-head__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.admin-shell .mp-page-error,
+.admin-shell .mp-page-note {
+  margin: 0 0 10px;
+}
+
+.admin-shell .mp-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.admin-shell .mp-add {
+  width: 100%;
+  padding: 11px 14px;
+  border: 1px dashed var(--line);
+  border-radius: var(--shape-base);
+  background: #fff;
+  color: var(--ink-2);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease;
+}
+
+.admin-shell .mp-add:hover {
+  border-color: var(--ink-3);
+  color: var(--ink);
+  background: var(--line-soft);
+}
+
+.admin-shell .mp-add span {
+  margin-right: 4px;
+  color: var(--ink-3);
+}
+
+.admin-shell .mp-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 28px 20px;
+  border: 1px dashed var(--line);
+  border-radius: var(--shape-base);
+  color: var(--ink-3);
+}
+
+.admin-shell .mp-provider {
+  border: 1px solid var(--line);
+  border-radius: var(--shape-base);
+  background: #fff;
+  overflow: hidden;
+}
+
+.admin-shell .mp-provider__head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 12px;
+  padding: 12px 14px;
+  align-items: center;
+}
+
+.admin-shell .mp-provider.is-editing .mp-provider__head {
+  border-bottom: 1px solid var(--line-soft);
+  background: var(--line-soft);
+}
+
+.admin-shell .mp-provider__title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.admin-shell .mp-provider__title b {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.admin-shell .mp-provider__title code {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+
+.admin-shell .mp-badge {
+  padding: 1px 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--shape-base);
+  background: #fff;
+  font-size: 10.5px;
+  line-height: 16px;
+  color: var(--ink-3);
+}
+
+.admin-shell .mp-badge.is-custom {
+  border-color: rgba(47, 92, 143, 0.25);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.admin-shell .mp-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--c-ok, #2f9e62);
+}
+
+.admin-shell .mp-dot.is-off {
+  background: var(--c-line-strong, #c5ccd6);
+}
+
+.admin-shell .mp-provider__meta {
+  grid-column: 1;
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+
+.admin-shell .mp-provider__models {
+  grid-column: 1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 4px;
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+
+.admin-shell .mp-model-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px;
+  border-radius: var(--shape-base);
+  background: var(--line-soft);
+  color: var(--ink-2);
+}
+
+.admin-shell .mp-model-chip em {
+  font-style: normal;
+  color: var(--ink-3);
+}
+
+.admin-shell .mp-provider__actions {
+  grid-column: 2;
+  grid-row: 1 / span 3;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.admin-shell .mp-delete {
+  color: var(--c-danger);
+}
+
+.admin-shell .mp-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px;
+}
+
+.admin-shell .mp-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.admin-shell .mp-field > span {
+  font-size: 12px;
+  color: var(--ink-3);
+}
+
+.admin-shell .mp-field__hint {
+  font-size: 11px;
+  font-style: normal;
+  color: var(--ink-3);
+}
+
+.admin-shell .mp-key-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.admin-shell .mp-key-row .adm-input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.admin-shell .mp-key-hint {
+  font-size: 11.5px;
+  font-style: normal;
+  color: var(--c-ok, #2f9e62);
+}
+
+.admin-shell .mp-advanced {
+  border-top: 1px solid var(--line-soft);
+  padding-top: 10px;
+}
+
+.admin-shell .mp-advanced summary {
+  font-size: 12.5px;
+  color: var(--ink-2);
+  cursor: pointer;
+  user-select: none;
+}
+
+.admin-shell .mp-advanced__grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 14px;
+  padding-top: 10px;
+}
+
+.admin-shell .mp-models {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line-soft);
+}
+
+.admin-shell .mp-models__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.admin-shell .mp-models__head b {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.admin-shell .mp-models__head span {
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+
+.admin-shell .mp-model-row {
+  border: 1px solid var(--line);
+  border-radius: var(--shape-base);
+  background: var(--c-surface-2, #fbfcfd);
+}
+
+.admin-shell .mp-model-head {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr) minmax(0, 1fr) 26px 26px;
+  gap: 6px;
+  align-items: center;
+  padding: 7px 8px;
+}
+
+.admin-shell .mp-drag {
+  color: var(--ink-3);
+  font-size: 11px;
+  cursor: grab;
+  user-select: none;
+}
+
+.admin-shell .mp-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--shape-base);
+  background: transparent;
+  color: var(--ink-3);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.admin-shell .mp-icon-btn:hover {
+  background: var(--line-soft);
+  color: var(--ink);
+}
+
+.admin-shell .mp-icon-btn--danger:hover {
+  background: color-mix(in srgb, var(--c-danger) 8%, transparent);
+  color: var(--c-danger);
+}
+
+.admin-shell .mp-model-body {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 14px;
+  padding: 4px 10px 12px 34px;
+}
+
+.admin-shell .mp-checks {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  height: var(--ctl-md);
+  font-size: 12.5px;
+  color: var(--ink-2);
+}
+
+.admin-shell .mp-checks label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.admin-shell .mp-model-used {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+
+.admin-shell .mp-add-model {
+  align-self: flex-start;
+  height: var(--ctl-md);
+  padding: 0 12px;
+  border: 1px dashed var(--c-line-strong, #c5ccd6);
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--ink-2);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.admin-shell .mp-add-model:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.admin-shell .mp-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line-soft);
+}
+
+.admin-shell .mp-actions__spacer {
+  flex: 1 1 auto;
+}
+
+/* ---------- 添加提供商弹层 ---------- */
+
+.admin-shell .mp-modal-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(20, 26, 34, 0.38);
+}
+
+.admin-shell .mp-modal {
+  width: min(560px, 100%);
+  max-height: calc(100vh - 48px);
+  overflow-y: auto;
+  border-radius: var(--shape-base);
+  background: #fff;
+  box-shadow: 0 18px 48px rgba(18, 27, 38, 0.2);
+  padding: 16px 18px;
+}
+
+.admin-shell .mp-modal__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.admin-shell .mp-modal__head b {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.admin-shell .mp-tabs {
+  display: flex;
+  gap: 4px;
+  padding: 3px;
+  border-radius: var(--shape-base);
+  background: var(--line-soft);
+}
+
+.admin-shell .mp-tab {
+  flex: 1 1 0;
+  height: var(--ctl-md);
+  border: 0;
+  border-radius: var(--shape-base);
+  background: transparent;
+  color: var(--ink-2);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.admin-shell .mp-tab.is-active {
+  background: #fff;
+  color: var(--ink);
+  box-shadow: 0 1px 2px rgba(18, 27, 38, 0.08);
+}
+
+.admin-shell .mp-modal__body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 0 4px;
+}
+
+.admin-shell .mp-modal__hint,
+.admin-shell .mp-modal__meta {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--ink-3);
+}
+
+.admin-shell .mp-modal .mp-actions {
+  margin-top: 14px;
+  padding-top: 12px;
+}
+
+@media (max-width: 760px) {
+  .admin-shell .mp-advanced__grid,
+  .admin-shell .mp-model-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .admin-shell .mp-model-head {
+    grid-template-columns: 18px minmax(0, 1fr) 26px 26px;
+  }
+
+  .admin-shell .mp-model-head input:nth-of-type(2) {
+    grid-column: 2 / -1;
+  }
+}

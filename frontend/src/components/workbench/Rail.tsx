@@ -2,19 +2,20 @@ import { useRef } from "react";
 import type { KeyboardEvent } from "react";
 
 import type { ConversationListItem, User } from "../../types";
+import { SkeletonList } from "../ui/Skeleton";
 import { serverDate } from "./listUtils";
-import { AGENT_SEGMENTS, categoryOf } from "./queueCategories";
+import { AGENT_SEGMENTS, DEFAULT_CATEGORIES, categoryOf, closedToday } from "./queueCategories";
 
 const SUP_SEGMENTS = [
   { key: "active", label: "全部" },
-  { key: "waiting", label: "待接管" },
+  { key: "waiting", label: "待处理" },
   { key: "overdue", label: "超时" },
   { key: "unassigned", label: "未分配" },
   { key: "closed", label: "历史" },
 ];
 
 const MODE_LABEL: Record<string, string> = {
-  waiting_human: "待接管",
+  waiting_human: "待处理",
   ai: "AI 接待",
   human: "人工",
   silent: "静默",
@@ -26,9 +27,12 @@ function formatRelative(iso: string | null): string {
   if (!date) return "";
   const seconds = Math.max(0, Math.round((Date.now() - date.getTime()) / 1000));
   if (seconds < 60) return "刚刚";
-  if (seconds < 3600) return `${Math.floor(seconds / 60)} 分钟`;
-  if (seconds < 86400) return `${Math.floor(seconds / 3600)} 小时`;
-  return `${Math.floor(seconds / 86400)} 天`;
+  if (seconds < 3600) return `${Math.floor(seconds / 60)} 分钟前`;
+  if (seconds < 86400) return `${Math.floor(seconds / 3600)} 小时前`;
+  const days = Math.floor(seconds / 86400);
+  // 一周内说“几天前”，再久就报日期 —— “37 天”这种读数没人能换算
+  if (days < 7) return `${days} 天前`;
+  return `${date.getMonth() + 1} 月 ${date.getDate()} 日`;
 }
 
 function formatSla(seconds: number, timeoutSeconds: number, overdue: boolean): string {
@@ -40,28 +44,31 @@ function formatSla(seconds: number, timeoutSeconds: number, overdue: boolean): s
 
 function stateLabel(item: ConversationListItem): { text: string; cls: string } {
   if (item.overdue) return { text: "超时", cls: "bad" };
+  if (item.pending) {
+    return { text: item.pending_reason || "待处理", cls: "wait" };
+  }
   if (!item.owner && item.handling_mode !== "closed") return { text: "未分配", cls: "unassigned" };
-  if (item.handling_mode === "waiting_human") return { text: "待接管", cls: "wait" };
+  if (item.handling_mode === "waiting_human") return { text: "待处理", cls: "wait" };
   if (item.handling_mode === "silent") return { text: "静默", cls: "silent" };
-  if (item.handling_mode === "ai") return { text: "AI 接待", cls: "ai" };
+  if (item.handling_mode === "ai") return { text: "AI 托管", cls: "ai" };
   if (item.handling_mode === "human") return { text: "人工", cls: "human" };
   return { text: "已关闭", cls: "" };
 }
 
 const EMPTY_LABELS: Record<string, string> = {
   active: "暂无进行中会话",
-  waiting_human: "暂无待接管",
+  waiting_human: "暂无待处理",
   ai: "暂无 AI 托管",
   human: "暂无接待中会话",
-  closed: "暂无历史",
-  waiting: "暂无待接管",
+  closed: "今天还没有关闭的会话",
+  waiting: "暂无待处理",
   overdue: "暂无超时会话",
   unassigned: "暂无未分配",
-  pending_takeover: "暂无待接管",
+  pending_takeover: "暂无待处理",
   mine: "暂无我的会话",
   pending: "暂无待处理",
-  history: "暂无历史",
-  default: "暂无待接管或接待中会话",
+  history: "今天还没有关闭的会话",
+  default: "暂无待处理或接待中会话",
 };
 
 function formatDuration(seconds: number): string {
@@ -73,44 +80,43 @@ function formatDuration(seconds: number): string {
   return `${mm}:${ss}`;
 }
 
-/** 待接管给等待时长，其余用最后消息相对时间；历史用关闭时间。 */
+/** 头像取客户名首字；没留名字的统一给“顾”，别把会话号的首字母当成头像。 */
+function initialOf(item: ConversationListItem): string {
+  const name = (item.customer_name ?? "").trim();
+  return name ? name.slice(0, 1) : "顾";
+}
+
+function unreadText(count: number): string {
+  return count > 99 ? "99+" : String(count);
+}
+
+/** 会话行头像：跟主标题栏同一个规格（40px 圆角方块、浅蓝底），右上角挂未读条数。 */
+function ConvAvatar({ item }: { item: ConversationListItem }) {
+  const count = item.unread ?? 0;
+  return (
+    <span
+      className="wb-avatar"
+      aria-hidden={count > 0 ? undefined : true}
+      title={count > 0 ? `顾客连发 ${count} 条未回` : undefined}
+    >
+      {initialOf(item)}
+      {count > 0 ? (
+        <span className="wb-unread" aria-label={`${count} 条未回`}>
+          {unreadText(count)}
+        </span>
+      ) : null}
+    </span>
+  );
+}
+
+/** 待处理给等待时长，其余用最后消息相对时间；历史用关闭时间。 */
 function queueTime(item: ConversationListItem): string {
   const category = categoryOf(item);
-  if (category === "pending_takeover") return `等待 ${formatDuration(item.waiting_seconds)}`;
+  if (category === "pending_takeover" && item.handling_mode === "waiting_human") {
+    return `等待 ${formatDuration(item.waiting_seconds)}`;
+  }
   if (category === "history") return formatRelative(item.closed_at ?? item.last_message_at);
   return formatRelative(item.last_message_at);
-}
-
-function queueSummary(item: ConversationListItem): string {
-  if (item.order_no && item.product_name) return `订单 ${item.order_no} · ${item.product_name}`;
-  if (item.order_no) return `订单 ${item.order_no}`;
-  if (item.product_name) return item.product_name;
-  return "未关联订单";
-}
-
-function QueueMark({ item }: { item: ConversationListItem }) {
-  const category = categoryOf(item);
-  if (category === "pending_takeover") {
-    return (
-      <span className="wb-qi-mark">
-        <i className="wb-qi-dot" />
-      </span>
-    );
-  }
-  if (category === "ai") {
-    return (
-      <span className="wb-qi-mark">
-        <svg className="wb-qi-ico" viewBox="0 0 16 16" aria-hidden="true">
-          <rect x="2.6" y="5" width="10.8" height="8.4" rx="2.4" fill="currentColor" />
-          <circle cx="6.2" cy="9.1" r="1.05" fill="var(--wb-surface)" />
-          <circle cx="9.8" cy="9.1" r="1.05" fill="var(--wb-surface)" />
-          <path d="M8 2v3" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
-          <circle cx="8" cy="1.9" r="1.1" fill="currentColor" />
-        </svg>
-      </span>
-    );
-  }
-  return <span className="wb-qi-mark" />;
 }
 
 const CLOSE_REASON_LABELS: Record<string, string> = {
@@ -170,7 +176,7 @@ interface RailProps {
   supervisor: boolean;
   groupBy: "status" | "agent";
   onGroupBy: (value: "status" | "agent") => void;
-  onStatus: (value: string) => void;
+  onStatus?: (value: string) => void;
   onLogout: () => void;
   loading?: boolean;
   /** 当前在线状态，用于高亮 */
@@ -197,17 +203,19 @@ export default function Rail({
   const counts: Record<string, number> = supervisor
     ? {
         active: items.filter((item) => item.handling_mode !== "closed").length,
-        waiting: items.filter((item) => item.handling_mode === "waiting_human").length,
+        waiting: items.filter((item) => item.pending).length,
         overdue: items.filter((item) => item.overdue).length,
         unassigned: items.filter(
           (item) => !item.owner && item.handling_mode !== "closed",
         ).length,
-        closed: items.filter((item) => item.handling_mode === "closed").length,
+        closed: items.filter((item) => closedToday(item)).length,
       }
     : Object.fromEntries(
         AGENT_SEGMENTS.map((item) => [
           item.key,
-          items.filter((row) => categoryOf(row) === item.key).length,
+          items.filter((row) =>
+            item.key === "history" ? closedToday(row) : categoryOf(row) === item.key,
+          ).length,
         ]),
       );
   const groups = supervisor ? groupRows(visible, groupBy) : [];
@@ -239,19 +247,13 @@ export default function Rail({
         />
       </div>
       {supervisor ? (
-        <nav className="wb-modules">
-          <button type="button" className="wb-module active">
-            实时会话 <span className="count">{items.length}</span>
-          </button>
-        </nav>
-      ) : null}
-      {supervisor ? (
         <nav className="wb-tabs wb-tabs-supervisor">
           {segments.map((item) => (
             <button
               key={item.key}
               type="button"
               className={`wb-tab ${segment === item.key ? "active" : ""}`}
+              title={item.key === "closed" ? "只看今天关闭的会话" : undefined}
               onClick={() => onSegment(item.key)}
             >
               {item.label} <b>{counts[item.key] ?? 0}</b>
@@ -261,13 +263,18 @@ export default function Rail({
       ) : (
         <nav className="wb-seg" aria-label="会话分段">
           {AGENT_SEGMENTS.map((item) => {
-            const active = segment === item.key;
+            // 默认视图 = 待处理 + 接待中，两枚都亮着；点开单个才算筛选
+            const active =
+              segment === "default"
+                ? DEFAULT_CATEGORIES.includes(item.key)
+                : segment === item.key;
             return (
               <button
                 key={item.key}
                 type="button"
                 className={`wb-seg-item ${active ? "active" : ""}`}
                 aria-pressed={active}
+                title={item.key === "history" ? "只看今天关闭的会话" : undefined}
                 onClick={() => onSegment(active ? "default" : item.key)}
               >
                 {item.label}
@@ -298,7 +305,12 @@ export default function Rail({
       ) : null}
       <div className="wb-list" onKeyDown={onListKeyDown}>
         {loading && items.length === 0 ? (
-          Array.from({ length: 4 }).map((_, index) => <div className="wb-skel" key={index} />)
+          <SkeletonList
+            rows={4}
+            height={58}
+            label="正在加载会话"
+            className="wb-skel-list"
+          />
         ) : visible.length === 0 ? (
           <div className="wb-loading">{EMPTY_LABELS[segment] ?? "暂无会话"}</div>
         ) : supervisor ? (
@@ -322,39 +334,26 @@ export default function Rail({
                     className={`wb-row ${selectedId === item.session_id ? "active" : ""}`}
                     onClick={() => onSelect(item.session_id)}
                   >
-                    <div className="wb-row-top">
-                      <span className="wb-name">{item.customer_name ?? "顾客"}</span>
-                      <span className="wb-time">{formatRelative(item.last_message_at)}</span>
-                    </div>
-                    <div className="wb-row-mid">
-                      <span className="wb-cid">{item.conversation_no || "—"}</span>
-                      {" · "}
-                      {item.order_no ? `订单 ${item.order_no}` : "未关联订单"}
-                      {item.handling_mode === "closed"
-                        ? ` · 关闭 ${formatRelative(item.closed_at)}${
-                            item.close_reason
-                              ? ` · ${CLOSE_REASON_LABELS[item.close_reason] ?? item.close_reason}`
-                              : ""
-                          }`
-                        : groupBy === "agent"
-                          ? ` · 客服 ${item.owner?.name ?? "未分配"}`
-                          : item.product_name
-                            ? ` · ${item.product_name}`
-                            : ""}
-                    </div>
-                    <div className="wb-row-last">
-                      <span className="wb-last">{item.last_message || "暂无消息"}</span>
-                      {item.handling_mode === "waiting_human" ? (
-                        <span className={`wb-sla ${item.overdue ? "bad" : "warn"}`}>
-                          {formatSla(
-                            item.waiting_seconds,
-                            item.wait_timeout_seconds,
-                            item.overdue,
-                          )}
-                        </span>
-                      ) : (
-                        <span className={`wb-state ${state.cls}`}>{state.text}</span>
-                      )}
+                    <ConvAvatar item={item} />
+                    <div className="wb-row-main">
+                      <div className="wb-row-top">
+                        <span className="wb-name">{item.customer_name ?? "顾客"}</span>
+                        <span className="wb-time">{formatRelative(item.last_message_at)}</span>
+                      </div>
+                      <div className="wb-row-last">
+                        <span className="wb-last">{item.last_message || "暂无消息"}</span>
+                        {item.handling_mode === "waiting_human" ? (
+                          <span className={`wb-sla ${item.overdue ? "bad" : "warn"}`}>
+                            {formatSla(
+                              item.waiting_seconds,
+                              item.wait_timeout_seconds,
+                              item.overdue,
+                            )}
+                          </span>
+                        ) : (
+                          <span className={`wb-state ${state.cls}`}>{state.text}</span>
+                        )}
+                      </div>
                     </div>
                   </button>
                 );
@@ -374,39 +373,44 @@ export default function Rail({
               className={`wb-queue-item ${selectedId === item.session_id ? "active" : ""}`}
               onClick={() => onSelect(item.session_id)}
             >
-              <span className="wb-qi-top">
-                <QueueMark item={item} />
-                <span className="wb-qi-name">{item.customer_name ?? "顾客"}</span>
-                <span className="wb-qi-id">{item.conversation_no || "—"}</span>
-                <span className={`wb-qi-time ${item.overdue ? "bad" : ""}`}>
-                  {queueTime(item)}
+              <ConvAvatar item={item} />
+              <span className="wb-qi-body">
+                <span className="wb-qi-top">
+                  <span className="wb-qi-name">{item.customer_name ?? "顾客"}</span>
+                  <span className={`wb-qi-time ${item.overdue ? "bad" : ""}`}>
+                    {queueTime(item)}
+                  </span>
+                </span>
+                <span className="wb-qi-text" title={item.last_message || undefined}>
+                  {item.last_message || "暂无消息"}
                 </span>
               </span>
-              <span className="wb-qi-text">{queueSummary(item)}</span>
             </button>
           ))
         )}
       </div>
 
       <div className="wb-rail__foot">
-        <div className="wb-rail__states" role="group" aria-label="在线状态">
-          {[
-            { key: "online", label: "在线", dot: "on" },
-            { key: "busy", label: "忙碌", dot: "busy" },
-            { key: "away", label: "离开", dot: "off" },
-          ].map((item) => (
-            <button
-              key={item.key}
-              type="button"
-              className={`wb-rail__state${status === item.key ? " is-active" : ""}`}
-              aria-pressed={status === item.key}
-              onClick={() => onStatus(item.key)}
-            >
-              <i className={`wb-dot wb-dot--${item.dot}`} aria-hidden="true" />
-              {item.label}
-            </button>
-          ))}
-        </div>
+        {onStatus ? (
+          <div className="wb-rail__states" role="group" aria-label="在线状态">
+            {[
+              { key: "online", label: "在线", dot: "on" },
+              { key: "busy", label: "忙碌", dot: "busy" },
+              { key: "away", label: "离开", dot: "off" },
+            ].map((item) => (
+              <button
+                key={item.key}
+                type="button"
+                className={`wb-rail__state${status === item.key ? " is-active" : ""}`}
+                aria-pressed={status === item.key}
+                onClick={() => onStatus(item.key)}
+              >
+                <i className={`wb-dot wb-dot--${item.dot}`} aria-hidden="true" />
+                {item.label}
+              </button>
+            ))}
+          </div>
+        ) : null}
       </div>
     </aside>
   );

@@ -1,0 +1,386 @@
+/* 运行记录 · 批次表与逐题抽屉 */
+
+.evb {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.evb__bar {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+}
+
+.evb__bar strong {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.evb__table td,
+.evb__table th {
+  white-space: nowrap;
+}
+
+.evb__num {
+  font-variant-numeric: tabular-nums;
+}
+
+/* 测试编号：T + 日期 + 记录序号，A/B 同一条记录共用一个组号 */
+.evb__id {
+  color: var(--c-ink-3);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.01em;
+}
+
+.evb__overall {
+  font-weight: 600;
+}
+
+.evb__dataset {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.evb__note {
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--c-ink-3);
+}
+
+.evb__note span {
+  display: inline-block;
+  padding: 1px 7px;
+  border-radius: var(--shape-base);
+  background: var(--c-accent-soft);
+  color: var(--c-accent);
+  font-size: 10.5px;
+}
+
+.evb__ab {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 0 5px;
+  border-radius: var(--shape-base);
+  background: #eaf3ea;
+  color: var(--c-success);
+  font-style: normal;
+  font-size: 10.5px;
+  line-height: 16px;
+}
+
+.evb__ab--b {
+  background: var(--c-surface-2);
+  color: var(--c-warn);
+}
+
+.evb__ab--pair {
+  margin-left: 4px;
+  background: var(--c-accent-soft);
+  color: var(--c-accent);
+}
+
+/* A/B 一条记录：通过率上下两行，A/B 各一个值 */
+.evb__dual span {
+  display: block;
+  line-height: 15px;
+}
+
+.evb__dual i {
+  display: inline-block;
+  width: 11px;
+  margin-right: 3px;
+  font-style: normal;
+  font-size: 10px;
+  color: var(--c-ink-3);
+}
+
+.evb__table tr.is-open td {
+  background: rgba(47, 92, 143, 0.04);
+}
+
+/* 状态格里的取消 / 重试入口：平时低存在感，hover 才上色；行本身整行可点，按钮要拦住冒泡 */
+.admin-shell .evb__cancel,
+.admin-shell .evb__retry {
+  margin-left: 8px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--c-ink-3);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.admin-shell .evb__cancel:hover:not(:disabled) {
+  color: var(--danger);
+}
+
+.admin-shell .evb__retry {
+  color: var(--c-accent);
+}
+
+.admin-shell .evb__cancel:disabled,
+.admin-shell .evb__retry:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* 整行可点：点一行展开逐题/详情，再点一次收起 */
+.evb__table tbody tr {
+  cursor: pointer;
+}
+
+.evb__table tbody tr:focus-visible {
+  outline: 2px solid var(--c-accent);
+  outline-offset: -2px;
+}
+
+/* 行内展开：紧贴被点的那一行，占满整个表格宽度 */
+.admin-shell .evb__table tbody tr.evb__expand {
+  cursor: default;
+}
+
+.admin-shell .evb__table tbody tr.evb__expand > td,
+.admin-shell .evb__table tbody tr.evb__expand > td:first-child,
+.admin-shell .evb__table tbody tr.evb__expand > td:last-child {
+  padding: 0;
+  background: rgba(47, 92, 143, 0.03);
+  white-space: normal;
+}
+
+.evb__panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 24px 16px;
+}
+
+.evb__panel-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.evb__panel-head h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.evb__panel-head h3 span {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--c-ink-3);
+}
+
+.evb__panel-head p {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--c-ink-3);
+}
+
+.evb__panel-x {
+  width: 24px;
+  height: 24px;
+  border: 1px solid transparent;
+  border-radius: var(--shape-base);
+  background: none;
+  color: var(--c-ink-3);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.evb__panel-x:hover {
+  border-color: var(--c-line-soft);
+  background: #f6f7f9;
+}
+
+.evb__panel-ops {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.evb__rows {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.evb__row {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--c-line-soft);
+  border-left-width: 3px;
+  border-radius: var(--shape-base);
+  background: #fcfcfd;
+}
+
+.evb__row.is-pass {
+  border-left-color: #4f9d6b;
+}
+
+.evb__row.is-fail {
+  border-left-color: var(--c-danger);
+}
+
+.evb__row.is-unsure {
+  border-left-color: #8a6fc0;
+}
+
+.evb__row.is-error {
+  border-left-color: var(--c-warn);
+}
+
+.evb__row.is-todo {
+  border-left-color: #d5dbe2;
+}
+
+.evb__row-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+}
+
+.evb__row-head b {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.evb__dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #cfd6dd;
+}
+
+.evb__row.is-pass .evb__dot {
+  background: #4f9d6b;
+}
+
+.evb__row.is-fail .evb__dot {
+  background: var(--c-danger);
+}
+
+.evb__row.is-unsure .evb__dot {
+  background: #8a6fc0;
+}
+
+.evb__row.is-error .evb__dot {
+  background: var(--c-warn);
+}
+
+.evb__verdict {
+  flex: none;
+  font-size: 12px;
+  color: var(--c-ink-2);
+}
+
+.evb__checks {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  font-size: 11.5px;
+}
+
+.evb__checks > div {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.evb__checks > div > span {
+  color: var(--c-ink-3);
+}
+
+.evb__checks ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.evb__checks em {
+  font-style: normal;
+  color: var(--c-ink-3);
+}
+
+.evb__checks .is-hit,
+.evb__review .is-hit {
+  color: #2f7d4f;
+}
+
+.evb__checks .is-miss,
+.evb__review .is-miss {
+  color: var(--c-danger);
+}
+
+.evb__reply summary {
+  font-size: 12px;
+  color: var(--c-accent);
+  cursor: pointer;
+}
+
+.evb__reply p {
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  border-radius: var(--shape-base);
+  background: #f6f7f9;
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--c-ink-2);
+  white-space: pre-wrap;
+}
+
+.evb__review {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.evb__review-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--c-ink-3);
+}
+
+.evb__review-label em {
+  font-style: normal;
+}
+
+.evb__review-note {
+  flex: 1;
+  min-width: 160px;
+  height: 28px;
+  font-size: 12px;
+}
+
+
+@media (max-width: 1100px) {
+  .evb__checks {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* 运行详情统一从右侧抽屉弹出（结构由 components/Drawer.tsx 提供，外观在 styles/drawers.css） */

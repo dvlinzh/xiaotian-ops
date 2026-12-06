@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 
 import { api } from "../api";
+import { SkeletonList } from "./ui/Skeleton";
 import type {
   ChatDebugResponse,
   DebugEvent,
@@ -887,12 +888,12 @@ export default function DebugPanel({
     }
     if (loading && !turns.length) {
       return (
-        <div className="debug-skeleton" aria-label="加载中">
-          <i />
-          <i />
-          <i />
-          <i />
-        </div>
+        <SkeletonList
+          rows={4}
+          height={54}
+          label="加载中"
+          className="debug-skeleton"
+        />
       );
     }
     if (!turns.length) {
@@ -903,7 +904,7 @@ export default function DebugPanel({
           ? "过程记录已关闭"
           : "等待本轮轨迹";
       const desc = loadError
-        ? "后端过程接口接入后这里会自动显示节点、think、工具与状态；演示断言仍可查看。"
+        ? "暂无过程数据"
         : disabled
           ? "后端以 DEBUG_CONSOLE=0 启动时不记录过程轨迹。"
           : "发送一条消息或演示步骤完成后，右侧会出现本轮轨迹。";

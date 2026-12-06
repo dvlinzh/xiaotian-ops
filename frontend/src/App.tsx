@@ -4,7 +4,9 @@ import { BrowserRouter, Link, Navigate, Route, Routes, useLocation, useNavigate 
 
 import { api, clearAuth, getToken, loadUser, saveAuth } from "./api";
 import AdminShell from "./admin/AdminShell";
-import AdminCustomer from "./admin/pages/AdminCustomer";
+import { homeFor } from "./admin/page-roles";
+import { PageSkeleton } from "./components/ui/Skeleton";
+import Account from "./pages/Account";
 import Login from "./pages/Login";
 import ProductPage from "./pages/ProductPage";
 import Settings from "./pages/Settings";
@@ -12,30 +14,23 @@ import type { Role } from "./types";
 
 const Workbench = lazy(() => import("./pages/Workbench"));
 
-const AdminOverview = lazy(() => import("./admin/pages/Overview"));
-const AdminWorkbench = lazy(() => import("./admin/pages/AdminWorkbench"));
-const AdminOrders = lazy(() => import("./admin/pages/Orders"));
-const AdminPermissions = lazy(() => import("./admin/pages/Permissions"));
-const AdminAudit = lazy(() => import("./admin/pages/PermissionAudit"));
-const AdminObserve = lazy(() => import("./admin/pages/Observe"));
-const AdminReview = lazy(() => import("./admin/pages/Review"));
-const AdminSignalRules = lazy(() => import("./admin/pages/SignalRules"));
-const AdminSessions = lazy(() => import("./admin/pages/Sessions"));
-const AdminTickets = lazy(() => import("./admin/pages/AdminTickets"));
-const AdminConfigLlmNode = lazy(() => import("./admin/pages/ConfigLlmNode"));
-const AdminConfigSnapshots = lazy(() => import("./admin/pages/ConfigSnapshots"));
-const AdminConfigResources = lazy(() => import("./admin/pages/ConfigResources"));
-const AdminEval = lazy(() => import("./admin/pages/Eval"));
-const AdminEvalSet = lazy(() => import("./admin/pages/EvalSet"));
-const AdminEvaluators = lazy(() => import("./admin/pages/Evaluators"));
 
-
+/** 后台页面：这里只查登录；角色能看哪一页由 AdminShell 判，越权显示 403 页面。 */
 function AdminPage({ children }: { children: ReactNode }) {
   return (
-    <AdminShell>
-      <Suspense fallback={<div className="admin-empty">加载中…</div>}>{children}</Suspense>
-    </AdminShell>
+    <RequireAuth>
+      <AdminShell>
+        <Suspense fallback={<PageSkeleton preset="detail" label="正在加载页面" />}>{children}</Suspense>
+      </AdminShell>
+    </RequireAuth>
   );
+}
+
+/** 根路径和未知地址：按角色送回各自的首页，没有会话就去登录。 */
+function Home() {
+  const user = loadUser();
+  if (!getToken() || !user) return <Navigate to="/login" replace />;
+  return <Navigate to={homeFor(user)} replace />;
 }
 
 /** 保留 query 的重定向（/admin/ops?session=x → /admin/observe?session=x）。 */
@@ -44,12 +39,17 @@ function RedirectPreservingQuery({ to }: { to: string }) {
   return <Navigate to={`${to}${location.search}`} replace />;
 }
 
-function RequireAuth({ roles, children }: { roles: Role[]; children: ReactNode }) {
+function RequireAuth({ children }: { children: ReactNode }) {
   const user = loadUser();
   if (!getToken() || !user) return <Navigate to="/login" replace />;
-  if (!roles.includes(user.role)) {
-    return <Navigate to={user.role === "customer" ? "/" : "/workbench"} replace />;
-  }
+  return <>{children}</>;
+}
+
+/** 老顾客工作台与设置页还用它：角色不对直接送回自己的落点。 */
+function RequireRole({ roles, children }: { roles: Role[]; children: ReactNode }) {
+  const user = loadUser();
+  if (!getToken() || !user) return <Navigate to="/login" replace />;
+  if (!roles.includes(user.role)) return <Navigate to={homeFor(user)} replace />;
   return <>{children}</>;
 }
 
@@ -79,7 +79,7 @@ function Shell({ children, bare = false }: { children: ReactNode; bare?: boolean
         <div className="brand">
           <span className="brand-mark">天天周末</span>
           <span className="brand-sub">退款工作台</span>
-          <span className="demo-tag">示例数据 · 记忆重建</span>
+          <span className="demo-tag">演示数据</span>
         </div>
         <nav className="topnav">
           <Link className={location.pathname.startsWith("/workbench") ? "active" : ""} to="/workbench">
@@ -122,85 +122,77 @@ export default function App() {
   return (
     <BrowserRouter>
       <Routes>
-        {/* 旧版顾客聊天页下线：根路径直接进新后台 */}
-        <Route path="/" element={<Navigate to="/admin/overview" replace />} />
+        {/* 旧版顾客聊天页下线：根路径按角色送回各自首页 */}
+        <Route path="/" element={<Home />} />
         <Route path="/product/:id" element={<ProductPage />} />
         <Route path="/login" element={<Login />} />
         <Route
           path="/workbench"
           element={
-            <RequireAuth roles={["agent", "supervisor"]}>
+            <RequireRole roles={["agent", "developer"]}>
               <Shell bare>
                 <Suspense fallback={<div className="workbench-loading">加载工作台…</div>}>
                   <Workbench />
                 </Suspense>
               </Shell>
-            </RequireAuth>
+            </RequireRole>
           }
         />
         <Route
           path="/settings"
           element={
-            <RequireAuth roles={["supervisor"]}>
+            <RequireRole roles={["supervisor", "developer"]}>
               <Shell>
                 <Settings />
               </Shell>
+            </RequireRole>
+          }
+        />
+        {/* 管理后台壳 */}
+        <Route path="/admin" element={<Home />} />
+        <Route
+          path="/account"
+          element={
+            <RequireAuth>
+              <Account />
             </RequireAuth>
           }
         />
-        {/* 管理后台壳：不登录，直接挂现有页面 */}
-        <Route path="/admin" element={<Navigate to="/admin/overview" replace />} />
-        <Route
-          path="/admin/customer"
-          element={
-            <AdminShell fill>
-              <AdminCustomer />
-            </AdminShell>
-          }
-        />
-        <Route
-          path="/admin/workbench"
-          element={
-            <AdminShell fill>
-              <Suspense fallback={<div className="workbench-loading">加载工作台…</div>}>
-                <AdminWorkbench />
-              </Suspense>
-            </AdminShell>
-          }
-        />
-        <Route path="/admin/overview" element={<AdminPage><AdminOverview /></AdminPage>} />
-        <Route path="/admin/orders" element={<AdminPage><AdminOrders /></AdminPage>} />
-        <Route path="/admin/permissions" element={<AdminPage><AdminPermissions /></AdminPage>} />
-        <Route path="/admin/audit" element={<AdminPage><AdminAudit /></AdminPage>} />
+        <Route path="/admin/overview" element={<Navigate to="/admin/dashboard" replace />} />
+        <Route path="/admin/bad-cases" element={<Navigate to="/admin/diagnosis" replace />} />
         <Route path="/admin/ops" element={<RedirectPreservingQuery to="/admin/observe" />} />
-        <Route path="/admin/observe" element={<AdminPage><AdminObserve /></AdminPage>} />
-        <Route path="/admin/review" element={<AdminPage><AdminReview /></AdminPage>} />
-        <Route path="/admin/config/signal-rules" element={<AdminPage><AdminSignalRules /></AdminPage>} />
-        <Route path="/admin/sessions" element={<AdminPage><AdminSessions /></AdminPage>} />
-        <Route path="/admin/tickets" element={<AdminPage><AdminTickets /></AdminPage>} />
-        {/* 配置：LLM 四节点 + 配置快照 / Tools / Skills / 知识库 */}
-        <Route path="/admin/config" element={<Navigate to="/admin/config/llm/safety" replace />} />
-        <Route path="/admin/config/llm" element={<Navigate to="/admin/config/llm/safety" replace />} />
-        <Route path="/admin/config/llm/snapshots" element={<AdminPage><AdminConfigSnapshots /></AdminPage>} />
-        <Route path="/admin/config/llm/:node" element={<AdminPage><AdminConfigLlmNode /></AdminPage>} />
-        <Route path="/admin/config/tools" element={<Navigate to="/admin/config/resources/tools" replace />} />
-        <Route path="/admin/config/skills" element={<Navigate to="/admin/config/resources/skills" replace />} />
-        <Route path="/admin/config/kb" element={<Navigate to="/admin/config/resources/kb" replace />} />
-        <Route path="/admin/config/connectors" element={<Navigate to="/admin/config/resources/connectors" replace />} />
+        <Route path="/admin/review" element={<Navigate to="/admin/diagnosis" replace />} />
+        {/* 老地址兜底：工单在「工作台」处理，不再有独立页 */}
+        <Route path="/admin/tickets" element={<Navigate to="/admin/workbench" replace />} />
+        {/* 配置：模型清单；LLM 四节点参数在「开发 · 模型配置」里，老地址一次跳过去 */}
+        <Route path="/admin/config" element={<Navigate to="/admin/config/models" replace />} />
+        <Route path="/admin/config/llm" element={<Navigate to="/admin/developer/model" replace />} />
+        <Route path="/admin/config/llm/snapshots" element={<Navigate to="/admin/developer/model" replace />} />
+        <Route path="/admin/config/llm/:node" element={<Navigate to="/admin/developer/model" replace />} />
+        <Route path="/admin/config/tools" element={<Navigate to="/admin/developer/skills" replace />} />
+        <Route path="/admin/config/skills" element={<Navigate to="/admin/developer/skills" replace />} />
+        <Route path="/admin/config/kb" element={<Navigate to="/admin/knowledge-admin" replace />} />
+        <Route path="/admin/config/connectors" element={<Navigate to="/admin/developer/skills" replace />} />
+        <Route path="/admin/config/resources/kb" element={<Navigate to="/admin/knowledge-admin" replace />} />
+        <Route path="/admin/config/resources/connectors" element={<Navigate to="/admin/developer/skills" replace />} />
+        {/* 资源与工具已并入开发者后台的 Skill 管理，老地址直接过去 */}
+        <Route path="/admin/config/resources/:tab" element={<Navigate to="/admin/developer/skills" replace />} />
+        <Route path="/admin/model" element={<Navigate to="/admin/developer/model" replace />} />
+        {/* Studio 已并入「开发 · 评测集 / 运行记录」，老地址直接过去 */}
+        <Route path="/admin/eval" element={<Navigate to="/admin/developer/evalset" replace />} />
+        <Route path="/admin/evalset" element={<Navigate to="/admin/developer/evalset" replace />} />
+        {/* 评分器已并入评测集，老地址带着 ?evaluator= 深链一起过去 */}
         <Route
-          path="/admin/config/resources/:tab"
-          element={<AdminPage><AdminConfigResources /></AdminPage>}
+          path="/admin/evaluators"
+          element={<RedirectPreservingQuery to="/admin/developer/evalset" />}
         />
-        <Route path="/admin/model" element={<Navigate to="/admin/config/llm/safety" replace />} />
-        <Route path="/admin/eval" element={<AdminPage><AdminEval /></AdminPage>} />
-        <Route path="/admin/evalset" element={<AdminPage><AdminEvalSet /></AdminPage>} />
-        <Route path="/admin/evaluators" element={<AdminPage><AdminEvaluators /></AdminPage>} />
 
-        {/* 运行配置与版本与发布已并入「配置 · LLM 节点」，老地址跳过去 */}
-        <Route path="/admin/run-config" element={<Navigate to="/admin/config/llm/safety" replace />} />
-        <Route path="/admin/release" element={<Navigate to="/admin/config/llm/snapshots" replace />} />
-        <Route path="/admin/*" element={<Navigate to="/admin/overview" replace />} />
-        <Route path="*" element={<Navigate to="/admin/overview" replace />} />
+        {/* 运行配置与版本与发布已并入「开发」分区，老地址跳过去 */}
+        <Route path="/admin/run-config" element={<Navigate to="/admin/developer/model" replace />} />
+        <Route path="/admin/release" element={<Navigate to="/admin/developer/release" replace />} />
+        {/* 后台：一个外壳 + 按标签常驻的多个页面，页面由 admin-routes 的路径表渲染 */}
+        <Route path="/admin/*" element={<AdminPage><span /></AdminPage>} />
+        <Route path="*" element={<Home />} />
       </Routes>
     </BrowserRouter>
   );

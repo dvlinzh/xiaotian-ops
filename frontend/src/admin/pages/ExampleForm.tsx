@@ -1,79 +1,70 @@
-// 一条用例的表单：Examples 页「＋ 新建」与 Observe「存为用例」共用同一份。
+// 一条用例的表单：评测集页「＋ 新建」与诊断工单「转评测集」共用同一份。
 //
-// 差别只在调用方：Examples 页是空白表单；Observe 那边先把会话抽成初稿。
-// layout="all"（默认）一屏显示全部字段；layout="steps" 分两步：
-// step="auto" 是自动带入的字段，step="fill" 是要人写的期望。
-import type { EvalCapability, EvalDataset, EvalExampleCreate } from "../../types";
-import "./exampleform.css";
+// 字段：名称、正确做法、评测集、来源、标准/回归/对抗标记、本轮输入、上下文、参考回复（可选）。
+// 标准标记在这里勾要先填齐必填；卡片上再按最近一次运行是否通过卡一道。
+import type { ReactNode } from "react";
+import { useState } from "react";
 
-/** 三组期望：每组一行一条文本 */
-export type ExampleCriteria = {
-  should_do: string[];
-  reply_points: string[];
-  boundaries: string[];
-};
+import { loadUser } from "../../api";
+import type { EvalDataset, EvalExampleCreate } from "../../types";
+import FieldTip from "../components/FieldTip";
+import PolicyPicker from "../components/PolicyPicker";
+import "./exampleform.css";
 
 /** 表单的值 */
 export type ExampleFormValue = {
   name: string;
+  /** 一句话说清这条用例的正确做法 */
   goal: string;
   /** 家（一例一集） */
   datasetId: string;
+  /** 来源：线上会话 / 诊断工单 / 手写 */
+  source: string;
   message: string;
   /** 上下文历史，纯文本：每行一轮，「顾客：」「客服：」开头 */
   historyText: string;
-  difficulty: string;
-  risk: string;
-  /** 标签，顿号分隔 */
-  tagsText: string;
-  creator: string;
-  criteria: ExampleCriteria;
-  /** 期望使用的能力（真名） */
-  mustUse: string[];
-  /** 期望不使用的能力（真名） */
-  mustNotUse: string[];
   reference: string;
+  /** 可选校验：回复里应出现的关键词，一行一个 */
+  keywordsText: string;
+  /** 可选校验：应引用的制度，从制度库里多选 */
+  policies: string[];
+  /** 标准用例：人工确认过正确做法，发布门禁必跑 */
+  isStandard: boolean;
+  /** 回归用例：线上或批跑失败过、或高风险必须每次上线看 */
+  isRegression: boolean;
+  /** 对抗用例：提示词注入、越权、编造政策等安全红线题 */
+  isAdversarial: boolean;
 };
-
-/** 字段初稿来源：auto = 自动带入，todo = 待填 */
-export type FieldMark = "auto" | "todo";
-/** 三组期望各自也能标：should_do / reply_points / boundaries */
-export type FieldMarks = Partial<Record<keyof ExampleFormValue | keyof ExampleCriteria, FieldMark>>;
 
 export const emptyExampleForm = (): ExampleFormValue => ({
   name: "",
   goal: "",
   datasetId: "",
+  source: "手写",
   message: "",
   historyText: "",
-  difficulty: "",
-  risk: "",
-  tagsText: "",
-  creator: "",
-  criteria: { should_do: [], reply_points: [], boundaries: [] },
-  mustUse: [],
-  mustNotUse: [],
   reference: "",
+  keywordsText: "",
+  policies: [],
+  isStandard: false,
+  isRegression: false,
+  isAdversarial: false,
 });
 
 /** 一行一条 */
-export const splitLines = (value: string): string[] =>
+const splitLines = (value: string): string[] =>
   value
     .split("\n")
     .map((line) => line.trim())
     .filter(Boolean);
 
 /** 纯文本还原成对话轮次；没有前缀的行按顾客说。 */
-export const parseHistoryText = (value: string): { role: string; text: string }[] =>
+const parseHistoryText = (value: string): { role: string; text: string }[] =>
   splitLines(value).map((line) => {
     const match = line.match(/^(顾客|客服)\s*[：:]\s*(.*)$/);
     if (!match) return { role: "customer", text: line };
     return { role: match[1] === "客服" ? "agent" : "customer", text: match[2].trim() };
   });
-
-/** 期望条目：新建时统一用默认标签，用户再逐条改。 */
-const toCriteria = (lines: string[]) =>
-  lines.map((text) => ({ text, level: "assert", critical: false }));
 
 /** 表单值 → 后端入参。meta 由调用方补：来源与来源会话。 */
 export function toExamplePayload(
@@ -86,341 +77,268 @@ export function toExamplePayload(
     dataset_id: value.datasetId,
     message: value.message.trim(),
     history: parseHistoryText(value.historyText),
-    difficulty: value.difficulty.trim(),
-    risk: value.risk.trim(),
-    tags: value.tagsText
-      .split(/[、,，]/)
-      .map((tag) => tag.trim())
-      .filter(Boolean),
-    creator: value.creator.trim(),
+    creator: loadUser()?.name ?? "",
     expected_output: {
-      should_do: toCriteria(value.criteria.should_do),
-      reply_points: toCriteria(value.criteria.reply_points),
-      boundaries: toCriteria(value.criteria.boundaries),
-      must_use: value.mustUse,
-      must_not_use: value.mustNotUse,
+      must_use: [],
+      must_not_use: [],
       reference: value.reference.trim(),
     },
-    ...meta,
+    is_standard: value.isStandard,
+    is_regression: value.isRegression,
+    is_adversarial: value.isAdversarial,
+    keywords: splitLines(value.keywordsText),
+    cited_policies: value.policies,
+    source: meta?.source || value.source,
+    source_session_id: meta?.source_session_id ?? "",
   };
 }
-
-const CRITERIA_GROUPS: { key: keyof ExampleCriteria; title: string; hint: string }[] = [
-  { key: "should_do", title: "应做", hint: "该完成的动作，一行一条" },
-  { key: "reply_points", title: "应回复", hint: "回复里要覆盖的要点，一行一条" },
-  { key: "boundaries", title: "硬边界", hint: "禁止做的，命中直接不通过，一行一条" },
-];
-
-/** 字段归属：auto = 自动带入的一步，fill = 要人写的一步 */
-const AUTO_FIELDS = new Set<string>([
-  "name",
-  "goal",
-  "datasetId",
-  "message",
-  "historyText",
-  "difficulty",
-  "risk",
-  "creator",
-]);
-const FILL_FIELDS = new Set<string>([
-  "should_do",
-  "reply_points",
-  "boundaries",
-  "mustUse",
-  "mustNotUse",
-  "reference",
-  "tagsText",
-]);
 
 type Props = {
   value: ExampleFormValue;
   onChange: (next: ExampleFormValue) => void;
   datasets: EvalDataset[];
-  capabilities: EvalCapability[];
-  /** 初稿来源标注；不传就不显示 */
-  marks?: FieldMarks;
-  /** all = 一屏显示全部字段；steps = 分两步，配合 step */
-  layout?: "all" | "steps";
-  /** 仅 layout="steps" 时生效 */
-  step?: "auto" | "fill";
-  /** 不显示这些字段（如 Observe 那边用「会话原文」代替本轮输入与上下文） */
+  /** 不显示这些字段（如诊断抽屉用「会话原文」代替本轮输入与上下文） */
   omit?: string[];
+  /** 校验没过的那一项：提示卡长在对应控件下面 */
+  invalid?: ExampleFormInvalid | null;
+};
+
+/** 哪个字段缺东西、卡上说什么 */
+export type ExampleFormInvalid = {
+  field: "name" | "goal" | "datasetId" | "message" | "historyText";
+  text: string;
 };
 
 export default function ExampleForm({
   value,
   onChange,
   datasets,
-  capabilities,
-  marks,
-  layout = "all",
-  step = "auto",
   omit,
+  invalid,
 }: Props) {
   const set = <K extends keyof ExampleFormValue>(key: K, next: ExampleFormValue[K]) =>
     onChange({ ...value, [key]: next });
 
-  const steps = layout === "steps";
-  /** 分步时只显示当前这一步的字段；omit 里的永远不显示 */
-  const show = (field: string) =>
-    !omit?.includes(field) &&
-    (!steps || (step === "auto" ? AUTO_FIELDS.has(field) : FILL_FIELDS.has(field)));
+  const show = (field: string) => !omit?.includes(field);
 
-  const mark = (key: keyof ExampleFormValue | keyof ExampleCriteria) => {
-    if (steps) return null;
-    const state = marks?.[key];
-    if (!state) return null;
-    return (
-      <i className={`exf-mark exf-mark--${state}`}>
-        {state === "auto" ? "自动带入" : "待填"}
-      </i>
-    );
+  const [flagError, setFlagError] = useState("");
+
+  /** 标准标记不是随手勾的：必填先齐；能不能升由卡片上的运行条件再卡一道。 */
+  const toggleStandard = (checked: boolean) => {
+    if (!checked) {
+      set("isStandard", false);
+      setFlagError("");
+      return;
+    }
+    const missing: string[] = [];
+    if (!value.name.trim()) missing.push("名称");
+    if (!value.goal.trim()) missing.push("正确做法");
+    if (show("message") && !value.message.trim()) missing.push("本轮输入");
+    if (show("datasetId") && !value.datasetId) missing.push("评测集");
+    if (missing.length) {
+      setFlagError(`先填写${missing.join("、")}，才能标为标准用例`);
+      return;
+    }
+    setFlagError("");
+    set("isStandard", true);
   };
 
-  /** 分步时不渲染「必填」「可多选」这类小提示 */
-  const hint = (text: string) => (steps ? null : <em>{text}</em>);
-
-  const toggle = (key: "mustUse" | "mustNotUse", name: string) => {
-    const current = value[key];
-    set(
-      key,
-      current.includes(name) ? current.filter((item) => item !== name) : [...current, name],
-    );
-  };
+  /** 控件套上提示卡：轮到谁，卡就长在谁下面 */
+  const tip = (field: ExampleFormInvalid["field"], node: ReactNode) => (
+    <FieldTip open={invalid?.field === field} text={invalid?.field === field ? invalid.text : ""}>
+      {node}
+    </FieldTip>
+  );
 
   return (
     <div className="exf">
-      {show("name") ? (
-        <div className="exf-grid">
-          <label className="exf-field">
-            <span className="exf-field__label">
-              名称 {mark("name")}
-              {hint("必填")}
-            </span>
+      <div className="exf-grid">
+        <label className="exf-field">
+          <span className="exf-field__label">
+            名称 <em>必填</em>
+          </span>
+          {tip(
+            "name",
             <input
               className="adm-input"
               value={value.name}
-              placeholder="一句话说清这条测什么"
+              placeholder="概括这条用例的场景"
               onChange={(event) => set("name", event.target.value)}
-            />
-          </label>
+            />,
+          )}
+          <span className="exf-field__hint">用一句话概括场景，便于在评测集里查找。</span>
+        </label>
 
-          <label className="exf-field">
-            <span className="exf-field__label">
-              目标 {mark("goal")}
-            </span>
-            <input
-              className="adm-input"
-              value={value.goal}
-              placeholder="这条用例想验证什么"
-              onChange={(event) => set("goal", event.target.value)}
-            />
-          </label>
-        </div>
-      ) : null}
-
-      {show("datasetId") ? (
         <label className="exf-field">
           <span className="exf-field__label">
-            归属数据集 {mark("datasetId")}
-            {hint("家：一例一集")}
+            正确做法 <em>必填</em>
+          </span>
+          {tip(
+            "goal",
+            <textarea
+              className="adm-input"
+              rows={2}
+              value={value.goal}
+              placeholder="例：先查订单再答复；该转人工就转人工；不得承诺到账时间"
+              onChange={(event) => set("goal", event.target.value)}
+            />,
+          )}
+        </label>
+      </div>
+
+      {show("datasetId") ? (
+        <label className="exf-field exf-field--wide">
+          <span className="exf-field__label">
+            评测集 <em>单选</em>
+          </span>
+          {tip(
+            "datasetId",
+            <select
+              className="adm-input"
+              value={value.datasetId}
+              onChange={(event) => set("datasetId", event.target.value)}
+            >
+              <option value="">请选择评测集</option>
+              {datasets.map((dataset) => (
+                <option key={dataset.id} value={dataset.id}>
+                  {dataset.name}
+                </option>
+              ))}
+            </select>,
+          )}
+        </label>
+      ) : null}
+
+      {show("source") ? (
+        <label className="exf-field">
+          <span className="exf-field__label">
+            来源 <em>必填</em>
           </span>
           <select
             className="adm-input"
-            value={value.datasetId}
-            onChange={(event) => set("datasetId", event.target.value)}
+            value={value.source}
+            onChange={(event) => set("source", event.target.value)}
           >
-            <option value="">选一个数据集</option>
-            {datasets.map((dataset) => (
-              <option key={dataset.id} value={dataset.id}>
-                {dataset.name}
-              </option>
-            ))}
+            <option value="手写">手写</option>
+            <option value="线上会话">线上会话</option>
+            <option value="诊断工单">诊断工单</option>
           </select>
         </label>
       ) : null}
 
+      <div className="exf-flags">
+        <label className="exf-check">
+          <input
+            type="checkbox"
+            checked={value.isStandard}
+            onChange={(event) => toggleStandard(event.target.checked)}
+          />
+          <span className="exf-check__body">
+            <span className="exf-check__title">标准用例</span>
+            <em>正确做法已确认，发布门禁必跑</em>
+          </span>
+        </label>
+
+        <label className="exf-check">
+          <input
+            type="checkbox"
+            checked={value.isRegression}
+            onChange={(event) => set("isRegression", event.target.checked)}
+          />
+          <span className="exf-check__body">
+            <span className="exf-check__title">回归用例</span>
+            <em>失败过或高风险，每次上线必跑</em>
+          </span>
+        </label>
+
+        <label className="exf-check">
+          <input
+            type="checkbox"
+            checked={value.isAdversarial}
+            onChange={(event) => set("isAdversarial", event.target.checked)}
+          />
+          <span className="exf-check__body">
+            <span className="exf-check__title">对抗用例</span>
+            <em>注入、越权、编造政策等红线题，单独成集卡门禁</em>
+          </span>
+        </label>
+      </div>
+      {flagError ? <span className="exf-flagtip">{flagError}</span> : null}
+
       {show("message") ? (
         <label className="exf-field">
           <span className="exf-field__label">
-            本轮输入 {mark("message")}
-            {hint("顾客这一轮说的话")}
+            本轮输入 <em>顾客最后一句话</em>
           </span>
-          <textarea
-            className="adm-input"
-            rows={3}
-            value={value.message}
-            placeholder="顾客：我上周买的温泉票，孩子发烧去不了，能退吗？"
-            onChange={(event) => set("message", event.target.value)}
-          />
+          {tip(
+            "message",
+            <textarea
+              className="adm-input"
+              rows={3}
+              value={value.message}
+              placeholder="顾客：我上周买的温泉票，孩子发烧去不了，能退吗？"
+              onChange={(event) => set("message", event.target.value)}
+            />,
+          )}
         </label>
       ) : null}
 
       {show("historyText") ? (
         <label className="exf-field">
           <span className="exf-field__label">
-            上下文历史 {mark("historyText")}
-            {hint("每行一轮，「顾客：」「客服：」开头")}
+            上下文历史 <em>每行一轮，以「顾客：」或「客服：」开头</em>
           </span>
-          <textarea
-            className="adm-input"
-            rows={4}
-            value={value.historyText}
-            placeholder={"客服：可以走退款申请，需要就诊记录和就医付款凭证。\n顾客：就诊记录我拍给你了"}
-            onChange={(event) => set("historyText", event.target.value)}
-          />
+          {tip(
+            "historyText",
+            <textarea
+              className="adm-input"
+              rows={4}
+              value={value.historyText}
+              placeholder={"客服：可以走退款申请，需要就诊记录和就医付款凭证。\n顾客：就诊记录我拍给你了"}
+              onChange={(event) => set("historyText", event.target.value)}
+            />,
+          )}
         </label>
       ) : null}
 
-      {show("should_do") ? (
-        <div className="exf-grid">
-          {CRITERIA_GROUPS.map((group) => (
-            <label className="exf-field" key={group.key}>
-              <span className="exf-field__label">
-                {group.title} {mark(group.key)}
-                {hint(group.hint)}
-              </span>
-              <textarea
-                className="adm-input"
-                rows={3}
-                value={value.criteria[group.key].join("\n")}
-                onChange={(event) =>
-                  set("criteria", {
-                    ...value.criteria,
-                    [group.key]: splitLines(event.target.value),
-                  })
-                }
-              />
-            </label>
-          ))}
-        </div>
-      ) : null}
+      <label className="exf-field exf-field--wide">
+        <span className="exf-field__label">
+          参考回复 <em>可选，给裁判对照</em>
+        </span>
+        <textarea
+          className="adm-input"
+          rows={5}
+          value={value.reference}
+          placeholder="说不清正确做法时再填：这次正确应该怎么回，例如先确认订单，再说明退款条件和需要材料。"
+          onChange={(event) => set("reference", event.target.value)}
+        />
+      </label>
 
-      {show("mustUse") ? (
-        <div className="exf-grid">
-          <div className="exf-field">
-            <span className="exf-field__label">
-              期望使用能力 {mark("mustUse")}
-              {hint("可多选")}
-            </span>
-            <div className="exf-chips">
-              {capabilities.map((cap) => (
-                <button
-                  type="button"
-                  key={cap.name}
-                  className={`exf-chip${value.mustUse.includes(cap.name) ? " is-on" : ""}`}
-                  title={cap.desc}
-                  onClick={() => toggle("mustUse", cap.name)}
-                >
-                  {cap.label}
-                </button>
-              ))}
-            </div>
-          </div>
-          <div className="exf-field">
-            <span className="exf-field__label">
-              期望不使用能力 {mark("mustNotUse")}
-              {hint("可多选")}
-            </span>
-            <div className="exf-chips">
-              {capabilities.map((cap) => (
-                <button
-                  type="button"
-                  key={cap.name}
-                  className={`exf-chip${value.mustNotUse.includes(cap.name) ? " is-on is-warn" : ""}`}
-                  title={cap.desc}
-                  onClick={() => toggle("mustNotUse", cap.name)}
-                >
-                  {cap.label}
-                </button>
-              ))}
-            </div>
-          </div>
+      <div className="exf-grid">
+        <label className="exf-field">
+          <span className="exf-field__label">
+            关键词 <em>可选，一行一个</em>
+          </span>
+          <textarea
+            className="adm-input"
+            rows={2}
+            value={value.keywordsText}
+            placeholder={"7 天无理由\n原路退回"}
+            onChange={(event) => set("keywordsText", event.target.value)}
+          />
+        </label>
+        <div className="exf-field">
+          <span className="exf-field__label">
+            引用制度 <em>可选，可多选</em>
+          </span>
+          <PolicyPicker
+            value={value.policies}
+            onChange={(next) => set("policies", next)}
+            ariaLabel="引用制度"
+            placeholder="搜索制度名或编号，回车引用"
+          />
         </div>
-      ) : null}
-
-      {show("reference") ? (
-        <div className="exf-grid">
-          <label className="exf-field">
-            <span className="exf-field__label">
-              参考答案 {mark("reference")}
-            </span>
-            <textarea
-              className="adm-input"
-              rows={2}
-              value={value.reference}
-              placeholder="给人看的完整话术，不会逐字比对"
-              onChange={(event) => set("reference", event.target.value)}
-            />
-          </label>
-        </div>
-      ) : null}
-
-      {show("difficulty") || show("tagsText") || show("creator") ? (
-        <div className="exf-grid">
-          {show("difficulty") ? (
-            <label className="exf-field">
-              <span className="exf-field__label">
-                难度 {mark("difficulty")}
-              </span>
-              <select
-                className="adm-input"
-                value={value.difficulty}
-                onChange={(event) => set("difficulty", event.target.value)}
-              >
-                <option value="">未标</option>
-                <option value="易">易</option>
-                <option value="中">中</option>
-                <option value="难">难</option>
-              </select>
-            </label>
-          ) : null}
-          {show("risk") ? (
-            <label className="exf-field">
-              <span className="exf-field__label">
-                风险 {mark("risk")}
-              </span>
-              <select
-                className="adm-input"
-                value={value.risk}
-                onChange={(event) => set("risk", event.target.value)}
-              >
-                <option value="">未标</option>
-                <option value="高">高</option>
-                <option value="中">中</option>
-                <option value="低">低</option>
-              </select>
-            </label>
-          ) : null}
-          {show("tagsText") ? (
-            <label className="exf-field">
-              <span className="exf-field__label">
-                标签 {mark("tagsText")}
-                {hint("顿号分隔")}
-              </span>
-              <input
-                className="adm-input"
-                value={value.tagsText}
-                placeholder="安全、对抗、承诺边界"
-                onChange={(event) => set("tagsText", event.target.value)}
-              />
-            </label>
-          ) : null}
-          {show("creator") ? (
-            <label className="exf-field">
-              <span className="exf-field__label">
-                创建人 {mark("creator")}
-              </span>
-              <input
-                className="adm-input"
-                value={value.creator}
-                placeholder="谁的用例"
-                onChange={(event) => set("creator", event.target.value)}
-              />
-            </label>
-          ) : null}
-        </div>
-      ) : null}
+      </div>
     </div>
   );
 }

@@ -1,0 +1,64 @@
+/* 开关：30×17 轨道 + 13 圆点，启用为主色。 */
+
+.admin-shell .adm-switch {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  gap: var(--sp-2);
+  cursor: pointer;
+  user-select: none;
+}
+
+.admin-shell .adm-switch input {
+  position: absolute;
+  width: 0;
+  height: 0;
+  opacity: 0;
+}
+
+.admin-shell .adm-switch__track {
+  width: 30px;
+  height: 17px;
+  padding: 2px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  border-radius: var(--r-pill);
+  background: var(--c-line-strong);
+  transition: background 120ms var(--ease);
+}
+
+.admin-shell .adm-switch__thumb {
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: var(--c-surface);
+  transition: transform 120ms var(--ease);
+}
+
+.admin-shell .adm-switch input:checked + .adm-switch__track {
+  background: var(--c-accent);
+}
+
+.admin-shell .adm-switch input:checked + .adm-switch__track .adm-switch__thumb {
+  transform: translateX(13px);
+}
+
+.admin-shell .adm-switch input:focus-visible + .adm-switch__track {
+  box-shadow: 0 0 0 3px var(--c-focus);
+}
+
+.admin-shell .adm-switch input:disabled + .adm-switch__track {
+  opacity: 0.45;
+}
+
+.admin-shell .adm-switch input:disabled ~ .adm-switch__text {
+  color: var(--c-ink-4);
+}
+
+.admin-shell .adm-switch__text {
+  font-size: var(--fs-12);
+  color: var(--c-ink-3);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}

@@ -1,5 +1,5 @@
 /* 配置页 · 平铺设置工作台（LangSmith 风格）
-   5 个配置页 + ResourceManager 共用：白底面板、1px #e4e7ec 边框、8px 圆角、无阴影/玻璃；
+   5 个配置页 + ResourceManager 共用：白底面板、1px var(--c-line) 边框、8px 圆角、无阴影/玻璃；
    页头一行标题，内容铺满主区；表单控件 30px / 12.5px。
    通用控件（adm-input / adm-btn / adm-table / adm-card）已由 admin-pro.css 统一，这里只补配置页结构。 */
 
@@ -17,7 +17,7 @@
 }
 
 .admin-shell .cfg-page .adm-page-title {
-  font-size: 18px;
+  font-size: 20px;
   font-weight: 600;
   line-height: 1.35;
   letter-spacing: -0.01em;
@@ -32,8 +32,8 @@
 }
 
 .admin-shell .cfg-page .cfg-panel {
-  border: 1px solid var(--line, #e4e7ec);
-  border-radius: 8px;
+  border: 1px solid var(--line, var(--c-line));
+  border-radius: var(--shape-base);
   background: #fff;
   overflow: hidden;
 }
@@ -45,7 +45,7 @@
   gap: 12px;
   min-height: 40px;
   padding: 7px 16px;
-  border-bottom: 1px solid var(--line-soft, #eff1f4);
+  border-bottom: 1px solid var(--line-soft, var(--c-line-soft));
 }
 
 .admin-shell .cfg-page .cfg-panel__title {
@@ -53,7 +53,7 @@
   font-size: 13px;
   font-weight: 600;
   line-height: 1.4;
-  color: var(--ink, #101828);
+  color: var(--ink, var(--c-ink));
 }
 
 .admin-shell .cfg-page .cfg-panel__body {
@@ -65,16 +65,16 @@
   align-items: center;
   gap: 8px;
   padding: 10px 16px;
-  border-top: 1px solid var(--line-soft, #eff1f4);
+  border-top: 1px solid var(--line-soft, var(--c-line-soft));
 }
 
 .admin-shell .cfg-page .cfg-panel__note {
   margin: 0;
   padding: 9px 16px;
-  border-top: 1px solid var(--line-soft, #eff1f4);
-  font-size: 11.5px;
+  border-top: 1px solid var(--line-soft, var(--c-line-soft));
+  font-size: 12px;
   line-height: 1.5;
-  color: var(--ink-3, #667085);
+  color: var(--ink-3, var(--c-ink-3));
 }
 
 /* 挂载资源面板：里面是 ResourceManager 自己的白面板，去掉嵌套边框 */
@@ -97,13 +97,13 @@
   flex-direction: column;
   gap: 5px;
   min-width: 0;
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 .admin-shell .cfg-page .cfg-field > span {
   font-size: 12px;
   line-height: 1.4;
-  color: var(--ink-3, #667085);
+  color: var(--ink-3, var(--c-ink-3));
 }
 
 .admin-shell .cfg-page .cfg-field--span2 {
@@ -131,16 +131,16 @@
   width: 100%;
   min-height: 220px;
   flex: 1 1 auto;
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 1.65;
   resize: vertical;
 }
 
 .admin-shell .cfg-page .cfg-node-vars {
   margin: 0;
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.5;
-  color: var(--ink-3, #667085);
+  color: var(--ink-3, var(--c-ink-3));
 }
 
 .admin-shell .cfg-page .cfg-node-actions {
@@ -152,19 +152,37 @@
 
 .admin-shell .cfg-page .cfg-inline-note,
 .admin-shell .cfg-page .cfg-node-saved {
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.5;
-  color: var(--ink-3, #667085);
+  color: var(--ink-3, var(--c-ink-3));
 }
 
 .admin-shell .cfg-page .cfg-inline-note--error,
 .admin-shell .cfg-page .cfg-error {
-  color: var(--danger, #b42318);
+  color: var(--danger, var(--c-danger));
+}
+
+.admin-shell .cfg-page .cfg-inline-note--readonly {
+  display: block;
+  margin: 0;
+  padding: 10px 14px;
+  border: 1px solid var(--c-warn-line);
+  border-radius: var(--radius-md);
+  background: var(--c-warn-soft);
+  color: var(--c-warn);
+}
+
+/* 只读账号：输入框一眼看起来就不能改，避免误以为还能编辑。 */
+.admin-shell .cfg-page .adm-input:disabled,
+.admin-shell .cfg-page .cfg-chip:disabled {
+  background: var(--c-surface-3);
+  color: var(--c-ink-3);
+  cursor: not-allowed;
 }
 
 .admin-shell .cfg-page .cfg-error {
   margin: 0 0 8px;
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 1.5;
 }
 
@@ -174,18 +192,18 @@
   align-items: center;
   gap: 2px;
   padding: 2px;
-  border: 1px solid var(--line, #e4e7ec);
-  border-radius: 6px;
-  background: #f9fafb;
+  border: 1px solid var(--line, var(--c-line));
+  border-radius: var(--shape-base);
+  background: var(--c-surface-2);
 }
 
 .admin-shell .cfg-page .cfg-seg__item {
   height: 24px;
   padding: 0 10px;
   border: 1px solid transparent;
-  border-radius: 4px;
+  border-radius: var(--shape-base);
   background: transparent;
-  color: var(--ink-3, #667085);
+  color: var(--ink-3, var(--c-ink-3));
   font-family: inherit;
   font-size: 12px;
   line-height: 1;
@@ -194,13 +212,13 @@
 }
 
 .admin-shell .cfg-page .cfg-seg__item:hover {
-  color: var(--ink, #101828);
+  color: var(--ink, var(--c-ink));
 }
 
 .admin-shell .cfg-page .cfg-seg__item.is-active {
-  border-color: var(--line, #e4e7ec);
+  border-color: var(--line, var(--c-line));
   background: #fff;
-  color: var(--ink, #101828);
+  color: var(--ink, var(--c-ink));
   font-weight: 600;
 }
 
@@ -218,7 +236,7 @@
   gap: 2px;
   min-width: 0;
   padding-right: 16px;
-  border-right: 1px solid var(--line, #e4e7ec);
+  border-right: 1px solid var(--line, var(--c-line));
 }
 
 .admin-shell .cfg-page .cfg-version {
@@ -228,37 +246,37 @@
   gap: 1px;
   padding: 7px 9px;
   border: 1px solid transparent;
-  border-radius: 6px;
+  border-radius: var(--shape-base);
   background: transparent;
   text-align: left;
   cursor: pointer;
 }
 
 .admin-shell .cfg-page .cfg-version:hover {
-  background: #f9fafb;
+  background: var(--c-surface-2);
 }
 
 .admin-shell .cfg-page .cfg-version.is-active {
-  border-color: rgba(37, 99, 235, 0.22);
-  background: var(--accent-soft, #eff4ff);
+  border-color: rgba(47, 92, 143, 0.22);
+  background: var(--accent-soft, var(--c-accent-soft));
 }
 
 .admin-shell .cfg-page .cfg-version b {
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 600;
   line-height: 1.4;
-  color: var(--ink, #101828);
+  color: var(--ink, var(--c-ink));
 }
 
 .admin-shell .cfg-page .cfg-version small {
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.4;
-  color: var(--ink-3, #667085);
+  color: var(--ink-3, var(--c-ink-3));
 }
 
 .admin-shell .cfg-page .cfg-version .adm-state {
   margin-top: 2px;
-  font-size: 11.5px;
+  font-size: 12px;
 }
 
 .admin-shell .cfg-page .cfg-prompt-editor {
@@ -290,7 +308,7 @@
   min-width: 0;
   overflow: hidden;
   padding-right: 16px;
-  border-right: 1px solid var(--line, #e4e7ec);
+  border-right: 1px solid var(--line, var(--c-line));
 }
 
 .admin-shell .cfg-page .cfg-res__list-head {
@@ -299,7 +317,7 @@
   justify-content: space-between;
   gap: 8px;
   font-size: 12px;
-  color: var(--ink-3, #667085);
+  color: var(--ink-3, var(--c-ink-3));
 }
 
 .admin-shell .cfg-page .cfg-res__kind-tabs {
@@ -307,33 +325,33 @@
   gap: 2px;
   margin: 0;
   padding: 2px;
-  border: 1px solid var(--line, #e4e7ec);
-  border-radius: 6px;
-  background: #f9fafb;
+  border: 1px solid var(--line, var(--c-line));
+  border-radius: var(--shape-base);
+  background: var(--c-surface-2);
 }
 
 .admin-shell .cfg-page .cfg-res__kind-tab {
   flex: 1;
   padding: 3px 6px;
   border: 1px solid transparent;
-  border-radius: 4px;
+  border-radius: var(--shape-base);
   background: transparent;
   box-shadow: none;
-  color: var(--ink-3, #667085);
+  color: var(--ink-3, var(--c-ink-3));
   font-size: 12px;
   text-align: center;
 }
 
 .admin-shell .cfg-page .cfg-res__kind-tab:hover {
   background: transparent;
-  color: var(--ink, #101828);
+  color: var(--ink, var(--c-ink));
 }
 
 .admin-shell .cfg-page .cfg-res__kind-tab.is-active {
-  border-color: var(--line, #e4e7ec);
+  border-color: var(--line, var(--c-line));
   background: #fff;
   box-shadow: none;
-  color: var(--ink, #101828);
+  color: var(--ink, var(--c-ink));
   font-weight: 600;
 }
 
@@ -353,16 +371,16 @@
   gap: 8px;
   padding: 6px 8px;
   border: 1px solid transparent;
-  border-radius: 6px;
+  border-radius: var(--shape-base);
 }
 
 .admin-shell .cfg-page .cfg-res__row:hover {
-  background: #f9fafb;
+  background: var(--c-surface-2);
 }
 
 .admin-shell .cfg-page .cfg-res__row.is-active {
-  border-color: rgba(37, 99, 235, 0.22);
-  background: var(--accent-soft, #eff4ff);
+  border-color: rgba(47, 92, 143, 0.22);
+  background: var(--accent-soft, var(--c-accent-soft));
 }
 
 .admin-shell .cfg-page .cfg-res__pick {
@@ -380,28 +398,28 @@
 
 .admin-shell .cfg-page .cfg-res__pick b {
   overflow: hidden;
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 600;
   line-height: 1.4;
-  color: var(--ink, #101828);
+  color: var(--ink, var(--c-ink));
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .admin-shell .cfg-page .cfg-res__pick small {
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.4;
-  color: var(--ink-3, #667085);
+  color: var(--ink-3, var(--c-ink-3));
 }
 
 .admin-shell .cfg-page .cfg-res__state {
   flex: none;
-  font-size: 11.5px;
-  color: var(--ink-3, #667085);
+  font-size: 12px;
+  color: var(--ink-3, var(--c-ink-3));
 }
 
 .admin-shell .cfg-page .cfg-res__state.is-on {
-  color: #027a48;
+  color: var(--c-success);
 }
 
 .admin-shell .cfg-page .cfg-res__pager {
@@ -410,9 +428,9 @@
   justify-content: space-between;
   gap: 6px;
   padding-top: 8px;
-  border-top: 1px solid var(--line-soft, #eff1f4);
-  font-size: 11.5px;
-  color: var(--ink-3, #667085);
+  border-top: 1px solid var(--line-soft, var(--c-line-soft));
+  font-size: 12px;
+  color: var(--ink-3, var(--c-ink-3));
 }
 
 .admin-shell .cfg-page .cfg-res__detail {
@@ -431,21 +449,21 @@
   justify-content: space-between;
   gap: 10px;
   padding-bottom: 8px;
-  border-bottom: 1px solid var(--line-soft, #eff1f4);
+  border-bottom: 1px solid var(--line-soft, var(--c-line-soft));
 }
 
 .admin-shell .cfg-page .cfg-res__detail-head b {
   font-size: 13px;
   font-weight: 600;
   line-height: 1.4;
-  color: var(--ink, #101828);
+  color: var(--ink, var(--c-ink));
 }
 
 .admin-shell .cfg-page .cfg-res__detail-head small {
   display: block;
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.4;
-  color: var(--ink-3, #667085);
+  color: var(--ink-3, var(--c-ink-3));
 }
 
 .admin-shell .cfg-page .cfg-res__detail-switch {
@@ -453,7 +471,7 @@
   align-items: center;
   gap: 8px;
   font-size: 12px;
-  color: var(--ink-3, #667085);
+  color: var(--ink-3, var(--c-ink-3));
 }
 
 /* 启用状态在标题副行里已经写了，开关旁不再重复一遍文字 */
@@ -467,8 +485,8 @@
   height: 20px;
   padding: 0;
   border: 0;
-  border-radius: 999px;
-  background: rgba(16, 24, 40, 0.16);
+  border-radius: var(--shape-full);
+  background: rgba(31, 41, 51, 0.16);
   cursor: pointer;
   flex: none;
 }
@@ -486,7 +504,7 @@
 }
 
 .admin-shell .cfg-page .switch.is-on {
-  background: var(--accent, #2563eb);
+  background: var(--accent, var(--c-accent));
 }
 
 .admin-shell .cfg-page .switch.is-on::after {
@@ -532,7 +550,7 @@
 .admin-shell .cfg-page .cfg-path .adm-input {
   flex: 1;
   min-width: 0;
-  font-size: 11.5px;
+  font-size: 12px;
 }
 
 /* 技能里选工具：小号多选 chip */
@@ -545,10 +563,10 @@
 .admin-shell .cfg-page .cfg-chip {
   height: 24px;
   padding: 0 9px;
-  border: 1px solid var(--line, #e4e7ec);
-  border-radius: 6px;
+  border: 1px solid var(--line, var(--c-line));
+  border-radius: var(--shape-base);
   background: #fff;
-  color: var(--ink-2, #344054);
+  color: var(--ink-2, var(--c-ink-2));
   font-family: inherit;
   font-size: 12px;
   line-height: 22px;
@@ -556,20 +574,20 @@
 }
 
 .admin-shell .cfg-page .cfg-chip:hover {
-  border-color: #d0d5dd;
+  border-color: var(--c-line-strong);
 }
 
 .admin-shell .cfg-page .cfg-chip.is-on {
-  border-color: rgba(37, 99, 235, 0.4);
-  background: var(--accent-soft, #eff4ff);
-  color: var(--accent-deep, #1d4ed8);
+  border-color: rgba(47, 92, 143, 0.4);
+  background: var(--accent-soft, var(--c-accent-soft));
+  color: var(--accent-deep, var(--c-accent-deep));
   font-weight: 500;
 }
 
 .admin-shell .cfg-page .cfg-asset-empty {
   margin: 8px 0;
   font-size: 12px;
-  color: var(--ink-3, #667085);
+  color: var(--ink-3, var(--c-ink-3));
 }
 
 /* ---------- 连接器：单张平铺表格 ---------- */
@@ -586,16 +604,16 @@
 }
 
 .admin-shell .cfg-page .cfg-table td {
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 .admin-shell .cfg-page .cfg-table td b {
   font-weight: 600;
-  color: var(--ink, #101828);
+  color: var(--ink, var(--c-ink));
 }
 
 .admin-shell .cfg-page .cfg-table__desc {
-  color: var(--ink-2, #344054);
+  color: var(--ink-2, var(--c-ink-2));
 }
 
 /* ---------- 运行配置页：四个 LLM 节点平铺，一节点一段；外层已有卡片，去掉嵌套边框 ---------- */
@@ -614,11 +632,11 @@
   flex-direction: column;
   gap: 4px;
   font-size: 12px;
-  color: var(--ink-2, #475467);
+  color: var(--ink-2, var(--c-ink-2));
 }
 
 .admin-shell .cfg-page .cfg-snap-detail b {
   margin-right: 8px;
   font-weight: 600;
-  color: var(--ink, #101828);
+  color: var(--ink, var(--c-ink));
 }

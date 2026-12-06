@@ -1,0 +1,103 @@
+/* 冷白皮肤 · 工作台结构层
+   只放变量表达不了的形状差异：气泡圆角、选中行的表达方式、按钮形状、聚焦环。
+   颜色与阴影全部来自 tokens.css 里 `html[data-skin="gemini"] .wb-app` 那一块。
+
+   作用域：html[data-skin="gemini"]。属性不存在时本文件一条规则都不生效。 */
+
+/* ---------- 气泡：更圆；顾客=浅灰、客服=浅蓝、AI=直接是正文 ---------- */
+html[data-skin="gemini"] .wb-bubble {
+  border-radius: var(--r-lg);
+}
+
+html[data-skin="gemini"] .wb-msg.customer .wb-bubble,
+html[data-skin="gemini"] .wb-msg.agent .wb-bubble {
+  border-color: transparent;
+}
+
+html[data-skin="gemini"] .wb-msg.agent .wb-bubble {
+  background: var(--c-accent-soft);
+}
+
+/* AI 的回答不套框：一块白底描边的长条会被看成输入框，也让正文和气泡抢主次 */
+html[data-skin="gemini"] .wb-msg.bot {
+  max-width: 100%;
+}
+
+html[data-skin="gemini"] .wb-msg.bot .wb-bubble {
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+/* ---------- 壳：三块白色圆角面板浮在冷白画布上，不再用竖线分栏 ---------- */
+html[data-skin="gemini"] .wb-head {
+  border-bottom: 0;
+}
+
+html[data-skin="gemini"] .wb-head-main h1 {
+  font-weight: 500;
+}
+
+html[data-skin="gemini"] .wb-rail,
+html[data-skin="gemini"] .wb-chat,
+html[data-skin="gemini"] .wb-case {
+  border-radius: var(--r-surface);
+  overflow: hidden;
+}
+
+html[data-skin="gemini"] .wb-rail {
+  border-right: 0;
+}
+
+/* ---------- 队列：行内缩成圆角块，选中整块浅蓝，不用左边那道竖线 ---------- */
+html[data-skin="gemini"] .wb-row {
+  /* 按钮的 width:auto 会收缩成内容宽，只能用 calc 抵消左右外边距 */
+  width: calc(100% - var(--sp-d3) * 2);
+  margin-inline: var(--sp-d3);
+  padding-inline: var(--sp-d5);
+  border-bottom: 0;
+  border-radius: var(--r-md);
+}
+
+html[data-skin="gemini"] .wb-row .wb-sla {
+  right: var(--sp-d5);
+}
+
+html[data-skin="gemini"] .wb-row:hover {
+  background: var(--c-surface-2);
+}
+
+html[data-skin="gemini"] .wb-row.active {
+  background: var(--c-accent-soft);
+  box-shadow: none;
+}
+
+html[data-skin="gemini"] .wb-tab.active {
+  color: var(--c-accent);
+}
+
+/* ---------- 搜索框：聚焦转白 + 蓝环，和登录页同一套输入语言 ---------- */
+html[data-skin="gemini"] .wb-search input:focus {
+  background: var(--c-surface);
+  border-color: var(--c-accent);
+  box-shadow: 0 0 0 3px var(--c-focus);
+}
+
+/* ---------- 输入区：填色胶囊，聚焦后转白加环 ---------- */
+html[data-skin="gemini"] .wb-sender {
+  border-color: transparent;
+  border-radius: var(--r-pill);
+  background: var(--c-surface-2);
+  padding-left: var(--sp-d8);
+}
+
+html[data-skin="gemini"] .wb-sender:focus-within {
+  background: var(--c-surface);
+  box-shadow: 0 0 0 3px var(--c-focus);
+}
+
+/* ---------- 按钮：胶囊 ---------- */
+html[data-skin="gemini"] .wb-btn,
+html[data-skin="gemini"] .wb-send {
+  border-radius: var(--r-pill);
+}

@@ -1,0 +1,342 @@
+/* ============================================================
+   冷白皮肤 · 工作台平铺版（只在 html[data-skin="gemini"] 下生效）
+   一套面：三栏不再各自成卡，合成一整块白面，用 1px 细线分栏。
+   纸感那套一字不动 —— 删掉 main.tsx 里这一行 import 即完全复原。
+   所有尺寸只取令牌，颜色只取 var(--c-*)。
+   ============================================================ */
+
+/* 页头让位：导航二级列表里已经写着「工作台」，面直接顶到内容区顶部 */
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-head {
+  display: none;
+}
+
+/* ---------- 一整块面 ---------- */
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-frame {
+  margin-top: 0;
+  gap: 0;
+  border: 0;
+  border-radius: var(--r-surface);
+  background: var(--c-surface);
+  overflow: hidden;
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-workspace {
+  gap: 0;
+}
+
+/* 三栏：不再是三张卡，只是同一块面上的三个区 */
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards :is(.wb-rail, .wb-chat, .wb-case) {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  overflow: hidden;
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-rail {
+  background: var(--c-panel-tint);
+  border-right: 1px solid var(--c-line);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-chat {
+  background: var(--c-surface);
+  border-right: 1px solid var(--c-line);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-case {
+  background: var(--c-surface);
+  border-left: 0;
+}
+
+/* ---------- 一条头部基线：三栏同高 ---------- */
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-queue-head {
+  height: var(--wb-head-h);
+  padding: 0 var(--sp-d10);
+  gap: var(--sp-d3);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-queue-title {
+  font-size: var(--fs-13);
+  font-weight: 600;
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-queue-count {
+  font-size: var(--fs-11);
+  color: var(--c-ink-4);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-conv-head {
+  height: var(--wb-head-h);
+  padding: 0 var(--sp-d10);
+  gap: var(--sp-d4);
+  border-bottom: 1px solid var(--c-line);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-case-top {
+  height: var(--wb-head-h);
+  padding: 0 var(--sp-d10);
+  border-bottom: 1px solid var(--c-line);
+}
+
+/* ---------- 队列：页签 → 搜索 → 通栏行 ---------- */
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-seg {
+  order: 1;
+  flex: none;
+  height: var(--wb-tabs-h);
+  align-items: stretch;
+  gap: var(--sp-d8);
+  padding: 0 var(--sp-d10);
+  border-bottom: 1px solid var(--c-line);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-seg-item {
+  flex: 0 0 auto;
+  height: auto;
+  margin: 0 0 -1px;
+  padding: 0;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: none;
+  font-size: var(--fs-12);
+  font-weight: 400;
+  color: var(--c-ink-3);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-seg-item:hover {
+  background: none;
+  color: var(--c-ink);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-seg-item.active {
+  background: none;
+  border-bottom-color: var(--c-accent);
+  color: var(--c-ink);
+  font-weight: 600;
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-seg-item.active b {
+  color: var(--c-accent);
+}
+/* 默认视图会同时点亮两项（待处理 + 接待中）：只给第一项画线，后一项靠字重表示“在视野里” */
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-seg-item.active ~ .wb-seg-item.active {
+  border-bottom-color: transparent;
+  font-weight: 500;
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-seg-item.active ~ .wb-seg-item.active b {
+  color: var(--c-ink-3);
+}
+
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-search {
+  order: 2;
+  padding: var(--sp-d3) var(--sp-d10) var(--sp-d4);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-search input {
+  height: var(--sp-d12);
+  border: 1px solid var(--c-line);
+  border-radius: var(--r-sm);
+  background-color: var(--c-surface);
+  background-position: var(--sp-d5) center;
+  font-size: var(--fs-12);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-search input:focus {
+  border-color: var(--c-line-strong);
+  background-color: var(--c-surface);
+  box-shadow: none;
+}
+
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-list {
+  order: 3;
+  padding: 0;
+}
+
+/* 行：通栏，无圆角、无描边；选中靠整行底色 + 一道 3px 竖条 */
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-queue-item,
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-row {
+  position: relative;
+  padding: var(--sp-d4) var(--sp-d10);
+  border: 0;
+  border-radius: 0;
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-queue-item:hover,
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-row:hover {
+  background: var(--c-surface-2);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-queue-item.active,
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-row.active {
+  background: var(--c-accent-soft);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards :is(.wb-queue-item, .wb-row).active::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 3px;
+  background: var(--c-accent);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-qi-name {
+  font-size: var(--fs-13);
+  font-weight: 600;
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-qi-text {
+  font-size: var(--fs-12);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-rail__foot {
+  order: 4;
+}
+
+/* ---------- 会话：消息流边界重排 ---------- */
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-messages {
+  padding: var(--sp-d9) var(--sp-d10) var(--sp-d7);
+}
+
+/* ---------- 摘要：卡片套卡片 → 通栏字段 ---------- */
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-case-body > .wb-case-block,
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-case-block--ticket {
+  padding: var(--sp-d8) var(--sp-d10);
+  border-bottom: 1px solid var(--c-line);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-case-block:last-child {
+  border-bottom: 0;
+}
+/* 三栏头部同一套字号：13 / 600，不再一个 12 灰字一个 14 黑字 */
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-case-title {
+  font-size: var(--fs-13);
+  font-weight: 600;
+  letter-spacing: 0;
+  color: var(--c-ink);
+}
+/* 头部的两枚胶囊退成一行说明文字，不再像两个按钮 */
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-intent-chip,
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-ticket-chip {
+  height: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  font-size: var(--fs-11);
+  font-weight: 400;
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-intent-chip {
+  color: var(--c-ink-4);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-ticket-chip {
+  color: var(--c-accent);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-ticket-chip::before {
+  content: "·";
+  margin: 0 var(--sp-d2);
+  color: var(--c-ink-4);
+}
+/* 关联订单：不再套一块浅底，让信息直接落在面板上 */
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-order-card {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-order-card:hover {
+  background: none;
+}
+
+/* ============================================================
+   摘要栏：仪表盘读法
+   先给结论（诉求最大），再给状态（进度条、进展），最后给证据（订单四格）。
+   原来所有字都在 11–15 之间挤成一列，重要的东西反而不显眼。
+   ============================================================ */
+
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-case-block--ticket {
+  padding: var(--sp-d9) var(--sp-d10) var(--sp-d10);
+}
+
+/* 工单进度：点和字都放大一号 */
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-ticket-steps {
+  margin-top: var(--sp-d6);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-ticket-step {
+  font-size: var(--fs-11);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-ticket-step-dot {
+  width: var(--sp-2);
+  height: var(--sp-2);
+}
+
+/* 诉求：这一栏唯一的“大字”，18px，行高放软 */
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-case-request {
+  margin-top: var(--sp-d10);
+  gap: var(--sp-d3);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-case-request-k {
+  font-size: var(--fs-11);
+  letter-spacing: 0.08em;
+  color: var(--c-ink-4);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-case-request p {
+  font-size: var(--fs-17);
+  font-weight: 500;
+  line-height: 1.6;
+  letter-spacing: -0.01em;
+  color: var(--c-ink);
+}
+
+/* 进展：跟在后面，不加粗，但不缩到看不见 */
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-case-note {
+  margin-top: var(--sp-d8);
+  gap: var(--sp-d5);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-case-note > span {
+  font-size: var(--fs-11);
+  letter-spacing: 0.08em;
+  color: var(--c-ink-4);
+  line-height: 1.9;
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-case-note p {
+  font-size: var(--fs-13);
+  line-height: 1.6;
+  color: var(--c-ink-2);
+}
+
+/* 订单：名字大一号，状态照旧 */
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-order-card {
+  gap: var(--sp-d4);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-order-name {
+  font-size: var(--fs-15);
+  font-weight: 600;
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-order-status {
+  font-size: var(--fs-11);
+}
+
+/* 订单四格：实付 / 出行 / 数量 / 订单号，标签在上、值在下，
+   钱是这一格里的主角，20px 等宽 */
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-order-meta {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--sp-d6) var(--sp-d8);
+  margin-top: var(--sp-d5);
+  font-size: var(--fs-13);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-order-meta > span {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-d1);
+  min-width: 0;
+  font-size: var(--fs-13);
+  color: var(--c-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-order-meta > span::before {
+  font-family: var(--font-sans);
+  font-size: var(--fs-10);
+  font-weight: 400;
+  letter-spacing: 0.08em;
+  color: var(--c-ink-4);
+}
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-order-meta > span:nth-child(1)::before { content: "订单号"; }
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-order-meta > span:nth-child(2)::before { content: "出行日期"; }
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-order-meta > span:nth-child(3)::before { content: "数量"; }
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-order-meta > span:nth-child(4)::before { content: "实付"; }
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-order-meta > span:nth-child(4) {
+  order: -1;
+  font-size: var(--fs-20);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--c-ink);
+}
+
+/* 订单底部：退改说明 + 详情，字号回到 12 */
+html[data-skin="gemini"] .admin-shell.admin-pro .wb-app-cards .wb-order-card-foot {
+  margin-top: var(--sp-d2);
+  font-size: var(--fs-12);
+  color: var(--c-ink-4);
+}
+

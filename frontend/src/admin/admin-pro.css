@@ -1,37 +1,8 @@
-/* 管理后台 · 专业工作台风格（对齐 LangSmith / 评测平台）
-   规则：左侧导航、面包屑、平铺面板、紧凑表格；只留必要信息，不用玻璃/纸张质感。 */
+/* 管理后台 · 专业工作台布局
+   左侧导航、面包屑、平铺面板、紧凑表格。
+   颜色 / 字号 / 圆角 / 阴影全部来自 styles/tokens.css，本文件不定义视觉值。 */
 
 .admin-shell.admin-pro {
-  --canvas: #f6f7f9;
-  --canvas-2: #eef0f3;
-  --surface: #ffffff;
-  --surface-2: #ffffff;
-  --surface-3: #ffffff;
-  --solid: #ffffff;
-  --line: #e4e7ec;
-  --line-soft: #eff1f4;
-  --ink: #101828;
-  --ink-2: #344054;
-  --ink-3: #667085;
-  --ink-4: #98a2b3;
-  --accent: #2563eb;
-  --accent-deep: #1d4ed8;
-  --accent-soft: #eff4ff;
-  --accent-tint: #e8efff;
-  --warn: #b54708;
-  --warn-soft: #fef3e6;
-  --danger: #b42318;
-  --danger-soft: #feeceb;
-  --r-lg: 8px;
-  --r-md: 7px;
-  --r-sm: 6px;
-  --sh: none;
-  --sh-sm: none;
-  --sh-btn: none;
-  --blur: none;
-  --font: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB",
-    "Microsoft YaHei", "Segoe UI", system-ui, sans-serif;
-
   position: relative;
   display: flex;
   flex-direction: row;
@@ -39,185 +10,23 @@
   overflow: hidden;
   background: var(--canvas);
   color: var(--ink);
-  font-size: 13px;
-  line-height: 1.55;
-}
-
-.admin-shell.admin-pro::before {
-  display: none;
+  font-size: var(--fs-13);
+  line-height: var(--lh-body);
 }
 
 .admin-shell.admin-pro * {
   box-sizing: border-box;
 }
-
-/* ---------- 左侧导航 ---------- */
-.admin-shell.admin-pro .adp-side {
-  width: 232px;
-  flex: 0 0 232px;
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  background: #fff;
-  border-right: 1px solid var(--line);
-}
-
-.admin-shell.admin-pro.is-collapsed .adp-side {
-  width: 60px;
-  flex-basis: 60px;
-}
-
-.admin-shell.admin-pro .adp-side__brand {
-  height: 56px;
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  padding: 0 14px;
-  border-bottom: 1px solid var(--line-soft);
-}
-
-.admin-shell.admin-pro .adp-side__logo {
-  width: 26px;
-  height: 26px;
-  flex: none;
-  display: grid;
-  place-items: center;
-  border-radius: 6px;
-  background: var(--accent);
-  color: #fff;
-  font-size: 13px;
-  font-weight: 600;
-}
-
-.admin-shell.admin-pro .adp-side__brandtext {
-  display: flex;
-  align-items: baseline;
-  gap: 6px;
-  min-width: 0;
-}
-
-.admin-shell.admin-pro .adp-side__brandtext b {
-  font-size: 13.5px;
-  font-weight: 600;
-  color: var(--ink);
-  white-space: nowrap;
-}
-
-.admin-shell.admin-pro .adp-side__brandtext em {
-  font-style: normal;
-  font-size: 11.5px;
-  color: var(--ink-3);
-  letter-spacing: 0.02em;
-}
-
-.admin-shell.admin-pro .adp-side__nav {
+/* 分区容器：二级导航 + 内容槽合成一块，gemini 皮肤之外保持原来的并排关系 */
+.admin-shell.admin-pro .adp-card {
   flex: 1 1 auto;
+  display: flex;
+  flex-direction: row;
+  min-width: 0;
   min-height: 0;
-  overflow-y: auto;
-  padding: 10px 8px;
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-}
-
-.admin-shell.admin-pro .adp-side__group {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-}
-
-.admin-shell.admin-pro .adp-navlink {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  height: 34px;
-  padding: 0 9px;
-  border-radius: 6px;
-  color: var(--ink-2);
-  font-size: 13px;
-  text-decoration: none;
-  white-space: nowrap;
-}
-.admin-shell.admin-pro .adp-navlink:hover {
-  background: var(--line-soft);
-  color: var(--ink);
-}
-.admin-shell.admin-pro .adp-navlink.is-active {
-  background: var(--accent-soft);
-  color: var(--accent-deep);
-  font-weight: 600;
-}
-.admin-shell.admin-pro .adp-navlink__icon {
-  width: 16px;
-  height: 16px;
-  flex: none;
-  opacity: 0.85;
-}
-.admin-shell.admin-pro .adp-navlink.is-active .adp-navlink__icon {
-  opacity: 1;
-}
-
-.admin-shell.admin-pro .adp-sublink {
-  display: flex;
-  align-items: center;
-  height: 30px;
-  margin-left: 25px;
-  padding: 0 9px;
-  border-radius: 6px;
-  border-left: 1px solid var(--line);
-  color: var(--ink-3);
-  font-size: 12.5px;
-  text-decoration: none;
-}
-.admin-shell.admin-pro .adp-sublink:hover {
-  color: var(--ink);
-  background: var(--line-soft);
-}
-.admin-shell.admin-pro .adp-sublink.is-active {
-  color: var(--accent-deep);
-  border-left-color: var(--accent);
-  font-weight: 600;
-}
-
-.admin-shell.admin-pro.is-collapsed .adp-navlink {
-  justify-content: center;
-  padding: 0;
 }
 .admin-shell.admin-pro.is-collapsed .adp-sublink {
   display: none;
-}
-
-.admin-shell.admin-pro .adp-side__foot {
-  flex: none;
-  padding: 8px;
-  border-top: 1px solid var(--line-soft);
-  display: flex;
-  justify-content: flex-end;
-}
-
-.admin-shell.admin-pro.is-collapsed .adp-side__foot {
-  justify-content: center;
-}
-
-.admin-shell.admin-pro .adp-collapse {
-  width: 28px;
-  height: 28px;
-  display: grid;
-  place-items: center;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: #fff;
-  color: var(--ink-3);
-  cursor: pointer;
-}
-.admin-shell.admin-pro .adp-collapse:hover {
-  background: var(--line-soft);
-  color: var(--ink);
-}
-.admin-shell.admin-pro .adp-collapse svg {
-  width: 14px;
-  height: 14px;
 }
 
 /* ---------- 右侧主区 ---------- */
@@ -269,18 +78,18 @@
 
 .admin-shell.admin-pro .adp-env {
   padding: 1px 7px;
-  border-radius: 5px;
+  border-radius: var(--shape-base);
   background: var(--line-soft);
   color: var(--ink-3);
-  font-size: 11.5px;
+  font-size: 12px;
 }
 
 .admin-shell.admin-pro .adp-user__name {
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--ink);
 }
 .admin-shell.admin-pro .adp-user__role {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--ink-3);
 }
 
@@ -298,7 +107,7 @@
   height: 32px;
   padding: 0 8px;
   border: 1px solid transparent;
-  border-radius: 6px;
+  border-radius: var(--shape-base);
   background: transparent;
   cursor: pointer;
 }
@@ -313,7 +122,7 @@
   border-radius: 50%;
   background: var(--accent-soft);
   color: var(--accent-deep);
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 600;
   display: grid;
   place-items: center;
@@ -325,10 +134,54 @@
   width: 220px;
   padding: 6px;
   border: 1px solid var(--line);
-  border-radius: 8px;
-  background: #fff;
+  border-radius: var(--shape-base);
+  background: var(--c-surface);
   backdrop-filter: none;
-  box-shadow: 0 8px 24px -12px rgba(16, 24, 40, 0.24);
+  box-shadow: 0 8px 24px -12px rgba(31, 41, 51, 0.24);
+}
+/* 个人概况：头像 + 姓名 / 角色 / 邮箱，只读 */
+.admin-shell.admin-pro .admin-user__menu-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-2) var(--sp-2) var(--sp-3);
+}
+.admin-shell.admin-pro .admin-user__menu-avatar {
+  flex: 0 0 auto;
+  width: 40px;
+  height: 40px;
+  display: grid;
+  place-items: center;
+  border-radius: var(--shape-base);
+  background: var(--accent-soft);
+  color: var(--accent-deep);
+  font-size: var(--fs-15);
+  font-weight: 600;
+}
+.admin-shell.admin-pro .admin-user__menu-id {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.admin-shell.admin-pro .adp-menu-title {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-d2);
+  min-width: 0;
+  font-size: var(--fs-13);
+  color: var(--ink);
+}
+.admin-shell.admin-pro .admin-user__menu-role {
+  font-size: var(--fs-12);
+  color: var(--ink-3);
+}
+.admin-shell.admin-pro .admin-user__menu-mail {
+  font-size: var(--fs-12);
+  color: var(--ink-4);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .admin-shell.admin-pro .admin-user__menu-title {
   display: flex;
@@ -336,7 +189,7 @@
   justify-content: space-between;
   gap: 8px;
   padding: 5px 8px 7px;
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--ink-3);
 }
 .admin-shell.admin-pro .admin-user__opt {
@@ -346,7 +199,7 @@
   width: 100%;
   padding: 7px 8px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--shape-base);
   background: transparent;
   text-align: left;
   cursor: pointer;
@@ -358,12 +211,12 @@
   background: var(--accent-soft);
 }
 .admin-shell.admin-pro .admin-user__opt-name {
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--ink);
 }
 .admin-shell.admin-pro .admin-user__opt-role {
   margin-left: auto;
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--ink-3);
 }
 .admin-shell.admin-pro .admin-user__opt-mark {
@@ -373,25 +226,28 @@
 }
 
 /* ---------- 内容区 ---------- */
+/* 页边固定 24 / 32，宽度随视口流体（表格需要横向空间）。
+   1600 屏原先左右各留 15%（205px），内容只有 958px。 */
 .admin-shell.admin-pro .admin-main {
   flex: 1 1 auto;
   min-height: 0;
   overflow: auto;
-  /* 左右各留 15% 留白（随主区宽度等比），内容在中间铺满 */
-  padding: 20px 15% 28px;
-  max-width: none;
-  margin: 0;
+  padding: var(--sp-5) var(--sp-6) var(--sp-6);
+  width: 100%;
 }
 .admin-shell.admin-shell--fill .admin-main {
   overflow: hidden;
-  /* 铺满型页面同样左右各留 15% 留白，垂直方向仍由页面自己撑满 */
-  padding: 0 15%;
+  /* 铺满型页面：四周留 16 / 24，卡片不再贴窗口边 */
+  padding: var(--sp-4) var(--sp-5);
+  max-width: none;
 }
 .admin-shell.admin-shell--fill .adp-main {
   min-height: 0;
 }
 .admin-shell.admin-pro .admin-main--fill {
-  padding: 0 15%;
+  /* 与普通页同一左右/顶部内边距，标题才能落在同一条基线上 */
+  padding: 18px var(--sp-6) var(--sp-6);
+  max-width: none;
 }
 
 /* 页面本身不再做居中窄栏 */
@@ -413,7 +269,7 @@
 .admin-shell.admin-pro .adm-page-title,
 .admin-shell.admin-pro .page-title {
   margin: 0;
-  font-size: 18px;
+  font-size: 20px;
   font-weight: 600;
   letter-spacing: -0.01em;
   line-height: 1.35;
@@ -453,7 +309,7 @@
   border-bottom: 2px solid transparent;
   border-radius: 0;
   color: var(--ink-3);
-  font-size: 12.5px;
+  font-size: 13px;
   text-decoration: none;
 }
 .admin-shell.admin-pro .adm-subnav__link:hover,
@@ -492,7 +348,7 @@
 .admin-shell.admin-pro .adm-card {
   padding: 14px 16px;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--shape-base);
   background: #fff;
   box-shadow: none;
   backdrop-filter: none;
@@ -514,27 +370,27 @@
 }
 .admin-shell.admin-pro .card-hint,
 .admin-shell.admin-pro .adm-card-hint {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--ink-3);
 }
 
 /* ---------- 按钮 / 输入 ---------- */
 .admin-shell.admin-pro .btn,
 .admin-shell.admin-pro .adm-btn {
-  height: 28px;
-  padding: 0 11px;
+  height: var(--ctl-md);
+  padding: 0 12px;
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   background: #fff;
   color: var(--ink-2);
-  font-size: 12.5px;
+  font-size: 13px;
   box-shadow: none;
   transition: background 0.12s ease, border-color 0.12s ease;
 }
 .admin-shell.admin-pro .btn:hover,
 .admin-shell.admin-pro .adm-btn:hover {
   background: var(--line-soft);
-  border-color: #d0d5dd;
+  border-color: var(--c-line-strong);
 }
 .admin-shell.admin-pro .btn--primary,
 .admin-shell.admin-pro .adm-btn--primary {
@@ -549,9 +405,16 @@
 }
 .admin-shell.admin-pro .btn--sm,
 .admin-shell.admin-pro .adm-btn--sm {
-  height: 26px;
-  padding: 0 9px;
+  height: var(--ctl-sm);
+  padding: 0 10px;
   font-size: 12px;
+}
+/* 主操作不跟着小号缩：卡片头里的「开跑」「新建」也要 32 高 */
+.admin-shell.admin-pro .btn--primary.btn--sm,
+.admin-shell.admin-pro .adm-btn--primary.adm-btn--sm {
+  height: var(--ctl-md);
+  padding: 0 14px;
+  font-size: 13px;
 }
 .admin-shell.admin-pro .btn--ghost,
 .admin-shell.admin-pro .adm-btn--ghost {
@@ -566,46 +429,47 @@
 
 .admin-shell.admin-pro .input,
 .admin-shell.admin-pro .adm-input {
-  height: 30px;
+  height: var(--ctl-md);
   width: 100%;
   min-width: 0;
   padding: 0 9px;
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: var(--shape-base);
   background: #fff;
   color: var(--ink);
-  font-size: 12.5px;
+  font-size: 13px;
   box-shadow: none;
 }
 .admin-shell.admin-pro .input:focus,
 .admin-shell.admin-pro .adm-input:focus {
   border-color: var(--accent);
-  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.12);
+  box-shadow: 0 0 0 2px rgba(47, 92, 143, 0.12);
 }
-.admin-shell textarea.adm-input {
+.admin-shell.admin-pro textarea.adm-input,
+.admin-shell.admin-pro textarea.input {
   height: auto;
   padding: 7px 9px;
 }
 
 .admin-shell.admin-pro .field__label,
 .admin-shell.admin-pro .adm-field__label {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--ink-3);
 }
 
 /* ---------- 表格 ---------- */
 .admin-shell.admin-pro .table,
 .admin-shell.admin-pro .adm-table {
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--ink-2);
 }
 .admin-shell.admin-pro .table th,
 .admin-shell.admin-pro .adm-table th {
   padding: 7px 10px;
   border-bottom: 1px solid var(--line);
-  background: #fafbfc;
+  background: var(--c-surface-2);
   color: var(--ink-3);
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 500;
   white-space: nowrap;
 }
@@ -617,7 +481,7 @@
 }
 .admin-shell.admin-pro .table tbody tr:hover,
 .admin-shell.admin-pro .adm-table tbody tr:hover {
-  background: #fafbfc;
+  background: var(--c-surface-2);
 }
 
 /* ---------- 徽标 / 状态 ---------- */
@@ -625,11 +489,11 @@
 .admin-shell.admin-pro .adm-badge {
   height: 20px;
   padding: 0 7px;
-  border-radius: 5px;
+  border-radius: var(--shape-base);
   border: 0;
   background: var(--line-soft);
   color: var(--ink-3);
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 500;
   display: inline-flex;
   align-items: center;
@@ -642,18 +506,18 @@
 }
 .admin-shell.admin-pro .badge--ok,
 .admin-shell.admin-pro .adm-badge--ok {
-  background: #ecfdf3;
-  color: #027a48;
+  background: var(--c-success-soft);
+  color: var(--c-success);
 }
 .admin-shell.admin-pro .badge--warn,
 .admin-shell.admin-pro .adm-badge--warn {
-  background: #fffaeb;
-  color: #b54708;
+  background: var(--c-warn-soft);
+  color: var(--c-warn);
 }
 .admin-shell.admin-pro .badge--danger,
 .admin-shell.admin-pro .adm-badge--danger {
-  background: #fef3f2;
-  color: #b42318;
+  background: var(--c-danger-soft);
+  color: var(--c-danger);
 }
 .admin-shell.admin-pro .badge--accent,
 .admin-shell.admin-pro .adm-badge--accent {
@@ -669,12 +533,12 @@
 /* ---------- 其它通用 ---------- */
 .admin-shell.admin-pro .adm-metric__label,
 .admin-shell.admin-pro .stat__label {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--ink-3);
 }
 .admin-shell.admin-pro .adm-metric__val,
 .admin-shell.admin-pro .stat__val {
-  font-size: 22px;
+  font-size: 20px;
   font-weight: 600;
   color: var(--ink);
 }
@@ -685,19 +549,19 @@
 }
 .admin-shell.admin-pro .adm-state,
 .admin-shell.admin-pro .state {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--ink-2);
 }
 .admin-shell.admin-pro .seg,
 .admin-shell.admin-pro .adm-seg {
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: var(--shape-base);
   background: #fff;
   padding: 2px;
 }
 .admin-shell.admin-pro .seg__item,
 .admin-shell.admin-pro .adm-seg__item {
-  border-radius: 4px;
+  border-radius: var(--shape-base);
   font-size: 12px;
   color: var(--ink-3);
 }
@@ -711,17 +575,17 @@
 /* 错误条 */
 .admin-shell.admin-pro .admin-error {
   padding: 8px 24px;
-  background: #fef3f2;
-  border-bottom: 1px solid #fecdca;
-  color: #b42318;
+  background: var(--c-danger-soft);
+  border-bottom: 1px solid var(--c-danger-line);
+  color: var(--c-danger);
   font-size: 12px;
 }
 .admin-shell.admin-pro .admin-error__retry {
   height: 24px;
-  border: 1px solid #fecdca;
-  border-radius: 6px;
+  border: 1px solid var(--c-danger-line);
+  border-radius: var(--shape-base);
   background: #fff;
-  color: #b42318;
+  color: var(--c-danger);
   font-size: 12px;
 }
 
@@ -752,6 +616,8 @@
 .admin-shell.admin-pro:not(.admin-shell--fill) .adp-main {
   overflow-y: auto;
   overflow-x: hidden;
+  /* 内容高度变化时滚条出现/消失不再改变内容宽度，切页不抖 */
+  scrollbar-gutter: stable;
 }
 
 /* 阅读型内容块：限制字行宽度并居中（对话、说明、提示词等） */
@@ -761,51 +627,6 @@
   margin-left: auto;
   margin-right: auto;
 }
-
-/* ---------- 侧边栏分组 + 底部用户区 ---------- */
-.admin-shell.admin-pro .adp-side__nav {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-.admin-shell.admin-pro .adp-side__section {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-}
-.admin-shell.admin-pro .adp-side__sectionlabel {
-  padding: 6px 9px 3px;
-  font-size: 11.5px;
-  font-weight: 500;
-  color: var(--ink-4);
-  letter-spacing: 0.02em;
-}
-.admin-shell.admin-pro .adp-side__foot {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 4px;
-  padding: 8px;
-  border-top: 1px solid var(--line-soft);
-}
-.admin-shell.admin-pro .adp-side__foot .admin-user-wrap {
-  position: relative !important;
-}
-.admin-shell.admin-pro .adp-side__foot .admin-user {
-  width: 100%;
-  justify-content: flex-start;
-  gap: 8px;
-  height: 34px;
-  padding: 0 8px;
-  border: 1px solid transparent;
-  border-radius: 7px;
-  background: transparent;
-  cursor: pointer;
-}
-.admin-shell.admin-pro .adp-side__foot .admin-user:hover,
-.admin-shell.admin-pro .adp-side__foot .admin-user.is-open {
-  background: var(--line-soft);
-}
 .admin-shell.admin-pro .adp-user__meta {
   display: flex;
   flex-direction: column;
@@ -814,48 +635,12 @@
   min-width: 0;
 }
 .admin-shell.admin-pro .adp-user__name {
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--ink);
 }
 .admin-shell.admin-pro .adp-user__role {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--ink-3);
-}
-.admin-shell.admin-pro .adp-side__foot .admin-user__menu {
-  bottom: calc(100% + 6px);
-  top: auto;
-  right: 0;
-  left: 0;
-  width: auto;
-  min-width: 180px;
-}
-.admin-shell.admin-pro .adp-side__brand .adp-collapse {
-  width: 26px;
-  height: 26px;
-  flex: none;
-  display: grid;
-  place-items: center;
-  border: 1px solid transparent;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--ink-3);
-  cursor: pointer;
-}
-.admin-shell.admin-pro .adp-side__brand .adp-collapse:first-child {
-  margin: 0;
-}
-.admin-shell.admin-pro .adp-side__brand .adp-collapse:hover {
-  background: var(--line-soft);
-  color: var(--ink);
-}
-.admin-shell.admin-pro .adp-collapse svg {
-  width: 14px;
-  height: 14px;
-  flex: none;
-}
-.admin-shell.admin-pro.is-collapsed .adp-side__foot .admin-user {
-  justify-content: center;
-  padding: 0;
 }
 
 /* 顶部条已移除，内容区顶到壳顶部 */
@@ -863,7 +648,7 @@
   padding-top: 0;
 }
 .admin-shell.admin-pro:not(.admin-shell--fill) .admin-main {
-  padding-top: 18px;
+  padding-top: 24px;
 }
 
 /* ---------- 页面标题：所有页同一位置与大小 ---------- */
@@ -881,10 +666,241 @@
 }
 .admin-shell.admin-pro .adm-page-title {
   margin: 0;
-  font-size: 18px;
+  font-size: 20px;
   font-weight: 600;
   letter-spacing: -0.01em;
   line-height: 1.35;
   color: var(--ink);
   flex: none;
+}
+
+/* 侧栏空间条：当前在哪个空间、回不回得去 */
+.admin-shell.admin-pro .adp-space {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  margin: 0 0 6px;
+  padding: 2px 18px 10px;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.admin-shell.admin-pro .adp-space__back {
+  font-size: 12px;
+  color: #6b7684;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.admin-shell.admin-pro .adp-space__back:hover {
+  color: #17395c;
+}
+
+.admin-shell.admin-pro .adp-space__name {
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  color: #9aa4b1;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.admin-shell.admin-pro.is-collapsed .adp-space {
+  align-items: center;
+  padding: 2px 0 8px;
+}
+
+/* 越权访问：整页提示 */
+.admin-forbidden {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  box-sizing: border-box;
+  background: #f4f6fa;
+}
+
+.admin-forbidden__card {
+  width: 100%;
+  max-width: 460px;
+  padding: 32px 28px;
+  box-sizing: border-box;
+  background: #fff;
+  border: 1px solid #e3e8f0;
+  border-radius: var(--shape-base);
+}
+
+.admin-forbidden__tag {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: var(--shape-base);
+  background: var(--c-danger-soft);
+  color: var(--c-danger);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+}
+
+.admin-forbidden__card h1 {
+  margin: 14px 0 10px;
+  font-size: 20px;
+  font-weight: 700;
+  color: #1b2733;
+}
+
+.admin-forbidden__card p {
+  margin: 0 0 24px;
+  font-size: 13px;
+  line-height: 1.7;
+  color: #6b7684;
+}
+
+.admin-forbidden__actions {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+@media (max-width: 640px) {
+  .admin-forbidden__card {
+    padding: 24px 20px;
+  }
+
+  .admin-forbidden__actions {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+}
+
+/* 账号菜单：在线 / 忙碌 / 暂时离开 */
+.admin-shell.admin-pro .admin-user__status {
+  padding: 8px 10px 10px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--line-soft);
+}
+.admin-shell.admin-pro .admin-user__status-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--ink-3);
+}
+.admin-shell.admin-pro .admin-user__status-head em {
+  font-style: normal;
+  color: var(--accent);
+}
+.admin-shell.admin-pro .admin-user__statusopts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 2px;
+  margin-top: 6px;
+  padding: 3px;
+  border-radius: var(--shape-full);
+  background: var(--canvas-2);
+}
+.admin-shell.admin-pro .admin-user__statusopt {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: var(--shape-full);
+  background: transparent;
+  font-size: 11px;
+  color: var(--ink-3);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.admin-shell.admin-pro .admin-user__statusopt:hover {
+  color: var(--ink);
+}
+.admin-shell.admin-pro .admin-user__statusopt.is-on {
+  background: var(--surface);
+  color: var(--ink);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(31, 41, 51, 0.1);
+}
+.admin-shell.admin-pro .admin-user__statusopt:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.admin-shell.admin-pro .admin-user__dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: none;
+  background: #b6bec9;
+}
+.admin-shell.admin-pro .admin-user__dot.is-online {
+  background: #2f9e5f;
+}
+.admin-shell.admin-pro .admin-user__dot.is-busy {
+  background: var(--c-warn);
+}
+.admin-shell.admin-pro .admin-user__dot.is-away {
+  background: #8a94a3;
+}
+.admin-shell.admin-pro .admin-user__statushint {
+  margin: 6px 0 0;
+  font-size: 10px;
+  line-height: 1.45;
+  color: var(--ink-3);
+}
+.admin-shell.admin-pro .admin-user__statuserr {
+  margin: 4px 0 0;
+  font-size: 10px;
+  color: var(--c-danger);
+}
+
+/* 名片里的状态只读：一行「在线状态 + 圆点文字」，不做按钮 */
+.admin-shell.admin-pro .admin-user__status--readonly {
+  padding-bottom: 2px;
+  border-bottom: 0;
+  margin-bottom: 0;
+}
+.admin-shell.admin-pro .admin-user__statusnow {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-d2);
+  font-size: var(--fs-12);
+  color: var(--ink-2);
+}
+.admin-shell.admin-pro .admin-user__status--readonly .admin-user__statushint {
+  font-size: var(--fs-11);
+  color: var(--ink-2);
+}
+.admin-shell.admin-pro .admin-user__menuhint {
+  margin: 2px 10px 6px;
+  font-size: var(--fs-11);
+  line-height: 1.5;
+  color: var(--ink-4);
+}
+/* 设置里状态下面紧跟界面切换（自带一条上边线），不再重复画下边线 */
+.admin-shell.admin-pro .admin-user__menu.is-settings .admin-user__status {
+  border-bottom: 0;
+  margin-bottom: 0;
+}
+/* 设置菜单头部：身份信息单独成块，和下面的操作分开 */
+.admin-shell.admin-pro .admin-user__menu.is-settings .admin-user__menu-head {
+  padding-bottom: 10px;
+  margin-bottom: 2px;
+  border-bottom: 1px solid var(--line-soft);
+}
+.admin-shell.admin-pro .admin-user__actions {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--line-soft);
+}
+.admin-shell.admin-pro .admin-user__opt--danger {
+  color: var(--c-danger);
+}
+.admin-shell.admin-pro .admin-user__opt--danger .admin-user__opt-name {
+  color: var(--c-danger);
+}
+.admin-shell.admin-pro .admin-user__opt--danger:hover {
+  background: var(--c-danger-soft);
 }

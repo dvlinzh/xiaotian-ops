@@ -1,0 +1,339 @@
+/* 会话工作区（订单 / 历史会话 / 会话问题诊断 / 值班安排）
+   ─────────────────────────────────────────────────────────────
+   在冷白（gemini）皮肤下把页面内部也按 M3 收口：
+   · 表面分档代替描边和投影：卡头 / 表头一档 tonal，表体纯白
+   · 圆角只认 --shape-base（16），按钮一律药丸
+   · 控件走 filled field：无边框、tonal 底、聚焦时白底 + 2px 环
+   · 行高放到 52，表头 44，字号 13/14，不再用小字挤
+   删掉 main.tsx 里对应的 import 即整体回到改造前。
+   ───────────────────────────────────────────────────────────── */
+
+/* ---------- 1. 页头 / 内容面 ----------
+   标题 22/500、副标题 14、页头无下划线，已经在 white-base.css 里对
+   `.adm-page-head` 统一声明一次，任何页面进来都一样，这里不再按页点名。 */
+
+/* ---------- 2. 列表管理器 .adm-lm：全站一套 ----------
+   之前这段规则只挂在订单 / 历史会话 / 问题诊断三个页面上，
+   于是同样是 .adm-lm，换个页面就是另一副长相。现在去掉页面前缀，
+   组件在哪儿都用这一套肤色和尺寸。 */
+
+html[data-skin="gemini"] .admin-shell.admin-pro .adm-lm {
+  border: 0;
+  border-radius: var(--shape-base);
+  background: var(--c-surface-2);
+  box-shadow: none;
+  outline: 0;
+  overflow: hidden;
+}
+
+/* ---------- 3. 卡头 / 工具条：留白，控件自己带出层次 ---------- */
+html[data-skin="gemini"] .admin-shell.admin-pro .adm-lm__head,
+html[data-skin="gemini"] .admin-shell.admin-pro .adm-lm__bar {
+  padding: 12px 20px;
+  border-bottom: 0;
+  background: #fff;
+}
+
+html[data-skin="gemini"] .admin-shell.admin-pro .adm-lm__head + .adm-lm__bar {
+  padding-top: 0;
+}
+
+html[data-skin="gemini"] .admin-shell.admin-pro .adm-lm__title {
+  font-size: 16px;
+  font-weight: 500;
+}
+
+/* 高级筛选展开区跟着工具条走，不再单独描边 */
+html[data-skin="gemini"] .admin-shell.admin-pro .ord-advanced,
+html[data-skin="gemini"] .admin-shell.admin-pro .ord-filter-error {
+  border-bottom: 0;
+  background: var(--c-surface-2);
+}
+
+/* ---------- 4. 表单控件：filled，无边框 ---------- */
+html[data-skin="gemini"] .admin-shell.admin-pro .adm-lm__search,
+html[data-skin="gemini"] .admin-shell.admin-pro .adm-lm__select,
+html[data-skin="gemini"] .admin-shell.admin-pro .adm-lm__date {
+  height: 40px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: var(--shape-base);
+  background: var(--c-surface-2);
+  font-size: 13px;
+  color: var(--c-ink);
+  box-shadow: none;
+}
+
+html[data-skin="gemini"] .admin-shell.admin-pro .adm-lm__search:focus,
+html[data-skin="gemini"] .admin-shell.admin-pro .adm-lm__select:focus,
+html[data-skin="gemini"] .admin-shell.admin-pro .adm-lm__date:focus {
+  background: #fff;
+  box-shadow: inset 0 0 0 2px var(--c-accent);
+}
+
+html[data-skin="gemini"] .admin-shell.admin-pro .adm-lm__search {
+  width: 280px;
+}
+
+/* 状态胶囊：选中态用白底 + 文字色，不再描边 */
+html[data-skin="gemini"] .admin-shell.admin-pro .adm-lm__tab {
+  height: 34px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: var(--shape-full);
+  font-size: 13px;
+}
+
+html[data-skin="gemini"] .admin-shell.admin-pro .adm-lm__tab.is-on {
+  border: 0;
+  background: #fff;
+  color: var(--c-accent-deep);
+  font-weight: 500;
+}
+
+html[data-skin="gemini"] .admin-shell.admin-pro .adm-lm__clear {
+  height: 34px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: var(--shape-full);
+  font-size: 13px;
+}
+
+/* ---------- 4.1 已生效筛选：M3 input chip，各自带叉 ---------- */
+html[data-skin="gemini"] .admin-shell.admin-pro .adm-lm__active {
+  gap: 8px;
+  padding: 0 20px 12px;
+}
+
+html[data-skin="gemini"] .admin-shell.admin-pro .adm-lm__chips {
+  gap: 8px;
+}
+
+html[data-skin="gemini"] .admin-shell.admin-pro .adm-lm__chip {
+  height: 32px;
+  padding: 0 6px 0 14px;
+  border: 0;
+  background: var(--c-accent-soft);
+  font-size: 13px;
+}
+
+html[data-skin="gemini"] .admin-shell.admin-pro .adm-lm__chip-x {
+  width: 24px;
+  height: 24px;
+}
+
+html[data-skin="gemini"] .admin-shell.admin-pro .adm-lm__chip-clear {
+  height: 32px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--shape-full);
+  font-size: 13px;
+}
+
+/* ---------- 5. 表头：与工具条同档，不画线 ---------- */
+html[data-skin="gemini"] .admin-shell.admin-pro .adm-lm__table thead th {
+  height: 42px;
+  padding: 0 12px;
+  border: 0;
+  background: var(--c-surface-2);
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  color: var(--c-ink-3);
+}
+
+/* ---------- 6. 表格行：46 高，分隔线极浅 ---------- */
+html[data-skin="gemini"] .admin-shell.admin-pro .adm-lm__table tbody td {
+  height: 46px;
+  padding: 0 12px;
+  border-bottom: 1px solid #f1f5fa;
+  font-size: 13px;
+}
+
+html[data-skin="gemini"] .admin-shell.admin-pro .adm-lm__table tbody tr:hover td {
+  background: #f7fafd;
+}
+
+html[data-skin="gemini"] .admin-shell.admin-pro .adm-lm__trow.is-active td {
+  background: var(--c-accent-soft);
+}
+
+/* 行号退到背景里 */
+html[data-skin="gemini"] .admin-shell.admin-pro .adm-lm__seq {
+  font-size: 12px;
+  color: #9aa3ad;
+}
+
+/* ---------- 7. 底栏：白面，只留一条极浅的分隔 ---------- */
+html[data-skin="gemini"] .admin-shell.admin-pro .adm-lm__foot {
+  padding: 12px 20px;
+  border-top: 1px solid #f1f5fa;
+  background: #fff;
+  font-size: 12px;
+}
+
+html[data-skin="gemini"] .admin-shell.admin-pro .adm-lm__pager button,
+html[data-skin="gemini"] .admin-shell.admin-pro .adm-lm__size select {
+  height: 32px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: var(--shape-full);
+  background: var(--c-surface-2);
+  font-size: 12px;
+  color: var(--c-ink-2);
+  box-shadow: none;
+}
+
+html[data-skin="gemini"] .admin-shell.admin-pro .adm-lm__pager button:hover:not(:disabled) {
+  background: #e6edf7;
+  color: var(--c-ink);
+}
+
+html[data-skin="gemini"] .admin-shell.admin-pro .adm-lm__pager button:disabled {
+  background: #f7f9fc;
+  color: #b6bcc4;
+}
+
+/* ---------- 8. 诊断页统计条：tonal 块，选中翻白 + 文字色 ---------- */
+html[data-skin="gemini"] .admin-shell.admin-pro .ops-page--diagnosis .ops-stats {
+  gap: 12px;
+  margin-bottom: 4px;
+}
+
+html[data-skin="gemini"] .admin-shell.admin-pro .ops-page--diagnosis .ops-stat {
+  padding: 16px 18px;
+  border: 0;
+  border-radius: var(--shape-base);
+  background: var(--c-surface-2);
+  box-shadow: none;
+  text-align: left;
+}
+
+html[data-skin="gemini"] .admin-shell.admin-pro .ops-page--diagnosis .ops-stat.is-on {
+  border: 0;
+  background: #fff;
+  box-shadow: inset 0 0 0 2px var(--c-accent);
+}
+
+html[data-skin="gemini"] .admin-shell.admin-pro .ops-page--diagnosis .ops-stat__value {
+  font-size: 30px;
+  font-weight: 500;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+  color: var(--c-ink);
+}
+
+html[data-skin="gemini"] .admin-shell.admin-pro .ops-page--diagnosis .ops-stat__label {
+  margin-top: 4px;
+  font-size: 13px;
+  color: var(--c-ink-3);
+}
+
+html[data-skin="gemini"] .admin-shell.admin-pro .ops-page--diagnosis .ops-stat.is-on .ops-stat__label {
+  color: var(--c-accent-deep);
+}
+
+/* ---------- 9. 值班安排：黑卡换冷调深蓝，与外壳同色系 ---------- */
+html[data-skin="gemini"] .admin-shell.admin-pro .duty-page .duty-next {
+  padding: 24px;
+  border-radius: var(--shape-base);
+  background: #23303f;
+  box-shadow: none;
+}
+
+html[data-skin="gemini"] .admin-shell.admin-pro .duty-page .duty-next__eyebrow {
+  font-size: 12px;
+  letter-spacing: 0.06em;
+  color: rgba(255, 255, 255, 0.6);
+}
+
+html[data-skin="gemini"] .admin-shell.admin-pro .duty-page .duty-next__shift {
+  font-size: 30px;
+  font-weight: 500;
+}
+
+html[data-skin="gemini"] .admin-shell.admin-pro .duty-page .duty-card {
+  border: 0;
+  border-radius: var(--shape-base);
+  background: #fff;
+  outline: 0;
+  box-shadow: none;
+}
+
+html[data-skin="gemini"] .admin-shell.admin-pro .duty-page .duty-card__title {
+  font-size: 16px;
+  font-weight: 500;
+}
+
+/* ---------- 10. 订单页：状态做成 chip，详情做成文字按钮 ---------- */
+html[data-skin="gemini"] .admin-shell.admin-pro .orders-page .adm-lm__table tbody .adm-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: var(--shape-full);
+  background: color-mix(in srgb, currentColor 9%, #fff);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+html[data-skin="gemini"] .admin-shell.admin-pro .orders-page .ord-row-act {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: var(--shape-full);
+  color: var(--c-accent-deep);
+  font-size: 12px;
+}
+
+html[data-skin="gemini"] .admin-shell.admin-pro .orders-page .ord-row-act:hover {
+  background: var(--c-accent-soft);
+}
+
+/* 统计条：等分六格，数字对齐一条基线 */
+html[data-skin="gemini"] .admin-shell.admin-pro .ops-page--diagnosis .ops-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+}
+
+/* 历史会话：日期快捷按钮与其他控件同一档 */
+html[data-skin="gemini"] .admin-shell.admin-pro .ops-page--observe .adm-lm__bar .adm-btn,
+html[data-skin="gemini"] .admin-shell.admin-pro .ops-page--observe .adm-lm__bar button:not(.adm-lm__clear) {
+  height: 34px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: var(--shape-full);
+  background: var(--c-surface-2);
+  font-size: 12px;
+  color: var(--c-ink-2);
+  box-shadow: none;
+}
+
+html[data-skin="gemini"] .admin-shell.admin-pro .ops-page--observe .adm-lm__bar button:hover:not(:disabled) {
+  background: #e6edf7;
+  color: var(--c-ink);
+}
+
+/* 值班页：主按钮与待办标记都降饱和，跟深色 hero 同一调 */
+html[data-skin="gemini"] .admin-shell.admin-pro .duty-page .duty-cta__btn {
+  height: 40px;
+  border: 0;
+  border-radius: var(--shape-full);
+  background: var(--c-accent-deep);
+  box-shadow: none;
+}
+
+html[data-skin="gemini"] .admin-shell.admin-pro .duty-page .duty-cta {
+  border-radius: var(--shape-base);
+}
+
+html[data-skin="gemini"] .admin-shell.admin-pro .duty-page .duty-cta__todo {
+  background: color-mix(in srgb, var(--c-warn) 16%, #fff);
+  color: color-mix(in srgb, var(--c-warn) 82%, #1a1a1a);
+}
+
+/* 统计条必须与下方列表同宽，否则右侧空一截 */
+html[data-skin="gemini"] .admin-shell.admin-pro .ops-page--diagnosis .ops-stats {
+  width: 100%;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+}

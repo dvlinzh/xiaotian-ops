@@ -1,6 +1,6 @@
 // 会话回溯视图：中栏原文（气泡）+ 工具调用 + 每轮 trace（节点耗时 / 快照 / 模型调用 / 事件）。
 // 从 Ops.tsx 抽出共用：Observe 观察页与 Review 评审台都渲染它，自己管理折叠状态。
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 
 import type {
@@ -12,6 +12,8 @@ import type {
   ObserveTraceSnapshot,
 } from "../../types";
 import "../pages/ops.css";
+import { SkeletonList } from "../../components/ui/Skeleton";
+import SessionSource from "./SessionSource";
 
 const fmtClock = (iso: string | null) => {
   if (!iso) return "";
@@ -22,6 +24,16 @@ const fmtClock = (iso: string | null) => {
 };
 
 const fmtMs = (ms: number) => (ms >= 1000 ? `${(ms / 1000).toFixed(1)} s` : `${Math.round(ms)} ms`);
+
+/** 这句话谁回的：AI，或客服姓名 + 工号；老数据没记人就明确标出来 */
+const whoReply = (message: ObserveMessage): string => {
+  if (message.role === "bot") return "AI 回复";
+  if (message.role !== "agent") return "";
+  const name = message.actor?.name || "";
+  const no = message.actor?.employee_no || "";
+  if (!name) return "人工客服 · 未登记工号";
+  return no ? `客服 ${name} · 工号 ${no}` : `客服 ${name}`;
+};
 
 const fmtTokens = (tokens: number | undefined) => {
   if (!tokens) return "0";
@@ -326,6 +338,8 @@ function TraceEvents({ events }: { events: ObserveTraceEvent[] }) {
 type Props = {
   detail: ObserveSessionDetail | null;
   detailError?: string;
+  /** 检索命中的消息 id：打开后滚到这句并高亮 */
+  focusMessageId?: number | null;
   /** 左栏收起态：传入才显示「收起/展开队列」按钮 */
   queueOpen?: boolean;
   onToggleQueue?: () => void;
@@ -338,6 +352,7 @@ type Props = {
 export default function SessionTrace({
   detail,
   detailError = "",
+  focusMessageId,
   queueOpen,
   onToggleQueue,
   actions,
@@ -345,6 +360,13 @@ export default function SessionTrace({
 }: Props) {
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const session = detail?.session;
+
+  // 检索命中后打开抽屉：等详情渲染完，滚到那句。
+  useEffect(() => {
+    if (!focusMessageId || !detail) return;
+    const node = document.getElementById(`ops-msg-${focusMessageId}`);
+    if (node) node.scrollIntoView({ block: "center" });
+  }, [focusMessageId, detail]);
 
   const traceById = useMemo(() => {
     const map = new Map<string, ObserveTrace>();
@@ -373,14 +395,39 @@ export default function SessionTrace({
           </button>
         ) : null}
         <span className="ops-main__no">{session?.conversation_no || "—"}</span>
+        <SessionSource channel={session?.channel} />
         <span className="ops-main__count">{session?.turn_count ?? 0} 轮</span>
         {actions ? <div className="ops-main__actions">{actions}</div> : null}
       </div>
 
+      {detail ? (
+        <div className="ops-participants" aria-label="参与客服">
+          <span className="ops-participants__label">参与客服</span>
+          {detail.participants?.length ? (
+            detail.participants.map((person, index) => (
+              <span className="ops-participants__item" key={person.id ?? `unknown-${index}`}>
+                <b>{person.name}</b>
+                <span className="ops-participants__no">
+                  {person.employee_no ? `工号 ${person.employee_no}` : "工号未登记"}
+                </span>
+                <span className="ops-participants__count">
+                  {person.reply_count > 0 ? `回复 ${person.reply_count} 条` : "未回复"}
+                </span>
+                {person.owner ? <span className="ops-participants__owner">负责人</span> : null}
+              </span>
+            ))
+          ) : (
+            <span className="ops-participants__none">仅 AI，无人工介入</span>
+          )}
+        </div>
+      ) : null}
+
       <div className="ops-thread">
         <div className="ops-thread__inner">
           {detailError ? <p className="ops-empty">{detailError}</p> : null}
-          {!detailError && !detail ? <p className="ops-empty">正在加载会话…</p> : null}
+          {!detailError && !detail ? (
+            <SkeletonList rows={6} height={54} label="正在加载会话" />
+          ) : null}
           {detail?.messages.map((message) => {
             const isTool = message.role === "tool";
             const trace =
@@ -398,9 +445,20 @@ export default function SessionTrace({
                   ? "agent"
                   : "bot";
             return (
-              <div key={message.seq} className="ops-item">
+              <div
+                key={message.seq}
+                id={message.id != null ? `ops-msg-${message.id}` : undefined}
+                className={`ops-item${
+                  message.id != null && message.id === focusMessageId ? " is-focus" : ""
+                }`}
+              >
                 {isTool ? null : (
                   <div className={`ops-bubble-row ops-bubble-row--${bubbleClass}`}>
+                    {message.role !== "user" ? (
+                      <span className={`ops-bubble__who ops-bubble__who--${bubbleClass}`}>
+                        {whoReply(message)}
+                      </span>
+                    ) : null}
                     <div className={`ops-bubble ops-bubble--${bubbleClass}`}>
                       {message.content}
                     </div>

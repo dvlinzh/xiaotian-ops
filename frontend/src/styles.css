@@ -1,30 +1,7 @@
+/* 顾客端 / 登录 / 设置的全局基础层。
+   颜色与字号由 styles/tokens.css 提供，这里只保留基础元素规则。 */
 :root {
-  --bg: #f4f5f7;
-  --surface: #ffffff;
-  --surface-2: #f9fafb;
-  --border: #e2e5e9;
-  --border-strong: #cfd4da;
-  --text: #1f2933;
-  --muted: #667085;
-  --accent: #2456d6;
-  --accent-soft: #e8eefc;
-  --success: #157347;
-  --success-soft: #e7f4ec;
-  --warn: #9a5b00;
-  --warn-soft: #fff4e0;
-  --danger: #b42318;
-  --danger-soft: #fdecea;
-  --violet: #6d28d9;
-  --violet-soft: #f1ebfe;
-  --indigo: #3538cd;
-  --indigo-soft: #ececfe;
-  --blue: #175cd3;
-  --blue-soft: #e8f1fd;
-  --slate: #475467;
-  --slate-soft: #eef1f4;
-  --radius: 10px;
-  --shadow: 0 1px 2px rgba(16, 24, 40, 0.05);
-  font-family: "PingFang SC", "Microsoft YaHei", "Segoe UI", system-ui, -apple-system, sans-serif;
+  font-family: var(--font-sans);
   color: var(--text);
   background: var(--bg);
 }
@@ -66,7 +43,7 @@ h1 {
 }
 
 h2 {
-  font-size: 16px;
+  font-size: 17px;
 }
 
 h3 {
@@ -87,7 +64,7 @@ p {
 
 .mono {
   font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 .text-danger {
@@ -112,7 +89,7 @@ textarea {
   width: 100%;
   padding: 8px 10px;
   border: 1px solid var(--border-strong);
-  border-radius: 8px;
+  border-radius: var(--shape-base);
   background: #fff;
   outline: none;
 }
@@ -121,7 +98,7 @@ input:focus,
 select:focus,
 textarea:focus {
   border-color: var(--accent);
-  box-shadow: 0 0 0 3px rgba(36, 86, 214, 0.12);
+  box-shadow: 0 0 0 3px rgba(47, 92, 143, 0.12);
 }
 
 textarea {
@@ -139,7 +116,7 @@ label {
 .primary-button,
 .ghost-button,
 .danger-button {
-  border-radius: 8px;
+  border-radius: var(--shape-base);
   padding: 8px 14px;
   border: 1px solid transparent;
   cursor: pointer;
@@ -153,7 +130,7 @@ label {
 }
 
 .primary-button:hover:not(:disabled) {
-  background: #1c46b4;
+  background: var(--c-accent-hover);
 }
 
 .ghost-button {
@@ -172,7 +149,7 @@ label {
 }
 
 .danger-button:hover:not(:disabled) {
-  background: #8f1d12;
+  background: var(--c-danger-text);
 }
 
 .primary-button:disabled,
@@ -270,7 +247,7 @@ label {
 }
 
 .callout {
-  border-radius: 8px;
+  border-radius: var(--shape-base);
   padding: 10px 12px;
   background: var(--surface-2);
   border: 1px solid var(--border);
@@ -279,14 +256,14 @@ label {
 
 .callout.danger {
   background: var(--danger-soft);
-  border-color: #f3c1bc;
-  color: #7a1c12;
+  border-color: var(--c-danger-line);
+  color: var(--c-danger-text);
 }
 
 .callout.warn {
   background: var(--warn-soft);
-  border-color: #f0d19a;
-  color: #6b3f00;
+  border-color: var(--c-warn-line);
+  color: var(--c-warn);
 }
 
 .callout.success {
@@ -303,7 +280,7 @@ label {
 .tag {
   display: inline-flex;
   align-items: center;
-  border-radius: 999px;
+  border-radius: var(--shape-full);
   padding: 1px 8px;
   font-size: 12px;
   background: var(--slate-soft);
@@ -329,7 +306,7 @@ label {
 .badge {
   display: inline-flex;
   align-items: center;
-  border-radius: 999px;
+  border-radius: var(--shape-full);
   padding: 1px 9px;
   font-size: 12px;
   white-space: nowrap;
@@ -411,7 +388,7 @@ label {
   font-size: 11px;
   color: var(--muted);
   border: 1px dashed var(--border-strong);
-  border-radius: 999px;
+  border-radius: var(--shape-full);
   padding: 0 8px;
 }
 
@@ -425,7 +402,7 @@ label {
   color: var(--muted);
   text-decoration: none;
   padding: 6px 12px;
-  border-radius: 7px;
+  border-radius: var(--shape-base);
 }
 
 .topnav a.active,
@@ -445,7 +422,7 @@ label {
 .status-select {
   width: auto;
   padding: 3px 8px;
-  border-radius: 6px;
+  border-radius: var(--shape-base);
   font-size: 12px;
   color: var(--text);
 }
@@ -459,7 +436,7 @@ label {
   border-radius: var(--radius);
   padding: 8px 14px;
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 .shell-main {
@@ -517,12 +494,12 @@ label {
   color: var(--muted);
   background: rgba(255, 255, 255, 0.7);
   padding: 2px 10px;
-  border-radius: 999px;
+  border-radius: var(--shape-full);
 }
 
 .chat-intro {
   background: #fff;
-  border-radius: 12px;
+  border-radius: var(--shape-base);
   padding: 14px 16px;
   color: var(--text);
   box-shadow: var(--shadow);
@@ -544,7 +521,7 @@ label {
 .chat-bubble {
   max-width: 78%;
   padding: 10px 14px;
-  border-radius: 14px;
+  border-radius: var(--shape-base);
   box-shadow: var(--shadow);
   white-space: pre-wrap;
   word-break: break-word;
@@ -566,14 +543,14 @@ label {
 }
 
 .chat-text {
-  font-size: 14.5px;
+  font-size: 15px;
 }
 
 .chat-image {
   display: block;
   max-width: 220px;
   max-height: 220px;
-  border-radius: 10px;
+  border-radius: var(--shape-base);
   margin-bottom: 4px;
 }
 
@@ -609,27 +586,27 @@ label {
   flex: 1;
   resize: none;
   max-height: 120px;
-  border-radius: 10px;
+  border-radius: var(--shape-base);
 }
 
 .inline-error {
   align-self: center;
   max-width: 560px;
-  border-radius: 10px;
-  background: #fff6f5;
-  border: 1px solid #f3c1bc;
-  color: #8c2f28;
+  border-radius: var(--shape-base);
+  background: var(--c-danger-soft);
+  border: 1px solid var(--c-danger-line);
+  color: var(--c-danger);
   padding: 8px 12px;
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 .chat-mode-note {
   align-self: center;
   font-size: 12px;
-  color: #8a5524;
-  background: #fbf3ec;
-  border: 1px solid #f0dcc9;
-  border-radius: 999px;
+  color: var(--c-warn);
+  background: var(--c-warn-soft);
+  border: 1px solid var(--c-warn-line);
+  border-radius: var(--shape-full);
   padding: 4px 12px;
 }
 
@@ -650,7 +627,7 @@ label {
   display: grid;
   place-items: center;
   color: var(--muted);
-  background: #f7f8fa;
+  background: var(--c-canvas-sunken);
 }
 
 /* ---------- 登录 ---------- */
@@ -664,12 +641,12 @@ label {
 }
 
 .login-card {
-  width: 380px;
-  background: #fff;
-  border: 1px solid var(--border);
-  border-radius: 14px;
-  padding: 28px;
-  box-shadow: 0 8px 30px rgba(16, 24, 40, 0.08);
+  width: var(--auth-card-w);
+  background: var(--surface);
+  border: 1px solid var(--auth-card-line);
+  border-radius: var(--auth-card-r);
+  padding: var(--auth-card-pad);
+  box-shadow: var(--sh-2);
 }
 
 .login-brand {
@@ -682,12 +659,6 @@ label {
 
 .login-brand p {
   margin-top: 4px;
-}
-
-.login-hint {
-  margin-top: 18px;
-  border-top: 1px dashed var(--border);
-  padding-top: 12px;
 }
 
 /* ---------- 工作台 ---------- */
@@ -740,7 +711,7 @@ label {
   border: 1px solid var(--border);
   background: #fff;
   color: var(--muted);
-  border-radius: 999px;
+  border-radius: var(--shape-full);
   padding: 2px 10px;
   font-size: 12px;
   cursor: pointer;
@@ -764,7 +735,7 @@ label {
   text-align: left;
   border: 1px solid var(--border);
   background: #fff;
-  border-radius: 9px;
+  border-radius: var(--shape-base);
   padding: 10px 12px;
   cursor: pointer;
   display: flex;
@@ -826,7 +797,7 @@ label {
 }
 
 .ticket-no {
-  font-size: 16px;
+  font-size: 17px;
   font-weight: 600;
 }
 
@@ -875,9 +846,9 @@ label {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  border-radius: 999px;
+  border-radius: var(--shape-full);
   padding: 2px 10px;
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 .fact-list {
@@ -891,7 +862,7 @@ label {
 
 .fact-list li {
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--shape-base);
   padding: 8px 10px;
 }
 
@@ -902,7 +873,7 @@ label {
 
 .fact-list li.fact-bad {
   background: #fffafa;
-  border-color: #f3c1bc;
+  border-color: var(--c-danger-line);
 }
 
 .fact-head {
@@ -934,7 +905,7 @@ blockquote {
   padding: 4px 10px;
   border-left: 3px solid var(--border-strong);
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 .supplement-list,
@@ -964,7 +935,7 @@ blockquote {
   align-items: center;
   justify-content: space-between;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--shape-base);
   padding: 6px 10px;
 }
 
@@ -980,7 +951,7 @@ blockquote {
 }
 
 .conversation-log li {
-  border-radius: 8px;
+  border-radius: var(--shape-base);
   padding: 8px 10px;
   max-width: 80%;
 }
@@ -1028,7 +999,7 @@ blockquote {
 
 .timeline-state {
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 .timeline-note {
@@ -1093,7 +1064,7 @@ blockquote {
 .compact-select {
   width: auto;
   padding: 3px 8px;
-  border-radius: 999px;
+  border-radius: var(--shape-full);
   font-size: 12px;
 }
 
@@ -1154,7 +1125,7 @@ blockquote {
 .progress {
   height: 8px;
   background: var(--slate-soft);
-  border-radius: 999px;
+  border-radius: var(--shape-full);
   overflow: hidden;
 }
 
@@ -1174,14 +1145,14 @@ blockquote {
 .metric {
   background: var(--surface-2);
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--shape-base);
   padding: 8px 10px;
   display: flex;
   flex-direction: column;
 }
 
 .metric strong {
-  font-size: 18px;
+  font-size: 20px;
 }
 
 .result-list {
@@ -1195,12 +1166,12 @@ blockquote {
 
 .result-list > li {
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--shape-base);
   padding: 8px 10px;
 }
 
 .result-list > li.result-fail {
-  border-color: #f3c1bc;
+  border-color: var(--c-danger-line);
   background: #fffafa;
 }
 
@@ -1268,7 +1239,7 @@ blockquote {
 }
 
 .product-link {
-  color: #1d4ed8;
+  color: var(--c-accent-deep);
   text-decoration: underline;
   word-break: break-all;
 }
@@ -1276,7 +1247,7 @@ blockquote {
 .product-page {
   min-height: 100vh;
   background: #f8fafc;
-  color: #0f172a;
+  color: var(--c-ink);
 }
 
 .product-body {
@@ -1301,5 +1272,58 @@ blockquote {
   padding: 8px 12px;
   background: #fff;
   border: 1px solid #e2e8f0;
-  border-radius: 8px;
+  border-radius: var(--shape-base);
+}
+
+/* 登录页快捷登录：四个预置角色，点一下直接进 */
+.quick-login {
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px dashed #e2e7ef;
+}
+
+.quick-login__title {
+  margin-bottom: 10px;
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  color: #8a94a2;
+}
+
+.quick-login__grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.quick-login__btn {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 9px 12px;
+  text-align: left;
+  background: #f7f9fc;
+  border: 1px solid #e3e8f0;
+  border-radius: var(--shape-base);
+  cursor: pointer;
+}
+
+.quick-login__btn:hover {
+  background: #fff;
+  border-color: #17395c;
+}
+
+.quick-login__btn:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+
+.quick-login__name {
+  font-size: 13px;
+  font-weight: 600;
+  color: #1b2733;
+}
+
+.quick-login__role {
+  font-size: 11px;
+  color: #8a94a2;
 }

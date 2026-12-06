@@ -1,0 +1,625 @@
+/* 接口页：总览两块瓷砖 + 子页「配置 / 今天」两栏 + 右侧配置抽屉。
+   卡壳一律用 .adm-card，底色与圆角由 white-base 统一给，这里只写布局。 */
+
+html[data-skin="gemini"] .admin-shell.admin-pro .intg-page .adm-page-head--rule {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.intg-sub {
+  margin: 6px 0 0;
+  font-size: 13px;
+  color: var(--c-ink-3);
+}
+
+.intg-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.intg-actions .adm-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.intg-alert {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 12px;
+  padding: 10px 16px;
+  border-radius: var(--shape-base);
+  background: var(--c-danger-soft);
+  color: var(--c-danger);
+  font-size: 13px;
+}
+
+.intg-alert button {
+  margin-left: auto;
+  border: 0;
+  background: none;
+  color: var(--c-danger);
+  font-size: 13px;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+/* ---------- 总览 ---------- */
+.intg-tiles {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.intg-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 20px 22px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.intg-tile:hover {
+  border-color: var(--c-line-strong);
+}
+
+.intg-tile:focus-visible {
+  outline: 2px solid var(--c-accent);
+  outline-offset: 2px;
+}
+
+.intg-tile__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+}
+
+.intg-tile__name {
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--c-ink);
+}
+
+.intg-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 10px;
+  border-radius: 999px;
+  font-size: 12px;
+}
+
+.intg-status i {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: currentColor;
+}
+
+.intg-status.is-ok {
+  background: var(--c-success-soft);
+  color: var(--c-success);
+}
+
+.intg-status.is-off {
+  background: var(--c-danger-soft);
+  color: var(--c-danger);
+}
+
+.intg-tile__num {
+  margin-top: 6px;
+  font-size: 44px;
+  font-weight: 500;
+  line-height: 1.05;
+  letter-spacing: -1.2px;
+  color: var(--c-ink);
+}
+
+.intg-tile__meta {
+  font-size: 13px;
+  color: var(--c-ink-2);
+}
+
+.intg-tile__foot {
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--c-ink-4);
+}
+
+/* ---------- 面板 ---------- */
+.intg-panel {
+  margin-top: 16px;
+  padding: 18px 22px 20px;
+}
+
+.intg-panel__head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.intg-panel__head h2 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--c-ink);
+}
+
+.intg-panel__head span {
+  font-size: 12px;
+  color: var(--c-ink-4);
+}
+
+.intg-cols {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  align-items: stretch;
+  gap: 16px;
+}
+
+.intg-cols .intg-panel {
+  margin-top: 0;
+}
+
+.intg-config {
+  display: flex;
+  flex-direction: column;
+}
+
+.intg-meta {
+  margin: auto 0 0;
+  padding-top: 14px;
+  font-size: 12px;
+  color: var(--c-ink-4);
+}
+
+.intg-side {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+/* ---------- 配置行 ---------- */
+.intg-rows {
+  display: flex;
+  flex-direction: column;
+}
+
+.intg-row {
+  display: grid;
+  grid-template-columns: 132px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 11px 0;
+  border-top: 1px solid var(--c-line-soft);
+}
+
+.intg-row:first-child {
+  border-top: 0;
+}
+
+.intg-row__label {
+  font-size: 13px;
+  color: var(--c-ink-3);
+}
+
+.intg-row__value {
+  overflow: hidden;
+  font-size: 13px;
+  color: var(--c-ink);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.intg-row__ops {
+  display: flex;
+  gap: 8px;
+}
+
+.intg-row__hint {
+  grid-column: 2 / -1;
+  margin-top: -4px;
+  font-style: normal;
+  font-size: 12px;
+  color: var(--c-ink-4);
+}
+
+.intg-mini {
+  border: 0;
+  background: none;
+  padding: 0;
+  color: var(--c-accent);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.intg-mini:disabled {
+  color: var(--c-ink-4);
+  cursor: default;
+}
+
+.intg-missing {
+  margin: 10px 0 0;
+  font-size: 12px;
+  color: var(--c-danger);
+}
+
+.intg-guide ul {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px 24px;
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.intg-guide li {
+  position: relative;
+  padding-left: 12px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--c-ink-3);
+}
+
+.intg-guide li::before {
+  position: absolute;
+  left: 0;
+  top: 7px;
+  width: 4px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--c-ink-4);
+  content: "";
+}
+
+/* ---------- 今天的数字 ---------- */
+.intg-kpis {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  padding: 6px 0 2px;
+}
+
+.intg-kpis span {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.intg-kpis em {
+  font-style: normal;
+  font-size: 12px;
+  color: var(--c-ink-4);
+}
+
+.intg-kpis b {
+  font-size: 28px;
+  font-weight: 500;
+  line-height: 1.1;
+  letter-spacing: -0.6px;
+  color: var(--c-ink);
+}
+
+.intg-kpis b.is-danger {
+  color: var(--c-danger);
+}
+
+.intg-note {
+  margin: 12px 0 0;
+  font-size: 12px;
+  color: var(--c-ink-4);
+}
+
+/* ---------- 账号 / 事件 ---------- */
+.intg-accounts {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.intg-accounts li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+}
+
+.intg-accounts code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  color: var(--c-ink-3);
+}
+
+.intg-events {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.intg-events li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.intg-events li > span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.intg-events b {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--c-ink);
+}
+
+.intg-events em {
+  font-style: normal;
+  font-size: 12px;
+  color: var(--c-ink-4);
+}
+
+.intg-dot {
+  font-style: normal;
+  font-size: 12px;
+  color: var(--c-ink-4);
+}
+
+.intg-dot.is-on {
+  color: var(--c-success);
+}
+
+/* ---------- 日志表 ---------- */
+.intg-tablewrap {
+  overflow-x: auto;
+}
+
+.intg-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.intg-table th {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--c-line);
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--c-ink-4);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.intg-table td {
+  padding: 10px;
+  border-bottom: 1px solid var(--c-line-soft);
+  font-size: 13px;
+  color: var(--c-ink-2);
+  white-space: nowrap;
+}
+
+.intg-table tr:last-child td {
+  border-bottom: 0;
+}
+
+.intg-table .is-num {
+  text-align: right;
+}
+
+.intg-table .is-time {
+  color: var(--c-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.intg-table .is-mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  color: var(--c-ink-3);
+}
+
+.intg-outcome {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 999px;
+  font-size: 12px;
+}
+
+.intg-outcome.is-success {
+  background: var(--c-success-soft);
+  color: var(--c-success);
+}
+
+.intg-outcome.is-failed {
+  background: var(--c-danger-soft);
+  color: var(--c-danger);
+}
+
+.intg-outcome.is-ignored {
+  background: var(--c-surface-3);
+  color: var(--c-ink-3);
+}
+
+.intg-empty {
+  margin: 12px 0;
+  font-size: 13px;
+  color: var(--c-ink-4);
+}
+
+/* ---------- 配置抽屉 ----------
+   位置、宽度、圆角、遮罩、头、底栏都由 styles/drawers.css + components/Drawer.tsx 提供，
+   这里只留抽屉内部的块样式。 */
+.intg-block {
+  padding: 16px 0;
+  border-bottom: 1px solid var(--c-line-soft);
+}
+
+.intg-block:last-child {
+  border-bottom: 0;
+}
+
+.intg-block h3 {
+  margin: 0 0 12px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--c-ink-2);
+}
+
+.intg-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.intg-field__label {
+  font-size: 12px;
+  color: var(--c-ink-3);
+}
+
+.intg-field__control {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.intg-field__control input {
+  flex: 1;
+  min-width: 0;
+  height: 36px;
+  padding: 0 12px;
+  border: 1px solid transparent;
+  border-radius: var(--shape-base);
+  background: var(--c-surface-2);
+  color: var(--c-ink);
+  font-size: 13px;
+}
+
+.intg-field__control input:focus {
+  border-color: var(--c-accent);
+  background: var(--c-surface);
+  outline: 0;
+}
+
+.intg-field__hint {
+  font-style: normal;
+  font-size: 12px;
+  color: var(--c-ink-4);
+}
+
+.intg-account {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) auto;
+  gap: 8px;
+  margin-bottom: 8px;
+  align-items: center;
+}
+
+.intg-account input {
+  height: 34px;
+  min-width: 0;
+  padding: 0 12px;
+  border: 1px solid transparent;
+  border-radius: var(--shape-base);
+  background: var(--c-surface-2);
+  color: var(--c-ink);
+  font-size: 13px;
+}
+
+.intg-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 8px 0;
+}
+
+.intg-toggle__text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.intg-toggle__text span {
+  font-size: 13px;
+  color: var(--c-ink);
+}
+
+.intg-toggle__text em {
+  font-style: normal;
+  font-size: 12px;
+  color: var(--c-ink-4);
+}
+
+.intg-switch {
+  flex: none;
+  width: 42px;
+  height: 24px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--c-surface-3);
+  cursor: pointer;
+  padding: 3px;
+}
+
+.intg-switch i {
+  display: block;
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  background: var(--c-surface);
+  transition: transform 0.15s ease;
+}
+
+.intg-switch.is-on {
+  background: var(--c-accent);
+}
+
+.intg-switch.is-on i {
+  transform: translateX(18px);
+}
+
+.intg-switch:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.intg-notice {
+  margin: 4px 0 0;
+  padding: 10px 12px;
+  border-radius: var(--shape-base);
+  font-size: 12px;
+}
+
+.intg-notice.is-ok {
+  background: var(--c-success-soft);
+  color: var(--c-success);
+}
+
+.intg-notice.is-bad {
+  background: var(--c-danger-soft);
+  color: var(--c-danger);
+}
+
+@media (max-width: 1180px) {
+  .intg-tiles,
+  .intg-cols {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
