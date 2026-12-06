@@ -9,6 +9,8 @@ from app.models import ChatSession, Ticket, TicketSupplement
 from app.services.rules import quote_refund
 from app.services.tickets import create_ticket, transition_ticket
 
+pytestmark = pytest.mark.key
+
 
 @pytest.fixture()
 def client(db):
@@ -23,7 +25,7 @@ def client(db):
         app.dependency_overrides.clear()
 
 
-def _auth(client, employee_no="1000000", password="demo1234"):
+def _auth(client, employee_no="1000000", password="showcase1234"):
     response = client.post(
         "/api/auth/login", json={"employee_no": employee_no, "password": password}
     )
@@ -127,7 +129,7 @@ def test_chat_exposes_task_and_traces(client, seeded, monkeypatch):
 def test_login_success_and_failure(client, seeded):
     response = client.post(
         "/api/auth/login",
-        json={"employee_no": "1000000", "password": "demo1234"},
+        json={"employee_no": "1000000", "password": "showcase1234"},
     )
     assert response.status_code == 200
     body = response.json()

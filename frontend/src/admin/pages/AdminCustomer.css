@@ -151,8 +151,8 @@
   border-color: transparent;
   color: var(--c-accent-deep);
 }
-.admin-shell .sfp-demo-btn .sfp-icon { transition: transform var(--dur) var(--ease); }
-.admin-shell .sfp-demo-btn[aria-expanded="true"] .sfp-icon { transform: rotate(180deg); }
+.admin-shell .sfp-showcase-btn .sfp-icon { transition: transform var(--dur) var(--ease); }
+.admin-shell .sfp-showcase-btn[aria-expanded="true"] .sfp-icon { transform: rotate(180deg); }
 
 /* ---------- 我的会话：分隔线列表，选中的那条才换底色（同工作台队列） ---------- */
 .admin-shell .sfp-sessions__list {
@@ -878,5 +878,5 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .admin-shell .sfp-dots i { animation: none; opacity: 0.6; }
-  .admin-shell .sfp-demo-btn .sfp-icon { transition: none; }
+  .admin-shell .sfp-showcase-btn .sfp-icon { transition: none; }
 }

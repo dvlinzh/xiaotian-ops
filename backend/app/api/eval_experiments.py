@@ -41,7 +41,7 @@ from ..models import (
 )
 from ..rag import settings as rag_settings
 from ..security import require_roles
-from ..services import demo_data
+from ..services import showcase_data
 from ..services.settings import get_model_config
 from .eval_cases import (
     EvalNodeVarsIn,
@@ -325,12 +325,12 @@ def _execute_experiment(experiment_id: int, engine: Engine) -> None:
         # 跑批前把演示订单的出行时间对齐到当前：种子时间是生成那一刻固定的，
         # 隔天再跑会整体变成「已过出行」，可退金额等场景全失真。刷新失败不阻断跑批。
         try:
-            refreshed = demo_data.refresh_demo_order_times(db)
+            refreshed = showcase_data.refresh_showcase_order_times(db)
             if refreshed:
-                logger.info("experiment %s refreshed %s demo orders", experiment_id, refreshed)
+                logger.info("experiment %s refreshed %s showcase orders", experiment_id, refreshed)
         except Exception:  # noqa: BLE001 - 演示数据刷新失败不阻断评测
             db.rollback()
-            logger.warning("refresh demo order times failed", exc_info=True)
+            logger.warning("refresh showcase order times failed", exc_info=True)
         # 先把每条用例的成员运行建出来，再交给线程池按并发上限并行跑
         # 重试时已有成员运行的用例不再重复建，只补跑缺的那些。
         existing_case_ids = {

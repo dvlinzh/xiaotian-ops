@@ -565,7 +565,7 @@
 }
 
 /* 演示数据提示：页面内统一一条，不另做页面级样式 */
-.admin-shell .adm-demo-note {
+.admin-shell .adm-showcase-note {
   display: flex;
   align-items: center;
   gap: var(--sp-2);
@@ -579,12 +579,12 @@
   line-height: 1.5;
 }
 
-.admin-shell .adm-demo-note.is-compact {
+.admin-shell .adm-showcase-note.is-compact {
   margin-bottom: var(--sp-3);
   padding: 6px var(--sp-2);
 }
 
-.admin-shell .adm-demo-note__label {
+.admin-shell .adm-showcase-note__label {
   flex: none;
   padding: 1px 7px;
   border: 1px solid var(--c-line);
@@ -595,7 +595,7 @@
   line-height: 1.6;
 }
 
-.admin-shell .adm-demo-note__text {
+.admin-shell .adm-showcase-note__text {
   min-width: 0;
 }
 

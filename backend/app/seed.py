@@ -12,7 +12,7 @@ from sqlalchemy.pool import StaticPool
 
 from .agent.tools import build_ticket_content, get_rule
 from .db import Base, SessionLocal, engine, ensure_schema
-from .demo_accounts import DEMO_ACCOUNTS, DEMO_PASSWORD
+from .showcase_accounts import SHOWCASE_ACCOUNTS, SHOWCASE_PASSWORD
 from .permissions import clean_permissions, defaults_for
 from .eval_engine.contracts import default_evaluators
 from .models import (
@@ -41,7 +41,7 @@ from .services.settings import get_setting, set_setting
 from .services.signals import backfill_signals, ensure_default_signal_rules
 from .services.tickets import create_ticket, transition_ticket
 
-PASSWORD = DEMO_PASSWORD
+PASSWORD = SHOWCASE_PASSWORD
 
 
 def _travel(days: int = 0, hours: int = 0, at_ten: bool = False) -> datetime:
@@ -58,8 +58,8 @@ RULE_EFFECTIVE_TO = datetime(2030, 12, 31)
 
 # 工作台 4 段演示会话：按「顾客/客服的真实打字节奏」拆成短气泡，gap 是与上一条的间隔秒数。
 # 对话内容是演示数据，订单、金额、工单状态要和下面的 tickets 对得上。
-DEMO_CONVERSATIONS: dict[str, list[tuple[str, str, int]]] = {
-    "S-demo-1040": [
+SHOWCASE_CONVERSATIONS: dict[str, list[tuple[str, str, int]]] = {
+    "S-showcase-1040": [
         ("user", "明天10点的动物园票", 0),
         ("user", "去不了了，能退吗", 7),
         ("bot", "可以，我先帮您查一下订单", 6),
@@ -72,7 +72,7 @@ DEMO_CONVERSATIONS: dict[str, list[tuple[str, str, int]]] = {
         ("user", "提交吧", 9),
         ("bot", "好了，退款申请已经交上去了，有进展我跟您说", 6),
     ],
-    "S-demo-1041": [
+    "S-showcase-1041": [
         ("user", "临时有事，博物馆的票能退吗", 0),
         ("bot", "我帮您查一下，手机号和订单号发我", 7),
         ("user", "13900008790", 16),
@@ -83,7 +83,7 @@ DEMO_CONVERSATIONS: dict[str, list[tuple[str, str, int]]] = {
         ("user", "我都问几遍了，博物馆的票到底能不能退？", 25),
         ("user", "一直踢皮球，我要投诉！", 9),
     ],
-    "S-demo-1042": [
+    "S-showcase-1042": [
         ("user", "孩子发烧了，明天真去不了", 0),
         ("user", "能全退吗", 6),
         ("bot", "先别着急，我帮您查一下。手机号和订单号发我", 8),
@@ -95,7 +95,7 @@ DEMO_CONVERSATIONS: dict[str, list[tuple[str, str, int]]] = {
         ("bot", "收到，材料我连同情况说明一起交上去", 8),
         ("bot", "有进展我跟您说", 2),
     ],
-    "S-demo-1039": [
+    "S-showcase-1039": [
         ("user", "这个票我不想去了，帮我退了吧", 0),
         ("bot", "好的，手机号和订单号发我一下", 6),
         ("user", "13600008712", 20),
@@ -403,9 +403,9 @@ def populate(
             db.flush()
         return user
 
-    agent1 = _staff("1000002", "agent@demo.local", "李婷", "agent")
-    agent2 = _staff("1000003", "agent2@demo.local", "王浩然", "agent")
-    supervisor = _staff("1000001", "supervisor@demo.local", "陈明远", "supervisor")
+    agent1 = _staff("1000002", "agent@showcase.local", "李婷", "agent")
+    agent2 = _staff("1000003", "agent2@showcase.local", "王浩然", "agent")
+    supervisor = _staff("1000001", "supervisor@showcase.local", "陈明远", "supervisor")
 
     products: list[Product] = []
     for index, (
@@ -630,7 +630,7 @@ def populate(
         status="待出行",
     )
     # 常驻「已过期」订单：给「已过出行时间才来退」这类用例用。
-    # 偏移是负数，demo_data 每次刷新后它仍在过去，不需要另造数据。
+    # 偏移是负数，showcase_data 每次刷新后它仍在过去，不需要另造数据。
     order7 = Order(
         order_no="8701",
         product_id=products[0].id,
@@ -707,51 +707,51 @@ def populate(
 
         tickets = {
             # 订单 8821 已提交一条退款工单（处理中）：演示「退款到哪一步了」。
-            "S-demo-1040": make_ticket(
+            "S-showcase-1040": make_ticket(
                 order1,
                 "change_of_plan",
                 "明天去不了了，能退吗",
                 "open",
                 "none",
-                "S-demo-1040",
+                "S-showcase-1040",
             ),
-            "S-demo-1041": make_ticket(
+            "S-showcase-1041": make_ticket(
                 order2,
                 "change_of_plan",
                 "临时有事去不了，博物馆的票能退吗",
                 "escalate",
                 "none",
-                "S-demo-1041",
+                "S-showcase-1041",
             ),
-            "S-demo-1042": make_ticket(
+            "S-showcase-1042": make_ticket(
                 order3,
                 "illness",
                 "孩子发烧了，明天真去不了，能全退吗",
                 "request_evidence",
                 "requested",
-                "S-demo-1042",
+                "S-showcase-1042",
             ),
-            "S-demo-1039": make_ticket(
+            "S-showcase-1039": make_ticket(
                 order4,
                 "other",
                 "这个票我不想去了，帮我退了吧",
                 "approve",
                 "none",
-                "S-demo-1039",
+                "S-showcase-1039",
             ),
         }
 
         if with_conversations:
             now = datetime.utcnow()
             session_specs = (
-                ("S-demo-1040", agent1, "human", "C-1001", 3, "wecom"),
-                ("S-demo-1041", agent1, "waiting_human", "C-1002", 6, "feishu"),
-                ("S-demo-1042", agent2, "waiting_human", "C-1003", 9, "wecom"),
-                ("S-demo-1039", agent1, "ai", "C-1004", 12, "web"),
+                ("S-showcase-1040", agent1, "human", "C-1001", 3, "wecom"),
+                ("S-showcase-1041", agent1, "waiting_human", "C-1002", 6, "feishu"),
+                ("S-showcase-1042", agent2, "waiting_human", "C-1003", 9, "wecom"),
+                ("S-showcase-1039", agent1, "ai", "C-1004", 12, "web"),
             )
             for session_id, owner, mode, conversation_no, minutes_ago, channel in session_specs:
                 ticket = tickets[session_id]
-                messages = DEMO_CONVERSATIONS[session_id]
+                messages = SHOWCASE_CONVERSATIONS[session_id]
                 last_message_at = now - timedelta(minutes=minutes_ago)
                 started_at = last_message_at - timedelta(
                     seconds=sum(gap for _, _, gap in messages)
@@ -807,11 +807,11 @@ def populate(
     }
 
 
-OWNER_EMAIL = "developer@demo.local"
+OWNER_EMAIL = "developer@showcase.local"
 OWNER_NAME = "开发者"
 
 
-def ensure_demo_accounts() -> None:
+def ensure_showcase_accounts() -> None:
     """保证 5 个演示账号都在：工号登录，密码统一。
 
     老库里的账号按邮箱认领，补上工号、改成新的演示姓名，并重置一次密码；
@@ -837,13 +837,13 @@ def ensure_demo_accounts() -> None:
             except ValueError:
                 role_store = {}
 
-        def demo_defaults(role: str) -> dict[str, str]:
+        def showcase_defaults(role: str) -> dict[str, str]:
             if role in role_store:
                 return clean_permissions(role_store[role], role)
             return defaults_for(role)
 
         created: list[str] = []
-        for spec in DEMO_ACCOUNTS:
+        for spec in SHOWCASE_ACCOUNTS:
             user = db.query(User).filter(User.employee_no == spec["employee_no"]).first()
             if user is None:
                 user = db.query(User).filter(User.email == spec["email"]).first()
@@ -853,14 +853,14 @@ def ensure_demo_accounts() -> None:
                     email=spec["email"],
                     employee_no=spec["employee_no"],
                     phone=spec.get("phone"),
-                    password_hash=hash_password(DEMO_PASSWORD),
+                    password_hash=hash_password(SHOWCASE_PASSWORD),
                     name=spec["name"],
                     role=spec["role"],
                     status="online",
                     enabled=True,
                     hired_at=datetime.fromisoformat(spec["hired_at"]) if spec.get("hired_at") else None,
                     token_version=0,
-                    permissions=json.dumps(demo_defaults(spec["role"]), ensure_ascii=False),
+                    permissions=json.dumps(showcase_defaults(spec["role"]), ensure_ascii=False),
                 )
                 db.add(user)
                 created.append(f"{spec['employee_no']} {spec['name']}")
@@ -875,14 +875,14 @@ def ensure_demo_accounts() -> None:
                 user.hired_at = datetime.fromisoformat(spec["hired_at"])
             if not user.permissions:
                 # 老库第一次补权限：按当前角色给一套默认值，之后改过就不再覆盖。
-                user.permissions = json.dumps(demo_defaults(spec["role"]), ensure_ascii=False)
+                user.permissions = json.dumps(showcase_defaults(spec["role"]), ensure_ascii=False)
             else:
                 # 新功能上线：老账号的权限 JSON 里缺「知识库 / 知识库管理 / 开发者后台」时按角色默认补上。
                 try:
                     current = json.loads(user.permissions) or {}
                 except ValueError:
                     current = {}
-                defaults = demo_defaults(spec["role"])
+                defaults = showcase_defaults(spec["role"])
                 changed = False
                 for feature_key in (
                     "knowledge",
@@ -899,7 +899,7 @@ def ensure_demo_accounts() -> None:
                 if changed:
                     user.permissions = json.dumps(current, ensure_ascii=False)
             if first_time:
-                user.password_hash = hash_password(DEMO_PASSWORD)
+                user.password_hash = hash_password(SHOWCASE_PASSWORD)
                 user.token_version = int(user.token_version or 0) + 1
         db.commit()
         if created:
@@ -991,7 +991,7 @@ def seed_if_empty(force: bool = False) -> None:
             old.close()
         Base.metadata.drop_all(bind=engine)
         ensure_schema()
-    ensure_demo_accounts()
+    ensure_showcase_accounts()
     db = SessionLocal()
     try:
         if db.query(User).count() and not force:
@@ -1043,24 +1043,24 @@ def create_eval_engine():
     return eval_engine
 
 
-DEMO_SESSION_CHANNELS = {
-    "S-demo-1040": "wecom",
-    "S-demo-1041": "feishu",
-    "S-demo-1042": "wecom",
-    "S-demo-1039": "web",
+SHOWCASE_SESSION_CHANNELS = {
+    "S-showcase-1040": "wecom",
+    "S-showcase-1041": "feishu",
+    "S-showcase-1042": "wecom",
+    "S-showcase-1039": "web",
 }
 
 
-def ensure_demo_session_channels() -> None:
+def ensure_showcase_session_channels() -> None:
     """给老库里的四条演示会话补入口渠道。
 
-    只动 S-demo-* 这四条演示数据，真实会话一律不碰；已经有非默认值的也不改。
+    只动 S-showcase-* 这四条演示数据，真实会话一律不碰；已经有非默认值的也不改。
     每次启动跑一遍，幂等。
     """
     db = SessionLocal()
     try:
         changed = False
-        for session_id, channel in DEMO_SESSION_CHANNELS.items():
+        for session_id, channel in SHOWCASE_SESSION_CHANNELS.items():
             session = db.get(ChatSession, session_id)
             if session is None or session.channel not in (None, "", "web"):
                 continue

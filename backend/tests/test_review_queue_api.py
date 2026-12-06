@@ -15,7 +15,7 @@ from app.services.signals import reevaluate_session
 BASE_TIME = "2026-11-01T10:00:00"
 
 
-def _auth(client, employee_no, password="demo1234"):
+def _auth(client, employee_no, password="showcase1234"):
     response = client.post("/api/auth/login", json={"employee_no": employee_no, "password": password})
     assert response.status_code == 200, response.text
     return {"Authorization": f"Bearer {response.json()['access_token']}"}
@@ -325,7 +325,7 @@ def test_queue_and_signals_require_roles(client, db, queued_sessions):
     customer = User(
         email="customer2@test.local",
         employee_no="1000005",
-        password_hash=hash_password("demo1234"),
+        password_hash=hash_password("showcase1234"),
         name="顾客乙",
         role="customer",
         status="online",

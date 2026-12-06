@@ -553,7 +553,7 @@ export default function OrderDrawer({
               ) : (
                 <p className="od-empty">还没有退款记录</p>
               )}
-              <p className="od-demo">退款为模拟执行，仅记录审计，不接支付通道。</p>
+              <p className="od-showcase">退款为模拟执行，仅记录审计，不接支付通道。</p>
             </section>
           </div>
         ) : (

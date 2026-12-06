@@ -10,7 +10,7 @@ from app.agent.core import debug as core_debug
 from app.agent.graph import run_chat
 from app.models import AgentTrace
 
-DEMO_SESSION = "S-demo-run-order-query-debug01"
+SHOWCASE_SESSION = "S-showcase-run-order-query-debug01"
 
 
 class FakeModel:
@@ -91,14 +91,24 @@ def _debug_of_last_trace(db, session_id: str) -> dict:
     return (trace.reply_meta or {}).get("debug")
 
 
+@pytest.fixture()
+def agent_headers(client, seeded):
+    response = client.post(
+        "/api/auth/login",
+        json={"employee_no": "1000000", "password": "showcase1234"},
+    )
+    assert response.status_code == 200, response.text
+    return {"Authorization": f"Bearer {response.json()['access_token']}"}
+
+
 # --- 轨迹采集 ---
 
 
-def test_demo_session_records_nodes_and_model_calls(db, seeded):
-    result = _run(db, DEMO_SESSION)
+def test_showcase_session_records_nodes_and_model_calls(db, seeded):
+    result = _run(db, SHOWCASE_SESSION)
     assert result["reply"]
 
-    payload = _debug_of_last_trace(db, DEMO_SESSION)
+    payload = _debug_of_last_trace(db, SHOWCASE_SESSION)
     assert payload is not None
     assert payload["message"] == "帮我查订单 8821"
     assert payload["message_id"] == result["message_id"]
@@ -160,8 +170,8 @@ def test_demo_session_records_nodes_and_model_calls(db, seeded):
     assert core_debug.current_recorder() is None
 
 
-def test_demo_session_records_model_error(db, seeded):
-    session_id = "S-demo-run-order-query-debug02"
+def test_showcase_session_records_model_error(db, seeded):
+    session_id = "S-showcase-run-order-query-debug02"
     result = run_chat(
         db,
         session_id,
@@ -206,9 +216,11 @@ def test_ordinary_session_with_console_disabled_has_no_debug_payload(db, seeded,
 # --- 调试接口 ---
 
 
-def test_debug_api_demo_session_returns_turns(client, db, seeded):
-    _run(db, DEMO_SESSION)
-    response = client.get(f"/api/chat/{DEMO_SESSION}/debug?limit=10")
+def test_debug_api_showcase_session_returns_turns(client, db, seeded, agent_headers):
+    _run(db, SHOWCASE_SESSION)
+    response = client.get(
+        f"/api/chat/{SHOWCASE_SESSION}/debug?limit=10", headers=agent_headers
+    )
     assert response.status_code == 200, response.text
     body = response.json()
     assert body["enabled"] is True
@@ -234,44 +246,52 @@ def test_debug_api_demo_session_returns_turns(client, db, seeded):
     assert turn["nodes"][0]["name"] == "safety"
 
 
-def test_debug_api_ordinary_session_disabled_returns_empty(client, db, seeded, monkeypatch):
+def test_debug_api_ordinary_session_disabled_returns_empty(
+    client, db, seeded, monkeypatch, agent_headers
+):
     from app.config import settings
 
     monkeypatch.setattr(settings, "debug_console", False)
     _run(db, "S-normal-disabled")
-    response = client.get("/api/chat/S-normal-disabled/debug")
+    response = client.get(
+        "/api/chat/S-normal-disabled/debug", headers=agent_headers
+    )
     assert response.status_code == 200
     body = response.json()
     assert body["enabled"] is False
     assert body["turns"] == []
 
 
-def test_debug_api_disabled_even_for_demo_session(client, db, seeded, monkeypatch):
+def test_debug_api_disabled_even_for_showcase_session(
+    client, db, seeded, monkeypatch, agent_headers
+):
     """DEBUG_CONSOLE=0 统一关闭，演示会话也不返回轨迹。"""
     from app.config import settings
 
     monkeypatch.setattr(settings, "debug_console", False)
-    _run(db, "S-demo-run-order-query-off")
-    response = client.get("/api/chat/S-demo-run-order-query-off/debug")
+    _run(db, "S-showcase-run-order-query-off")
+    response = client.get(
+        "/api/chat/S-showcase-run-order-query-off/debug", headers=agent_headers
+    )
     body = response.json()
     assert body["enabled"] is False
     assert body["turns"] == []
 
 
-def test_debug_api_ordinary_session_enabled_by_default(client, db, seeded):
+def test_debug_api_ordinary_session_enabled_by_default(client, db, seeded, agent_headers):
     _run(db, "S-normal-enabled")
-    response = client.get("/api/chat/S-normal-enabled/debug")
+    response = client.get("/api/chat/S-normal-enabled/debug", headers=agent_headers)
     assert response.status_code == 200
     body = response.json()
     assert body["enabled"] is True
     assert len(body["turns"]) == 1
 
 
-def test_debug_api_limit_returns_latest_turns(client, db, seeded):
-    _run(db, "S-demo-run-order-query-limit")
+def test_debug_api_limit_returns_latest_turns(client, db, seeded, agent_headers):
+    _run(db, "S-showcase-run-order-query-limit")
     run_chat(
         db,
-        "S-demo-run-order-query-limit",
+        "S-showcase-run-order-query-limit",
         "再查一次订单 8821",
         complete=FakeModel(
             safety=[SAFE_PASS],
@@ -290,7 +310,10 @@ def test_debug_api_limit_returns_latest_turns(client, db, seeded):
             respond=["订单 8821 当前状态是待出行。"],
         ),
     )
-    response = client.get("/api/chat/S-demo-run-order-query-limit/debug?limit=1")
+    response = client.get(
+        "/api/chat/S-showcase-run-order-query-limit/debug?limit=1",
+        headers=agent_headers,
+    )
     body = response.json()
     assert body["enabled"] is True
     assert len(body["turns"]) == 1
@@ -298,8 +321,10 @@ def test_debug_api_limit_returns_latest_turns(client, db, seeded):
     assert body["turns"][0]["message"] == "再查一次订单 8821"
 
 
-def test_debug_api_unknown_demo_session_returns_empty(client, db):
-    response = client.get("/api/chat/S-demo-run-not-exists/debug")
+def test_debug_api_unknown_showcase_session_returns_empty(client, db, agent_headers):
+    response = client.get(
+        "/api/chat/S-showcase-run-not-exists/debug", headers=agent_headers
+    )
     assert response.status_code == 200
     body = response.json()
     assert body["enabled"] is True
@@ -307,8 +332,8 @@ def test_debug_api_unknown_demo_session_returns_empty(client, db):
     assert body["reason"] == "session_not_found"
 
 
-def test_debug_api_sanitizes_phone_number(client, db, seeded):
-    session_id = "S-demo-run-order-query-phone"
+def test_debug_api_sanitizes_phone_number(client, db, seeded, agent_headers):
+    session_id = "S-showcase-run-order-query-phone"
     run_chat(
         db,
         session_id,
@@ -335,7 +360,7 @@ def test_debug_api_sanitizes_phone_number(client, db, seeded):
             ],
         ),
     )
-    response = client.get(f"/api/chat/{session_id}/debug")
+    response = client.get(f"/api/chat/{session_id}/debug", headers=agent_headers)
     body = response.json()
     assert body["enabled"] is True
     text = json.dumps(body, ensure_ascii=False)

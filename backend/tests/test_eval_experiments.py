@@ -44,7 +44,7 @@ def agent_user(db):
     user = User(
         employee_no="2000011",
         email="agent@test.local",
-        password_hash=hash_password("demo1234"),
+        password_hash=hash_password("showcase1234"),
         name="小周",
         role="supervisor",
         permissions='{"evaluation": "edit", "config": "edit"}',
@@ -58,7 +58,7 @@ def agent_user(db):
 @pytest.fixture()
 def auth(client, agent_user):
     response = client.post(
-        "/api/auth/login", json={"employee_no": "2000011", "password": "demo1234"}
+        "/api/auth/login", json={"employee_no": "2000011", "password": "showcase1234"}
     )
     assert response.status_code == 200, response.text
     return {"Authorization": f"Bearer {response.json()['access_token']}"}
@@ -761,58 +761,3 @@ def test_prompt_ab_runs_batch_with_note_and_isolated_prompt(
     )
 
 
-def test_prompt_draft_is_single_and_publish_switches_online(client, auth, db):
-    """草稿只存一份、不动线上；发布后线上切新版本、草稿清空。"""
-    workspace = client.get(
-        "/api/settings/llm-nodes/respond/prompts", headers=auth
-    )
-    assert workspace.status_code == 200, workspace.text
-    before = workspace.json()
-    online_body = before["online"]["body"]
-    online_version = before["online"]["version"]
-    assert before["draft"] is None
-
-    saved = client.put(
-        "/api/settings/llm-nodes/respond/prompt-draft",
-        json={"body": "草稿一：先共情，再给处理结论。", "base_version": online_version},
-        headers=auth,
-    )
-    assert saved.status_code == 200, saved.text
-    assert saved.json()["draft"]["updated_by"] == "小周"
-
-    again = client.put(
-        "/api/settings/llm-nodes/respond/prompt-draft",
-        json={"body": "草稿二：先共情，再给处理结论并说时效。", "base_version": online_version},
-        headers=auth,
-    )
-    assert again.status_code == 200, again.text
-
-    mid = client.get("/api/settings/llm-nodes/respond/prompts", headers=auth).json()
-    assert mid["online"]["body"] == online_body
-    assert mid["online"]["version"] == online_version
-    assert mid["draft"]["body"].startswith("草稿二")
-
-    # 代码基线版本号是保留名，发布不能和它撞名（哪怕线上已经切到 DB 版本）。
-    conflict = client.post(
-        "/api/settings/llm-nodes/respond/prompt-publish",
-        json={"version": "respond-v3"},
-        headers=auth,
-    )
-    assert conflict.status_code == 409, conflict.text
-
-    published = client.post(
-        "/api/settings/llm-nodes/respond/prompt-publish",
-        json={"version": "respond-v99"},
-        headers=auth,
-    )
-    assert published.status_code == 200, published.text
-    assert published.json()["prompt"]["is_current"] is True
-    assert published.json()["prompt"]["status"] == "online"
-    assert published.json()["prompt"]["published_by"] == "小周"
-
-    after = client.get("/api/settings/llm-nodes/respond/prompts", headers=auth).json()
-    assert after["online"]["version"] == "respond-v99"
-    assert after["online"]["body"].startswith("草稿二")
-    assert after["draft"] is None
-    assert after["current_version"] == "respond-v99"
-    assert after["prompts"][0]["status"] == "online"

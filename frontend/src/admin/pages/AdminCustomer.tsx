@@ -4,7 +4,7 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 
 import { api } from "../../api";
-import type { DebugTurn, DemoRecordedTurn, DemoScenario } from "../../types";
+import type { DebugTurn, ShowcaseRecordedTurn, ShowcaseScenario } from "../../types";
 import type { CustomerNodeKey } from "../data/customer";
 import { CUSTOMER_MAIN_NODES, CUSTOMER_NODES } from "../data/customer";
 import "./AdminCustomer.css";
@@ -95,7 +95,7 @@ const RECORDED_NODE_ORDER: CustomerNodeKey[] = [
 ];
 
 /** 录制的一步没有现成的节点耗时：按事件归到节点，再把真实总耗时摊回去。 */
-function recordedNodes(turn: DemoRecordedTurn) {
+function recordedNodes(turn: ShowcaseRecordedTurn) {
   const keys = new Set<CustomerNodeKey>();
   for (const event of turn.events ?? []) {
     const key = EVENT_NODE[event.type];
@@ -112,7 +112,7 @@ function recordedNodes(turn: DemoRecordedTurn) {
 }
 
 /** 把正式跑那一遍的一步还原成右侧轨迹：事件原样用，节点耗时按真实总耗时摊。 */
-function recordedTurn(turn: DemoRecordedTurn, scenarioId: string): DebugTurn {
+function recordedTurn(turn: ShowcaseRecordedTurn, scenarioId: string): DebugTurn {
   return {
     session_id: `recording:${scenarioId}`,
     message: turn.message,
@@ -261,10 +261,10 @@ export default function AdminCustomer() {
   const [latestStats, setLatestStats] = useState<TurnStats | null>(null);
   const [picked, setPicked] = useState<CustomerNodeKey | null>(null);
   const [openEvents, setOpenEvents] = useState<Record<string, boolean>>({});
-  const [demoOpen, setDemoOpen] = useState(false);
-  const [demoRunning, setDemoRunning] = useState(false);
-  const [demoStep, setDemoStep] = useState("");
-  const [demoScenarios, setDemoScenarios] = useState<DemoScenario[]>([]);
+  const [showcaseOpen, setShowcaseOpen] = useState(false);
+  const [showcaseRunning, setShowcaseRunning] = useState(false);
+  const [showcaseStep, setShowcaseStep] = useState("");
+  const [showcaseScenarios, setShowcaseScenarios] = useState<ShowcaseScenario[]>([]);
   const [sessions, setSessions] = useState<StoredSession[]>(readSessions);
   const msgsRef = useRef<HTMLDivElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
@@ -303,14 +303,14 @@ export default function AdminCustomer() {
 
   // 演示菜单：点外面或按 Esc 收起
   useEffect(() => {
-    if (!demoOpen) return;
+    if (!showcaseOpen) return;
     const onPointerDown = (event: MouseEvent) => {
       if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
-        setDemoOpen(false);
+        setShowcaseOpen(false);
       }
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setDemoOpen(false);
+      if (event.key === "Escape") setShowcaseOpen(false);
     };
     document.addEventListener("mousedown", onPointerDown);
     document.addEventListener("keydown", onKeyDown);
@@ -318,19 +318,19 @@ export default function AdminCustomer() {
       document.removeEventListener("mousedown", onPointerDown);
       document.removeEventListener("keydown", onKeyDown);
     };
-  }, [demoOpen]);
+  }, [showcaseOpen]);
 
   // 演示菜单只列后端登记的场景；没录制时点开才提示，不在这里预跑。
   useEffect(() => {
     void api
-      .demoScenarios()
-      .then((result) => setDemoScenarios(result.scenarios))
-      .catch(() => setDemoScenarios([]));
+      .showcaseScenarios()
+      .then((result) => setShowcaseScenarios(result.scenarios))
+      .catch(() => setShowcaseScenarios([]));
   }, []);
 
   const send = async (raw: string) => {
     const text = raw.trim();
-    if (!text || sending || demoRunning) return;
+    if (!text || sending || showcaseRunning) return;
     setInput("");
     setError("");
     setMessages((prev) => [...prev, { role: "customer", text }]);
@@ -372,7 +372,7 @@ export default function AdminCustomer() {
 
   // 切到历史会话：消息本地就有，轨迹再跟后端要一次
   const openSession = (id: string) => {
-    if (id === sessionId || sending || demoRunning) return;
+    if (id === sessionId || sending || showcaseRunning) return;
     const entry = sessions.find((item) => item.id === id);
     if (!entry) return;
     activeRef.current = id;
@@ -401,10 +401,10 @@ export default function AdminCustomer() {
   };
 
   // 演示：只回放正式跑那一遍的录制，不调用后端模型。
-  const runDemo = async (scenarioId: string) => {
-    if (sending || demoRunning) return;
-    setDemoOpen(false);
-    setDemoRunning(true);
+  const runShowcase = async (scenarioId: string) => {
+    if (sending || showcaseRunning) return;
+    setShowcaseOpen(false);
+    setShowcaseRunning(true);
     setError("");
     setPicked(null);
     setOpenEvents({});
@@ -414,10 +414,10 @@ export default function AdminCustomer() {
     setLatestStats(null);
     activeRef.current = null;
     try {
-      const { recording } = await api.demoRecording(scenarioId);
+      const { recording } = await api.showcaseRecording(scenarioId);
       const traces: DebugTurn[] = [];
       for (const [index, step] of recording.turns.entries()) {
-        setDemoStep(`演示中 ${index + 1}/${recording.turns.length}`);
+        setShowcaseStep(`演示中 ${index + 1}/${recording.turns.length}`);
         setMessages((prev) => [...prev, { role: "customer", text: step.message }]);
         await wait(Math.max(600, step.duration_ms));
         if (step.reply.trim()) {
@@ -428,14 +428,14 @@ export default function AdminCustomer() {
         setTurn(mergeTurns(traces));
         setLatestStats(statsOf(trace));
       }
-      setDemoStep(`已完成 ${recording.turns.length}/${recording.turns.length}`);
+      setShowcaseStep(`已完成 ${recording.turns.length}/${recording.turns.length}`);
       setTurn(mergeTurns(traces));
       setLatestStats(statsOf(traces[0]));
     } catch (err) {
       setError(err instanceof Error ? err.message : "演示回放失败，请先跑录制脚本");
     } finally {
-      setDemoRunning(false);
-      setDemoStep("");
+      setShowcaseRunning(false);
+      setShowcaseStep("");
     }
   };
 
@@ -592,27 +592,27 @@ export default function AdminCustomer() {
               <div className="sfp-menu-wrap">
                 <button
                   type="button"
-                  className="sfp-btn sfp-btn--tonal sfp-demo-btn"
+                  className="sfp-btn sfp-btn--tonal sfp-showcase-btn"
                   aria-haspopup="menu"
-                  aria-expanded={demoOpen}
-                  disabled={demoRunning || sending}
-                  onClick={() => setDemoOpen((open) => !open)}
+                  aria-expanded={showcaseOpen}
+                  disabled={showcaseRunning || sending}
+                  onClick={() => setShowcaseOpen((open) => !open)}
                 >
-                  <span>{demoRunning ? demoStep : "演示"}</span>
+                  <span>{showcaseRunning ? showcaseStep : "演示"}</span>
                   <Icon name="chevron" size={16} />
                 </button>
-                <div className={demoOpen ? "sfp-menu is-open" : "sfp-menu"} role="menu">
+                <div className={showcaseOpen ? "sfp-menu is-open" : "sfp-menu"} role="menu">
                   <div className="sfp-menu__title">演示场景</div>
-                  {demoScenarios.length === 0 ? (
+                  {showcaseScenarios.length === 0 ? (
                     <div className="sfp-menu__title">还没有可回放的场景</div>
                   ) : (
-                    demoScenarios.map((scene) => (
+                    showcaseScenarios.map((scene) => (
                       <button
                         type="button"
                         role="menuitem"
                         key={scene.id}
                         className="sfp-menu__item"
-                        onClick={() => void runDemo(scene.id)}
+                        onClick={() => void runShowcase(scene.id)}
                       >
                         <span>{scene.title}</span>
                         <em>{scene.category_label} · {scene.turns.length} 轮</em>
@@ -621,7 +621,7 @@ export default function AdminCustomer() {
                   )}
                 </div>
               </div>
-              <button type="button" className="sfp-btn" disabled={demoRunning} onClick={resetChat}>
+              <button type="button" className="sfp-btn" disabled={showcaseRunning} onClick={resetChat}>
                 新对话
               </button>
             </div>
@@ -651,14 +651,14 @@ export default function AdminCustomer() {
                 <span>正在思考…</span>
               </div>
             ) : null}
-            {demoRunning ? (
+            {showcaseRunning ? (
               <div className="sfp-msg sfp-msg--agent sfp-msg--typing" role="status">
                 <span className="sfp-dots" aria-hidden="true">
                   <i />
                   <i />
                   <i />
                 </span>
-                <span>{demoStep}</span>
+                <span>{showcaseStep}</span>
               </div>
             ) : null}
             {error ? (
@@ -676,7 +676,7 @@ export default function AdminCustomer() {
                     type="button"
                     className="sfp-suggest"
                     key={chip}
-                    disabled={sending || demoRunning}
+                    disabled={sending || showcaseRunning}
                     onClick={() => void send(chip)}
                   >
                     {chip}
@@ -689,7 +689,7 @@ export default function AdminCustomer() {
                   placeholder="以顾客身份试聊…"
                   aria-label="以顾客身份输入消息"
                   value={input}
-                  disabled={sending || demoRunning}
+                  disabled={sending || showcaseRunning}
                   onChange={(event) => setInput(event.target.value)}
                   onKeyDown={(event) => {
                     if (event.key === "Enter" && !event.shiftKey) {
@@ -703,7 +703,7 @@ export default function AdminCustomer() {
                   className="sfp-send"
                   aria-label="发送"
                   title="发送"
-                  disabled={sending || demoRunning || !input.trim()}
+                  disabled={sending || showcaseRunning || !input.trim()}
                   onClick={() => void send(input)}
                 >
                   <Icon name="send" size={20} />

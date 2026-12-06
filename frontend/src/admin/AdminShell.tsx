@@ -8,7 +8,7 @@ import { refreshInbox, useInbox } from "../inbox";
 import type { User } from "../types";
 import { PageSkeleton } from "../components/ui/Skeleton";
 import FeedbackSubmitDrawer from "../components/feedback/FeedbackSubmitDrawer";
-import { DEMO_LABEL } from "./demo";
+import { SHOWCASE_LABEL } from "./showcase";
 import { DUTY_NOTICE_EVENT, isDutyUnread } from "./data/duty-notice";
 import { ADMIN_NAV, ADMIN_NAV_SECTIONS } from "./nav";
 import { canSeePath, homeFor, pageKeyOf } from "./page-roles";
@@ -126,6 +126,7 @@ export default function AdminShell({ children, fill = false }: Props) {
   /** 临时点开的工作空间：只换二级列表，不动当前页面 */
   const [picked, setPicked] = useState<string | null>(null);
   const [dutyUnread, setDutyUnread] = useState(() => isDutyUnread());
+  const [maximized, setMaximized] = useState(false);
   /** 统一提醒：红点/数字都从这一份里取 */
   const inbox = useInbox();
   const menuRef = useRef<HTMLDivElement | null>(null);
@@ -137,6 +138,16 @@ export default function AdminShell({ children, fill = false }: Props) {
     window.addEventListener(DUTY_NOTICE_EVENT, sync);
     return () => window.removeEventListener(DUTY_NOTICE_EVENT, sync);
   }, [location.pathname]);
+
+  // Electron 无边框窗口：标题栏三个按钮走 preload，浏览器里不渲染这组按钮。
+  useEffect(() => {
+    const desktop = window.desktop;
+    if (!desktop) return;
+    let alive = true;
+    void desktop.isMaximized().then((value) => { if (alive) setMaximized(value); });
+    const off = desktop.onMaximizedChange(setMaximized);
+    return () => { alive = false; off(); };
+  }, []);
 
   // 工作台里读完一条会话会喊一声，这里立刻重取，不等轮询
   useEffect(() => onAttentionChange(() => void refreshInbox()), []);
@@ -321,7 +332,7 @@ export default function AdminShell({ children, fill = false }: Props) {
           <div className="admin-user__menu-id">
             <span className="adp-menu-title">
               {user?.name ?? "未登录"}
-              <em className="adp-demo-tag">{DEMO_LABEL}</em>
+              <em className="adp-showcase-tag">{SHOWCASE_LABEL}</em>
             </span>
             {accountMeta ? <span className="admin-user__menu-role">{accountMeta}</span> : null}
             <span className="admin-user__menu-mail">{user?.email}</span>
@@ -410,28 +421,50 @@ export default function AdminShell({ children, fill = false }: Props) {
       {/* 标题栏：Electron 下整条是拖拽区，左边放当前操作人头像，右侧三个按钮给主进程接管 */}
       <header className="adp-titlebar">
         <TabBar user={user} flush={!showSubNav || collapsed} />
-        <div className="adp-wincontrols" aria-hidden="true">
-          <button type="button" className="adp-wincontrols__btn" tabIndex={-1} title="最小化">
-            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round">
-              <path d="M4 8h8" />
-            </svg>
-          </button>
-          <button type="button" className="adp-wincontrols__btn" tabIndex={-1} title="最大化">
-            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round">
-              <rect x="4.4" y="4.4" width="7.2" height="7.2" rx="1.2" />
-            </svg>
-          </button>
-          <button
-            type="button"
-            className="adp-wincontrols__btn adp-wincontrols__btn--close"
-            tabIndex={-1}
-            title="关闭"
-          >
-            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round">
-              <path d="M4.6 4.6l6.8 6.8M11.4 4.6l-6.8 6.8" />
-            </svg>
-          </button>
-        </div>
+        {window.desktop ? (
+          <div className="adp-wincontrols">
+            <button
+              type="button"
+              className="adp-wincontrols__btn"
+              title="最小化"
+              aria-label="最小化"
+              onClick={() => void window.desktop?.minimize()}
+            >
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round">
+                <path d="M4 8h8" />
+              </svg>
+            </button>
+            <button
+              type="button"
+              className="adp-wincontrols__btn"
+              title={maximized ? "还原" : "最大化"}
+              aria-label={maximized ? "还原" : "最大化"}
+              onClick={() => void window.desktop?.toggleMaximize()}
+            >
+              {maximized ? (
+                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round">
+                  <rect x="3.4" y="5.2" width="6" height="6" rx="1" />
+                  <path d="M5.4 5.2V3.6h7v7h-1.6" />
+                </svg>
+              ) : (
+                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round">
+                  <rect x="4.4" y="4.4" width="7.2" height="7.2" rx="1.2" />
+                </svg>
+              )}
+            </button>
+            <button
+              type="button"
+              className="adp-wincontrols__btn adp-wincontrols__btn--close"
+              title="关闭"
+              aria-label="关闭"
+              onClick={() => void window.desktop?.close()}
+            >
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round">
+                <path d="M4.6 4.6l6.8 6.8M11.4 4.6l-6.8 6.8" />
+              </svg>
+            </button>
+          </div>
+        ) : null}
       </header>
 
       <aside className="adp-rail" aria-label="主导航">

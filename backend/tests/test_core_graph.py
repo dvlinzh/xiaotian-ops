@@ -31,6 +31,8 @@ from app.models import (
 )
 from app.services import conversation_state as cs
 
+pytestmark = pytest.mark.key
+
 
 class GraphFake:
     """按 node_id 排队的假模型（图会给每个节点传 node_id）。"""

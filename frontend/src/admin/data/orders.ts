@@ -89,7 +89,7 @@ function formatDate(date: Date): string {
 }
 
 /** 演示基准日：12 月 1 日。出行日期早于它的订单视为已完成。 */
-const DEMO_TODAY = new Date(2026, 11, 1);
+const SHOWCASE_TODAY = new Date(2026, 11, 1);
 const ORDER_START = new Date(2026, 10, 1);
 
 /** 下单日期从 11 月 1 日起排，覆盖近 30 天，方便试日期区间。 */
@@ -107,7 +107,7 @@ function travelDateOf(created: Date, i: number): Date {
 }
 
 function statusOf(travel: Date, i: number): OrderStatus {
-  if (travel.getTime() < DEMO_TODAY.getTime()) {
+  if (travel.getTime() < SHOWCASE_TODAY.getTime()) {
     return i % 9 === 0 ? "退改中" : "已完成";
   }
   if (i % 7 === 3) return "退改中";

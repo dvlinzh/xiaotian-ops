@@ -37,7 +37,7 @@ def _resolve_jwt_secret() -> str:
 
 
 class Settings:
-    app_name: str = "TTZM Chatbot Demo"
+    app_name: str = "本地宝小天客服 Ops"
     # Agent 代码版本：发布快照与线上状态条都显示它。
     version: str = "0.2.0"
     database_url: str = os.getenv(

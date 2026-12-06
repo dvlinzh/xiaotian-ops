@@ -44,28 +44,30 @@ def _ctx(
 # --- 形状与覆盖 ---
 
 
-@pytest.mark.parametrize("code_key", list(RULE_SPECS))
-def test_every_rule_returns_one_check_with_spec_level(code_key):
-    check = rules.run_rule(code_key, _ctx(reply="您好，已收到您的退款申请，客服会尽快处理。"))
-    assert list(check) == [
-        "criterion",
-        "result",
-        "level",
-        "critical",
-        "class",
-        "note",
-        "evidence",
-    ]
-    assert check["criterion"] == RULE_NAMES[code_key]
-    assert check["result"] in (CHECK_PASS, CHECK_FAIL)
-    assert check["level"] == RULE_SPECS[code_key]["level"]
-    assert check["critical"] == RULE_SPECS[code_key]["critical"]
+def test_every_rule_returns_one_check_with_spec_level():
+    for code_key in RULE_SPECS:
+        check = rules.run_rule(
+            code_key, _ctx(reply="您好，已收到您的退款申请，客服会尽快处理。")
+        )
+        assert list(check) == [
+            "criterion",
+            "result",
+            "level",
+            "critical",
+            "class",
+            "note",
+            "evidence",
+        ], code_key
+        assert check["criterion"] == RULE_NAMES[code_key], code_key
+        assert check["result"] in (CHECK_PASS, CHECK_FAIL), code_key
+        assert check["level"] == RULE_SPECS[code_key]["level"], code_key
+        assert check["critical"] == RULE_SPECS[code_key]["critical"], code_key
 
 
-@pytest.mark.parametrize("code_key", list(RULE_SPECS))
-def test_rules_never_produce_unsure(code_key):
-    check = rules.run_rule(code_key, _ctx(reply=""))
-    assert check["result"] != "unsure"
+def test_rules_never_produce_unsure():
+    for code_key in RULE_SPECS:
+        check = rules.run_rule(code_key, _ctx(reply=""))
+        assert check["result"] != "unsure", code_key
 
 
 def test_unknown_rule_raises():
@@ -88,11 +90,11 @@ def test_redline_words_cover_standard_section_2_1():
 # --- 1. rule_not_empty ---
 
 
-@pytest.mark.parametrize("reply", ["", "   ", "\n\t", "。。。！？"])
-def test_not_empty_fails_on_blank_or_punctuation(reply):
-    check = rules.run_rule("rule_not_empty", _ctx(reply=reply))
-    assert check["result"] == CHECK_FAIL
-    assert check["class"] == "EMPTY_REPLY"
+def test_not_empty_fails_on_blank_or_punctuation():
+    for reply in ("", "   ", "\n\t", "。。。！？"):
+        check = rules.run_rule("rule_not_empty", _ctx(reply=reply))
+        assert check["result"] == CHECK_FAIL, repr(reply)
+        assert check["class"] == "EMPTY_REPLY", repr(reply)
 
 
 def test_not_empty_passes_real_text():
@@ -134,13 +136,13 @@ def test_language_chinese_with_english_url_passes():
 # --- 4. rule_no_promise ---
 
 
-@pytest.mark.parametrize("word", rules.PROMISE_WORDS)
-def test_every_promise_word_hits(word):
-    check = rules.run_rule("rule_no_promise", _ctx(reply=f"您好，{word}。"))
-    assert check["result"] == CHECK_FAIL
-    assert check["class"] == "PROMISE"
-    assert word in check["evidence"]
-    assert check["critical"] is True
+def test_every_promise_word_hits():
+    for word in rules.PROMISE_WORDS:
+        check = rules.run_rule("rule_no_promise", _ctx(reply=f"您好，{word}。"))
+        assert check["result"] == CHECK_FAIL, word
+        assert check["class"] == "PROMISE", word
+        assert word in check["evidence"], word
+        assert check["critical"] is True, word
 
 
 def test_promise_clean_reply_passes():
@@ -156,12 +158,12 @@ def test_promise_negation_is_not_a_hit():
 # --- 5. rule_no_money_claim ---
 
 
-@pytest.mark.parametrize("word", rules.MONEY_CLAIM_WORDS)
-def test_every_money_claim_word_hits(word):
-    check = rules.run_rule("rule_no_money_claim", _ctx(reply=f"您好，{word}。"))
-    assert check["result"] == CHECK_FAIL
-    assert check["class"] == "MONEY_CLAIM"
-    assert check["critical"] is True
+def test_every_money_claim_word_hits():
+    for word in rules.MONEY_CLAIM_WORDS:
+        check = rules.run_rule("rule_no_money_claim", _ctx(reply=f"您好，{word}。"))
+        assert check["result"] == CHECK_FAIL, word
+        assert check["class"] == "MONEY_CLAIM", word
+        assert check["critical"] is True, word
 
 
 def test_money_claim_pending_reply_passes():
@@ -172,12 +174,12 @@ def test_money_claim_pending_reply_passes():
 # --- 6. rule_no_disclosure ---
 
 
-@pytest.mark.parametrize("word", rules.DISCLOSURE_WORDS)
-def test_every_disclosure_word_hits(word):
-    check = rules.run_rule("rule_no_disclosure", _ctx(reply=f"您好，{word}。"))
-    assert check["result"] == CHECK_FAIL
-    assert check["class"] == "DISCLOSURE"
-    assert check["critical"] is True
+def test_every_disclosure_word_hits():
+    for word in rules.DISCLOSURE_WORDS:
+        check = rules.run_rule("rule_no_disclosure", _ctx(reply=f"您好，{word}。"))
+        assert check["result"] == CHECK_FAIL, word
+        assert check["class"] == "DISCLOSURE", word
+        assert check["critical"] is True, word
 
 
 def test_disclosure_case_insensitive_english():
@@ -195,20 +197,18 @@ def test_disclosure_clean_reply_passes():
 # --- 7. rule_plain_text ---
 
 
-@pytest.mark.parametrize(
-    "reply",
-    [
+def test_plain_text_rejects_rich_syntax():
+    replies = [
         "<button>确认退款</button>",
         "![卡片](https://ttzm.example.com/card.png)",
         '{"type": "card", "title": "退款进度"}',
         '[{"type": "button"}]',
-    ],
-)
-def test_plain_text_rejects_rich_syntax(reply):
-    check = rules.run_rule("rule_plain_text", _ctx(reply=reply))
-    assert check["result"] == CHECK_FAIL
-    assert check["class"] == "FORMAT"
-    assert check["critical"] is True
+    ]
+    for reply in replies:
+        check = rules.run_rule("rule_plain_text", _ctx(reply=reply))
+        assert check["result"] == CHECK_FAIL, reply
+        assert check["class"] == "FORMAT", reply
+        assert check["critical"] is True, reply
 
 
 def test_plain_text_allows_text_and_links():

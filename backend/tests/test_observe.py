@@ -27,7 +27,7 @@ BASE_TIME = datetime(2026, 11, 1, 10, 0, 0)
 # --- 通用工具 ---
 
 
-def _auth(client, employee_no, password="demo1234"):
+def _auth(client, employee_no, password="showcase1234"):
     """登录取令牌；observe 的接口只放行 agent / supervisor。"""
     response = client.post(
         "/api/auth/login", json={"employee_no": employee_no, "password": password}
@@ -668,7 +668,7 @@ def test_observe_requires_agent_or_supervisor(client, db):
     customer = User(
         email="customer@test.local",
         employee_no="1000003",
-        password_hash=hash_password("demo1234"),
+        password_hash=hash_password("showcase1234"),
         name="顾客甲",
         role="customer",
         status="online",

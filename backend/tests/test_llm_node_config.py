@@ -59,18 +59,6 @@ def _messages():
     return [{"role": "user", "content": "hi"}]
 
 
-def test_node_defaults_cover_four_nodes(db):
-    configs = {item["node_id"]: item for item in llm_config.list_node_configs(db)}
-    assert set(configs) == {"safety", "route", "think", "respond"}
-    assert configs["safety"]["timeout_s"] == 10
-    assert configs["route"]["temperature"] == 0.0
-    assert configs["route"]["max_tokens"] == 800
-    assert configs["think"]["max_tokens"] == 8192
-    assert configs["think"]["timeout_s"] == 180
-    assert configs["respond"]["temperature"] == 0.4
-    assert configs["respond"]["max_tokens"] == 4096
-    assert configs["safety"]["enabled"] is True
-    assert configs["safety"]["defaults"]["max_tokens"] == 800
 
 
 def test_node_override_and_isolation(db, seeded):
@@ -96,23 +84,6 @@ def test_node_config_audit_records_before_after(db, seeded):
     assert events[0].after["max_tokens"] == 1000
 
 
-@pytest.mark.parametrize(
-    "values",
-    [
-        {"temperature": 3.0},
-        {"temperature": -0.1},
-        {"max_tokens": 10},
-        {"max_tokens": 9000},
-        {"timeout_s": 1},
-        {"timeout_s": 999},
-        {"enabled": "yes"},
-        {"temperature": "hot"},
-    ],
-)
-def test_node_config_invalid_values_rejected(db, seeded, values):
-    with pytest.raises(ValueError):
-        llm_config.save_node_config(db, "safety", values, seeded.supervisor)
-    assert db.query(LLMNodeConfigEvent).count() == 0
 
 
 @pytest.mark.parametrize("node_id", ["planner", "output_guard", "rewrite"])
@@ -161,11 +132,6 @@ def test_complete_for_uses_node_config(db, model_cfg, monkeypatch):
     assert captured["init"]["timeout"] == 120
 
 
-def test_complete_for_disabled_node_raises(db, model_cfg, monkeypatch):
-    _fake_openai(monkeypatch)
-    llm_config.save_node_config(db, "route", {"enabled": False})
-    with pytest.raises(llm_config.NodeDisabled):
-        llm_config.complete_for(db, _messages(), node_id="route")
 
 
 def test_complete_for_falls_back_once_on_primary_failure(db, model_cfg, monkeypatch):

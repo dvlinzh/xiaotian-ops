@@ -25,8 +25,10 @@ from app.services import conversations as svc
 from app.services.rules import quote_refund
 from app.services.tickets import create_ticket, transition_ticket
 
+pytestmark = pytest.mark.key
 
-def _auth(client, employee_no, password="demo1234"):
+
+def _auth(client, employee_no, password="showcase1234"):
     response = client.post(
         "/api/auth/login", json={"employee_no": employee_no, "password": password}
     )
@@ -88,7 +90,7 @@ def test_conversation_permissions(client, db, seeded):
     other = User(
         email="agent2@test.local",
         employee_no="1000002",
-        password_hash=hash_password("demo1234"),
+        password_hash=hash_password("showcase1234"),
         name="小陈",
         role="agent",
         status="online",
@@ -114,7 +116,7 @@ def test_conversation_permissions(client, db, seeded):
     customer = User(
         email="customer@test.local",
         employee_no="1000003",
-        password_hash=hash_password("demo1234"),
+        password_hash=hash_password("showcase1234"),
         name="顾客",
         role="customer",
         status="online",
@@ -186,7 +188,7 @@ def test_reassign_syncs_ordinary_ticket_but_keeps_escalated(client, db, seeded):
     other = User(
         email="agent2@test.local",
         employee_no="1000002",
-        password_hash=hash_password("demo1234"),
+        password_hash=hash_password("showcase1234"),
         name="小陈",
         role="agent",
         status="online",
@@ -322,7 +324,7 @@ def test_reopen_resets_all_persisted_graph_state(db, seeded):
 def test_conversation_transitions_reject_stale_snapshots(db, seeded):
     other = User(
         email="agent-stale@test.local",
-        password_hash=hash_password("demo1234"),
+        password_hash=hash_password("showcase1234"),
         name="小赵",
         role="agent",
         status="online",
@@ -378,35 +380,6 @@ def test_conversation_transitions_reject_stale_snapshots(db, seeded):
     db.rollback()
 
 
-@pytest.mark.skip(reason="旧图/旧工具契约已下线；订单查询由 test_core_nodes 与 test_order_query_flow 覆盖")
-def test_handback_allows_escalated_ticket(client, db, seeded):
-    session, ticket = _session_with_ticket(db, seeded)
-    session.handling_mode = "human"
-    ticket.status = "escalated"
-    db.commit()
-    headers = _auth(client, "1000000")
-
-    response = client.post(
-        f"/api/conversations/{session.session_id}/handback", headers=headers
-    )
-    assert response.status_code == 200, response.text
-    assert response.json()["handling_mode"] == "ai"
-    db.expire_all()
-    assert db.get(Ticket, ticket.id).status == "escalated"
-    session = db.get(ChatSession, "S-conv-1")
-    assert session.state["escalated_handback"] is True
-
-    later = run_chat(db, session.session_id, "我要人工")
-    assert later["handling_mode"] == "ai"
-    assert later["handoff"] is False
-    assert "记下" in later["reply"]
-    db.expire_all()
-    assert (
-        db.query(Ticket)
-        .filter(Ticket.session_id == session.session_id)
-        .count()
-        == 1
-    )
 
 
 def test_waiting_overdue_is_reported_in_list_and_summary(client, db, seeded):
@@ -490,7 +463,7 @@ def test_reopen_reassigns_to_an_online_agent(db, seeded):
     old_owner.status = "offline"
     other = User(
         email="agent-reopen@test.local",
-        password_hash=hash_password("demo1234"),
+        password_hash=hash_password("showcase1234"),
         name="小陈",
         role="agent",
         status="online",
@@ -508,7 +481,7 @@ def test_reopen_reassigns_to_an_online_agent(db, seeded):
 def test_new_conversations_are_load_balanced_by_open_sessions(db, seeded):
     other = User(
         email="agent-balance@test.local",
-        password_hash=hash_password("demo1234"),
+        password_hash=hash_password("showcase1234"),
         name="小李",
         role="agent",
         status="online",
@@ -527,7 +500,7 @@ def test_agent_can_claim_unassigned_conversation(client, db, seeded):
     other = User(
         email="agent-claim@test.local",
         employee_no="1000004",
-        password_hash=hash_password("demo1234"),
+        password_hash=hash_password("showcase1234"),
         name="小王",
         role="agent",
         status="online",
@@ -621,29 +594,6 @@ def test_chat_human_mode_stores_message_without_bot_reply(db, seeded):
     assert [row.role for row in rows] == ["user"]
 
 
-@pytest.mark.skip(reason="旧图/旧工具契约已下线；订单查询由 test_core_nodes 与 test_order_query_flow 覆盖")
-def test_handoff_sets_waiting_human(db, seeded, monkeypatch):
-    def fake_chat_completion(db, messages, temperature=0.2, response_format=None):
-        return json.dumps(
-            {
-                "intent": "complaint",
-                "phone": "13800008821",
-                "order_no": "8821",
-                "reason": "service",
-                "wants_human": True,
-                "emotion": "angry",
-            },
-            ensure_ascii=False,
-        )
-
-    monkeypatch.setattr("app.agent.graph.chat_completion", fake_chat_completion)
-    result = run_chat(db, "S-handoff", "我要投诉")
-    assert result["handoff"] is True
-    assert result["handling_mode"] == "waiting_human"
-    db.expire_all()
-    session = db.get(ChatSession, "S-handoff")
-    assert session.handling_mode == "waiting_human"
-    assert session.waiting_since is not None
 
 
 def test_summary_supervisor_only(client, db, seeded):
@@ -881,7 +831,7 @@ def test_conversation_actions_are_mirrored_to_ticket_audit(client, db, seeded):
     session, ticket = _session_with_ticket(db, seeded, "S-audit-mirror")
     other = User(
         email="agent-audit@test.local",
-        password_hash=hash_password("demo1234"),
+        password_hash=hash_password("showcase1234"),
         name="小陈",
         role="agent",
         status="online",
@@ -1086,117 +1036,14 @@ def test_conversation_list_relation_queries_do_not_scale_with_rows(db, seeded):
     assert many_rows == few_rows
 
 
-@pytest.mark.skip(reason="旧图/旧工具契约已下线；订单查询由 test_core_nodes 与 test_order_query_flow 覆盖")
-def test_pending_human_request_survives_contact_details(db, seeded):
-    first = run_chat(db, None, "我要人工")
-    session_id = first["session_id"]
-    assert first["handling_mode"] == "ai"
-    db.expire_all()
-    session = db.get(ChatSession, session_id)
-    assert session.state["pending_human_request"]
-
-    partial = run_chat(db, session_id, "13800008821")
-    assert partial["handling_mode"] == "ai"
-    assert partial["ticket_id"] is None
-    db.expire_all()
-    assert db.get(ChatSession, session_id).state["pending_human_request"]
-
-    second = run_chat(db, session_id, "13800008821，订单 8821")
-    assert second["handling_mode"] == "waiting_human"
-    assert second["handoff"] is True
-    db.expire_all()
-    ticket = (
-        db.query(Ticket)
-        .filter(Ticket.session_id == session_id)
-        .order_by(Ticket.id.desc())
-        .first()
-    )
-    assert ticket.status == "escalated"
-    assert "conversation_handoff" in {event.action for event in ticket.events}
 
 
-@pytest.mark.skip(reason="旧图/旧工具契约已下线；订单查询由 test_core_nodes 与 test_order_query_flow 覆盖")
-def test_pending_human_request_can_be_withdrawn(db, seeded):
-    first = run_chat(db, None, "我要人工")
-    session_id = first["session_id"]
-    second = run_chat(db, session_id, "算了，不用人工了")
-    assert second["ticket_id"] is None
-    assert second["handling_mode"] == "ai"
-    db.expire_all()
-    assert "pending_human_request" not in db.get(ChatSession, session_id).state
-    assert db.query(Ticket).filter(Ticket.session_id == session_id).count() == 0
 
 
-@pytest.mark.skip(reason="旧图/旧工具契约已下线；订单查询由 test_core_nodes 与 test_order_query_flow 覆盖")
-def test_pending_human_request_releases_unrelated_turn(db, seeded):
-    first = run_chat(db, None, "我要人工")
-    session_id = first["session_id"]
-    second = run_chat(db, session_id, "我还想问退款")
-    assert second["ticket_id"] is None
-    assert second["handoff"] is False
-    db.expire_all()
-    assert "pending_human_request" not in db.get(ChatSession, session_id).state
-    assert db.query(Ticket).filter(Ticket.session_id == session_id).count() == 0
 
 
-@pytest.mark.skip(reason="旧图/旧工具契约已下线；订单查询由 test_core_nodes 与 test_order_query_flow 覆盖")
-def test_repeated_ambiguity_keeps_pending_human_request(db, seeded, monkeypatch):
-    from app.agent.llm import ModelNotConfigured
-
-    def no_model(*args, **kwargs):
-        raise ModelNotConfigured("test")
-
-    monkeypatch.setattr("app.agent.graph.chat_completion", no_model)
-    first = run_chat(db, None, "你好")
-    session_id = first["session_id"]
-    run_chat(db, session_id, "我想问问")
-    third = run_chat(db, session_id, "就是那个")
-    assert third["handling_mode"] == "ai"
-    db.expire_all()
-    assert db.get(ChatSession, session_id).state["pending_human_request"]
-
-    handoff = run_chat(db, session_id, "13900008790，订单 8790")
-    assert handoff["handling_mode"] == "waiting_human"
-    assert handoff["handoff"] is True
 
 
-@pytest.mark.skip(reason="旧图/旧工具契约已下线；订单查询由 test_core_nodes 与 test_order_query_flow 覆盖")
-def test_evidence_ticket_hands_off_before_upload(
-    client, db, seeded, tmp_path, monkeypatch
-):
-    from app.config import settings
-    from app.models import ConversationMessage
-
-    monkeypatch.setattr(settings, "evidence_dir", tmp_path / "evidence")
-    result = run_chat(db, None, "孩子发烧了，手机 13700008764，订单 8764")
-    session_id = result["session_id"]
-    assert result["ticket_status"] == "evidence_needed"
-    assert result["handling_mode"] == "waiting_human"
-    before = (
-        db.query(ConversationMessage)
-        .filter(
-            ConversationMessage.session_id == session_id,
-            ConversationMessage.role == "bot",
-        )
-        .count()
-    )
-
-    upload = client.post(
-        f"/api/chat/{session_id}/evidence",
-        headers=_auth(client, "1000000"),
-        files={"file": ("record.png", b"\x89PNG\r\n", "image/png")},
-    )
-    assert upload.status_code == 200, upload.text
-    assert upload.json()["reply"] == ""
-    after = (
-        db.query(ConversationMessage)
-        .filter(
-            ConversationMessage.session_id == session_id,
-            ConversationMessage.role == "bot",
-        )
-        .count()
-    )
-    assert after == before
 
 
 def test_conversation_number_retries_unique_conflict(db, seeded, monkeypatch):

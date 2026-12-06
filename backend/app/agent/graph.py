@@ -180,7 +180,7 @@ def run_chat(
     ``reuse_last_message`` 用于「重试这一轮」：不新增顾客消息，直接拿最后一条
     顾客消息重跑，回复照常落库。
     """
-    del force_loop  # 保留形参兼容（demo/runner 仍会传），新链单一路径。
+    del force_loop  # 保留形参兼容（showcase/runner 仍会传），新链单一路径。
     session_id = session_id or f"S-{uuid.uuid4().hex[:10]}"
     session = db.get(ChatSession, session_id)
     if session is None:

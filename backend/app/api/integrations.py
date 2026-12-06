@@ -48,7 +48,7 @@ REQUIRED: dict[str, list[tuple[str, str]]] = {
 
 CHANNEL_NAMES = {"feishu": "飞书", "wecom": "企业微信"}
 
-DEMO_CONFIG: dict[str, dict] = {
+SHOWCASE_CONFIG: dict[str, dict] = {
     "feishu": {
         "app_id": "cli_a8f3c2d91b0e4f7a",
         "app_secret": "fa8c19d4b7e24a6c9d31",
@@ -71,7 +71,7 @@ DEMO_CONFIG: dict[str, dict] = {
     },
 }
 
-DEMO_LOGS: dict[str, list[tuple[int, str, str, str, str, int]]] = {
+SHOWCASE_LOGS: dict[str, list[tuple[int, str, str, str, str, int]]] = {
     "wecom": [
         (3, "in", "/api/open/wecom/kf", "顾客消息 · 会话 #8821", "success", 96),
         (12, "out", "/cgi-bin/kf/send_msg", "取件码通知 · 顾客王**", "success", 138),
@@ -134,7 +134,7 @@ def _ensure(db: Session) -> None:
                     key=key,
                     name=name,
                     status="connected",
-                    config=DEMO_CONFIG[key],
+                    config=SHOWCASE_CONFIG[key],
                     last_test_at=utcnow() - timedelta(hours=6),
                     last_test_ok=True,
                     last_test_detail={"mode": "offline_check", "checked": len(REQUIRED[key])},
@@ -144,7 +144,7 @@ def _ensure(db: Session) -> None:
         db.flush()
     if not db.query(IntegrationCallLog).first():
         now = utcnow()
-        for key, rows in DEMO_LOGS.items():
+        for key, rows in SHOWCASE_LOGS.items():
             for minutes, direction, endpoint, trigger, outcome, cost in rows:
                 db.add(
                     IntegrationCallLog(

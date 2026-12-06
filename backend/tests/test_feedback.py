@@ -12,7 +12,7 @@ def test_feedback_submit_and_developer_flow(client, db, seeded):
     developer = User(
         employee_no="9000001",
         email="developer@test.local",
-        password_hash=hash_password("demo1234"),
+        password_hash=hash_password("showcase1234"),
         name="开发者",
         role="developer",
         status="online",

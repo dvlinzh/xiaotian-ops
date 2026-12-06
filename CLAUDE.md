@@ -2,7 +2,7 @@
 
 ## 项目
 
-本地宝「天天周末」客服 chatbot 仓库，项目本身就是作品（作品属性是展示方式，不是产品目标）。覆盖售前推荐、行程建议、查单、改期、退款申请与投诉转人工；退款是链路最完整的一条。bot 核验订单、金额与政策，生成退款申请工单，客服在工作台确认后手动退款。实现阶段（真实全栈 demo），React + FastAPI v1 已验收；后续改动先同步设计文档与 OpenSpec。产品目标与能力矩阵见 `docs/design-intent.md`；阶段范围不改变目标。
+本地宝「天天周末」客服 chatbot 仓库，项目本身就是作品（作品属性是展示方式，不是产品目标）。覆盖售前推荐、行程建议、查单、改期、退款申请与投诉转人工；退款是链路最完整的一条。bot 核验订单、金额与政策，生成退款申请工单，客服在工作台确认后手动退款。实现阶段（真实全栈 showcase），React + FastAPI v1 已验收；后续改动先同步设计文档与 OpenSpec。产品目标与能力矩阵见 `docs/design-intent.md`；阶段范围不改变目标。
 
 ## 目录
 
@@ -15,7 +15,7 @@
 - `docs/design-intent.md`：产品目标与能力矩阵（阶段范围不改变目标）
 - `docs/observe.md`：历史会话模块说明（线上会话回溯；问题归因在会话问题诊断）
 - `docs/eval-scoring-standard.md`：评测判分标准（v2.1 · 2026-12-03，规则断言 + LLM 裁判；评估器 = 指标 + 一段提示词 + 单一 verdict，维度字段已下架）
-- `docs/demo-script-3min.md`：3 分钟演示脚本（四个演示场景）
+- `docs/showcase-script-3min.md`：3 分钟演示脚本（四个演示场景）
 - `docs/后台信息架构.md`：当前后台页面地图（四组 21 页）
 - `docs/runtime-execution-steps.md`：运行时执行步骤（新主链分步整理）
 - `docs/requirements.md`：需求说明

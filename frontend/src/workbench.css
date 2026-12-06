@@ -1791,7 +1791,7 @@
 .od-record-main { color: var(--c-ink-2); line-height: 1.5; }
 .od-record-note { grid-column: 2; font-size: var(--fs-12); color: var(--c-ink-4); }
 .od-empty { margin: 0; font-size: var(--fs-13); color: var(--c-ink-4); }
-.od-demo { margin: 0; font-size: var(--fs-12); color: var(--c-ink-4); }
+.od-showcase { margin: 0; font-size: var(--fs-12); color: var(--c-ink-4); }
 
 /* ---------- 窄屏 ---------- */
 @media (max-width: 1440px) {

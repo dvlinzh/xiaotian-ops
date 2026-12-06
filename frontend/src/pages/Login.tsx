@@ -14,7 +14,7 @@ const ROLE_LABELS: Record<string, string> = {
 };
 
 type QuickAccount = { employee_no: string; name: string; role: string };
-type DemoAccount = QuickAccount & { phone?: string | null };
+type ShowcaseAccount = QuickAccount & { phone?: string | null };
 
 const RECENT_KEY = "ttzm_recent_logins";
 
@@ -52,8 +52,8 @@ export default function Login() {
   const [quickBusy, setQuickBusy] = useState("");
 
   const [recent, setRecent] = useState<QuickAccount[]>([]);
-  const [demo, setDemo] = useState<DemoAccount[]>([]);
-  const [demoEnabled, setDemoEnabled] = useState(false);
+  const [showcase, setShowcase] = useState<ShowcaseAccount[]>([]);
+  const [showcaseEnabled, setShowcaseEnabled] = useState(false);
 
   const [countdown, setCountdown] = useState(0);
   const [devCode, setDevCode] = useState("");
@@ -69,10 +69,10 @@ export default function Login() {
   useEffect(() => {
     setRecent(readRecent());
     api
-      .demoAccounts()
+      .showcaseAccounts()
       .then((result) => {
-        setDemoEnabled(result.enabled);
-        setDemo(result.accounts);
+        setShowcaseEnabled(result.enabled);
+        setShowcase(result.accounts);
       })
       .catch(() => {
         // 名单拿不到就不显示演示账号，不挡路
@@ -416,15 +416,15 @@ export default function Login() {
               )}
             </div>
 
-            {demoEnabled && demo.length > 0 ? (
-              <div className="quick-demo">
-                <div className="quick-demo__title">演示账号</div>
-                <div className="quick-demo__grid">
-                  {demo.map((item) => (
+            {showcaseEnabled && showcase.length > 0 ? (
+              <div className="quick-showcase">
+                <div className="quick-showcase__title">演示账号</div>
+                <div className="quick-showcase__grid">
+                  {showcase.map((item) => (
                     <button
                       key={item.employee_no}
                       type="button"
-                      className="quick-demo__btn"
+                      className="quick-showcase__btn"
                       disabled={Boolean(quickBusy)}
                       onClick={() => void quickEnter(item.employee_no)}
                     >

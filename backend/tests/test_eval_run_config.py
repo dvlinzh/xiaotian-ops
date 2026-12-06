@@ -35,7 +35,7 @@ def agent_user(db):
     user = User(
         email="developer@test.local",
         employee_no="1000009",
-        password_hash=hash_password("demo1234"),
+        password_hash=hash_password("showcase1234"),
         name="开发者",
         role="developer",
         status="online",
@@ -49,7 +49,7 @@ def agent_user(db):
 @pytest.fixture()
 def auth(client, agent_user):
     response = client.post(
-        "/api/auth/login", json={"employee_no": "1000009", "password": "demo1234"}
+        "/api/auth/login", json={"employee_no": "1000009", "password": "showcase1234"}
     )
     assert response.status_code == 200, response.text
     return {"Authorization": f"Bearer {response.json()['access_token']}"}

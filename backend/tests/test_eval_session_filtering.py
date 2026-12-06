@@ -28,7 +28,7 @@ EVAL_SESSION_2 = "EVAL-abc123def1"
 NORMAL_SESSION = "S-normal-1"
 
 
-def _auth(client, employee_no, password="demo1234"):
+def _auth(client, employee_no, password="showcase1234"):
     response = client.post(
         "/api/auth/login", json={"employee_no": employee_no, "password": password}
     )
@@ -83,7 +83,7 @@ def _make_ticket(db, seeded, *, session_id, order=None, rule=None):
 def _elsewhere_agent(db, seeded, *, assigned_at):
     other = User(
         email="agent2@test.local",
-        password_hash=hash_password("demo1234"),
+        password_hash=hash_password("showcase1234"),
         name="小陈",
         role="agent",
         status="online",

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 
@@ -20,6 +21,9 @@ from app.models import (
 from app.security import hash_password
 from app.permissions import defaults_for
 
+# bcrypt 很贵：同一份测试密码只算一次，所有用例复用。
+TEST_PASSWORD_HASH = hash_password("showcase1234")
+
 
 @pytest.fixture()
 def deterministic_replies(monkeypatch):
@@ -29,13 +33,27 @@ def deterministic_replies(monkeypatch):
     monkeypatch.setattr(settings, "reply_policy_v2", False)
 
 
-@pytest.fixture()
-def db(tmp_path):
+@pytest.fixture(scope="session")
+def db_template(tmp_path_factory):
+    """建一次空表结构，每个用例复制一份，避免反复 create_all。"""
+    path = tmp_path_factory.mktemp("db-template") / "test.db"
     engine = create_engine(
-        f"sqlite:///{(tmp_path / 'test.db').as_posix()}",
+        f"sqlite:///{path.as_posix()}",
         connect_args={"check_same_thread": False},
     )
     Base.metadata.create_all(bind=engine)
+    engine.dispose()
+    return path
+
+
+@pytest.fixture()
+def db(tmp_path, db_template):
+    db_path = tmp_path / "test.db"
+    shutil.copyfile(db_template, db_path)
+    engine = create_engine(
+        f"sqlite:///{db_path.as_posix()}",
+        connect_args={"check_same_thread": False},
+    )
     TestingSession = sessionmaker(
         bind=engine, autoflush=False, expire_on_commit=False
     )
@@ -66,11 +84,21 @@ def client(db):
 
 
 @pytest.fixture()
+def agent_headers(client, seeded):
+    response = client.post(
+        "/api/auth/login",
+        json={"employee_no": "1000000", "password": "showcase1234"},
+    )
+    assert response.status_code == 200, response.text
+    return {"Authorization": f"Bearer {response.json()['access_token']}"}
+
+
+@pytest.fixture()
 def seeded(db):
     agent = User(
         email="agent@test.local",
         employee_no="1000000",
-        password_hash=hash_password("demo1234"),
+        password_hash=TEST_PASSWORD_HASH,
         name="小周",
         role="agent",
         status="online",
@@ -79,7 +107,7 @@ def seeded(db):
     supervisor = User(
         email="supervisor@test.local",
         employee_no="1000001",
-        password_hash=hash_password("demo1234"),
+        password_hash=TEST_PASSWORD_HASH,
         name="林主管",
         role="supervisor",
         status="online",

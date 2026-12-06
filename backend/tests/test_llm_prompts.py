@@ -34,7 +34,7 @@ def client(db):
         app.dependency_overrides.clear()
 
 
-def _auth(client, employee_no, password="demo1234"):
+def _auth(client, employee_no, password="showcase1234"):
     response = client.post(
         "/api/auth/login", json={"employee_no": employee_no, "password": password}
     )

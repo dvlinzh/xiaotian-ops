@@ -78,8 +78,8 @@ function Shell({ children, bare = false }: { children: ReactNode; bare?: boolean
       <header className="topbar">
         <div className="brand">
           <span className="brand-mark">天天周末</span>
-          <span className="brand-sub">退款工作台</span>
-          <span className="demo-tag">演示数据</span>
+          <span className="brand-sub">客服工作台</span>
+          <span className="showcase-tag">演示数据</span>
         </div>
         <nav className="topnav">
           <Link className={location.pathname.startsWith("/workbench") ? "active" : ""} to="/workbench">

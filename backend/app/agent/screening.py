@@ -63,7 +63,7 @@ def wordlist_screen(message: str) -> list[dict]:
 
 def hash_message(message: str) -> str:
     """HMAC-SHA256，不留原文（Eng Review：短消息无盐哈希可被字典反推，用服务端密钥）。"""
-    key = os.getenv("SCREENING_HASH_KEY", "ttzm-demo-screening-key")
+    key = os.getenv("SCREENING_HASH_KEY", "ttzm-showcase-screening-key")
     return hmac.new(key.encode("utf-8"), message.encode("utf-8"), hashlib.sha256).hexdigest()
 
 

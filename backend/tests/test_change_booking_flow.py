@@ -20,6 +20,8 @@ from app.agent.graph import run_chat
 from app.models import ConversationFact, ConversationTask, Order, PlatformRule, Ticket
 from tests.test_core_nodes import _think, _understanding
 
+pytestmark = pytest.mark.key
+
 SAFE_PASS = '{"category": "pass", "confidence": 0.9, "reason": "正常咨询"}'
 ROUTE_SLOW = (
     '{"route": "slow", "confidence": 0.95, "reason": "需要读后台处理换票咨询", '

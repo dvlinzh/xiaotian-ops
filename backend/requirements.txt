@@ -10,6 +10,8 @@ langgraph
 python-multipart
 pyyaml
 pytest
+pytest-timeout
+pytest-xdist
 httpx
 pymupdf
 python-docx

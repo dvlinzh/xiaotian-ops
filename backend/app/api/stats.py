@@ -127,7 +127,7 @@ def _require(user: User, roles: tuple[str, ...]) -> None:
         raise HTTPException(status_code=403, detail="当前账号看不到这个看板")
 
 
-DEMO_PREVIEWS = [
+SHOWCASE_PREVIEWS = [
     "门票退改怎么算手续费",
     "订单还能改期吗",
     "发票怎么开",
@@ -146,7 +146,7 @@ DEMO_PREVIEWS = [
 ]
 
 # 一天里各小时大致进来多少通，合计 182 通
-DEMO_HOUR_PLAN = [
+SHOWCASE_HOUR_PLAN = [
     (6, 1), (7, 2),
     (8, 5), (9, 8), (10, 10), (11, 9), (12, 4), (13, 3),
     (14, 8), (15, 9), (16, 9), (17, 7), (18, 5),
@@ -154,7 +154,7 @@ DEMO_HOUR_PLAN = [
 ]
 
 # 每个小时的回话压力：1.0 是平时，越大越慢
-DEMO_PRESSURE = {
+SHOWCASE_PRESSURE = {
     0: 7.0, 1: 7.0, 2: 7.0, 3: 7.0, 4: 7.0, 5: 7.0, 6: 5.0, 7: 2.2,
     8: 1.0, 9: 1.1, 10: 1.9, 11: 1.8, 12: 2.8, 13: 2.5,
     14: 1.1, 15: 1.5, 16: 1.2, 17: 1.0, 18: 2.4,
@@ -162,7 +162,7 @@ DEMO_PRESSURE = {
 }
 
 
-def _demo_items() -> list[dict]:
+def _showcase_items() -> list[dict]:
     """演示用的一整天会话，只在接口里拼进去，不写库、不动统计。
 
     响应时间按大多数客服团队的真实形状造：七成几分钟内回，
@@ -181,7 +181,7 @@ def _demo_items() -> list[dict]:
 
     items = []
     index = 0
-    for hour, count in DEMO_HOUR_PLAN:
+    for hour, count in SHOWCASE_HOUR_PLAN:
         for step in range(count):
             if index >= len(statuses):
                 break
@@ -190,7 +190,7 @@ def _demo_items() -> list[dict]:
 
             # 首响是对数正态的长尾，再叠这个点所在小时的忙闲
             base = min(900.0, max(6.0, rnd.lognormvariate(3.2, 0.95)))
-            pressure = DEMO_PRESSURE.get(hour, 1.0)
+            pressure = SHOWCASE_PRESSURE.get(hour, 1.0)
             first = int(base * pressure)
 
             if status == "ai":
@@ -206,7 +206,7 @@ def _demo_items() -> list[dict]:
 
             items.append(
                 {
-                    "id": f"DEMO-{index + 1:03d}",
+                    "id": f"SHOWCASE-{index + 1:03d}",
                     "hour": hour_value,
                     "date": "演示",
                     "confidence": None,
@@ -217,9 +217,9 @@ def _demo_items() -> list[dict]:
                     "wait_sec": 0,
                     "messages": messages,
                     "owner": rnd.choice(["周雅", "王浩然", "李婷"]),
-                    "preview": DEMO_PREVIEWS[index % len(DEMO_PREVIEWS)],
+                    "preview": SHOWCASE_PREVIEWS[index % len(SHOWCASE_PREVIEWS)],
                     "detail": index % 5 == 0,
-                    "demo": True,
+                    "showcase": True,
                 }
             )
             index += 1
@@ -228,7 +228,7 @@ def _demo_items() -> list[dict]:
 
 @router.get("/map")
 def stats_map(
-    demo: int = Query(1),
+    showcase: int = Query(1),
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
@@ -342,13 +342,13 @@ def stats_map(
             }
         )
 
-    demo_count = 0
-    if demo:
-        extra = _demo_items()
+    showcase_count = 0
+    if showcase:
+        extra = _showcase_items()
         if user.role == "agent":
             # 客服只看自己名下那部分，主管和开发者才看全团队
             extra = [item for item in extra if item["owner"] == user.name]
-        demo_count = len(extra)
+        showcase_count = len(extra)
         items.extend(extra)
         items.sort(key=lambda item: item["hour"])
         for item in extra:
@@ -366,7 +366,7 @@ def stats_map(
         "hourly": hourly,
         "top_duration": top_duration,
         "has_confidence": len(conf),
-        "demo_count": demo_count,
+        "showcase_count": showcase_count,
     }
 
 
@@ -733,7 +733,7 @@ def _mask_phone(text: str) -> str:
     return re.sub(r"1[3-9]\d{9}", lambda m: m.group()[:3] + "****" + m.group()[-4:], text)
 
 
-def _demo_bad_cases() -> list[dict]:
+def _showcase_bad_cases() -> list[dict]:
     """演示用的 bad case，只在接口里拼，不写库。"""
     rnd = random.Random(20261130)
     items = []
@@ -752,7 +752,7 @@ def _demo_bad_cases() -> list[dict]:
                 "wait_sec": wait,
                 "owner": owner,
                 "mode": "human" if wait or kind in ("handoff", "too_many_turns") else "ai",
-                "demo": True,
+                "showcase": True,
             }
         )
     return items
@@ -847,12 +847,12 @@ def stats_bad_cases(
                 "wait_sec": wait,
                 "owner": owners.get(row.owner_id),
                 "mode": row.handling_mode or "ai",
-                "demo": False,
+                "showcase": False,
             }
         )
 
-    demo_items = _demo_bad_cases()
-    items.extend(demo_items)
+    showcase_items = _showcase_bad_cases()
+    items.extend(showcase_items)
 
     counts = {"all": len(items)}
     for key, _label in BAD_KINDS:
@@ -866,7 +866,7 @@ def stats_bad_cases(
     return {
         "kinds": [{"key": key, "label": label} for key, label in BAD_KINDS],
         "counts": counts,
-        "demo_count": len(demo_items),
+        "showcase_count": len(showcase_items),
         "items": items[:limit],
     }
 

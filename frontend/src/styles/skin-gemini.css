@@ -76,17 +76,17 @@ html[data-skin="gemini"] .login-page .quick-row:hover {
   background: var(--c-surface-3);
 }
 
-html[data-skin="gemini"] .login-page .quick-demo {
+html[data-skin="gemini"] .login-page .quick-showcase {
   border-top-style: solid;
   border-top-color: var(--c-line-soft);
 }
 
-html[data-skin="gemini"] .login-page .quick-demo__btn {
+html[data-skin="gemini"] .login-page .quick-showcase__btn {
   border-color: transparent;
   background: var(--c-surface-2);
 }
 
-html[data-skin="gemini"] .login-page .quick-demo__btn:hover:not(:disabled) {
+html[data-skin="gemini"] .login-page .quick-showcase__btn:hover:not(:disabled) {
   border-color: transparent;
   background: var(--c-surface-3);
   color: var(--c-ink);

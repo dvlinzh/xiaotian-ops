@@ -13,10 +13,10 @@ import type {
   ConversationRulesRunResult,
   ConversationOrder,
   ConversationSummary,
-  DemoRecording,
-  DemoScenario,
-  DemoState,
-  DemoStepResult,
+  ShowcaseRecording,
+  ShowcaseScenario,
+  ShowcaseState,
+  ShowcaseStepResult,
   DiagnosisAgent,
   DiagnosisTicketDetail,
   DiagnosisTicketList,
@@ -251,11 +251,11 @@ export const api = {
   },
 
   /** 登录页的快捷登录名单：预置账号，不含密码 */
-  demoAccounts(): Promise<{
+  showcaseAccounts(): Promise<{
     enabled: boolean;
     accounts: { employee_no: string; name: string; role: string; phone?: string | null }[];
   }> {
-    return request("/auth/demo-accounts");
+    return request("/auth/showcase-accounts");
   },
 
   /** 看板：客服本人 */
@@ -1258,38 +1258,38 @@ export const api = {
     });
   },
 
-  demoScenarios(): Promise<{ scenarios: DemoScenario[] }> {
-    return request("/demo/scenarios");
+  showcaseScenarios(): Promise<{ scenarios: ShowcaseScenario[] }> {
+    return request("/showcase/scenarios");
   },
 
-  demoRecording(
+  showcaseRecording(
     scenarioId: string,
-  ): Promise<{ scenario: DemoScenario; recording: DemoRecording }> {
-    return request(`/demo/scenarios/${encodeURIComponent(scenarioId)}/recording`);
+  ): Promise<{ scenario: ShowcaseScenario; recording: ShowcaseRecording }> {
+    return request(`/showcase/scenarios/${encodeURIComponent(scenarioId)}/recording`);
   },
 
-  resetDemoScenario(
+  resetShowcaseScenario(
     scenarioId: string,
-  ): Promise<{ session_id: string; scenario: DemoScenario }> {
-    return request(`/demo/scenarios/${encodeURIComponent(scenarioId)}/reset`, {
+  ): Promise<{ session_id: string; scenario: ShowcaseScenario }> {
+    return request(`/showcase/scenarios/${encodeURIComponent(scenarioId)}/reset`, {
       method: "POST",
     });
   },
 
-  runDemoStep(
+  runShowcaseStep(
     scenarioId: string,
     sessionId: string,
     index: number,
-  ): Promise<DemoStepResult> {
-    return request(`/demo/scenarios/${encodeURIComponent(scenarioId)}/step`, {
+  ): Promise<ShowcaseStepResult> {
+    return request(`/showcase/scenarios/${encodeURIComponent(scenarioId)}/step`, {
       method: "POST",
       body: JSON.stringify({ session_id: sessionId, index }),
     });
   },
 
-  demoState(scenarioId: string, sessionId: string): Promise<DemoState> {
+  showcaseState(scenarioId: string, sessionId: string): Promise<ShowcaseState> {
     return request(
-      `/demo/scenarios/${encodeURIComponent(scenarioId)}/state?session_id=${encodeURIComponent(sessionId)}`,
+      `/showcase/scenarios/${encodeURIComponent(scenarioId)}/state?session_id=${encodeURIComponent(sessionId)}`,
     );
   },
 

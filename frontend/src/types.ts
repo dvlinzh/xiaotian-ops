@@ -408,7 +408,7 @@ export interface Ticket {
   events: TicketEvent[];
   supplements: Supplement[];
   /** 前端造的示范工单，不进数据库 */
-  demo?: boolean;
+  showcase?: boolean;
 }
 
 export interface ChatResult {
@@ -571,7 +571,7 @@ export interface BehaviorSettings {
 
 export type BehaviorSettingsIn = BehaviorSettings;
 
-export interface DemoScenarioTurn {
+export interface ShowcaseScenarioTurn {
   message: string;
   expect_tools: string[];
   expect_handoff: boolean | null;
@@ -585,25 +585,25 @@ export interface DemoScenarioTurn {
   workbench_events: string[];
 }
 
-export interface DemoScenario {
+export interface ShowcaseScenario {
   id: string;
   title: string;
   category: string;
   category_label: string;
   goal: string;
   seed: string;
-  turns: DemoScenarioTurn[];
+  turns: ShowcaseScenarioTurn[];
   workbench: string[];
   final_assertions: string[];
 }
 
-export interface DemoCheck {
+export interface ShowcaseCheck {
   name: string;
   ok: boolean;
   detail: string;
 }
 
-export interface DemoEvent {
+export interface ShowcaseEvent {
   id: number;
   type: string;
   task_id: number | null;
@@ -615,7 +615,7 @@ export interface DemoEvent {
   created_at: string;
 }
 
-export interface DemoTask {
+export interface ShowcaseTask {
   id?: number;
   sop?: string | null;
   status?: string;
@@ -625,20 +625,20 @@ export interface DemoTask {
   pending_question?: Record<string, unknown>;
 }
 
-export interface DemoFact {
+export interface ShowcaseFact {
   key: string;
   value: unknown;
   source_type: string;
   source_ref: string;
 }
 
-export interface DemoState {
+export interface ShowcaseState {
   session_id: string;
   handling_mode: string;
   messages: { id: number; role: string; content: string }[];
-  task: DemoTask;
-  facts: DemoFact[];
-  events: DemoEvent[];
+  task: ShowcaseTask;
+  facts: ShowcaseFact[];
+  events: ShowcaseEvent[];
   workbench: {
     stage: string;
     status: string;
@@ -646,12 +646,12 @@ export interface DemoState {
   };
 }
 
-export interface DemoStepResult extends DemoState {
+export interface ShowcaseStepResult extends ShowcaseState {
   index: number;
   message: string;
   reply: string;
   handoff: boolean;
-  checks: DemoCheck[];
+  checks: ShowcaseCheck[];
   ok: boolean;
   done: boolean;
   turn: { message: string; expect_tools: string[]; workbench_events: string[] };
@@ -659,18 +659,18 @@ export interface DemoStepResult extends DemoState {
 }
 
 /** 预录回放的一步：沿用演示结果，多一个真实耗时。 */
-export interface DemoRecordedTurn extends DemoStepResult {
+export interface ShowcaseRecordedTurn extends ShowcaseStepResult {
   duration_ms: number;
 }
 
 /** 正式跑一遍后录下来的完整场景。 */
-export interface DemoRecording {
+export interface ShowcaseRecording {
   scenario_id: string;
   recorded_at: string;
-  turns: DemoRecordedTurn[];
+  turns: ShowcaseRecordedTurn[];
 }
 
-/* ---------- 调试面板（demo-debug-console） ---------- */
+/* ---------- 调试面板（showcase-debug-console） ---------- */
 
 export interface DebugNodeStep {
   name: string;

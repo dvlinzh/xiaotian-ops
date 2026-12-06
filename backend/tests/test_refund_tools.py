@@ -662,7 +662,7 @@ def test_extract_evidence_model_error_is_not_customer_retry(db, refund_session, 
 
 
 def test_upload_stages_evidence_before_ticket(
-    client, db, seeded, refund_session, tmp_path, monkeypatch
+    client, db, seeded, refund_session, tmp_path, monkeypatch, agent_headers
 ):
     monkeypatch.setattr(app_settings, "evidence_dir", tmp_path / "evidence")
     task = _make_task(db)
@@ -676,6 +676,7 @@ def test_upload_stages_evidence_before_ticket(
     response = client.post(
         f"/api/chat/{SESSION}/evidence",
         files={"file": ("record.png", b"\x89PNG\r\n\x1a\n" + b"4" * 16, "image/png")},
+        headers=agent_headers,
     )
 
     assert response.status_code == 200, response.text
@@ -703,7 +704,7 @@ def test_upload_stages_evidence_before_ticket(
 
 
 def test_upload_blurry_returns_retry_required(
-    client, db, seeded, refund_session, tmp_path, monkeypatch
+    client, db, seeded, refund_session, tmp_path, monkeypatch, agent_headers
 ):
     monkeypatch.setattr(app_settings, "evidence_dir", tmp_path / "evidence")
     task = _make_task(db)
@@ -717,6 +718,7 @@ def test_upload_blurry_returns_retry_required(
     response = client.post(
         f"/api/chat/{SESSION}/evidence",
         files={"file": ("blur.png", b"\x89PNG\r\n\x1a\n" + b"5" * 16, "image/png")},
+        headers=agent_headers,
     )
 
     assert response.status_code == 200, response.text
@@ -740,7 +742,7 @@ def test_upload_blurry_returns_retry_required(
 
 
 def test_upload_accepts_pdf(
-    client, db, seeded, refund_session, tmp_path, monkeypatch
+    client, db, seeded, refund_session, tmp_path, monkeypatch, agent_headers
 ):
     monkeypatch.setattr(app_settings, "evidence_dir", tmp_path / "evidence")
     _make_task(db)
@@ -754,6 +756,7 @@ def test_upload_accepts_pdf(
     response = client.post(
         f"/api/chat/{SESSION}/evidence",
         files={"file": ("record.pdf", b"%PDF-1.4 test", "application/pdf")},
+        headers=agent_headers,
     )
 
     assert response.status_code == 200, response.text
@@ -763,13 +766,14 @@ def test_upload_accepts_pdf(
     assert body["evidence_text"] == "病假条 2026-10-02"
 
 
-def test_upload_rejects_unsupported_type(client, db, seeded, refund_session):
+def test_upload_rejects_unsupported_type(client, db, seeded, refund_session, agent_headers):
     _make_task(db)
     db.commit()
 
     response = client.post(
         f"/api/chat/{SESSION}/evidence",
         files={"file": ("notes.txt", b"plain text", "text/plain")},
+        headers=agent_headers,
     )
 
     assert response.status_code == 400

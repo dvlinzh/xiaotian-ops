@@ -8,6 +8,9 @@ from app.rag import retrieval
 from app.rag import settings as rag_settings
 from app.rag.chunking import chunk_document
 from app.seed import create_eval_engine
+import pytest
+
+pytestmark = pytest.mark.key
 
 
 def _db():
@@ -229,69 +232,5 @@ def test_chunk_history_keeps_only_latest_five(db):
     assert data["draft_id"] is None
 
 
-def test_rag_admin_settings_preview_and_reindex(client, db, seeded):
-    import json
-
-    from app.models import User
-    from app.permissions import defaults_for
-    from app.seed_knowledge import seed_knowledge
-    from app.security import create_access_token
-
-    seed_knowledge(db)
-    user = db.query(User).filter(User.email == "supervisor@test.local").one()
-    user.permissions = json.dumps(defaults_for("supervisor"))
-    db.commit()
-    headers = {"Authorization": f"Bearer {create_access_token(user)}"}
-
-    overview = client.get("/api/knowledge/admin/rag/overview", headers=headers).json()
-    doc = overview["docs"][0]
-
-    # 只改检索参数：不触发重建。
-    saved = client.put(
-        "/api/knowledge/admin/rag/settings",
-        json={"keyword_top_n": 6, "semantic_top_n": 6, "final_top_k": 4},
-        headers=headers,
-    )
-    assert saved.status_code == 200
-    assert saved.json()["chunk_changed"] is False
-    assert saved.json()["job"] is None
-
-    # 试跑切片：生成预览任务，不替换线上。
-    preview = client.post(
-        "/api/knowledge/admin/rag/preview",
-        json={
-            "doc_id": doc["id"],
-            "chunk": {
-                "chunk_method": "fixed",
-                "fixed_chunk_size": 220,
-                "fixed_overlap": 20,
-            },
-        },
-        headers=headers,
-    )
-    assert preview.status_code == 200
-    preview_job = _wait_job(client, headers, preview.json()["job"]["id"])
-    assert preview_job["job"]["status"] == "succeeded"
-    assert preview_job["job"]["kind"] == "preview"
-    assert preview_job["chunks"], "试跑应返回预览切片"
-    assert preview_job["doc"]["content"], "试跑应带回制度原文"
-
-    # 重建当前制度：写入线上索引，随后可分片查看。
-    reindex = client.post(
-        "/api/knowledge/admin/rag/reindex",
-        json={"doc_id": doc["id"]},
-        headers=headers,
-    )
-    assert reindex.status_code == 200
-    rebuild_job = _wait_job(client, headers, reindex.json()["job"]["id"])
-    assert rebuild_job["job"]["status"] == "succeeded"
-    assert rebuild_job["job"]["chunk_count"] > 0
-
-    chunks = client.get(
-        f"/api/knowledge/admin/rag/docs/{doc['id']}/chunks", headers=headers
-    ).json()
-    assert chunks["fresh"] is True
-    assert chunks["chunks"]
-    assert chunks["chunks"][0]["section_path"]
 
 

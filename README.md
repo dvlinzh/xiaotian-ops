@@ -1,138 +1,156 @@
-# 本地宝客服 Chatbot · 多场景客服 Agent
+# 本地宝小天客服 Ops
 
-目标：像正常客服一样接住场景库里的售前、售后与通用服务诉求——能查的查、能问的问、能办的办，办不了的把情况整理清楚交给人工。当前实现是覆盖售前推荐、查单、改期引导、退款申请与投诉转人工的全栈 demo；退款是其中链路最完整的一条，但不是全部。产品目标与完整的 P/A/G 目标能力矩阵见 `docs/design-intent.md`。
+面向本地生活客服场景的全栈智能体工作台。Electron 负责桌面外壳与窗口生命周期，React 负责界面，FastAPI + LangGraph 负责对话、订单、退款、知识库与评测。默认租户是「天天周末」，产品名是「本地宝小天客服 Ops」。
 
-评测已迁回产品：运营工作空间的 Dataset / Studio / Evaluator，接口前缀 `/api/eval`；历史会话在客服工作空间。兄弟仓库 `../ttzmchatbot-eval` 是上一代的 YAML 跑批形态，保留作参考，不再与产品同步。
+> 当前库内是演示数据，页面上已有「演示数据」标识；没有额外增加新的示例数据，也没有把演示数据包装成真实经营数据。
 
-## 能力矩阵
+## 一眼看项目
 
-以下为当前阶段已实现或已定义的能力摘要，不是产品目标；阶段范围不改变 `docs/design-intent.md` 中的目标。
+![工作台](docs/screenshots/03-workbench.png)
 
-| 场景       | 顾客诉求        | bot 做什么                               | 何时转人工           |
-| -------- | ----------- | ------------------------------------- | --------------- |
-| 售前 P2    | 哪里好玩、有什么推荐  | 确认城市、人数、日期、时长、预算、偏好；给 2–3 个候选、理由与产品链接 | 团队定制、明确要人       |
-| 行程 P3    | 周末怎么安排、路线规划 | 确认六项需求（另含天气/室内外）；给候选、一天时间轴、预算档与链接     | 团队定制、包车包场、供应商资源 |
-| 查单 A1/A2 | 订单状态、退款进度   | 核对订单与状态，说明下一步                         | 信息不一致、查不到       |
-| 改期 A5    | 改到另一天       | 查退款规则与新票余位，按「退旧买新」给入口                 | 要代办、差价、转让、规则外  |
-| 退款 A4    | 去不了、想退票     | 查订单与规则，报价、确认、生成退款申请、收材料               | 规则外、材料异常、争议     |
-| 投诉 A7    | 投诉、要求人工     | 共情、整理上下文、生成交接摘要                       | 全部转人工           |
+工作台把会话队列、顾客聊天、订单侧栏和 AI 执行轨迹放在同一屏，客服可以直接接管、回复和交还。
 
-退款不执行资金操作：bot 只生成申请工单，客服在工作台逐张确认后手动退款。
+| 看板 | 订单 |
+| --- | --- |
+| ![看板](docs/screenshots/02-dashboard.png) | ![订单](docs/screenshots/05-orders.png) |
+
+| 评测集 | 知识库管理 |
+| --- | --- |
+| ![评测集](docs/screenshots/07-evalset.png) | ![知识库](docs/screenshots/09-knowledge.png) |
+
+| 排班管理 | 模型配置 |
+| --- | --- |
+| ![排班](docs/screenshots/11-shift.png) | ![模型](docs/screenshots/10-model.png) |
+
+顾客会话端与问题诊断：
+
+| 顾客端 | 会话诊断 |
+| --- | --- |
+| ![顾客端](docs/screenshots/04-customer.png) | ![诊断](docs/screenshots/08-diagnosis.png) |
+
+权限管理：
+
+![权限管理](docs/screenshots/12-permissions.png)
+
+登录页与历史会话：
+
+![登录](docs/screenshots/01-login.png)
+
+![历史会话](docs/screenshots/06-sessions.png)
+
+## 这个项目解决什么
+
+客服场景不是「会聊天」就够了，真正的工作流要同时处理：
+
+- **售前**：按城市、人数、日期、预算和偏好给出候选与理由。
+- **查单与退款**：核对订单、出行时间、退款规则和可退金额，生成申请工单；资金动作仍由人工确认。
+- **改期**：按「退旧买新」说明风险与入口，不替顾客做资金操作。
+- **投诉与转人工**：整理上下文、生成交接摘要，交给人工继续。
+- **运营与质检**：历史会话、问题诊断、评测集、评估器、模型配置、知识库、排班和权限。
+- **过程可解释**：每轮显示节点时间线、工具调用、事实本、任务本和校验结果，方便排查。
+
+## Electron 外壳
+
+项目没有套 Electron 默认骨架：
+
+- `electron/main.cjs` 使用无边框窗口，React 里的 `.adp-titlebar` 就是拖拽区。
+- 右侧最小化 / 最大化 / 关闭按钮通过 `preload.cjs` 暴露的 `window.desktop` 调用主进程，不在页面里直接碰 Node。
+- 生产构建通过自定义 `app://` 协议加载 `frontend/dist`，并把 `/api` 反向代理到本机 Python 后端；开发模式加载 Vite，继续走 Vite 代理。
+- 后端由 Electron 启动和回收；生产包默认把 SQLite 放到用户数据目录，开发模式使用 `backend/data/app.db`。
+- 品牌图标只作为应用启动图标（桌面 / 开始菜单 / 任务栏）使用，不进入页面布局；页面视觉仍沿用原有网页端设计。
+
+窗口按钮只有在 Electron 环境才渲染；浏览器里打开同一套前端不会出现这组按钮。
 
 ## 快速启动
 
-### 后端
+### 1. 准备 Python 后端
 
-```bash
-cd backend
+在项目根目录：
+
+```powershell
 python -m venv .venv
-.venv/Scripts/activate
-pip install -r requirements.txt
-uvicorn app.main:app --reload --port 8000
+.\.venv\Scripts\Activate.ps1
+pip install -r backend\requirements.txt
 ```
 
-首次启动会自动建 SQLite 数据库并写入示例数据。重建示例数据（会清空现有数据）：
+### 2. 安装前端与 Electron 依赖
 
-```bash
-cd backend
-python -m app.seed --force
-```
-
-### 前端
-
-```bash
-cd frontend
+```powershell
 npm install
+```
+
+`npm install` 会安装 Electron / electron-builder，并通过 `postinstall` 安装 `frontend` 的依赖。
+
+### 3. 开发模式
+
+```powershell
 npm run dev
 ```
 
-打开 `http://localhost:5173`。前端开发端口通过 Vite 代理把 `/api` 转发到后端 `8000`。
+它会先启动 Vite（`127.0.0.1:5173`），再启动 Electron；关闭 Electron 会一起收掉 Vite。
 
-- 顾客聊天：无需登录，直接进入；右上角「演示」在会话页左侧弹出「订单查询全流程」「退款办理流程」「换票引导（退旧买新）」「售前推荐（深圳/广州）」四个多轮场景，台词按真实顾客口吻写，逐句发送。订单查询覆盖查单、退款金额与到账、改期、入园、退款进度；退款办理覆盖报价、确认、建单、查进度与撤回；换票引导覆盖「先买新再退旧」与风险说明；售前推荐覆盖缺城市只问一个、候选对比、预算、换城市、不代订与团队转人工。
-- 客服工作台：`http://localhost:5173/login`（登录后进入 `/workbench`）。
-- 管理后台：`http://localhost:5173/login`，需登录；登录后进入 `/admin`，默认落在工作台。
-  - 侧栏四组：看板 / 客服工作空间 / 管理工作空间 / 运营工作空间。客服工作空间：顾客端、工作台、值班安排、知识库、订单、历史会话、会话问题诊断；管理工作空间：知识库管理、员工管理、排班管理、权限管理；运营工作空间：Dataset、Studio、Evaluator、LLM 节点、资源与工具、开发者后台（检索调试 / 切片管理）、会话规则管理、信号规则、操作审计。
-  - 页面标「演示数据」的按标识理解；没有标识的以真实接口为准。
-- 演示账号：工号 `1000000` 开发者、`1000001` 主管、`1000002` 客服，统一密码 `1123456`；支持工号或手机号登录。
-- 模型设置：开发者登录后在「设置」页配置 provider、Base URL、模型名与 API Key，可点「测试连接」。
+### 4. 生产构建后启动
 
-也可以一条命令起产品前后端：
-
-```bash
-python scripts/dev_product.py
+```powershell
+npm run start
 ```
 
-### 评测（在产品后台内）
+先构建 `frontend/dist`，再由 Electron 通过 `app://` 加载。
 
-评测已迁回产品，接口前缀 `/api/eval`：
+### 5. 打 Windows 安装包
 
-- **评测集（Dataset）**：一条用例就是一条 Example，带输入（历史 + 本轮消息）与期望（应做、应回复、硬边界、风险期望、必用/禁用能力、参考答案）。点「运行」会真跑一遍 agent，再用已配置的裁判模型按期望判分；没配模型返回 503，不伪造分数。运行记录落在 `eval_case_runs`。
-- **Studio / Evaluator**：Studio 管评测实验与跑批，Evaluator 管评估器定义与预览；都接真实接口，没配裁判模型时按接口返回 503，不伪造分数。
-- **历史会话** 是回溯那半条链：读线上真实会话与每轮轨迹，按关键词/日期查记录；漏网会话可以手动补进「会话问题诊断」，也可以直接转成评测用例；问题归因在「会话问题诊断」，不再提供评审台标注。
-
-默认模型是 DeepSeek（读取 `DEEPSEEK_API_KEY` 或 `LLM_API_KEY`，也可在设置页覆盖）。未配置 Key 时，确定性流程仍可运行，正常回复回落到带事实的最小句。
-
-### Jev 判断模型（上一代配置，产品内未启用）
-
-`JUDGE_ENABLED` 与 `JEV_*` 环境变量仍在 `backend/app/config.py` 里（ADR-003 的摘要复核），但产品代码现在没有调用它们：工单上的 `judge_status` 只展示不参与批准门禁，评测集页的裁判用的是已配置的对话模型。兄弟仓库里的跑批仍按 Jev 那套走。
-
-### 对话过程面板（常驻）
-
-顾客对话页固定两栏：左边聊天、右边过程展示，不依赖演示模式：
-
-- **常驻显示**：普通对话和演示都显示；桌面默认展开（420px，独立滚动），窄屏变抽屉，可手动收起为「过程」浮标，不影响输入区。
-- **面板内容**：节点时间线与耗时；`think` 决策、`plan`、`ask_intent`、`reply_intent`；工具调用与结果；`verify` 通过/打回；任务本、事实本、审计事件；模型输入/原始输出（折叠）。
-- **演示额外项**：只有演示模式才显示脚本每步断言 expected/actual，普通对话只看过程。
-- **复制/下载**：面板右上可复制或下载当前轮轨迹 JSON。
-- 轨迹只保留最近 10 轮，手机号打码、密钥字段抹除；需要关闭采集时后端用 `DEBUG_CONSOLE=0` 启动。
-
-## 架构
-
-- **单一主链**：`safety → route → think ⇄ act → verify → respond`，另有追问与 `handoff` 出口。`think + act` 组成 ReAct 循环：think 每步先理解顾客意图、维护本轮计划与观察，再决定调一个工具/追问/回复/转人工；act 只执行一步并写事实；观察回传后 think 判断完成度，够了才进 verify。本阶段实现三个 SOP：「订单查询」「退款办理」与「售前推荐」：询问类只读回答（退款/改期规则、金额、到账、使用信息、退款进度），退款办理与撤回走 `refund_apply`，售前按城市/预算/人群从产品库推荐候选（只读、不代订）；改期按「退旧买新」引导，开票、联系人变更与投诉仍转人工。
-- **本轮运行状态**：`understanding`、`plan`、`observations`、`ready_to_reply` 随图 state 走，只用于本轮推理与调试轨迹，不写任务本；任务本记录 SOP/阶段/槽位与 `pending_question`；事实跨任务复用，任务结束后保留。
-- **模型优先、事实固定**：订单号、状态、出行时间、金额与产品信息逐字来自工具与事实本；模型只组织措辞，不编造事实、不做承诺；模型失败回落最小事实句。
-- **展示白名单**：分基础（订单号、状态、下单/出行时间、产品名、实付金额、数量、姓名）、使用（产品类型、说明、票面价、链接、入园方式、预约要求）、政策（退款/改期规则原文、金额、到账/退回方式）、进度（退款状态、更新时间；申请编号内部，不展示）与文档五组；手机号、证件号、申请编号、产品/规则内部 id 一律不展示。
-- **文本检查待补**：`output_guard` 暂未接入，`verify` 只核事实层；文本层（泄露、报价、承诺）检查留待后续变更。
-- **会话生命周期**：`ai / waiting_human / human / silent / closed`。最后外发后 30 分钟无回复进入静默；顾客回流先回 AI 并接着上次进度；待接管与认领超时、交还、关闭结论都有审计。
-- **人工边界**：bot 不执行资金动作；工单由客服确认后手动退款；投诉与团队定制直接整理上下文交人工。
-
-## 验证
-
-```bash
-# 后端测试
-cd backend
-pytest
-
-# 前端类型检查与构建
-cd frontend
-npm run build
-
-# 发版前评测门禁（上一代评测机仓库内运行；未校准 judge 默认阻断）
-cd ../ttzmchatbot-eval/backend
-python scripts/eval_gate.py
+```powershell
+npm run dist
 ```
 
-评测集页的跑批在产品内完成：每条用例用独立临时会话跑真实 agent，判分由已配置的裁判模型给出，结果落在产品库的 `eval_case_runs`；不写业务表，跑完清掉临时会话。
+输出在 `release/`。安装包内的 Electron 会带前端和 `backend` 源码，但 **Python 运行时和依赖不打进安装包**；目标机器仍需可用的 Python 环境，或后续用 PyInstaller 把后端打成独立可执行文件。这是当前版本的明确边界，不把「Electron 壳」说成「完全免安装的绿色包」。
 
 ## 目录
 
-- `backend/`：FastAPI、SQLAlchemy/SQLite、LangGraph Agent（单一新主链，当前支持订单查询、退款办理与售前推荐）、模型设置、pytest
-- `frontend/`：React + Vite + TypeScript（顾客聊天、工作台、设置、产品页）
-- `../ttzmchatbot-eval/`：上一代评测机（独立仓库：YAML 测试集、白盒跑批、规则 + Jev + 人工评审、CLI 门禁）；评测已迁回产品后台，这里只作参考
-- `docs/runtime-execution-steps.md`：新主链运行时步骤
-- `docs/ticket-schema.md`：工单字段与状态机
-- `docs/evidence/`：脱敏真实素材，不提交、不发布
-- 设计规范见 `DESIGN.md`，后台页面地图见 `docs/后台信息架构.md`；架构决策在 `docs/adr/`，变更规格在 `openspec/`。历史方案已清理，不再保留。
-- `scripts/`：启动脚本与场景 xlsx 构建脚本
+```text
+electron/
+  main.cjs        # 无边框窗口、app:// 协议、后端启动/回收、窗口 IPC
+  preload.cjs     # 只暴露窗口控制 API
+  dev.cjs         # Vite + Electron 开发启动器
+frontend/         # React + Vite + TypeScript
+backend/          # FastAPI + SQLAlchemy/SQLite + LangGraph
+knowledge/        # 制度与产品知识
+docs/screenshots/ # 项目截图
+scripts/          # 图标生成、截图、开发辅助
+```
 
-## 数据与安全
+## 主要页面
 
-- 所有订单、客户、工单均为示例数据，标注「示例数据 · 记忆重建」；不接真实企业微信、支付或退款接口。
-- 退款是模拟执行：工单记录 `SIM-*` 执行引用与审计事件，资金操作由客服手动确认。
-- 材料文件落盘到 `backend/data/evidence/`，下载需要客服或主管登录；该目录与数据库不提交。
-- API Key 用 Fernet 加密存储，接口只返回末四位，不写日志。
-- 对话历史接口在 v1 不加凭证，仅用于本地演示，已列入已知风险。
+- `/login`：工号 / 手机号 / 快捷登录。
+- `/admin/dashboard`：看板。
+- `/admin/workbench`：客服工作台，含会话队列、聊天、订单和过程面板。
+- `/admin/customer`：顾客会话端。
+- `/admin/orders`：订单列表与详情。
+- `/admin/observe`：历史会话。
+- `/admin/diagnosis`：会话问题诊断。
+- `/admin/developer/evalset`：评测集与评估器。
+- `/admin/knowledge-admin`：知识库管理。
+- `/admin/shift-schedule`：排班管理。
+- `/admin/developer/model`：模型配置（仅开发者）。
 
-## 状态
+## 测试
 
-v1 退款链路已实现并验收；v1.1 完成评测机独立、节点扩展与规格缺口修复。主链已按归档变更 `openspec/changes/archive/2026-10-31-agent-rebuild-order-query/` 重写，此后依次落地订单查询、退款办理、换票引导（退旧买新）与售前推荐；行程、开票、联系人变更与投诉等其余场景仍转人工。当前阶段范围不代表产品目标，目标见 `docs/design-intent.md`。数据库、材料目录、`.env` 不提交；交付物按 OpenSpec change 勾选。
+```powershell
+cd backend
+..\.venv\Scripts\python.exe -m pytest -m key -q
+```
+
+日常改动用 `key` 关键集；合并前再跑全量：
+
+```powershell
+..\.venv\Scripts\python.exe -m pytest -m "" -q
+```
+
+`pytest.ini` 已启用超时和并行；关键集覆盖核心对话、退款、改期、售前、订单、会话、权限和评测集接口。当前全量基线：**733 passed / 1 skipped，约 48 秒**（16 逻辑核，10 个 worker）。
+
+## 当前边界
+
+- 演示数据不是生产数据；真实接入需要替换账号、订单、知识库和模型 Key。
+- 退款只生成申请工单，不执行资金操作。
+- 安装包暂不内置 Python；跨机器分发前需要补齐运行时。
+- 部分运营页面仍以本地 SQLite 为主，未接公司统一账号、工单和消息网关。

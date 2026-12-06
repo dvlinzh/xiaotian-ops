@@ -2,8 +2,8 @@
 import { useEffect, useMemo, useState } from "react";
 
 import { PERMISSION_AUDIT } from "../data/permissions";
-import { DEMO_ENDPOINTS } from "../demo";
-import DemoNotice from "../components/DemoNotice";
+import { SHOWCASE_ENDPOINTS } from "../showcase";
+import ShowcaseNotice from "../components/ShowcaseNotice";
 import {
   LIST_PAGE_SIZE,
   ListClear,
@@ -57,7 +57,7 @@ export default function PermissionAudit() {
         <h1 className="adm-page-title">操作审计</h1>
       </header>
 
-      <DemoNotice text={`审计接口 ${DEMO_ENDPOINTS.audit} 待接入；当前展示的是样例记录，不是线上日志。`} />
+      <ShowcaseNotice text={`审计接口 ${SHOWCASE_ENDPOINTS.audit} 待接入；当前展示的是样例记录，不是线上日志。`} />
 
       <ListPanel label="操作审计">
         <ListToolbar

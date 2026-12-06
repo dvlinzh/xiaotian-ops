@@ -281,7 +281,7 @@
 /* ---------- 快捷登录 ---------- */
 
 .quick-list__title,
-.quick-demo__title {
+.quick-showcase__title {
   margin-bottom: 8px;
   font-size: 12px;
   color: var(--muted);
@@ -392,19 +392,19 @@
   color: var(--muted);
 }
 
-.quick-demo {
+.quick-showcase {
   margin: 4px 0 16px;
   padding-top: 14px;
   border-top: 1px dashed var(--border);
 }
 
-.quick-demo__grid {
+.quick-showcase__grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
 }
 
-.quick-demo__btn {
+.quick-showcase__btn {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -423,17 +423,17 @@
   white-space: nowrap;
 }
 
-.quick-demo__btn small {
+.quick-showcase__btn small {
   font-size: 10px;
   color: var(--muted);
 }
 
-.quick-demo__btn:hover:not(:disabled) {
+.quick-showcase__btn:hover:not(:disabled) {
   border-color: var(--accent);
   color: var(--accent);
 }
 
-.quick-demo__btn:disabled {
+.quick-showcase__btn:disabled {
   opacity: 0.55;
   cursor: default;
 }
@@ -461,7 +461,7 @@
     padding: 22px 18px;
   }
 
-  .quick-demo__grid {
+  .quick-showcase__grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }

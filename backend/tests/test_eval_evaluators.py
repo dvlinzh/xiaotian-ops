@@ -72,7 +72,7 @@ def _code_payload(**overrides) -> dict:
         "name": "不承诺结果",
         "description": "命中承诺红线词即不通过",
         "type": "code",
-        "feedback_key": "eval_demo_no_promise",
+        "feedback_key": "eval_showcase_no_promise",
         "code_key": "rule_no_promise",
     }
     payload.update(overrides)
@@ -84,7 +84,7 @@ def _judge_payload(**overrides) -> dict:
         "name": "需求匹配裁判",
         "description": "判断应做的动作是否做到",
         "type": "llm_judge",
-        "feedback_key": "eval_demo_task_completion",
+        "feedback_key": "eval_showcase_task_completion",
         "dimension": "task_completion",
         "rubric": "逐条判断。",
         "criteria": [
@@ -185,7 +185,7 @@ def test_create_code_evaluator(client, supervisor_headers, datasets):
     assert evaluator["criteria"] == []
     assert evaluator["version"] == 1
     assert evaluator["enabled"] is True
-    assert evaluator["feedback_key"] == "eval_demo_no_promise"
+    assert evaluator["feedback_key"] == "eval_showcase_no_promise"
     assert evaluator["creator"] == "林主管"
     # 挂载概念已删：输出里不再有 bindings。
     assert "bindings" not in evaluator
@@ -256,10 +256,10 @@ def test_create_feedback_key_allows_chinese_and_arbitrary(client, supervisor_hea
     second = _create(
         client,
         supervisor_headers,
-        _code_payload(name="另一个", feedback_key="demo_key", code_key="rule_not_empty"),
+        _code_payload(name="另一个", feedback_key="showcase_key", code_key="rule_not_empty"),
     )
     assert first["feedback_key"] == "退款完整性"
-    assert second["feedback_key"] == "demo_key"
+    assert second["feedback_key"] == "showcase_key"
 
 
 def test_create_duplicate_feedback_key_conflict(client, supervisor_headers, datasets):
@@ -341,7 +341,7 @@ def test_patch_feedback_key_duplicate_conflict(client, supervisor_headers, datas
     other = _create(
         client,
         supervisor_headers,
-        _code_payload(feedback_key="eval_demo_other", code_key="rule_not_empty"),
+        _code_payload(feedback_key="eval_showcase_other", code_key="rule_not_empty"),
     )
     response = client.patch(
         f"/api/eval/evaluators/{other['id']}",
@@ -423,7 +423,7 @@ def test_preview_code_rule(client, supervisor_headers, db, datasets):
         supervisor_headers,
         _code_payload(
             name="不声称资金已执行",
-            feedback_key="eval_demo_money",
+            feedback_key="eval_showcase_money",
             code_key="rule_no_money_claim",
         ),
     )
@@ -451,7 +451,7 @@ def test_preview_with_case_id_reads_expected(client, supervisor_headers, db, dat
         supervisor_headers,
         _code_payload(
             name="必用工具已调用",
-            feedback_key="eval_demo_tool_used",
+            feedback_key="eval_showcase_tool_used",
             code_key="rule_tool_used",
         ),
     )

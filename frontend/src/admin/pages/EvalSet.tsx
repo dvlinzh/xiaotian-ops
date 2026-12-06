@@ -111,6 +111,7 @@ export default function EvalSet({
         error: err instanceof Error ? err.message : "读取评测集失败",
       }));
     } finally {
+      setLoad((prev) => ({ ...prev, loading: false }));
       setDatasetsReady(true);
     }
   }, [loadFlagCounts]);

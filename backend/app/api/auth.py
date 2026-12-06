@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from ..db import get_db
-from ..demo_accounts import QUICK_LOGIN_ACCOUNTS
+from ..showcase_accounts import QUICK_LOGIN_ACCOUNTS
 from ..models import User
 from ..schemas import (
     LoginRequest,
@@ -59,18 +59,18 @@ def _record_failure(employee_no: str) -> None:
 
 
 def _quick_login_enabled() -> bool:
-    return os.getenv("DEMO_QUICK_LOGIN", "1") != "0"
+    return os.getenv("SHOWCASE_QUICK_LOGIN", "1") != "0"
 
 
 # 手机验证码：没接短信网关，码存在进程内存，5 分钟有效、最多试 5 次。
-# DEMO_SMS_CODE=0 时不把码回给页面（真接网关后这样用）。
+# SHOWCASE_SMS_CODE=0 时不把码回给页面（真接网关后这样用）。
 _SMS_CODES: dict[str, tuple[str, datetime, int]] = {}
 _SMS_TTL = timedelta(minutes=5)
 _SMS_MAX_TRIES = 5
 
 
 def _sms_dev_mode() -> bool:
-    return os.getenv("DEMO_SMS_CODE", "1") != "0"
+    return os.getenv("SHOWCASE_SMS_CODE", "1") != "0"
 
 
 def _sign_in(user: User, db: Session) -> TokenResponse:
@@ -100,8 +100,8 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)):
     return _sign_in(user, db)
 
 
-@router.get("/demo-accounts")
-def demo_accounts():
+@router.get("/showcase-accounts")
+def showcase_accounts():
     """演示账号名单：登录页底部列出，也用于说明手机号。"""
     return {
         "enabled": _quick_login_enabled(),

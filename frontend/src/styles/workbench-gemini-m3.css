@@ -255,7 +255,7 @@ html[data-skin="gemini"] .admin-shell.admin-pro .adp-wincontrols__btn {
   border-radius: var(--shape-full);
   background: transparent;
   color: var(--m3-c-hero-label);
-  cursor: default;
+  cursor: pointer;
   transition: background-color .12s ease, color .12s ease;
 }
 html[data-skin="gemini"] .admin-shell.admin-pro .adp-wincontrols__btn:hover {

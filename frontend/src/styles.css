@@ -384,7 +384,7 @@ label {
   font-size: 13px;
 }
 
-.demo-tag {
+.showcase-tag {
   font-size: 11px;
   color: var(--muted);
   border: 1px dashed var(--border-strong);
@@ -471,7 +471,7 @@ label {
   flex-direction: column;
 }
 
-.customer-head .demo-button {
+.customer-head .showcase-button {
   padding: 4px 14px;
   font-size: 13px;
 }

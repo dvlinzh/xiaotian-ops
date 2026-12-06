@@ -30,7 +30,7 @@ const THIS_YEAR = NOW.getFullYear();
 const THIS_MONTH = NOW.getMonth() + 1;
 
 /** 演示数据 · 记忆重建：模拟客服在窗口里勾好的休息日。 */
-function demoRequests(year: number, month: number): RequestMap {
+function showcaseRequests(year: number, month: number): RequestMap {
   const dates = monthDates(year, month);
   const pick = (index: number) => dates[Math.min(index, dates.length - 1)];
   return {
@@ -44,7 +44,7 @@ function demoRequests(year: number, month: number): RequestMap {
 function requestsFor(year: number, month: number): RequestMap {
   const key = monthKey(year, month);
   if (key < monthKey(THIS_YEAR, THIS_MONTH)) return {};
-  return demoRequests(year, month);
+  return showcaseRequests(year, month);
 }
 
 type TeamMonthProps = {

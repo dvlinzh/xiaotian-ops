@@ -1,5 +1,5 @@
 // 顾客端预览的流程节点说明：节点职责、出口与状态文案。
-// 演示对话由 /api/demo/scenarios 的录制回放提供，不再在这里维护静态台词。
+// 演示对话由 /api/showcase/scenarios 的录制回放提供，不再在这里维护静态台词。
 
 export type CustomerNodeKey = "safety" | "route" | "think" | "act" | "verify" | "respond" | "handoff";
 

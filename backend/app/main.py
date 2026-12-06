@@ -12,7 +12,7 @@ from .api import (
     chat,
     conversation_rules,
     conversations,
-    demo,
+    showcase,
     diagnosis,
     eval_cases,
     eval_datasets,
@@ -37,7 +37,7 @@ from .api import (
 from .config import settings
 from .db import SessionLocal, ensure_schema
 from .permission_guard import permission_guard
-from .seed import ensure_demo_session_channels, ensure_integrations_permission, seed_if_empty
+from .seed import ensure_showcase_session_channels, ensure_integrations_permission, seed_if_empty
 from .services.conversation_rules import SWEEP_INTERVAL_SECONDS, sweep
 from .services.eval_recovery import recover_interrupted_evals
 
@@ -76,7 +76,7 @@ async def lifespan(app: FastAPI):
     ensure_schema()
     seed_if_empty()
     ensure_integrations_permission()
-    ensure_demo_session_channels()
+    ensure_showcase_session_channels()
     # 后台评测线程不跨进程：上次中断遗留的「运行中」在这里收敛成失败。
     db = SessionLocal()
     try:
@@ -132,7 +132,7 @@ app.include_router(release.router, dependencies=guard)
 app.include_router(integrations.router, dependencies=guard)
 # 看板：三个端点各自按角色判定，不走功能权限（客服没有 overview 编辑权也能看自己的）
 app.include_router(stats.router)
-app.include_router(demo.router)
+app.include_router(showcase.router)
 
 
 @app.get("/api/health")
