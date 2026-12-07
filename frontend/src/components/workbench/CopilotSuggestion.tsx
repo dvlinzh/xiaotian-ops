@@ -20,6 +20,10 @@ const MODE_LABELS = {
   post_refund: "退款后快捷回复",
 } as const;
 
+function normalizeReply(value: string): string {
+  return value.replace(/\s+/g, "");
+}
+
 export default function CopilotSuggestion({
   detail,
   enabled,
@@ -41,6 +45,28 @@ export default function CopilotSuggestion({
   const replies = useMemo(
     () => (suggestion?.replies ?? []).slice(0, Math.max(1, Math.min(3, suggestionLimit))),
     [suggestion, suggestionLimit],
+  );
+  // 只比较“最近一轮顾客消息之后”客服已经发出去的话：
+  // 采纳后发送的那条会从候选里剔除；如果没有别的候选，整张卡直接收起。
+  const sentReplies = useMemo(() => {
+    const messages = detail.messages ?? [];
+    let start = 0;
+    for (let index = messages.length - 1; index >= 0; index -= 1) {
+      if (messages[index].role === "user") {
+        start = index + 1;
+        break;
+      }
+    }
+    return new Set(
+      messages
+        .slice(start)
+        .filter((message) => message.role === "agent")
+        .map((message) => normalizeReply(message.content)),
+    );
+  }, [detail.messages]);
+  const uniqueReplies = useMemo(
+    () => replies.filter((item) => !sentReplies.has(normalizeReply(item))),
+    [replies, sentReplies],
   );
   // 详情每 2 秒轮询一次，suggestion 每次都会是新对象；用内容签名做依赖，
   // 避免每次轮询都把生成态重置，导致骨架屏一直闪。
@@ -79,8 +105,10 @@ export default function CopilotSuggestion({
   }, [adopted]);
 
   if (!enabled || ignored) return null;
+  // 同一条回复已经发出去了，又没有新的候选：不重复打扰。
+  if (suggestion && uniqueReplies.length === 0) return null;
 
-  const reply = replies.length ? replies[variant % replies.length] : "";
+  const reply = uniqueReplies.length ? uniqueReplies[variant % uniqueReplies.length] : "";
 
   const adopt = () => {
     if (!reply) return;
@@ -88,22 +116,18 @@ export default function CopilotSuggestion({
   };
 
   return (
-    <section className="wb-copilot" aria-label="Copilot 接管建议">
+    <section className="wb-copilot" aria-label="小天建议">
       <header className="wb-copilot-head">
         <span className="wb-copilot-mark" aria-hidden>
-          C
+          天
         </span>
         <div className="wb-copilot-heading">
-          <div className="wb-copilot-title">
-            Copilot <span>接管建议</span>
-          </div>
-          <div className="wb-copilot-sub">
-            {phase === "generating"
-              ? "正在读取订单与制度…"
-              : phase === "error"
-                ? "生成失败，可直接回复"
-                : "依据已放在右侧会话摘要下方"}
-          </div>
+          <div className="wb-copilot-title">小天建议</div>
+          {phase !== "ready" ? (
+            <div className="wb-copilot-sub">
+              {phase === "generating" ? "正在读取订单与制度…" : "生成失败，可直接回复"}
+            </div>
+          ) : null}
         </div>
         <span className="wb-copilot-grow" />
         <button
@@ -160,7 +184,7 @@ export default function CopilotSuggestion({
           <footer className="wb-copilot-foot">
             <span>发送前请确认</span>
             <span className="wb-copilot-grow" />
-            {replies.length > 1 ? (
+            {uniqueReplies.length > 1 ? (
               <button
                 type="button"
                 className="wb-copilot-swap"
