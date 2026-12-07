@@ -2691,7 +2691,7 @@
   white-space: nowrap;
 }
 
-/* A/B 结果：先给整体通过率，再给 5 个关键指标 */
+/* A/B 结果：先给整体通过率，再给关键指标 */
 .dev-ab-overview {
   display: flex;
   flex-direction: column;

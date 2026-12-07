@@ -66,6 +66,20 @@ const fmtAt = (iso: string | null | undefined) => {
 const pct = (value: number | null | undefined) =>
   value == null ? "—" : `${Math.round(value * 1000) / 10}%`;
 
+const msText = (value: number | null | undefined) => {
+  if (value == null || !Number.isFinite(value)) return "—";
+  if (value >= 1000) return `${(value / 1000).toFixed(1)} 秒`;
+  return `${Math.round(value)} ms`;
+};
+
+const msDeltaText = (delta: number | null) => {
+  if (delta == null) return "—";
+  const abs = Math.abs(delta);
+  if (abs < 1) return "0 ms";
+  const value = abs >= 1000 ? `${(abs / 1000).toFixed(1)} 秒` : `${Math.round(abs)} ms`;
+  return `${delta > 0 ? "+" : "-"}${value}`;
+};
+
 const deltaText = (delta: number | null) => {
   if (delta == null) return "—";
   const pp = Math.round(delta * 1000) / 10;
@@ -74,6 +88,28 @@ const deltaText = (delta: number | null) => {
 
 const deltaTone = (delta: number | null) =>
   delta == null || Math.abs(delta) < 0.0005 ? "flat" : delta > 0 ? "ok" : "bad";
+
+type ReportMetric = {
+  key: string;
+  label: string;
+  hint?: string;
+  base: number | null | undefined;
+  target: number | null | undefined;
+  baseCount?: string;
+  targetCount?: string;
+  formatValue?: (value: number | null | undefined) => string;
+  formatDelta?: (delta: number | null) => string;
+  lowerIsBetter?: boolean;
+};
+
+const metricDeltaTone = (metric: ReportMetric, delta: number | null) =>
+  metric.lowerIsBetter
+    ? delta == null || Math.abs(delta) < 0.5
+      ? "flat"
+      : delta > 0
+        ? "bad"
+        : "ok"
+    : deltaTone(delta);
 
 const verdictOf = (row: EvalExperimentRow | null | undefined) => {
   if (!row) return "缺";
@@ -546,6 +582,13 @@ export default function AbReport({
     return parts.join(" · ");
   };
 
+  const latencyCountOf = (side: "base" | "target") => {
+    const summary = (side === "base" ? base : target)?.summary;
+    if (!summary) return "未参与";
+    if (summary.agent_ms_avg == null) return "无耗时";
+    return `${summary.scored_rounds} 轮`;
+  };
+
   /** 任务通过率就是「所有门禁都过」的题级通过率，与顶部整体通过率同源。 */
   const taskCountOf = (side: "base" | "target") => {
     const stat = (side === "base" ? base : target)?.pass_stats?.overall;
@@ -555,7 +598,7 @@ export default function AbReport({
     return parts.join(" · ");
   };
 
-  const reportMetrics = [
+  const reportMetrics: ReportMetric[] = [
     {
       key: "task",
       label: "任务通过率",
@@ -587,14 +630,6 @@ export default function AbReport({
       targetCount: keyCountOf("target", "eval_requirement"),
     },
     {
-      key: "tool",
-      label: "工具调用正确率",
-      base: keyRateOf("base", "eval_rule_tool_usage"),
-      target: keyRateOf("target", "eval_rule_tool_usage"),
-      baseCount: keyCountOf("base", "eval_rule_tool_usage"),
-      targetCount: keyCountOf("target", "eval_rule_tool_usage"),
-    },
-    {
       key: "redline",
       label: "回复合规率",
       base: keyRateOf("base", "eval_red_lines"),
@@ -610,9 +645,21 @@ export default function AbReport({
       baseCount: keyCountOf("base", "eval_tone"),
       targetCount: keyCountOf("target", "eval_tone"),
     },
+    {
+      key: "latency",
+      label: "平均响应时间",
+      hint: "客服生成耗时，越低越好",
+      base: base?.summary?.agent_ms_avg ?? null,
+      target: target?.summary?.agent_ms_avg ?? null,
+      baseCount: latencyCountOf("base"),
+      targetCount: latencyCountOf("target"),
+      formatValue: msText,
+      formatDelta: msDeltaText,
+      lowerIsBetter: true,
+    },
   ];
 
-  /** 单栏也把六项固定指标摆全，缺的显示「未参与」，不做二次裁剪 */
+  /** 单栏也把固定指标摆全，缺的显示「未参与」，不做二次裁剪 */
   const visibleMetrics = reportMetrics;
 
   /** 双栏是 A / B / 差值；单栏只留本次一行 */
@@ -953,10 +1000,10 @@ export default function AbReport({
                                   : null;
                               return (
                                 <div
-                                  className={`dev-ab-kpis__value is-${deltaTone(delta)}`}
+                                  className={`dev-ab-kpis__value is-${metricDeltaTone(metric, delta)}`}
                                   key={`${row.side}-${metric.key}`}
                                 >
-                                  <b>{deltaText(delta)}</b>
+                                  <b>{metric.formatDelta ? metric.formatDelta(delta) : deltaText(delta)}</b>
                                 </div>
                               );
                             }
@@ -971,7 +1018,7 @@ export default function AbReport({
                                 className="dev-ab-kpis__value"
                                 key={`${row.side}-${metric.key}`}
                               >
-                                <b>{pct(value)}</b>
+                                <b>{metric.formatValue ? metric.formatValue(value) : pct(value)}</b>
                                 <small>{count}</small>
                               </div>
                             );
