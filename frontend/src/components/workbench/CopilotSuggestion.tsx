@@ -42,6 +42,13 @@ export default function CopilotSuggestion({
     () => (suggestion?.replies ?? []).slice(0, Math.max(1, Math.min(3, suggestionLimit))),
     [suggestion, suggestionLimit],
   );
+  // 详情每 2 秒轮询一次，suggestion 每次都会是新对象；用内容签名做依赖，
+  // 避免每次轮询都把生成态重置，导致骨架屏一直闪。
+  const suggestionSignature = useMemo(
+    () => (suggestion ? `${suggestion.mode}\u0001${suggestion.replies.join("\u0001")}` : ""),
+    [suggestion],
+  );
+  const hasSuggestion = Boolean(suggestion);
   const lastMessage = detail.messages[detail.messages.length - 1];
   const lastMessageKey = lastMessage?.id ?? lastMessage?.created_at ?? "";
 
@@ -50,13 +57,20 @@ export default function CopilotSuggestion({
     setIgnored(false);
     setVariant(0);
     setAdopted(false);
-    if (!suggestion) {
+    if (!hasSuggestion) {
       setPhase("error");
       return;
     }
     const timer = window.setTimeout(() => setPhase("ready"), 650);
     return () => window.clearTimeout(timer);
-  }, [detail.session_id, detail.messages.length, lastMessageKey, retryKey, suggestion]);
+  }, [
+    detail.session_id,
+    detail.messages.length,
+    lastMessageKey,
+    retryKey,
+    suggestionSignature,
+    hasSuggestion,
+  ]);
 
   useEffect(() => {
     if (!adopted) return;
