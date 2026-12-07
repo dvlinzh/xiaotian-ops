@@ -1,4 +1,4 @@
-r"""把 Copilot 配置页同步到原始开发项目。
+r"""把 Copilot 配置页与工作台建议条同步到原始开发项目。
 
 用途：
 - 桌面副本是产品化工作区；原始项目是开发源。两边都要有同一份 Copilot 代码。
@@ -30,6 +30,14 @@ COPY_FILES = [
     "frontend/src/admin/pages/DeveloperConsole.tsx",
     "frontend/src/admin/admin-routes.tsx",
     "frontend/src/admin/nav.ts",
+    # 工作台建议条：组件、装配函数、配置 hook、样式
+    "frontend/src/components/workbench/CopilotSuggestion.tsx",
+    "frontend/src/components/workbench/copilot-suggest.ts",
+    "frontend/src/components/workbench/copilot.css",
+    "frontend/src/components/workbench/useCopilot.ts",
+    "frontend/src/components/workbench/AgentWorkbench.tsx",
+    "frontend/src/components/workbench/MessageStream.tsx",
+    "frontend/src/components/workbench/SupervisorLive.tsx",
 ]
 
 

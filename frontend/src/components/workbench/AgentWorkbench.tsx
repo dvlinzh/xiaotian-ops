@@ -5,7 +5,8 @@ import type { User } from "../../types";
 import { Skeleton } from "../ui/Skeleton";
 import FeedbackSubmitDrawer from "../feedback/FeedbackSubmitDrawer";
 import CasePanel from "./CasePanel";
-import MessageStream from "./MessageStream";import OrderDrawer from "./OrderDrawer";
+import MessageStream from "./MessageStream";
+import OrderDrawer from "./OrderDrawer";
 import OfflineGate from "./OfflineGate";
 import Rail from "./Rail";
 import SharedHeader from "./SharedHeader";
@@ -15,6 +16,7 @@ import { CloseDialog, ReassignDialog } from "./WorkbenchDialogs";
 import { matchesFilter, sortConversations } from "./listUtils";
 import { categoryOf, closedToday, DEFAULT_CATEGORIES, queueRank } from "./queueCategories";
 import { useConversations } from "./useConversations";
+import { useCopilotOverview } from "./useCopilot";
 
 interface Props {
   user: User;
@@ -50,6 +52,7 @@ export default function AgentWorkbench({ user, onLogout, onStatus, scope = "mine
     reassign,
     retryAgentTurn,
   } = useConversations(scope, scope === "all");
+  const copilot = useCopilotOverview();
   const [segment, setSegment] = useState("default");
   const [filter, setFilter] = useState("");
   const [ticketId, setTicketId] = useState<number | null>(null);
@@ -180,6 +183,7 @@ export default function AgentWorkbench({ user, onLogout, onStatus, scope = "mine
               onRetryTurn={retryAgentTurn}
               status={statusNode}
               onReport={() => setFeedbackOpen(true)}
+              copilot={copilot}
             />
           ) : (
             <main className="wb-chat">

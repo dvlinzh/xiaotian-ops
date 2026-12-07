@@ -15,6 +15,7 @@ import { CloseDialog, ReassignDialog } from "./WorkbenchDialogs";
 import { matchesFilter, sortConversations, sortUnassigned, timeValue } from "./listUtils";
 import { closedToday } from "./queueCategories";
 import { useConversations } from "./useConversations";
+import { useCopilotOverview } from "./useCopilot";
 
 interface Props {
   user: User;
@@ -46,6 +47,7 @@ export default function SupervisorLive({ user, onLogout, onStatus }: Props) {
     reassign,
     retryAgentTurn,
   } = useConversations("all", true);
+  const copilot = useCopilotOverview();
   const [segment, setSegment] = useState("waiting");
   const [groupBy, setGroupBy] = useState<"status" | "agent">("agent");
   const [filter, setFilter] = useState("");
@@ -171,6 +173,7 @@ export default function SupervisorLive({ user, onLogout, onStatus }: Props) {
               onRetryTurn={retryAgentTurn}
               status={statusNode}
               onReport={() => setFeedbackOpen(true)}
+              copilot={copilot}
             />
           ) : (
             <main className="wb-chat">

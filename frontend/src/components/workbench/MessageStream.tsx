@@ -4,8 +4,10 @@ import type { ReactNode } from "react";
 import type { ConversationDetail } from "../../types";
 import LinkedText from "../LinkedText";
 import AgentWatch from "./AgentWatch";
+import CopilotSuggestion from "./CopilotSuggestion";
 import { serverDate } from "./listUtils";
 import QuickReplyPicker from "./QuickReplyPicker";
+import type { CopilotOverview } from "./useCopilot";
 import type { FailedMessage } from "./useConversations";
 
 interface Props {
@@ -27,6 +29,8 @@ interface Props {
   status?: ReactNode;
   /** 工作台会话头：打开问题反馈抽屉 */
   onReport?: () => void;
+  /** Copilot 是否生效、建议条数与依据入口，由工作台壳统一拉配置 */
+  copilot?: CopilotOverview | null;
 }
 
 /** 图片先压到 1280 长边再转 data URL，直接塞进消息体，不走对象存储 */
@@ -71,6 +75,7 @@ export default function MessageStream({
   showHead = false,
   status,
   onReport,
+  copilot,
 }: Props) {
   const [draft, setDraft] = useState("");
   const [stepsOpen, setStepsOpen] = useState(false);
@@ -142,6 +147,15 @@ export default function MessageStream({
   };
 
   const canReply = !readOnly && mode === "human";
+
+  const adoptCopilot = (text: string): boolean => {
+    if (draft.trim() && draft.trim() !== text.trim()) {
+      const replace = window.confirm("输入框里已有内容，用这条建议替换吗？");
+      if (!replace) return false;
+    }
+    setDraft(text);
+    return true;
+  };
 
   return (
     <main
@@ -312,6 +326,15 @@ export default function MessageStream({
       ) : null}
       {mode !== "closed" && !readOnly && mode === "human" ? (
         <div className="wb-composer">
+          {copilot?.enabled ? (
+            <CopilotSuggestion
+              detail={detail}
+              enabled
+              suggestionLimit={copilot.suggestionLimit}
+              showEvidenceLink={copilot.showEvidenceLink}
+              onAdopt={adoptCopilot}
+            />
+          ) : null}
           {pending.length > 0 ? (
             <div className="wb-attach-strip">
               {pending.map((item) => (

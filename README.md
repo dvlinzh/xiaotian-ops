@@ -62,6 +62,14 @@ Copilot 不是第二套 Agent，而是挂在现有 Agent 主链上的交付模�
 
 ![Copilot 依据原文](docs/screenshots/15-copilot-evidence.png)
 
+接管后的接待会话里，建议条直接出现在回复输入框上方：先给动作，再给可采用的回复，依据随卡片返回：
+
+![工作台 Copilot 建议](docs/screenshots/16-copilot-workbench.png)
+
+展开依据可以看到命中的规则原文、订单信息和顾客原话：
+
+![工作台 Copilot 依据](docs/screenshots/17-copilot-workbench-evidence.png)
+
 ## 这个项目解决什么
 
 客服场景不是「会聊天」就够了，真正的工作流要同时处理：
@@ -160,6 +168,12 @@ Copilot 的同步脚本：`scripts/sync_copilot.py` 把配置页、接口和接�
 - `/admin/shift-schedule`：排班管理。
 - `/admin/developer/model`：模型配置（仅开发者）。
 
+## 启动桌面版
+
+双击桌面快捷方式「本地宝小天客服 Ops」，或项目根目录的 `启动小天客服.vbs`。这两个入口直接拉起 Electron，不经过 PowerShell / cmd，不会弹命令窗。
+
+命令行调试（会保留启动日志）用 `scripts\start_electron.ps1`；`scripts\start_electron_debug.cmd` 只是调试入口，不要作为日常启动方式。
+
 ## 测试
 
 ```powershell
@@ -173,7 +187,7 @@ cd backend
 ..\.venv\Scripts\python.exe -m pytest -m "" -q
 ```
 
-`pytest.ini` 已启用超时和并行；关键集覆盖核心对话、退款、改期、售前、订单、会话、权限和评测集接口。当前全量基线：**733 passed / 1 skipped，约 48 秒**（16 逻辑核，10 个 worker）。
+`pytest.ini` 已启用超时和并行；关键集覆盖核心对话、退款、改期、售前、订单、会话、权限和评测集接口。当前全量基线：**736 passed / 1 skipped，约 59 秒**（16 逻辑核，10 个 worker）。
 
 ## 当前边界
 
@@ -181,4 +195,4 @@ cd backend
 - 退款只生成申请工单，不执行资金操作。
 - 安装包暂不内置 Python；跨机器分发前需要补齐运行时。
 - 部分运营页面仍以本地 SQLite 为主，未接公司统一账号、工单和消息网关。
-- Copilot 当前完成配置页、生成状态和接口；工作台内的建议条接入是下一步，不在本版冒充已全量上线。
+- Copilot 工作台建议条已接入「接待中」会话：动作、回复、依据同屏，采用只填入输入框；当前建议由会话里的订单、退款规则和顾客原话装配，`think / respond` 的独立建议接口仍是下一步。
