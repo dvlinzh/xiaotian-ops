@@ -4,6 +4,8 @@ import type { ReactNode } from "react";
 import { api } from "../../api";
 import type { ConversationDetail, Ticket } from "../../types";
 import { serverDate } from "./listUtils";
+import { usePolicyEvidence } from "./usePolicyEvidence";
+import "./copilot.css";
 
 const CLOSE_REASONS: Record<string, string> = {
   resolved: "已解决",
@@ -59,6 +61,67 @@ function money(value: number): string {
   return `¥${value.toFixed(2)}`;
 }
 
+function clipChars(text: string, max = 30): string {
+  const chars = Array.from(text.trim());
+  return chars.length > max ? chars.slice(0, max).join("") : chars.join("");
+}
+
+/** 右栏只给坐席一句能扫读的诉求，不把顾客原话整段搬上来。 */
+function inferRequestIntent(intent: string, raw: string, hasQuote: boolean): string {
+  if (hasQuote) return "refund";
+  if (/投诉|有没有人管|经理/.test(raw)) return "complaint";
+  if (/发票|开票/.test(raw)) return "invoice";
+  if (/改期|改签/.test(raw)) return "reschedule";
+  if (/退/.test(raw)) return "refund";
+  return intent || "other";
+}
+
+function rewriteRequest(intent: string, raw: string, product: string): string {
+  const source = (raw || "").replace(/\s+/g, " ").trim();
+  const target = product || "相关产品";
+  switch (intent) {
+    case "refund":
+      return clipChars(`顾客希望办理${product ? `${product}` : ""}退款，确认可退金额`);
+    case "reschedule":
+      return "顾客希望改期，确认可改日期和差价";
+    case "invoice":
+      return "顾客希望开具发票，确认票种和办理方式";
+    case "complaint":
+      return "顾客希望投诉得到处理，要求负责人回复";
+    case "order_query":
+      return "顾客希望查询订单状态和后续处理";
+    case "presale":
+    case "inquiry":
+    case "after_sales_info":
+      return clipChars(`顾客希望确认${target}规则和办理方式`);
+    case "multi":
+      return "顾客希望一次处理多个诉求，确认优先级";
+    default:
+      return source ? clipChars(`顾客希望${source}`) : "顾客希望确认具体诉求";
+  }
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function HighlightedText({ text, highlights }: { text: string; highlights: string[] }) {
+  const extra = text.match(/\d+(?:\.\d+)?\s*%|出行前\s*\d+\s*小时|提前\s*\d+\s*小时|\d+\s*个工作日/g) ?? [];
+  const terms = Array.from(new Set([...highlights, ...extra]))
+    .map((item) => item.trim())
+    .filter((item) => item.length >= 2)
+    .sort((a, b) => b.length - a.length);
+  if (terms.length === 0) return <>{text}</>;
+  const pattern = new RegExp(`(${terms.map(escapeRegExp).join("|")})`, "g");
+  return (
+    <>
+      {text.split(pattern).map((part, index) =>
+        terms.includes(part) ? <mark key={`${part}-${index}`}>{part}</mark> : part,
+      )}
+    </>
+  );
+}
+
 // 可退多少是规则算的、也是人要担的责任：右栏只给事实，不替人下结论。
 // 规则算出来的金额仍会预填进退款表单，点“退款”就能看到已经填好的一版。
 
@@ -68,12 +131,15 @@ interface Props {
   onOpenOrder?: (orderNo: string) => void;
   /** 右栏底部动作（转接、关闭会话），由页面按权限传入 */
   actions?: ReactNode;
+  /** Copilot 生效时，右栏展示知识库制度依据 */
+  showPolicyEvidence?: boolean;
 }
 
 export default function CasePanel({
   detail,
   onOpenOrder,
   actions,
+  showPolicyEvidence = false,
 }: Props) {
   const brief = detail.tickets[0] ?? null;
   const [ticket, setTicket] = useState<Ticket | null>(null);
@@ -127,6 +193,17 @@ export default function CasePanel({
       ? [detail.order]
       : [];
   const primaryOrder = orders[0] ?? null;
+  const policyQueryKey = [
+    detail.messages.length,
+    primaryOrder?.no ?? "",
+    detail.tickets.map((item) => item.status).join(","),
+    detail.request_summary ?? "",
+  ].join("|");
+  const { items: policyItems, loading: policyLoading } = usePolicyEvidence(
+    detail.session_id,
+    showPolicyEvidence,
+    policyQueryKey,
+  );
   const customerName = detail.customer?.name || primaryOrder?.customer_name || "";
   const phoneMasked = detail.customer?.phone_masked || primaryOrder?.phone_masked || "";
   const orderLine =
@@ -135,7 +212,12 @@ export default function CasePanel({
       : primaryOrder?.no ?? "未识别";
   const intentLabel = INTENT_LABELS[detail.intent] ?? detail.intent ?? "咨询";
   const blocked = ticket?.blocked_reasons?.[0] ?? null;
-  const requestText = (ticket?.customer_request || ticket?.summary || detail.request_summary || "").trim();
+  const rawRequest = (ticket?.customer_request || ticket?.summary || detail.request_summary || "").trim();
+  const requestText = rewriteRequest(
+    inferRequestIntent(detail.intent || "other", rawRequest, Boolean(primaryOrder?.quote)),
+    rawRequest,
+    primaryOrder?.product_name || detail.product_name || "",
+  );
   const ruleVersion = ticket?.rule_version
     ? /^v/i.test(ticket.rule_version)
       ? ticket.rule_version
@@ -239,6 +321,38 @@ export default function CasePanel({
             </p>
           )}
         </section>
+
+        {showPolicyEvidence ? (
+          <section className="wb-case-block wb-case-block--policy">
+            <div className="wb-case-head">
+              <div className="wb-case-head-main">
+                <h2 className="wb-case-title">制度依据</h2>
+              </div>
+              {!policyLoading && policyItems.length > 0 ? (
+                <span className="wb-case-count">{policyItems.length} 条</span>
+              ) : null}
+            </div>
+            {policyItems.length > 0 ? (
+              <div className="wb-policy-list">
+                {policyItems.map((item) => (
+                  <div className="wb-policy-item" key={item.id}>
+                    <div className="wb-policy-meta">
+                      <b>{item.title}</b>
+                      <span>{item.source}</span>
+                    </div>
+                    <p>
+                      <HighlightedText text={item.text} highlights={item.highlights} />
+                    </p>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="wb-policy-note">
+                {policyLoading ? "正在检索知识库…" : "暂未检索到匹配制度"}
+              </p>
+            )}
+          </section>
+        ) : null}
 
         {detail.history.length > 0 ? (
           <section className="wb-case-block wb-cust-history">

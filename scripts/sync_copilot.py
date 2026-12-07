@@ -35,6 +35,8 @@ COPY_FILES = [
     "frontend/src/components/workbench/copilot-suggest.ts",
     "frontend/src/components/workbench/copilot.css",
     "frontend/src/components/workbench/useCopilot.ts",
+    "frontend/src/components/workbench/usePolicyEvidence.ts",
+    "frontend/src/components/workbench/CasePanel.tsx",
     "frontend/src/components/workbench/AgentWorkbench.tsx",
     "frontend/src/components/workbench/MessageStream.tsx",
     "frontend/src/components/workbench/SupervisorLive.tsx",

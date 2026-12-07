@@ -14,7 +14,7 @@ type PreviewState = "generating" | "ready" | "error";
 
 type CopilotConfig = {
   enabled: boolean;
-  /** 1–3 条；默认 2（1 条动作 + 1 条回复） */
+  /** 1–3 条；默认 2 条建议回复 */
   suggestion_limit: number;
   show_evidence_link: boolean;
 };
@@ -55,8 +55,6 @@ async function copilotRequest<T>(path: string, init: RequestInit = {}): Promise<
 const SAMPLE = {
   orderNo: "8790",
   product: "博物馆特展票",
-  action:
-    "先查订单 8790 的退款规则和手续费；这单距开演 35 天，重点确认是否适用 30% 档。",
   reply:
     "您好，订单 8790 的博物馆特展票还在可退时间内。按当前退款规则，需收取 30% 手续费，预计可退 ¥61.60。确认后我帮您提交退款申请，资金原路退回。",
   replyAlt:
@@ -110,8 +108,7 @@ function SuggestionCard({
   onRegenerate: () => void;
   onOpenEvidence: () => void;
 }) {
-  const showAction = config.suggestion_limit >= 2;
-  const replyCount = config.suggestion_limit === 3 ? 2 : 1;
+  const replyCount = config.suggestion_limit >= 2 ? 2 : 1;
 
   return (
     <section className={`cop-card is-${previewState}`} aria-live="polite">
@@ -130,15 +127,6 @@ function SuggestionCard({
             <span className="cop-thinking-dot" aria-hidden="true" />
             正在判断下一步，先看订单和退款规则…
           </div>
-          {showAction ? (
-            <div className="cop-section">
-              <div className="cop-label">建议动作</div>
-              <div className="cop-skel-stack">
-                <SkeletonLine width="94%" />
-                <SkeletonLine width="71%" />
-              </div>
-            </div>
-          ) : null}
           <div className="cop-section">
             <div className="cop-label">建议回复</div>
             <div className="cop-skel-stack">
@@ -169,15 +157,6 @@ function SuggestionCard({
         </div>
       ) : (
         <>
-          {showAction ? (
-            <div className="cop-section">
-              <div className="cop-label">
-                建议动作 <span className="cop-label__meta">来自 think</span>
-              </div>
-              <p className="cop-action">{SAMPLE.action}</p>
-            </div>
-          ) : null}
-
           <div className="cop-section">
             <div className="cop-label">
               建议回复 <span className="cop-label__meta">来自 respond · 未发送</span>
@@ -187,7 +166,7 @@ function SuggestionCard({
           </div>
 
           <div className="cop-evidence-line">
-            <span className="cop-evidence-count">依据 {SAMPLE.evidence.length} 条</span>
+            <span className="cop-evidence-count">依据在接待工作台右栏 · {SAMPLE.evidence.length} 条</span>
             {config.show_evidence_link ? (
               <button type="button" className="cop-link" onClick={onOpenEvidence}>
                 查看原文
@@ -427,10 +406,10 @@ export default function CopilotConfigPage() {
 
             <div className="cop-field">
               <div className="cop-field__label">
-                <span>建议条数</span>
-                <small>{config.suggestion_limit === 1 ? "只给回复" : config.suggestion_limit === 2 ? "1 动作 + 1 回复" : "1 动作 + 2 回复"}</small>
+                <span>建议回复条数</span>
+                <small>{config.suggestion_limit === 1 ? "只给 1 条" : `${config.suggestion_limit} 条可选`}</small>
               </div>
-              <div className="cop-segmented" role="group" aria-label="建议条数">
+              <div className="cop-segmented" role="group" aria-label="建议回复条数">
                 {[1, 2, 3].map((value) => (
                   <button
                     key={value}
@@ -507,7 +486,7 @@ export default function CopilotConfigPage() {
               <span>复用现有评测集</span>
             </div>
             <p className="cop-copy">
-              Copilot 单独看动作建议、回复可采纳度、依据覆盖和越权发送；用例仍从同一套评测集里选。
+              Copilot 单独看回复可采纳度、依据覆盖和越权发送；用例仍从同一套评测集里选。
             </p>
             <div className="cop-inline-actions">
               <button
@@ -532,7 +511,7 @@ export default function CopilotConfigPage() {
           <div className="cop-preview__head">
             <div>
               <h2>组合预览</h2>
-              <p>动作建议 + 建议回复 + 依据；这是客服接管后看到的卡片。</p>
+              <p>建议回复；依据在接待工作台右栏「会话摘要 → 关联订单」下面。</p>
             </div>
             <button type="button" className="adm-btn" onClick={regenerate}>
               重新生成

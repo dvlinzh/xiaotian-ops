@@ -331,7 +331,6 @@ export default function MessageStream({
               detail={detail}
               enabled
               suggestionLimit={copilot.suggestionLimit}
-              showEvidenceLink={copilot.showEvidenceLink}
               onAdopt={adoptCopilot}
             />
           ) : null}

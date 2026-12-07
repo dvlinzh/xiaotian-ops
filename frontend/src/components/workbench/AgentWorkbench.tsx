@@ -212,6 +212,7 @@ export default function AgentWorkbench({ user, onLogout, onStatus, scope = "mine
               detail={detail}
               onOpenTicket={setTicketId}
               onOpenOrder={setOrderNo}
+              showPolicyEvidence={copilot.enabled}
               actions={
                 !readOnly && detail.handling_mode !== "closed" ? (
                   <>

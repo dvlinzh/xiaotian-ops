@@ -194,6 +194,65 @@
   color: var(--c-ink-4);
 }
 
+/* 右栏制度依据：会话摘要 / 关联订单下面，直接给可扫读的制度片段。 */
+.wb-case-block--policy .wb-case-head { align-items: baseline; }
+.wb-policy-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-d4);
+}
+.wb-policy-item {
+  padding: var(--sp-d4) var(--sp-d5);
+  border: 1px solid var(--c-line-soft);
+  border-radius: var(--r-sm);
+  background: var(--c-surface);
+}
+.wb-policy-meta {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--sp-d3);
+  margin-bottom: var(--sp-d2);
+  font-size: var(--fs-11);
+  color: var(--c-ink-4);
+}
+.wb-policy-meta b {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+  color: var(--c-ink-2);
+}
+.wb-policy-meta span {
+  flex: none;
+  max-width: 55%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: right;
+}
+.wb-policy-item p {
+  margin: 0;
+  font-size: var(--fs-12);
+  line-height: var(--lh-body);
+  color: var(--c-ink-2);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.wb-policy-item mark {
+  padding: 0 2px;
+  border-radius: 2px;
+  background: #ffe58a;
+  color: inherit;
+}
+.wb-policy-note {
+  margin: 0;
+  font-size: var(--fs-12);
+  line-height: var(--lh-body);
+  color: var(--c-ink-4);
+}
+
 .wb-copilot-skeleton {
   display: flex;
   flex-direction: column;
@@ -225,6 +284,25 @@
 .wb-copilot-skel-line.w-72 { width: 72%; }
 .wb-copilot-skel-line.w-88 { width: 88%; }
 .wb-copilot-skel-line.w-92 { width: 92%; }
+
+.wb-copilot-error {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--sp-d3);
+  padding: var(--sp-d5) 0 var(--sp-d3);
+}
+.wb-copilot-error-title {
+  font-size: var(--fs-13);
+  font-weight: 600;
+  color: var(--c-ink-1);
+}
+.wb-copilot-error p {
+  margin: 0;
+  font-size: var(--fs-12);
+  line-height: var(--lh-body);
+  color: var(--c-ink-3);
+}
 
 @keyframes wb-copilot-shimmer {
   0% { background-position: 100% 0; }

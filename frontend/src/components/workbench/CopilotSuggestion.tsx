@@ -8,29 +8,39 @@ interface Props {
   detail: ConversationDetail;
   enabled: boolean;
   suggestionLimit: number;
-  showEvidenceLink: boolean;
   /** 返回 false 表示客服取消了替换，卡片不要标记「已采用」 */
   onAdopt: (text: string) => boolean;
 }
 
-type Phase = "generating" | "ready";
+type Phase = "generating" | "ready" | "error";
+
+const MODE_LABELS = {
+  normal: "建议回复",
+  refund_pending: "退款处理中",
+  post_refund: "退款后快捷回复",
+} as const;
 
 export default function CopilotSuggestion({
   detail,
   enabled,
   suggestionLimit,
-  showEvidenceLink,
   onAdopt,
 }: Props) {
   const [phase, setPhase] = useState<Phase>("generating");
   const [variant, setVariant] = useState(0);
   const [ignored, setIgnored] = useState(false);
-  const [evidenceOpen, setEvidenceOpen] = useState(false);
   const [adopted, setAdopted] = useState(false);
-  const suggestion = useMemo(() => buildCopilotSuggestion(detail), [detail]);
+  const [retryKey, setRetryKey] = useState(0);
+  const suggestion = useMemo(() => {
+    try {
+      return buildCopilotSuggestion(detail);
+    } catch {
+      return null;
+    }
+  }, [detail, retryKey]);
   const replies = useMemo(
-    () => suggestion.replies.slice(0, Math.max(1, Math.min(3, suggestionLimit))),
-    [suggestion.replies, suggestionLimit],
+    () => (suggestion?.replies ?? []).slice(0, Math.max(1, Math.min(3, suggestionLimit))),
+    [suggestion, suggestionLimit],
   );
   const lastMessage = detail.messages[detail.messages.length - 1];
   const lastMessageKey = lastMessage?.id ?? lastMessage?.created_at ?? "";
@@ -40,9 +50,13 @@ export default function CopilotSuggestion({
     setIgnored(false);
     setVariant(0);
     setAdopted(false);
-    const timer = window.setTimeout(() => setPhase("ready"), 700);
+    if (!suggestion) {
+      setPhase("error");
+      return;
+    }
+    const timer = window.setTimeout(() => setPhase("ready"), 650);
     return () => window.clearTimeout(timer);
-  }, [detail.session_id, detail.messages.length, lastMessageKey]);
+  }, [detail.session_id, detail.messages.length, lastMessageKey, retryKey, suggestion]);
 
   useEffect(() => {
     if (!adopted) return;
@@ -52,7 +66,7 @@ export default function CopilotSuggestion({
 
   if (!enabled || ignored) return null;
 
-  const reply = replies[variant % replies.length] ?? "";
+  const reply = replies.length ? replies[variant % replies.length] : "";
 
   const adopt = () => {
     if (!reply) return;
@@ -70,20 +84,12 @@ export default function CopilotSuggestion({
             Copilot <span>接管建议</span>
           </div>
           <div className="wb-copilot-sub">
-            {phase === "generating" ? "正在读取订单与规则…" : "基于当前会话、订单与规则"}
+            {phase === "generating"
+              ? "正在读取订单与制度…"
+              : "依据已放在右侧会话摘要下方"}
           </div>
         </div>
         <span className="wb-copilot-grow" />
-        {phase === "ready" && showEvidenceLink ? (
-          <button
-            type="button"
-            className={`wb-copilot-evidence-btn${evidenceOpen ? " is-open" : ""}`}
-            aria-expanded={evidenceOpen}
-            onClick={() => setEvidenceOpen((value) => !value)}
-          >
-            依据 {suggestion.evidence.length}
-          </button>
-        ) : null}
         <button
           type="button"
           className="wb-copilot-close"
@@ -99,29 +105,28 @@ export default function CopilotSuggestion({
         <div className="wb-copilot-skeleton" aria-label="正在生成建议">
           <div className="wb-copilot-skel-row">
             <span className="wb-copilot-skel-label" />
-            <span className="wb-copilot-skel-line w-88" />
-            <span className="wb-copilot-skel-line w-64" />
-          </div>
-          <div className="wb-copilot-skel-row">
-            <span className="wb-copilot-skel-label" />
             <span className="wb-copilot-skel-line w-92" />
             <span className="wb-copilot-skel-line w-72" />
           </div>
         </div>
+      ) : phase === "error" ? (
+        <div className="wb-copilot-error">
+          <div className="wb-copilot-error-title">这次没生成出来</div>
+          <p>建议生成失败，人工可以直接回复，或者重试一次。</p>
+          <button
+            type="button"
+            className="wb-btn"
+            onClick={() => setRetryKey((value) => value + 1)}
+          >
+            重试
+          </button>
+        </div>
       ) : (
         <>
-          <div className="wb-copilot-block is-action">
-            <div className="wb-copilot-label">
-              <span className="wb-copilot-dot" aria-hidden />
-              建议动作
-            </div>
-            <p className="wb-copilot-text">{suggestion.action}</p>
-          </div>
-
           <div className="wb-copilot-block is-reply">
             <div className="wb-copilot-label">
               <span className="wb-copilot-dot is-reply" aria-hidden />
-              建议回复
+              {suggestion ? MODE_LABELS[suggestion.mode] : "建议回复"}
             </div>
             <p className="wb-copilot-text">{reply}</p>
             <div className="wb-copilot-reply-foot">
@@ -137,7 +142,7 @@ export default function CopilotSuggestion({
           </div>
 
           <footer className="wb-copilot-foot">
-            <span>依据 {suggestion.evidence.length} 条 · 发送前请确认</span>
+            <span>发送前请确认</span>
             <span className="wb-copilot-grow" />
             {replies.length > 1 ? (
               <button
@@ -149,24 +154,6 @@ export default function CopilotSuggestion({
               </button>
             ) : null}
           </footer>
-
-          {showEvidenceLink && evidenceOpen ? (
-            <div className="wb-copilot-evidence" aria-label="Copilot 建议依据">
-              {suggestion.evidence.length === 0 ? (
-                <p className="wb-copilot-evidence-empty">当前会话没有可引用的原文。</p>
-              ) : (
-                suggestion.evidence.map((item, index) => (
-                  <div className="wb-copilot-evidence-item" key={`${item.title}-${index}`}>
-                    <div className="wb-copilot-evidence-meta">
-                      <b>{item.title}</b>
-                      <span>{item.source}</span>
-                    </div>
-                    <p>{item.quote}</p>
-                  </div>
-                ))
-              )}
-            </div>
-          ) : null}
         </>
       )}
     </section>

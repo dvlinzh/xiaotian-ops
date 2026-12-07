@@ -202,6 +202,7 @@ export default function SupervisorLive({ user, onLogout, onStatus }: Props) {
               detail={detail}
               onOpenTicket={setTicketId}
               onOpenOrder={setOrderNo}
+              showPolicyEvidence={copilot.enabled}
               actions={
                 canAct ? (
                   <>
