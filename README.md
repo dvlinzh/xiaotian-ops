@@ -59,7 +59,7 @@ Copilot 是接待工作台里的辅助模式：客服接管会话后，它会结
 
 ![Copilot 配置](docs/screenshots/13-copilot-config.png)
 
-生成中不假装流式，文字行用骨架屏闪烁，完成后整块出现：
+生成中显示骨架屏，完成后整块出现：
 
 ![Copilot 生成中](docs/screenshots/14-copilot-generating.png)
 
