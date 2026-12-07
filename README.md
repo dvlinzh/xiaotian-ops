@@ -89,11 +89,12 @@
 
 接管后的接待会话里，建议条只保留可采用的回复，出现在输入框上方；诉求改写和制度依据在右栏：
 
-![工作台小天建议](docs/screenshots/16-copilot-workbench.png)
+![工作台小天建议](<img width="1920" height="1032" alt="image" src="https://github.com/user-attachments/assets/e942cec4-7d77-4434-89d5-8eef145610a7" />
+)
 
 人工执行退款后，卡片切换为「退款后快捷回复」，直接点「采用回复」即可：
 
-![工作台小天建议退款后快捷回复](docs/screenshots/17-copilot-post-refund.png)
+![工作台小天建议退款后快捷回复](<img width="1920" height="1032" alt="image" src="https://github.com/user-attachments/assets/b4201ca8-b451-4751-a1d2-b8d99de89786" />)
 
 ## 这个项目解决什么
 
