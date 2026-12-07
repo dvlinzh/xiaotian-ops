@@ -86,7 +86,9 @@ export default function CopilotSuggestion({
           <div className="wb-copilot-sub">
             {phase === "generating"
               ? "正在读取订单与制度…"
-              : "依据已放在右侧会话摘要下方"}
+              : phase === "error"
+                ? "生成失败，可直接回复"
+                : "依据已放在右侧会话摘要下方"}
           </div>
         </div>
         <span className="wb-copilot-grow" />
