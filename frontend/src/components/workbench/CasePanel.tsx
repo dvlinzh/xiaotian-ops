@@ -217,7 +217,7 @@ export default function CasePanel({
     inferRequestIntent(detail.intent || "other", rawRequest, Boolean(primaryOrder?.quote)),
     rawRequest,
     primaryOrder?.product_name || detail.product_name || "",
-  );
+  ).slice(0, 30);
   const ruleVersion = ticket?.rule_version
     ? /^v/i.test(ticket.rule_version)
       ? ticket.rule_version
